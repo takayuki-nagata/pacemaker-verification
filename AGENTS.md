@@ -62,6 +62,8 @@ findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
 coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
                     with a record of every run that was made (see "Inventory")
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
+.claude/settings.json  Claude Code hook running scripts/guard_upstream.py before shell and
+                    GitHub tool calls (see "Upstream and licensing")
 ```
 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
@@ -234,3 +236,19 @@ GPL-2.0-or-later and LGPL-2.1-or-later; the model follows its code, so keep the 
 license compatible with both. Upstream is referenced through the submodule only; do not
 copy upstream files into the repository (test inputs derived from upstream's test corpus
 keep their origin in a comment or a sidecar file).
+
+Nothing is ever created on the upstream repository (ClusterLabs/pacemaker) by agents or by
+the project's tools: no issues, pull requests, comments, reviews, releases or pushes.
+Reporting a finding upstream is the maintainer's decision and is done by hand (the
+finding's `report`). The details of findings are published instead as issues on the
+maintainer's fork, `takayuki-nagata/pacemaker`, with `scripts/fork_issue.py` and only after
+the maintainer agrees (see `findings/README.md`). Three guards back this rule:
+
+- `scripts/guard_upstream.py`, a PreToolUse hook in `.claude/settings.json`, blocks shell
+  and GitHub tool calls that would write upstream. It also blocks `gh issue`/`gh pr`
+  writes without `--repo` naming the fork: in a clone of a fork, gh targets the parent.
+- `scripts/setup_local.sh` gives the submodule's remotes a push URL that fails.
+- `scripts/fork_issue.py` refuses text that would reach upstream from the fork:
+  references to upstream issues or pull requests, and `@` mentions.
+
+Do not work around these guards; if one is wrong, fix it in its own change.

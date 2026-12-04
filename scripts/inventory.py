@@ -54,8 +54,12 @@ CORPUS_CLASS = ("model-bug", "implementation-bug", "intended")
 
 FINDING_KEYS = {
     "id", "title", "status", "kind", "subsystem", "upstream", "discovered", "evidence",
-    "upstream_main", "report", "duplicate_of",
+    "upstream_main", "report", "fork_issue", "duplicate_of",
 }
+# Details of a finding are published as an issue on the maintainer's fork of Pacemaker
+# (scripts/fork_issue.py); nothing is ever filed upstream by the project's tools.
+FORK_REPO = "takayuki-nagata/pacemaker"
+FORK_ISSUE = re.compile(r"https://github\.com/" + re.escape(FORK_REPO) + r"/issues/[1-9][0-9]*")
 FINDING_REQUIRED = FINDING_KEYS - {"duplicate_of"}
 CAMPAIGN_KEYS = {
     "id", "date", "kind", "area", "targets", "commit", "pacemaker", "image", "params",
@@ -495,6 +499,11 @@ def check_findings(inv: Inventory, refs: Refs, campaign_triage: dict[str, set[st
                     + " | ".join(UPSTREAM_MAIN_RESULT) + "}")
         if m["report"] is not None and not (isinstance(m["report"], str) and m["report"].startswith("https://")):
             inv.err(path, "'report' is null or an https URL")
+        fi = m["fork_issue"]
+        if fi is not None and not (isinstance(fi, str) and FORK_ISSUE.fullmatch(fi)):
+            inv.err(path, f"'fork_issue' is null or https://github.com/{FORK_REPO}/issues/<n>")
+        if fi is not None and f.private:
+            inv.err(path, "a private finding has no 'fork_issue': the fork is public")
         status = m["status"]
         if status == "duplicate":
             dup = m.get("duplicate_of")
@@ -934,7 +943,7 @@ def new_finding(root: Path, private: Path | None, args: argparse.Namespace) -> P
         "id": fid, "title": args.title, "status": "suspected", "kind": args.kind,
         "subsystem": args.subsystem, "upstream": [],
         "discovered": {"date": datetime.date.today().isoformat(), "how": args.how},
-        "evidence": [], "upstream_main": None, "report": None,
+        "evidence": [], "upstream_main": None, "report": None, "fork_issue": None,
     }
     dest = (private if args.private_finding else root / "findings")
     if dest is None:

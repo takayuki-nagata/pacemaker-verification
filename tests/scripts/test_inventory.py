@@ -30,6 +30,7 @@ FINDING = {
                  {"type": "corpus", "path": "difftest/corpus/scores/a.jsonl", "line": 1}],
     "upstream_main": {"checked": "2026-12-04", "commit": SHA, "result": "reproduces"},
     "report": None,
+    "fork_issue": None,
 }
 
 SCORES = {
@@ -184,6 +185,14 @@ class InventoryTest(unittest.TestCase):
         (self.fx.private / "F-0001.md").write_text(finding_text(FINDING))
         self.assertProblem("duplicate finding id F-0001")
 
+    def test_fork_issue_must_be_on_the_fork(self):
+        self.fx.findings["F-0001"]["fork_issue"] = "https://github.com/takayuki-nagata/pacemaker/issues/3"
+        self.assertEqual(self.fx.errors(), [])
+        for bad in ("https://github.com/ClusterLabs/pacemaker/issues/3",
+                    "https://github.com/takayuki-nagata/pacemaker/pull/3", 3):
+            self.fx.findings["F-0001"]["fork_issue"] = bad
+            self.assertProblem("'fork_issue' is null or")
+
     def test_unknown_upstream_function(self):
         self.fx.findings["F-0001"]["upstream"] = ["lib/common/scores.c:no_such_fn @ Pacemaker-2.1.11"]
         self.assertProblem("no definition of no_such_fn")
@@ -330,6 +339,13 @@ class InventoryTest(unittest.TestCase):
         self.fx.private.mkdir()
         meta = dict(FINDING, id="F-0002", status="suspected", evidence=[])
         (self.fx.private / "F-0002.md").write_text(finding_text(meta))
+
+    def test_private_finding_has_no_fork_issue(self):
+        self.fx.private.mkdir()
+        meta = dict(FINDING, id="F-0002", status="suspected", evidence=[],
+                    fork_issue="https://github.com/takayuki-nagata/pacemaker/issues/1")
+        (self.fx.private / "F-0002.md").write_text(finding_text(meta))
+        self.assertProblem("a private finding has no 'fork_issue'")
 
     def test_tree_corpus_may_not_name_a_private_finding(self):
         self.private_finding()

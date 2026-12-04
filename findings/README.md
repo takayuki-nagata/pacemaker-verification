@@ -19,7 +19,8 @@ A file starts with a JSON metadata block and continues in Markdown:
   "discovered": {"date": "2026-12-04", "how": "model-writing"},
   "evidence": [{"type": "doc", "path": "docs/METHODOLOGY.md"}],
   "upstream_main": null,
-  "report": null
+  "report": null,
+  "fork_issue": null
 }
 ```
 
@@ -37,7 +38,8 @@ Body sections: `## Summary` (required), `## Evidence`, `## Reproduction`, `## Up
 | `upstream` | references `<path>:<function> @ Pacemaker-2.1.11`; the function must be defined in that file of `upstream/pacemaker` |
 | `evidence` | `{"type": "lean", "name": <declaration>}`, `{"type": "corpus", "path": "difftest/corpus/...", "line": n}`, `{"type": "campaign", "id": "C-NNNN"}`, `{"type": "upstream", "ref": <upstream reference>, "lines": [first, last]}` (lines of the pinned source, including the function's definition), `{"type": "doc", "path": <file in the repository>}` |
 | `upstream_main` | `null`, or `{"checked": date, "commit": <sha>, "result": "reproduces" \| "fixed" \| "unknown"}`: whether the problem is still in upstream's development branch |
-| `report` | `null` or the https URL of the report to upstream |
+| `report` | `null` or the https URL of the report to upstream, which only the maintainer files, by hand |
+| `fork_issue` | `null` or `https://github.com/takayuki-nagata/pacemaker/issues/<n>`: the issue on the maintainer's fork of Pacemaker that publishes the finding's details (below) |
 
 ## Status
 
@@ -53,6 +55,21 @@ Body sections: `## Summary` (required), `## Evidence`, `## Reproduction`, `## Up
 | `fixed-upstream` | fixed in upstream's development branch | `upstream_main.result` `fixed` |
 
 A `doc` entry points at our own prose and never establishes a status.
+
+## Issues on the fork
+
+The details of a public finding are published as an issue on the maintainer's fork of
+Pacemaker, `takayuki-nagata/pacemaker`, never on the upstream repository.
+`python3 -I scripts/fork_issue.py F-NNNN` shows the issue; with `--post` it creates it and
+records its URL in `fork_issue`. Only post after the maintainer agrees to publish that
+finding. The script:
+
+- checks through GitHub's API that the target is that fork;
+- refuses private findings;
+- refuses text that would reach upstream: references to upstream issues or pull requests,
+  which add a cross-reference there, and `@` mentions.
+
+The file in `findings/` stays the record; when it changes, update the issue by hand.
 
 A suspected bug that may be a security problem (for example one that defeats fencing) is
 not committed until it has been disclosed to upstream: keep it in the same format in the

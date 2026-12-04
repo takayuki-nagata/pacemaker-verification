@@ -3,6 +3,7 @@
 # One-time local setup after cloning; running it again changes nothing.
 #  - points git at the hooks in .githooks/
 #  - excludes Claude Code's local files from git (in .git/info/exclude, never committed)
+#  - makes the upstream submodule unpushable (nothing is ever pushed to ClusterLabs)
 #  - creates the local denylist of the public-safety check with environment-specific
 #    strings of this machine (in the git directory, never committed)
 set -euo pipefail
@@ -13,6 +14,16 @@ common=$(git rev-parse --git-common-dir)
 
 git config core.hooksPath .githooks
 echo "setup-local: core.hooksPath = .githooks"
+
+# Nothing is ever pushed to upstream: give the submodule's remotes a push URL that fails.
+if git -C upstream/pacemaker rev-parse --git-dir >/dev/null 2>&1; then
+  for remote in $(git -C upstream/pacemaker remote); do
+    if [[ "$(git -C upstream/pacemaker config --get "remote.$remote.pushurl" || true)" != no-push ]]; then
+      git -C upstream/pacemaker config "remote.$remote.pushurl" no-push
+      echo "setup-local: upstream/pacemaker: remote $remote cannot be pushed to"
+    fi
+  done
+fi
 
 exclude="$common/info/exclude"
 mkdir -p "$(dirname "$exclude")"
