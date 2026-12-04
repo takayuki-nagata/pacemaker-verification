@@ -1,0 +1,16 @@
+{
+  "name": "attrd-wait-cluster",
+  "description": "attrd_updater --wait=cluster from every node while a node leaves the membership (a hang, then a partition)",
+  "target": "cluster/attrd-wait-cluster",
+  "nodes": 3,
+  "duration": 90,
+  "think": [0.1, 0.5],
+  "ops": {"attrd-update": 1},
+  "waits": ["cluster"],
+  "attributes": ["a1", "a2", "a3"],
+  "faults": [
+    {"id": "hang", "count": 1, "duration": [15, 20]},
+    {"id": "partition", "count": 1, "duration": [15, 20]}
+  ],
+  "quiesce_timeout": 180
+}

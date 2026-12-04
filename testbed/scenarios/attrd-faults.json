@@ -7,6 +7,7 @@
   "think": [0.2, 2.0],
   "ops": {"attrd-update": 5, "attrd-update-both": 2, "attrd-update-delay": 1, "attrd-delete": 1,
           "attrd-query": 2, "attrd-update-other": 2, "crm-attribute-reboot": 1},
+  "waits": ["no", "local"],
   "attributes": ["a1", "a2", "a3"],
   "faults": [
     {"id": "partition", "count": 1, "duration": [15, 40]},

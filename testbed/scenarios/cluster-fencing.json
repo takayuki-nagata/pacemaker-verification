@@ -6,6 +6,7 @@
   "duration": 240,
   "think": [0.5, 3.0],
   "ops": {"attrd-update": 3, "attrd-query": 1, "standby": 1, "ban": 2},
+  "waits": ["no", "local"],
   "attributes": ["a1", "a2"],
   "faults": [
     {"id": "fence-failure", "count": 2, "duration": [20, 50], "modes": ["fail", "hang", "late"], "late_by": 20},

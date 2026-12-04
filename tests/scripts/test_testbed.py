@@ -252,7 +252,10 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(rec["params"]["faults"], ["crash-reboot", "hang", "partition"])
         with tempfile.TemporaryDirectory() as d:
             fx = Fixture(Path(d))
-            fx.areas["cluster"] = json.loads((ROOT / "coverage" / "cluster.json").read_text())
+            area = json.loads((ROOT / "coverage" / "cluster.json").read_text())
+            for t in area["targets"]:  # the fixture has no upstream source of the daemons
+                t["upstream"] = []
+            fx.areas["cluster"] = area
             rec = copy.deepcopy(rec)
             rec["id"] = "C-0004"
             rec["triage"] = [{"finding": "F-0001"}]

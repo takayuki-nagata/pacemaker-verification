@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
     "name", "description", "target", "nodes", "duration", "think", "ops", "attributes",
-    "faults", "quiesce_timeout", "env", "expect_failure",
+    "waits", "faults", "quiesce_timeout", "env", "expect_failure",
 }
 OPS = (
     "attrd-update", "attrd-update-both", "attrd-update-delay", "attrd-delete", "attrd-query",
@@ -52,6 +52,9 @@ def check(s: dict, name: str) -> None:
     for op in s.get("ops", {}):
         if op not in OPS:
             raise ScenarioError(f"scenario {name}: unknown operation {op!r}")
+    for w in s.get("waits", WAITS):
+        if w not in WAITS:
+            raise ScenarioError(f"scenario {name}: unknown --wait value {w!r}")
     for f in s.get("faults", []):
         if not isinstance(f, dict) or "id" not in f:
             raise ScenarioError(f"scenario {name}: a fault needs an 'id'")
@@ -62,11 +65,12 @@ def nodes_of(n: int) -> list[str]:
 
 
 def command(op: str, node: str, rng: random.Random, attrs: list[str], all_nodes: list[str],
-            serial: int) -> list[str]:
-    """The argv of one client operation issued on `node`; values are unique per command."""
+            serial: int, waits: list[str] = list(WAITS)) -> list[str]:
+    """The argv of one client operation issued on `node`; values are unique per command.
+    Attribute updates wait for one of `waits` (attrd_updater --wait)."""
     value = f"v{serial}"
     attr = rng.choice(attrs)
-    wait = ["-W", rng.choice(WAITS)]
+    wait = ["-W", rng.choice(waits)]
     if op == "attrd-update":
         return ["attrd_updater", "-n", attr, "-U", value, *wait]
     if op == "attrd-update-both":
@@ -144,7 +148,8 @@ def plan(s: dict, seed: int) -> dict:
                 serial += 1
                 op = rng.choices(names, w)[0]
                 ops.append({"at": round(t, 3), "node": node, "op": op,
-                            "argv": command(op, node, rng, attrs, nodes, serial)})
+                            "argv": command(op, node, rng, attrs, nodes, serial,
+                                            s.get("waits", list(WAITS)))})
                 t += rng.uniform(think_lo, think_hi)
     specs = []
     for spec in s.get("faults", []):

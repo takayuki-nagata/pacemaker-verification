@@ -6,24 +6,49 @@
       "kind": "testbed",
       "description": "Concurrent attribute commands from every node of a 3-node cluster, without faults, pass the external checks (testbed/scenarios/attrd-basic.json)",
       "upstream": [],
-      "goal": {"runs": 20}
+      "goal": {
+        "runs": 20
+      }
+    },
+    {
+      "id": "cluster/attrd-wait-cluster",
+      "kind": "testbed",
+      "description": "attrd_updater --wait=cluster from every node while a node leaves the membership passes the external checks (testbed/scenarios/attrd-wait-cluster.json); the other fault scenarios use --wait=no and --wait=local only",
+      "upstream": [
+        "daemons/attrd/attrd_sync.c:attrd_do_not_expect_from_peer @ Pacemaker-2.1.11"
+      ],
+      "goal": {
+        "runs": 5
+      }
     },
     {
       "id": "cluster/faults",
       "kind": "testbed",
       "description": "Concurrent attribute commands under partitions, hangs, crash-reboots, daemon crashes and delays pass the external checks (testbed/scenarios/attrd-faults.json)",
       "upstream": [],
-      "goal": {"runs": 20}
+      "goal": {
+        "runs": 20
+      }
     },
     {
       "id": "cluster/fencing",
       "kind": "testbed",
       "description": "Resource and attribute commands while fencing and resource agents fail, hang or answer late pass the external checks (testbed/scenarios/cluster-fencing.json)",
       "upstream": [],
-      "goal": {"runs": 20}
+      "goal": {
+        "runs": 20
+      }
     }
   ],
-  "fault_model": ["delay", "partition", "hang", "crash-reboot", "daemon-crash", "fence-failure", "agent-failure"],
+  "fault_model": [
+    "delay",
+    "partition",
+    "hang",
+    "crash-reboot",
+    "daemon-crash",
+    "fence-failure",
+    "agent-failure"
+  ],
   "out_of_scope": [
     "what a successful command guarantees (for example attrd_updater --wait=cluster): that is a property of the specification, checked by trace validation against a model",
     "clock skew, faults of corosync, asymmetric partitions as a fault (only as stress)",
