@@ -1,0 +1,38 @@
+{
+  "id": "C-0002",
+  "date": "2026-12-04",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-wait-cluster"
+  ],
+  "commit": "9b7c2b2decd45b50fa86c25cd44411b2c3976ae6",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-wait-cluster",
+    "faults": [
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-update"
+    ],
+    "runs": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ]
+  },
+  "result": {
+    "events": 224297,
+    "passed": 0,
+    "failed": 3
+  },
+  "image": "f62c6583f451",
+  "triage": [
+    {
+      "finding": "F-0002"
+    }
+  ]
+}
