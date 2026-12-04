@@ -38,17 +38,21 @@ structure Health where
 /-- `add` is score addition as documented. Subtracting a score is adding its negation, so
 "x - `INFINITY` = `-INFINITY`" is stated as adding `-INFINITY`, on either side.
 
-`finite` is our reading of the documentation, not its words: two finite scores add as
-integers, and because no score lies beyond 1,000,000, a sum beyond the bounds becomes the
-bound. -/
+The documentation states the rules with `INFINITY` on the right of a subtraction and on
+the left of an addition. `minus_infinity_left` and `infinity_right` state them in the other
+order: that is our reading, which takes score addition to be commutative. `finite` is our
+reading too, not the documentation's words: two finite scores add as integers, and because
+no score lies beyond 1,000,000, a sum beyond the bounds becomes the bound. -/
 structure IsScoreAddition (add : Int → Int → Int) : Prop where
-  /-- `-INFINITY` added to any score is `-INFINITY`, even to `INFINITY`. -/
+  /-- `-INFINITY` added to any score is `-INFINITY`, even to `INFINITY` (our reading: the
+  documented rule in the other order). -/
   minus_infinity_left : ∀ x, InRange x → add (-infinity) x = -infinity
   /-- Any score minus `INFINITY` is `-INFINITY`, even `INFINITY`. -/
   minus_infinity_right : ∀ x, InRange x → add x (-infinity) = -infinity
   /-- `INFINITY` plus any score other than `-INFINITY` is `INFINITY`. -/
   infinity_left : ∀ x, InRange x → x ≠ -infinity → add infinity x = infinity
-  /-- Any score other than `-INFINITY` plus `INFINITY` is `INFINITY`. -/
+  /-- Any score other than `-INFINITY` plus `INFINITY` is `INFINITY` (our reading: the
+  documented rule in the other order). -/
   infinity_right : ∀ x, InRange x → x ≠ -infinity → add x infinity = infinity
   /-- Two finite scores add as integers, bounded to `±INFINITY`. -/
   finite : ∀ x y, -infinity < x → x < infinity → -infinity < y → y < infinity →
