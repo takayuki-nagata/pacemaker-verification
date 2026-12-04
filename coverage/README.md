@@ -26,6 +26,7 @@ A target is something to establish, by one method (`kind`), with a goal:
 | `difftest` | `{"compared": n}` | the campaigns of the target compared at least `n` requests |
 | `explore` | bounds, for example `{"nodes": 3, "depth": 12, "client_ops": 2, "faults": {"partition": 1, "hang": 1}}` | a complete exploration reached every bound |
 | `trace` | `{"runs": n}` | the campaigns of the target validated at least `n` runs |
+| `testbed` | `{"runs": n}` | the campaigns of the target made at least `n` runs of the test bed |
 | `proof` | `{"theorems": [<Lean names>]}` | the theorems exist (the Lean checks establish them) |
 
 `fault_model` lists the faults (from `faults.json`) that the area's models and test runs
@@ -52,16 +53,26 @@ ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `re
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
 | `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
+| `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed` | `failed` |
 
 A `difftest` result splits its counts by target in `by_target` (target -> the four
 counts), as `difftest/run.py` does; it is required when the campaign has several targets,
 so that each target is credited with its own counts. For a `trace`, `accepted + rejected`
-equals `runs`. `commit` must be in the history of `HEAD` (checked where the clone is not
-shallow). A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
-`{"corpus": "difftest/corpus/..."}`; the findings must be in the tree, not private. Only
-a complete exploration (`complete: true`) supports an *explored* claim.
+equals `runs`; for a `testbed`, `passed + failed` does.
+
+A `trace` campaign records runs that a model judged: a run is accepted when the model has
+the recorded trace among its behaviours. A `testbed` campaign records runs of the test bed
+judged only by checks made from outside, without a model (for example that no sanitizer
+reported an error and that no resource was active on two nodes at once); a run passes when
+every check passed.
+
+`commit` must be in the history of `HEAD` (checked where the clone is not shallow). A
+campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
+`{"corpus": "difftest/corpus/..."}` (`testbed/corpus/...` for a `testbed` campaign); the
+findings must be in the tree, not private. Only a complete exploration (`complete: true`)
+supports an *explored* claim.
 
 The report shows each target as `open`, `reached` (the goal is met and no campaign of the
 target failed) or `failing` (some campaign of the target had failures). Differential-test
-runs with the same seed and count are counted once. A fault counts as explored or traced
-only through complete, failure-free campaigns.
+runs with the same seed and count are counted once. A fault counts as explored, traced or
+tested (by the test bed) only through complete, failure-free campaigns.

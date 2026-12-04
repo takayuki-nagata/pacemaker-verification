@@ -15,7 +15,8 @@ The inventory (formats in findings/README.md and coverage/README.md):
   area's models and tests consider, and what is out of scope;
 * coverage/faults.json: the vocabulary of faults, shared by models and the test bed;
 * coverage/campaigns/C-NNNN.json: one run that was made (a differential test, an exhaustive
-  exploration or a trace validation), with its parameters and results.
+  exploration, a trace validation or test-bed runs judged by external checks), with its
+  parameters and results.
 
 Findings that must not be public yet are kept in the same format outside the tree, by
 default in `pcmk-private-findings/` inside the git directory (`--private DIR`); `check` and
@@ -47,8 +48,8 @@ FINDING_KIND = ("spec-mismatch", "undefined-behaviour", "crash", "safety", "live
 FINDING_HOW = ("model-writing", "proof", "difftest", "explore", "trace", "testbed", "review")
 EVIDENCE_TYPES = ("lean", "corpus", "campaign", "upstream", "doc")
 UPSTREAM_MAIN_RESULT = ("reproduces", "fixed", "unknown")
-TARGET_KIND = ("difftest", "explore", "trace", "proof")
-CAMPAIGN_KIND = ("difftest", "explore", "trace")
+TARGET_KIND = ("difftest", "explore", "trace", "testbed", "proof")
+CAMPAIGN_KIND = ("difftest", "explore", "trace", "testbed")
 CORPUS_CLASS = ("model-bug", "implementation-bug", "intended")
 
 FINDING_KEYS = {
@@ -66,8 +67,14 @@ CAMPAIGN_SHAPE = {
     "difftest": (("seed", "count"), ("compared", "agree", "disagree", "skipped")),
     "explore": (("model", "properties", "bounds"), ("states", "complete", "violations")),
     "trace": (("scenario", "faults", "workload", "runs"), ("events", "accepted", "rejected")),
+    "testbed": (("scenario", "faults", "workload", "runs"), ("events", "passed", "failed")),
 }
-FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "rejected"}
+FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "rejected", "testbed": "failed"}
+# kind -> (key of the runs that succeeded, key of the runs that failed), for kinds counted in runs
+RUN_KEYS = {"trace": ("accepted", "rejected"), "testbed": ("passed", "failed")}
+# kind -> the directory a triage entry {"corpus": ...} of its campaigns must be in
+CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "difftest/corpus/",
+              "trace": "difftest/corpus/", "testbed": "testbed/corpus/"}
 
 FINDING_ID = re.compile(r"F-\d{4}")
 CAMPAIGN_ID = re.compile(r"C-\d{4}")
@@ -358,9 +365,9 @@ def check_goal(inv: Inventory, refs: Refs, path: Path, tid: str, kind: str, goal
     if kind == "difftest":
         if set(goal) != {"compared"} or not is_count(goal["compared"]) or goal["compared"] == 0:
             inv.err(path, f"{where} of a difftest target is {{\"compared\": <positive count>}}")
-    elif kind == "trace":
+    elif kind in RUN_KEYS:
         if set(goal) != {"runs"} or not is_count(goal["runs"]) or goal["runs"] == 0:
-            inv.err(path, f"{where} of a trace target is {{\"runs\": <positive count>}}")
+            inv.err(path, f"{where} of a {kind} target is {{\"runs\": <positive count>}}")
     elif kind == "proof":
         names = goal.get("theorems")
         if set(goal) != {"theorems"} or not isinstance(names, list) or not names:
@@ -689,7 +696,8 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
             inv.err(path, "params.properties must be a non-empty list of names")
         if "bounds" in params:
             check_bounds(inv, path, "params.bounds", params["bounds"], fault_model)
-    elif kind == "trace":
+    elif kind in RUN_KEYS:
+        ok, bad = RUN_KEYS[kind]
         if not (isinstance(params.get("scenario"), str) and params.get("scenario")):
             inv.err(path, "params.scenario must name the scenario")
         fs = params.get("faults", [])
@@ -705,9 +713,9 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
         runs = params.get("runs")
         if not (is_count(runs) and runs > 0):
             inv.err(path, "params.runs must be a positive count")
-        elif is_count(result.get("accepted")) and is_count(result.get("rejected")):
-            if result["accepted"] + result["rejected"] != runs:
-                inv.err(path, "result.accepted + result.rejected must equal params.runs")
+        elif is_count(result.get(ok)) and is_count(result.get(bad)):
+            if result[ok] + result[bad] != runs:
+                inv.err(path, f"result.{ok} + result.{bad} must equal params.runs")
     failures = result.get(FAILURE_KEY[kind])
     triage = c.get("triage", [])
     if not isinstance(triage, list):
@@ -720,10 +728,11 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
             if findings.get(t["finding"]):
                 inv.err(path, f"triage names {t['finding']}, which is private")
                 continue
+        corpus = CORPUS_DIR[kind]
         if (isinstance(t, dict) and set(t) == {"corpus"}
-                and refs.repo_file(t["corpus"], "difftest/corpus/") is not None):
+                and refs.repo_file(t["corpus"], corpus) is not None):
             continue
-        inv.err(path, f"triage entry {t!r}: needs an existing {{\"finding\"}} or {{\"corpus\"}}")
+        inv.err(path, f"triage entry {t!r}: needs an existing {{\"finding\"}} or {{\"corpus\"}} under {corpus}")
     if is_count(failures) and failures > 0 and not triage:
         inv.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
 
@@ -852,11 +861,12 @@ def report(inv: Inventory) -> str:
                 fails = sum(n["disagree"] for n in runs.values())
                 state = "failing" if fails else "reached" if total >= goal["compared"] else "open"
                 line = f"compared {total}/{goal['compared']}, disagree {fails}"
-            elif kind == "trace":
+            elif kind in RUN_KEYS:
+                bad = RUN_KEYS[kind][1]
                 total = sum(c["params"]["runs"] for c in cs)
-                fails = sum(c["result"]["rejected"] for c in cs)
+                fails = sum(c["result"][bad] for c in cs)
                 state = "failing" if fails else "reached" if total >= goal["runs"] else "open"
-                line = f"runs {total}/{goal['runs']}, rejected {fails}"
+                line = f"runs {total}/{goal['runs']}, {bad} {fails}"
             elif kind == "explore":
                 done = [c for c in cs if c["result"]["complete"] and bounds_reach(c["params"]["bounds"], goal)]
                 fails = sum(c["result"]["violations"] for c in cs)
@@ -876,13 +886,15 @@ def report(inv: Inventory) -> str:
                     and c["params"]["bounds"].get("faults", {}).get(fid, 0) > 0
                     for _, c in inv.campaigns if c.get("area") == name
                 )
-                traced = any(
-                    c["kind"] == "trace" and fid in c["params"]["faults"] and c["result"]["rejected"] == 0
+                traced, tested = (any(
+                    c["kind"] == k and fid in c["params"]["faults"] and c["result"][RUN_KEYS[k][1]] == 0
                     for _, c in inv.campaigns if c.get("area") == name
-                )
-                state = " and ".join(s for s, b in (("explored", explored), ("traced", traced)) if b) or "none"
+                ) for k in ("trace", "testbed"))
+                state = " and ".join(
+                    s for s, b in (("explored", explored), ("traced", traced), ("tested", tested)) if b
+                ) or "none"
                 out.append(f"    {fid:<16} {state}")
-            out.append("  (a fault counts as explored or traced only through campaigns without failures)")
+            out.append("  (a fault counts as explored, traced or tested only through campaigns without failures)")
         for s in data.get("out_of_scope", []):
             out.append(f"  out of scope: {s}")
     return "\n".join(out)

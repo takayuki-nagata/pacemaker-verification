@@ -78,6 +78,23 @@ TRACE = {
     "result": {"events": 50, "accepted": 2, "rejected": 0},
 }
 
+CLUSTER = {
+    "area": "cluster",
+    "fault_model": ["partition", "hang", "fence-failure"],
+    "targets": [
+        {"id": "cluster/faults", "kind": "testbed", "description": "external checks", "upstream": [],
+         "goal": {"runs": 3}},
+    ],
+}
+
+# not in the fixture by default (the numbering tests expect three campaigns)
+TESTBED = {
+    "id": "C-0004", "date": "2026-12-05", "kind": "testbed", "area": "cluster",
+    "targets": ["cluster/faults"], "commit": SHA, "pacemaker": "2.1.11",
+    "params": {"scenario": "s", "faults": ["partition"], "workload": ["attrd_updater"], "runs": 3},
+    "result": {"events": 900, "passed": 3, "failed": 0},
+}
+
 
 def finding_text(meta: dict, body: str = "## Summary\n\nText.\n") -> str:
     return "```json\n" + json.dumps(meta, indent=2) + "\n```\n\n" + body
@@ -90,7 +107,8 @@ class Fixture:
         self.root = base / "repo"
         self.private = base / "private"
         self.findings = {"F-0001": copy.deepcopy(FINDING)}
-        self.areas = {"scores": copy.deepcopy(SCORES), "attrd": copy.deepcopy(ATTRD)}
+        self.areas = {"scores": copy.deepcopy(SCORES), "attrd": copy.deepcopy(ATTRD),
+                      "cluster": copy.deepcopy(CLUSTER)}
         self.campaigns = {c["id"]: copy.deepcopy(c) for c in (DIFFTEST, EXPLORE, TRACE)}
         self.corpus = [{"request": {"op": "x"}, "class": "implementation-bug", "finding": "F-0001"}]
         self.faults = json.loads((ROOT / "coverage" / "faults.json").read_text(encoding="utf-8"))
@@ -433,6 +451,53 @@ class InventoryTest(unittest.TestCase):
         self.assertRegex(text, r"attrd/explore\s+explore\s+failing")
         self.assertRegex(text, r"partition\s+none")
         self.assertRegex(text, r"hang\s+traced")
+
+    def test_testbed_campaign(self):
+        self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(inventory.check(self.fx.write(), None))
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 3/3, failed 0")
+        self.assertRegex(text, r"partition\s+tested\n")
+        self.assertRegex(text, r"hang\s+none\n")
+
+    def test_testbed_failures_are_not_tested(self):
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["result"] = {"events": 900, "passed": 2, "failed": 1}
+        c["triage"] = [{"finding": "F-0001"}]
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(inventory.check(self.fx.write(), None))
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+failing\s+runs 3/3, failed 1")
+        self.assertRegex(text, r"partition\s+none\n")
+
+    def test_testbed_counts_must_add_up(self):
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["result"]["passed"] = 2
+        self.assertProblem("result.passed + result.failed must equal params.runs")
+
+    def test_testbed_result_keys(self):
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["result"] = {"events": 900, "accepted": 3, "rejected": 0}
+        self.assertProblem("result.passed is required for a testbed campaign")
+
+    def test_testbed_fault_outside_fault_model(self):
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["params"]["faults"] = ["delay"]
+        self.assertProblem("params.faults: fault 'delay' is not in the area's fault_model")
+
+    def test_testbed_goal(self):
+        self.fx.areas["cluster"]["targets"][0]["goal"] = {"compared": 3}
+        self.assertProblem("goal of a testbed target is")
+
+    def test_testbed_triage_corpus_directory(self):
+        root = self.fx.write()
+        (root / "testbed/corpus").mkdir(parents=True)
+        (root / "testbed/corpus/r1.json").write_text("{}\n")
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["result"] = {"events": 900, "passed": 2, "failed": 1}
+        c["triage"] = [{"corpus": "testbed/corpus/r1.json"}]
+        self.assertEqual(self.fx.errors(), [])
+        c["triage"] = [{"corpus": "difftest/corpus/scores/a.jsonl"}]
+        self.assertProblem("or {\"corpus\"} under testbed/corpus/")
 
     def test_commit_is_full(self):
         self.fx.campaigns["C-0001"]["commit"] = "abc123"
