@@ -21,8 +21,8 @@ reconciled, the difference is a finding.
 For each theorem in `PcmkVerif.Proofs`: the model satisfies the stated property, for every
 input. Trusted base:
 
-- the Lean 4 kernel of the toolchain named in `lean-toolchain` (CI re-checks the compiled
-  declarations with `leanchecker`);
+- the Lean 4 kernel of the toolchain named in `lean-toolchain` (`scripts/run_leanchecker.sh`
+  re-checks the compiled declarations with `leanchecker`);
 - the axioms `propext`, `Classical.choice` and `Quot.sound` (checked by
   `scripts/lean/CheckAxioms.lean`; `sorry`, `native_decide`, `implemented_by` and custom
   axioms are rejected);

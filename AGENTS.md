@@ -88,17 +88,18 @@ decides to.
 `scripts/check_all.sh` runs, in order:
 
 1. `lake build` and `lake exe pcmk-model --version`
-2. `scripts/check_lean_hygiene.py`: forbidden constructs and the import direction (below)
-3. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
-4. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
+2. `scripts/run_leanchecker.sh`: the toolchain's `leanchecker` re-checks the compiled
+   declarations of every module under `PcmkVerif/`
+3. `scripts/check_lean_hygiene.py`: forbidden constructs and the import direction (below)
+4. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
+5. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
    depends only on the standard axioms
-5. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
-6. `python3 -I -m unittest discover -s tests/scripts`
-7. `scripts/check_public_safety.py --tree` (see "Public safety")
+6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
+7. `python3 -I -m unittest discover -s tests/scripts`
+8. `scripts/check_public_safety.py --tree` (see "Public safety")
 
-CI (`.github/workflows/ci.yml`) runs the same script after building with
-`leanprover/lean-action`, which also re-checks the compiled declarations with
-`leanchecker`.
+CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
+`leanprover/lean-action`, then runs the same script.
 
 ## Agent workflow rules
 

@@ -23,8 +23,9 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      # Installs elan and the toolchain named in lean-toolchain, builds the default targets,
-      # and re-checks the compiled declarations with leanchecker.
+      # Installs elan and the toolchain named in lean-toolchain and builds the default
+      # targets. leanchecker runs in check_all.sh (scripts/run_leanchecker.sh): the action's
+      # own leanchecker step looks for a module named after the package and fails.
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           auto-config: false
@@ -32,6 +33,6 @@ jobs:
           test: false
           lint: false
           use-mathlib-cache: false
-          leanchecker: true
+          leanchecker: false
       - name: Pre-commit checks
         run: scripts/check_all.sh
