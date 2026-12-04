@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of the parts of the test bed that need no container: scenarios, plans, the trace
+and the checks.
+
+Run with `python3 -I -m unittest discover -s tests/scripts`.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from testbed import checks, faults, lab, trace, workload  # noqa: E402
+from testbed import run as tbrun  # noqa: E402
+
+SCENARIOS = sorted(p.stem for p in (ROOT / "testbed" / "scenarios").glob("*.json"))
+
+
+class ScenarioTest(unittest.TestCase):
+    def test_every_scenario_loads(self):
+        self.assertTrue(SCENARIOS)
+        known = faults.fault_ids()
+        for name in SCENARIOS:
+            s = workload.load(name)
+            for f in s.get("faults", []):
+                self.assertIn(f["id"], known, name)
+
+    def test_targets_exist_in_coverage(self):
+        for name in SCENARIOS:
+            s = workload.load(name)
+            if s.get("expect_failure"):
+                self.assertNotIn("target", s, f"{name}: a self-test counts for no target")
+                continue
+            area, _ = s["target"].split("/")
+            data = json.loads((ROOT / "coverage" / f"{area}.json").read_text())
+            kinds = {t["id"]: t["kind"] for t in data["targets"]}
+            self.assertEqual(kinds.get(s["target"]), "testbed", name)
+            for f in s.get("faults", []):
+                self.assertIn(f["id"], data["fault_model"], name)
+
+    def test_unknown_key_is_refused(self):
+        with self.assertRaises(workload.ScenarioError):
+            workload.check({"name": "x", "duration": 1, "bogus": 1}, "x")
+
+    def test_plan_is_deterministic(self):
+        s = workload.load("attrd-faults")
+        self.assertEqual(workload.plan(s, 7), workload.plan(s, 7))
+        self.assertNotEqual(workload.plan(s, 7), workload.plan(s, 8))
+
+    def test_plan_faults_do_not_overlap(self):
+        s = workload.load("attrd-faults")
+        for seed in range(20):
+            p = workload.plan(s, seed)
+            fs = sorted(p["faults"], key=lambda f: f["at"])
+            self.assertEqual(len(fs), sum(f.get("count", 1) for f in s["faults"]))
+            for a, b in zip(fs, fs[1:]):
+                self.assertLessEqual(a["at"] + a["duration"], b["at"], (seed, a, b))
+            self.assertTrue(all(o["at"] < s["duration"] for o in p["ops"]))
+
+    def test_commands(self):
+        import random
+        rng = random.Random(1)
+        nodes = ["node1", "node2", "node3"]
+        for op in workload.OPS:
+            argv = workload.command(op, "node1", rng, ["a1"], nodes, 5)
+            self.assertIn(argv[0], ("attrd_updater", "crm_attribute", "crm_resource"))
+        argv = workload.command("attrd-update", "node1", rng, ["a1"], nodes, 5)
+        self.assertEqual(argv[:5], ["attrd_updater", "-n", "a1", "-U", "v5"])
+
+
+class LabConfigTest(unittest.TestCase):
+    def test_corosync_conf(self):
+        conf = lab.corosync_conf(3)
+        for i in (1, 2, 3):
+            self.assertIn(f"ring0_addr: 198.18.0.{i}", conf)
+            self.assertIn(f"name: node{i}", conf)
+        self.assertIn("transport: udpu", conf)
+        self.assertIn("move_to_root_cgroup: no", conf)
+
+    def test_quote(self):
+        self.assertEqual(lab._quote("a1"), "a1")
+        self.assertEqual(lab._quote("<a x='1'/>"), "'<a x='\\''1'\\''/>'")
+
+
+class TraceTest(unittest.TestCase):
+    PCMK = ("Dec 05 09:15:02.123 node2 pacemaker-attrd     [4711] (attrd_peer_update@attrd_corosync.c:282)"
+            " \tnotice: Setting a1[node1] in instance_attributes: v1 -> v2 | from node3")
+
+    def test_pacemaker_line(self):
+        ev = trace.parse_pacemaker_line(self.PCMK, 2026)
+        self.assertEqual(ev["prog"], "pacemaker-attrd")
+        self.assertEqual(ev["pid"], 4711)
+        self.assertEqual(ev["func"], "attrd_peer_update")
+        self.assertEqual(ev["loc"], "attrd_corosync.c:282")
+        self.assertEqual(ev["sev"], "notice")
+        self.assertTrue(ev["msg"].startswith("Setting a1[node1]"))
+        self.assertEqual(ev["t"], 1796462102123000000)
+
+    def test_pacemaker_line_with_tag_and_without_location(self):
+        line = "Dec  5 09:15:02.5 node1 pacemakerd          [1] (main) mytag\twarning: hello"
+        ev = trace.parse_pacemaker_line(line, 2026)
+        self.assertEqual((ev["func"], ev["sev"], ev["msg"]), ("main", "warning", "hello"))
+        self.assertNotIn("loc", ev)
+
+    def test_corosync_line(self):
+        ev = trace.parse_corosync_line("Dec 05 09:15:02.250 notice  [TOTEM ] A new membership", 2026)
+        self.assertEqual((ev["sev"], ev["subsys"], ev["msg"]), ("notice", "TOTEM", "A new membership"))
+
+    def test_collect_orders_and_keeps_continuations(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            (run / "ctl").mkdir()
+            (run / "driver.jsonl").write_text(json.dumps({"t": 1796462102200000000, "src": "driver",
+                                                          "type": "fault", "id": "hang"}) + "\n")
+            (run / "ctl" / "ledger.jsonl").write_text(json.dumps(
+                {"t": 1796462102100000000, "node": "node1", "rsc": "p1", "op": "start",
+                 "phase": "begin", "rc": None}) + "\n")
+            logdir = run / "node2" / "var-log" / "pacemaker"
+            logdir.mkdir(parents=True)
+            (logdir / "pacemaker.log").write_text(self.PCMK + "\n  continued\n")
+            events = trace.collect(run, ["node1", "node2"], 2026)
+            self.assertEqual([e["type"] for e in events], ["ledger", "log", "log", "fault"])
+            self.assertEqual(events[2]["raw"], "  continued")
+            self.assertEqual(len((run / "events.jsonl").read_text().splitlines()), 4)
+
+
+def ledger(t, node, rsc, op, phase, rc=None):
+    return {"t": t, "src": "ledger", "type": "ledger", "node": node, "rsc": rsc, "op": op,
+            "phase": phase, "rc": rc}
+
+
+class ChecksTest(unittest.TestCase):
+    def test_exclusive_handover(self):
+        ev = [ledger(1, "node1", "p1", "start", "begin"), ledger(2, "node1", "p1", "start", "end", 0),
+              ledger(3, "node1", "p1", "stop", "begin"), ledger(4, "node1", "p1", "stop", "end", 0),
+              ledger(5, "node2", "p1", "start", "begin")]
+        self.assertEqual(checks.exclusive(ev), (True, []))
+
+    def test_exclusive_overlap(self):
+        ev = [ledger(1, "node1", "p1", "start", "begin"), ledger(5, "node2", "p1", "start", "begin")]
+        ok, d = checks.exclusive(ev)
+        self.assertFalse(ok)
+        self.assertIn("p1: start on node2", d[0])
+
+    def test_exclusive_failed_stop_keeps_it_active(self):
+        ev = [ledger(1, "node1", "p1", "start", "begin"), ledger(3, "node1", "p1", "stop", "begin"),
+              ledger(4, "node3", "p1", "start", "begin")]
+        self.assertFalse(checks.exclusive(ev)[0])
+
+    def test_exclusive_power_off_ends_activity(self):
+        ev = [ledger(1, "node1", "p1", "start", "begin"),
+              {"t": 2, "src": "driver", "type": "power", "node": "node1", "state": "off"},
+              ledger(3, "node2", "p1", "start", "begin")]
+        self.assertTrue(checks.exclusive(ev)[0])
+        ev[1] = {"t": 2, "src": "driver", "type": "fault", "id": "crash-reboot", "node": "node1"}
+        self.assertTrue(checks.exclusive(ev)[0])
+
+    def test_exclusive_ignores_clones(self):
+        ev = [ledger(1, "node1", "pc", "start", "begin"), ledger(2, "node2", "pc", "start", "begin")]
+        self.assertTrue(checks.exclusive(ev)[0])
+
+    def test_crash_counts_injected_kills(self):
+        resp = {"t": 10, "src": "node1/pacemakerd", "type": "log", "sev": "error",
+                "msg": "Respawning pacemaker-attrd subdaemon after unexpected exit"}
+        snap = {"node1": {"daemons": list(checks.DAEMONS)}}
+        with tempfile.TemporaryDirectory() as d:
+            ok, details = checks.crash(Path(d), ["node1"], [resp], snap)
+            self.assertFalse(ok)
+            kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node1",
+                    "daemon": "pacemaker-attrd"}
+            self.assertEqual(checks.crash(Path(d), ["node1"], [kill, resp], snap), (True, []))
+            late = dict(resp, t=checks.CASCADE_NS + 1)
+            self.assertFalse(checks.crash(Path(d), ["node1"], [kill, resp, late], snap)[0])
+            other = dict(resp, src="node2/pacemakerd")
+            self.assertFalse(checks.crash(Path(d), ["node1", "node2"], [kill, other],
+                                          {**snap, "node2": snap["node1"]})[0])
+            snap["node1"]["daemons"].remove("pacemaker-execd")
+            self.assertFalse(checks.crash(Path(d), ["node1"], [kill, resp], snap)[0])
+
+    def test_bad_news_after_an_injected_kill(self):
+        kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node3",
+                "daemon": "pacemaker-based"}
+        lost = {"t": 5, "src": "node3/pacemaker-attrd", "type": "log", "sev": "crit",
+                "msg": "Lost connection to the CIB manager, shutting down"}
+        self.assertTrue(checks.bad_news([kill, lost])[0])
+        self.assertFalse(checks.bad_news([kill, dict(lost, src="node1/pacemaker-attrd")])[0])
+        self.assertFalse(checks.bad_news([lost])[0])
+
+    def test_sanitizer(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Path(d) / "node1" / "var-log" / "sanitizer"
+            s.mkdir(parents=True)
+            (s / "asan.12").write_text("")
+            self.assertTrue(checks.sanitizer(Path(d), ["node1"])[0])
+            (s / "ubsan.13").write_text("scores.c:172:12: runtime error: signed integer overflow\n")
+            ok, details = checks.sanitizer(Path(d), ["node1"])
+            self.assertFalse(ok)
+            self.assertIn("signed integer overflow", details[0])
+
+    def test_bad_news(self):
+        ev = [{"src": "node1/pacemaker-controld", "type": "log", "sev": "error", "msg": "x"},
+              {"src": "node1/pacemaker-controld", "type": "log", "sev": "warning",
+               "msg": "Election storm detected: 40 elections"}]
+        ok, details, errors = checks.bad_news(ev)
+        self.assertFalse(ok)
+        self.assertEqual(errors, 1)
+        self.assertEqual(len(details), 1)
+
+    CRM_MON = ('<pacemaker-result><summary><current_dc present="true" name="{dc}"/></summary>'
+               '<nodes><node name="node1" online="true"/><node name="node2" online="{o2}"/></nodes>'
+               '</pacemaker-result>')
+
+    def test_single_dc(self):
+        snap = {n: {"crm_mon": self.CRM_MON.format(dc="node1", o2="true")} for n in ("node1", "node2")}
+        self.assertEqual(checks.single_dc(["node1", "node2"], snap), (True, []))
+        snap["node2"]["crm_mon"] = self.CRM_MON.format(dc="node2", o2="true")
+        self.assertFalse(checks.single_dc(["node1", "node2"], snap)[0])
+        snap["node2"]["crm_mon"] = self.CRM_MON.format(dc="node1", o2="false")
+        self.assertFalse(checks.single_dc(["node1", "node2"], snap)[0])
+
+    def test_cib_agree_ignores_volatile_attributes(self):
+        a = '<cib admin_epoch="0" epoch="5" num_updates="3" cib-last-written="x"><configuration/></cib>'
+        b = '<cib admin_epoch="0" epoch="5" num_updates="3" cib-last-written="y"><configuration/></cib>'
+        self.assertTrue(checks.cib_agree(["n1", "n2"], {"n1": {"cib": a}, "n2": {"cib": b}})[0])
+        c = b.replace('epoch="5"', 'epoch="6"')
+        self.assertFalse(checks.cib_agree(["n1", "n2"], {"n1": {"cib": a}, "n2": {"cib": c}})[0])
+
+    def test_attrd_converge(self):
+        snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}
+        self.assertTrue(checks.attrd_converge(["n1", "n2"], snap)[0])
+        snap["n2"]["attrs"]["a1"] = [["n1", "v2"]]
+        self.assertFalse(checks.attrd_converge(["n1", "n2"], snap)[0])
+
+
+class CampaignTest(unittest.TestCase):
+    def test_record_is_a_valid_campaign(self):
+        from test_inventory import Fixture, SHA
+        import inventory
+        s = workload.load("attrd-faults")
+        summaries = [{"seed": 0, "passed": True, "events": 10, "faults": ["hang", "partition"]},
+                     {"seed": 1, "passed": False, "events": 12, "faults": ["crash-reboot"]}]
+        rec = tbrun.campaign(s, summaries, SHA, "abc")
+        self.assertEqual(rec["result"], {"events": 22, "passed": 1, "failed": 1})
+        self.assertEqual(rec["params"]["faults"], ["crash-reboot", "hang", "partition"])
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(Path(d))
+            fx.areas["cluster"] = json.loads((ROOT / "coverage" / "cluster.json").read_text())
+            rec = copy.deepcopy(rec)
+            rec["id"] = "C-0004"
+            rec["triage"] = [{"finding": "F-0001"}]
+            fx.campaigns["C-0004"] = rec
+            self.assertEqual(fx.errors(), [])
+            self.assertIn("cluster/faults", inventory.report(inventory.check(fx.write(), None)))
+
+
+if __name__ == "__main__":
+    unittest.main()

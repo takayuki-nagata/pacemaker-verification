@@ -1,0 +1,18 @@
+{
+  "name": "cluster-fencing",
+  "description": "Resource commands and attribute commands while fencing and resource agents fail",
+  "target": "cluster/fencing",
+  "nodes": 3,
+  "duration": 240,
+  "think": [0.5, 3.0],
+  "ops": {"attrd-update": 3, "attrd-query": 1, "standby": 1, "ban": 2},
+  "attributes": ["a1", "a2"],
+  "faults": [
+    {"id": "fence-failure", "count": 2, "duration": [20, 50], "modes": ["fail", "hang", "late"], "late_by": 20},
+    {"id": "agent-failure", "count": 2, "duration": [20, 40],
+     "rules": [{"monitor": "fail 1"}, {"monitor": "fail 1", "stop": "fail 1"},
+               {"start": "hang"}, {"monitor": "fail 1", "start": "delay 10"}]},
+    {"id": "hang", "count": 1, "duration": [10, 30]}
+  ],
+  "quiesce_timeout": 300
+}

@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Run the multi-node test bed: a Pacemaker cluster in namespaces of this container.
+
+    python3 -I testbed/run.py up [--nodes N] [--out DIR] [--hold SECONDS]
+    python3 -I testbed/run.py run SCENARIO [--seed N] [--runs K] [--out DIR]
+                                  [--campaign FILE [--commit SHA] [--image TAG]]
+
+Needs root with CAP_SYS_ADMIN, CAP_NET_ADMIN and CAP_NET_RAW, unmasked /proc and /sys,
+and the oracle image (corosync and the sanitizer build in /opt/pacemaker-san); see
+testbed/README.md.
+
+`up` starts a cluster, configures it, waits until it settles, checks it and stops it.
+`run` makes K runs of a scenario with seeds N, N+1, ...: each run starts a fresh cluster,
+issues the planned client commands and faults, heals every fault, waits until the cluster
+settles, takes a snapshot, stops the cluster and checks the run (testbed/checks.py). The
+files of a run are in DIR/<scenario>-<seed>/ (summary.json, plan.json, events.jsonl, the
+nodes' disks and logs). `--campaign FILE` writes a `testbed` campaign record of the runs
+(coverage/README.md) for scripts/inventory.py add-campaign; it records a committed tree.
+
+Exit status: 0 when every run passed (for a self-test scenario: when the checks it expects
+to fail failed in every run), 1 otherwise, 2 on a usage or setup error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import sys
+import threading
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from subprocess import TimeoutExpired
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from difftest.run import campaign_commit  # noqa: E402
+from testbed import checks, trace, workload  # noqa: E402
+from testbed.faults import FenceService, Injector, netem_works  # noqa: E402
+from testbed.lab import Lab, LabError, Node  # noqa: E402
+
+DEFAULT_OUT = ROOT / ".lake" / "testbed" / "runs"
+OP_TIMEOUT = 60.0
+
+RESOURCES = [
+    '<primitive id="fence" class="stonith" type="fence_testbed">'
+    '<instance_attributes id="fence-ia"><nvpair id="fence-hosts" name="pcmk_host_list" value="{hosts}"/>'
+    '</instance_attributes><operations><op id="fence-mon" name="monitor" interval="60s"/></operations>'
+    '</primitive>',
+    *(f'<primitive id="{p}" class="ocf" provider="testbed" type="Probe"><operations>'
+      f'<op id="{p}-mon" name="monitor" interval="10s" timeout="20s"/></operations></primitive>'
+      for p in ("p1", "p2")),
+    '<clone id="c1"><primitive id="pc" class="ocf" provider="testbed" type="Probe"><operations>'
+    '<op id="pc-mon" name="monitor" interval="10s" timeout="20s"/></operations></primitive></clone>',
+]
+PROPERTIES = {"stonith-enabled": "true", "stonith-timeout": "40s",
+              "cluster-recheck-interval": "1min"}
+
+
+def log(msg: str) -> None:
+    print(f"{datetime.datetime.now(datetime.timezone.utc):%H:%M:%S} testbed: {msg}", flush=True)
+
+
+# ---- cluster state ----
+
+def cluster_view(lab: Lab, n: Node) -> tuple[str | None, set[str]] | None:
+    """(DC, nodes online) as node n sees them, or None if it cannot tell."""
+    try:
+        p = lab.exec(n, ["crm_mon", "-1", "--output-as=xml"], timeout=20)
+    except (TimeoutExpired, LabError):
+        return None
+    try:
+        root = ET.fromstring(p.stdout)
+    except ET.ParseError:
+        return None
+    dc = root.find(".//current_dc")
+    name = dc.get("name") if dc is not None and dc.get("present") == "true" else None
+    return name, {e.get("name") for e in root.iter("node") if e.get("online") == "true"}
+
+
+def settled(lab: Lab) -> bool:
+    names = {n.name for n in lab.nodes}
+    views = [cluster_view(lab, n) for n in lab.nodes]
+    if any(v is None or v[0] is None or v[1] != names for v in views):
+        return False
+    if len({v[0] for v in views}) != 1:
+        return False
+    dc = lab.node(views[0][0])
+    try:
+        p = lab.exec(dc, ["crmadmin", "-S", dc.name], timeout=20)
+    except (TimeoutExpired, LabError):
+        return False
+    return "S_IDLE" in p.stdout + p.stderr
+
+
+def wait_settled(lab: Lab, timeout: float, rounds: int = 2) -> bool:
+    """Waits until the cluster is settled in `rounds` consecutive polls."""
+    deadline, ok = time.monotonic() + timeout, 0
+    while time.monotonic() < deadline:
+        ok = ok + 1 if settled(lab) else 0
+        if ok >= rounds:
+            return True
+        time.sleep(3)
+    return False
+
+
+def configure(lab: Lab) -> None:
+    n = lab.nodes[0]
+    for name, value in PROPERTIES.items():
+        p = lab.exec(n, ["crm_attribute", "-t", "crm_config", "-n", name, "-v", value])
+        if p.returncode:
+            raise LabError(f"setting {name}: {p.stderr.strip()}")
+    hosts = " ".join(m.name for m in lab.nodes)
+    for xml in RESOURCES:
+        p = lab.exec(n, ["cibadmin", "--create", "--scope", "resources", "--xml-text",
+                         xml.format(hosts=hosts)])
+        if p.returncode:
+            raise LabError(f"creating a resource: {p.stderr.strip()}")
+
+
+def take_snapshot(lab: Lab, attrs: list[str]) -> dict:
+    snap: dict = {}
+    for n in lab.nodes:
+        s: dict = {"daemons": [], "attrs": {}}
+        snap[n.name] = s
+        if not n.running:
+            continue
+        try:
+            for d in checks.DAEMONS:
+                pattern = "^pacemakerd" if d == "pacemakerd" else f"libexec/pacemaker/{d}( |$)"
+                argv = ["pgrep", "-x", d] if d == "pacemakerd" else ["pgrep", "-f", pattern]
+                if lab.exec(n, argv, timeout=10).returncode == 0:
+                    s["daemons"].append(d)
+            s["crm_mon"] = lab.exec(n, ["crm_mon", "-1", "--output-as=xml"], timeout=30).stdout
+            s["cib"] = lab.exec(n, ["cibadmin", "-Q", "-l"], timeout=30).stdout
+            for a in attrs:
+                p = lab.exec(n, ["attrd_updater", "-n", a, "-Q", "-A", "--output-as=xml"], timeout=30)
+                try:
+                    root = ET.fromstring(p.stdout)
+                    s["attrs"][a] = sorted([e.get("host"), e.get("value")] for e in root.iter("attribute"))
+                except ET.ParseError:
+                    s["attrs"][a] = [["?", f"exit {p.returncode}"]]
+        except TimeoutExpired:
+            s["error"] = "timeout while taking the snapshot"
+    return snap
+
+
+# ---- one run ----
+
+def client(lab: Lab, rec: trace.Recorder, ops: list[dict], start: float) -> None:
+    for i, op in ops:
+        delay = start + op["at"] - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        n = lab.node(op["node"])
+        rec.event("driver", "op-start", op_id=i, node=n.name, op=op["op"], argv=op["argv"])
+        try:
+            p = lab.exec(n, op["argv"], timeout=OP_TIMEOUT)
+            rec.event("driver", "op-end", op_id=i, node=n.name, rc=p.returncode,
+                      stdout=p.stdout[-2000:], stderr=p.stderr[-2000:])
+        except TimeoutExpired:
+            rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, timeout=True)
+        except LabError as e:
+            rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, error=str(e))
+
+
+def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict) -> list[dict]:
+    """Issues the plan's commands and faults; returns the faults that were injected."""
+    start = time.monotonic()
+    by_node: dict[str, list] = {}
+    for i, op in enumerate(plan["ops"]):
+        by_node.setdefault(op["node"], []).append((i, op))
+    threads = [threading.Thread(target=client, args=(lab, rec, ops, start), daemon=True)
+               for ops in by_node.values()]
+    for t in threads:
+        t.start()
+    actions = []
+    for f in plan["faults"]:
+        actions.append((f["at"], 0, "inject", f))
+        actions.append((f["at"] + f["duration"], 1, "heal", f))
+    actions.sort(key=lambda a: (a[0], a[1]))
+    injected = []
+    for at, _, what, f in actions:
+        delay = start + at - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            if what == "inject":
+                inj.inject(f)
+                injected.append(f)
+            elif f in injected:
+                inj.heal(f)
+        except (LabError, OSError, TimeoutExpired) as e:
+            rec.event("driver", "fault-error", what=what, fault=f, error=str(e))
+    for t in threads:
+        t.join(timeout=OP_TIMEOUT + 30)
+    return injected
+
+
+def one_run(s: dict, seed: int, out: Path) -> dict:
+    run_dir = out / f"{s['name']}-{seed}"
+    if run_dir.exists():
+        raise LabError(f"{run_dir} exists; remove it or choose another --out")
+    run_dir.mkdir(parents=True)
+    plan = workload.plan(s, seed)
+    lab = Lab(run_dir, nodes=len(plan["nodes"]), env=s.get("env", {}))
+    lab.setup()
+    (lab.ctl / "nodes").write_text("\n".join(plan["nodes"]) + "\n")
+    rec = trace.Recorder(run_dir / "driver.jsonl")
+    netem = netem_works(lab)
+    skipped = []
+    if not netem:
+        skipped = [f for f in plan["faults"] if f["id"] == "delay"]
+        plan["faults"] = [f for f in plan["faults"] if f["id"] != "delay"]
+    (run_dir / "plan.json").write_text(json.dumps({**plan, "skipped": skipped}, indent=1) + "\n")
+    fence = FenceService(lab, rec)
+    fence.start()
+    inj = Injector(lab, rec, fence, netem)
+    started = datetime.datetime.now(datetime.timezone.utc)
+    summary: dict = {"scenario": s["name"], "seed": seed, "target": s.get("target"),
+                     "started": started.isoformat(), "netem": netem,
+                     "skipped_faults": [f["id"] for f in skipped]}
+    try:
+        log(f"{run_dir.name}: booting {len(lab.nodes)} nodes")
+        for n in lab.nodes:
+            lab.boot(n)
+            rec.event("driver", "power", node=n.name, state="on", reason="start")
+        if not wait_settled(lab, 240):
+            raise LabError("the cluster did not settle after start")
+        configure(lab)
+        if not wait_settled(lab, 120):
+            raise LabError("the cluster did not settle after configuration")
+        inj.snapshot()
+        log(f"{run_dir.name}: {len(plan['ops'])} commands, {len(plan['faults'])} faults "
+            f"over {plan['duration']} s")
+        rec.event("driver", "activity-start")
+        injected = execute(lab, rec, inj, plan)
+        rec.event("driver", "activity-end")
+        inj.heal_all()
+        quiesced = wait_settled(lab, float(s.get("quiesce_timeout", 180)))
+        time.sleep(6)  # the longest dampening delay of the workload
+        attrs = sorted({a for a in s.get("attributes", ["a1", "a2", "a3"])}
+                       | {f"r-{a}" for a in s.get("attributes", ["a1", "a2", "a3"])})
+        snap = take_snapshot(lab, attrs)
+        (run_dir / "snapshot.json").write_text(json.dumps(snap, indent=1) + "\n")
+        summary["faults"] = sorted({f["id"] for f in injected})
+    finally:
+        fence.close()
+        lab.teardown()
+        rec.event("driver", "stopped")
+        rec.close()
+    events = trace.collect(run_dir, [n.name for n in lab.nodes], started.year)
+    results = checks.run_all(run_dir, [n.name for n in lab.nodes], events, snap, quiesced)
+    expect = set(s.get("expect_failure", []))
+    failed = sorted(k for k, r in results.items() if not r["ok"])
+    summary.update(events=len(events), checks=results, failed_checks=failed,
+                   passed=expect <= set(failed) if expect else not failed)
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+    log(f"{run_dir.name}: {'PASS' if summary['passed'] else 'FAIL'}"
+        f" (failed checks: {', '.join(failed) or 'none'}; {len(events)} events)")
+    return summary
+
+
+def campaign(s: dict, summaries: list[dict], commit: str, image: str | None) -> dict:
+    record = {
+        "date": datetime.date.today().isoformat(),
+        "kind": "testbed",
+        "area": s["target"].split("/")[0],
+        "targets": [s["target"]],
+        "commit": commit,
+        "pacemaker": "2.1.11",
+        "params": {
+            "scenario": s["name"],
+            "faults": sorted({f for r in summaries for f in r.get("faults", [])}),
+            "workload": workload.workload_names(s),
+            "runs": len(summaries),
+            "seeds": [r["seed"] for r in summaries],
+        },
+        "result": {
+            "events": sum(r.get("events", 0) for r in summaries),
+            "passed": sum(1 for r in summaries if r["passed"]),
+            "failed": sum(1 for r in summaries if not r["passed"]),
+        },
+    }
+    if image:
+        record["image"] = image
+    return record
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    up = sub.add_parser("up", help="start, configure, check and stop a cluster")
+    up.add_argument("--nodes", type=int, default=3)
+    up.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    up.add_argument("--hold", type=float, default=0, help="seconds to keep it running")
+    up.add_argument("--selftest-sanitizer", action="store_true",
+                    help="also run a program with a heap overflow on node1; the sanitizer check must see it")
+    r = sub.add_parser("run", help="runs of a scenario")
+    r.add_argument("scenario")
+    r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--runs", type=int, default=1)
+    r.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    r.add_argument("--campaign", type=Path, help="write a testbed campaign record here")
+    r.add_argument("--commit", help="commit that runs, where git cannot tell (with --campaign)")
+    r.add_argument("--image", help="oracle image tag to record (with --campaign)")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "up":
+        return cmd_up(args)
+    try:
+        s = workload.load(args.scenario)
+    except (workload.ScenarioError, ValueError) as e:
+        print(f"testbed: {e}", file=sys.stderr)
+        return 2
+    commit = args.commit
+    if args.campaign:
+        if s.get("expect_failure") or not s.get("target"):
+            print("testbed: --campaign: a self-test scenario is not recorded", file=sys.stderr)
+            return 2
+        try:
+            commit = campaign_commit(commit)
+        except ValueError as e:
+            print(f"testbed: --campaign: {e}", file=sys.stderr)
+            return 2
+    summaries = []
+    for seed in range(args.seed, args.seed + args.runs):
+        try:
+            summaries.append(one_run(s, seed, args.out))
+        except (LabError, OSError) as e:
+            print(f"testbed: run {seed}: setup error: {e}", file=sys.stderr)
+            return 2
+    passed = sum(1 for x in summaries if x["passed"])
+    log(f"{s['name']}: {passed}/{len(summaries)} runs passed")
+    if args.campaign:
+        args.campaign.write_text(json.dumps(campaign(s, summaries, commit, args.image), indent=2) + "\n")
+    return 0 if passed == len(summaries) else 1
+
+
+OVERFLOW_C = """#include <stdlib.h>
+int main(void) { char *p = malloc(4); p[4] = 1; free(p); return 0; }
+"""
+
+
+def selftest_sanitizer(lab: Lab) -> bool:
+    """A heap overflow under the nodes' ASAN_OPTIONS must leave a report the check finds;
+    the report is then moved out of the way so that it does not count against the daemons."""
+    n = lab.nodes[0]
+    (n.disk / "var-log" / "sanitizer-selftest.c").write_text(OVERFLOW_C)
+    exe = "/tmp/overflow"
+    p = lab.exec(n, ["cc", "-fsanitize=address", "-g", "-o", exe, "/var/log/sanitizer-selftest.c"])
+    if p.returncode:
+        log(f"selftest-sanitizer: cannot build: {p.stderr.strip()}")
+        return False
+    lab.exec(n, [exe])
+    clean, details = checks.sanitizer(lab.dir, [n.name])
+    log(f"selftest-sanitizer: the check {'did NOT find' if clean else 'found'} the report: {details[:1]}")
+    for f in (n.disk / "var-log" / "sanitizer").glob("asan.*"):
+        if "heap-buffer-overflow" in f.read_text(errors="replace"):
+            f.rename(n.disk / "var-log" / f"selftest-{f.name}")
+    return not clean
+
+
+def cmd_up(args) -> int:
+    run_dir = args.out / f"up-{int(time.time())}"
+    lab = Lab(run_dir, nodes=args.nodes)
+    try:
+        lab.setup()
+        rec = trace.Recorder(run_dir / "driver.jsonl")
+        fence = FenceService(lab, rec)
+        fence.start()
+        for n in lab.nodes:
+            lab.boot(n)
+        ok = wait_settled(lab, 240)
+        log(f"settled after start: {ok}")
+        if ok:
+            configure(lab)
+            ok = wait_settled(lab, 120)
+            log(f"settled after configuration: {ok}")
+        for n in lab.nodes:
+            view = cluster_view(lab, n)
+            log(f"{n.name}: DC and online nodes: {view}")
+        if args.hold:
+            time.sleep(args.hold)
+        snap = take_snapshot(lab, ["a1"])
+        names = [n.name for n in lab.nodes]
+        for name, fn in (("single-dc", checks.single_dc), ("cib-agree", checks.cib_agree)):
+            res = fn(names, snap)
+            ok = ok and res[0]
+            log(f"{name}: {res}")
+        if args.selftest_sanitizer:
+            ok = selftest_sanitizer(lab) and ok
+        res = checks.sanitizer(run_dir, names)
+        log(f"sanitizer: {res}")
+        fence.close()
+        rec.close()
+        return 0 if ok else 1
+    except (LabError, OSError) as e:
+        print(f"testbed: {e}", file=sys.stderr)
+        return 2
+    finally:
+        lab.teardown()
+        log(f"files in {run_dir}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

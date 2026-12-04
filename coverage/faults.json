@@ -4,25 +4,25 @@
       "id": "delay",
       "description": "messages between nodes are delayed or reordered with respect to local events",
       "model": "asynchronous interleaving of message delivery with every local step; timers and timeouts fire nondeterministically (an over-approximation of real time)",
-      "inject": "tc netem delay on the nodes' interfaces"
+      "inject": "netem on the node's interface in the test bed (needs the kernel's sch_netem module)"
     },
     {
       "id": "partition",
       "description": "the network splits into groups of nodes and later heals",
       "model": "corosync membership change splitting the view, and a later merge",
-      "inject": "disconnect and reconnect container networks, or drop traffic with iptables"
+      "inject": "nft rules in the nodes' network namespaces dropping the other group's traffic"
     },
     {
       "id": "hang",
       "description": "a node stops making progress and later resumes",
       "model": "the node is removed from the global membership but keeps its own stale view and may take local steps (timers, agent results, client requests) before it learns of the change",
-      "inject": "pause and unpause the node's container (SIGSTOP and SIGCONT of all its processes)"
+      "inject": "freeze and thaw of the node's cgroup (all its processes at once)"
     },
     {
       "id": "crash-reboot",
       "description": "a node crashes and boots again",
       "model": "the node loses its volatile state (transient attributes, operation history, queued messages) and rejoins with the CIB on its disk, possibly an old one",
-      "inject": "kill and start the node's container, keeping or wiping the Pacemaker state directory"
+      "inject": "kill of the node's cgroup, then a boot from its disk, kept, wiped, or with the CIB of an earlier snapshot"
     },
     {
       "id": "daemon-crash",
@@ -34,13 +34,13 @@
       "id": "fence-failure",
       "description": "fencing fails, times out or reports late",
       "model": "a fencing request ends in success, failure or timeout, delivered after an arbitrary delay",
-      "inject": "a test fence agent configured to fail, hang or succeed late"
+      "inject": "the test bed's fence agent (fence_testbed) answers failure, never or late"
     },
     {
       "id": "agent-failure",
       "description": "a resource agent fails, hangs or reports late",
       "model": "a resource operation ends with any result or a timeout, delivered after an arbitrary delay",
-      "inject": "a test resource agent configured to fail, hang or succeed late"
+      "inject": "the test bed's resource agent (ocf:testbed:Probe) fails, hangs or waits on a chosen action"
     }
   ],
   "out_of_scope": [

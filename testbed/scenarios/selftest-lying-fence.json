@@ -1,0 +1,12 @@
+{
+  "name": "selftest-lying-fence",
+  "description": "Self-test: a fence agent that reports success without killing the node running p1 must make the exclusive check fail",
+  "nodes": 3,
+  "duration": 90,
+  "ops": {},
+  "faults": [
+    {"id": "fence-failure", "count": 1, "duration": [60, 60], "modes": ["lie"], "node": "@p1"}
+  ],
+  "quiesce_timeout": 180,
+  "expect_failure": ["exclusive"]
+}

@@ -1,0 +1,156 @@
+# The multi-node test bed
+
+A Pacemaker 2.1.11 cluster of three nodes, run inside one container of the oracle image
+(`oracle/Containerfile`), with faults injected from the fault vocabulary
+(`coverage/faults.json`), concurrent client commands from every node, Pacemaker built with
+AddressSanitizer and UBSan, a trace of every run, and checks made from outside that need no
+model of Pacemaker. The runs are recorded as `testbed` campaigns (`coverage/README.md`).
+
+What a passing run shows is limited: in that run, under that schedule of commands and
+faults, none of the checks below found a problem. It is evidence, not proof, and it says
+nothing about what a successful command guarantees; that is for trace validation against
+a model.
+
+## Running it
+
+The container needs root with three capabilities and unmasked `/proc` and `/sys` (with
+rootless podman, the capabilities hold only in the container's user namespace):
+
+```
+podman run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add NET_RAW \
+    --security-opt unmask=ALL --security-opt label=disable \
+    -v "$PWD":/workspace -w /workspace <oracle image> \
+    python3 -I testbed/run.py run attrd-basic --seed 0 --runs 5
+```
+
+- `testbed/run.py up [--hold S] [--selftest-sanitizer]` starts, configures, checks and stops
+  a cluster.
+- `testbed/run.py run SCENARIO --seed N --runs K` makes K runs with the seeds N, N+1, ...
+  A run's files are kept in `.lake/testbed/runs/<scenario>-<seed>/` (`--out`):
+  - `summary.json` holds the checks' results.
+  - `plan.json` is the schedule.
+  - `events.jsonl` is the trace.
+  - `snapshot.json` is the final state.
+  - `node<i>/` is the node's disk with its logs.
+- `--campaign FILE --image TAG` also writes a campaign record of the runs, for
+  `scripts/inventory.py add-campaign`. As for the differential tests, a campaign records a
+  committed, clean tree.
+
+The faults that cannot be injected on a host are skipped and named in the run's summary
+(`skipped_faults`). Only the faults actually injected are listed in the campaign. In
+particular, `delay` needs the kernel's `sch_netem` module.
+
+## How a node is built
+
+- **Network.** Each node `node<i>` has its own network namespace, joined by a veth pair
+  to a bridge in a separate namespace.
+  - Addresses are `198.18.0.<i>`, from the benchmarking range, which is not used on real
+    networks.
+- **Processes.** Each node's processes are in a cgroup of its own. That is how a node is
+  frozen (hang) or powered off (crash, fencing) at once.
+- **Namespaces and mounts.** Each node has its own mount, UTS, IPC and PID namespaces.
+  `testbed/node-init.sh` is the node's first process:
+  1. It mounts the node's disk over `/etc/corosync`, `/var/lib/corosync`,
+     `/var/lib/pacemaker` and `/var/log`.
+  2. It mounts fresh tmpfs over `/run`, `/tmp` and `/dev/shm`.
+  3. It starts corosync, then `pacemakerd` from `/opt/pacemaker-san`.
+- **corosync.** corosync uses the `udpu` transport, not knet.
+  - knet requires socket buffers that a rootless container may not set.
+  - The membership and ordering protocol (totem) is the same, but nothing is encrypted.
+  - corosync is kept in the node's cgroup (`move_to_root_cgroup: no`) so that freezing
+    and killing the node reach it.
+- **Crashes.** A crash loses what a real crash loses: processes, `/run` and shared memory.
+  The disk is kept, wiped, or has its CIB replaced by an earlier copy.
+- **Client commands.** They run in the node's namespaces and cgroup through `nsenter`, so
+  they hang with the node.
+
+The test agents talk to the driver through the directory `/testbed-ctl`, which every node
+shares:
+
+- `fence_testbed` asks the driver to fence a node. The driver really powers the node off
+  before it answers success, unless the fault being injected says otherwise.
+- The OCF agent `ocf:testbed:Probe` writes every start and stop to a shared ledger. The
+  driver can make an action fail, hang or be late.
+
+Pacemaker is configured with:
+
+- fencing enabled, through one `fence_testbed` device;
+- two primitives `p1` and `p2`;
+- a clone `c1` of `Probe`.
+
+## Faults
+
+| Fault | Injected by | Healed by |
+|---|---|---|
+| `delay` | netem on the node's interface | removing the qdisc |
+| `partition` | nft rules dropping the other group's traffic (one direction only when `asymmetric`, which is stress) | removing the rules |
+| `hang` | freezing the node's cgroup | thawing it |
+| `crash-reboot` | killing the node's cgroup, then booting from its disk (`keep`, `wipe`, or `old`: the CIB of a snapshot taken before the activity) | the boot |
+| `daemon-crash` | SIGKILL of one subdaemon | pacemakerd's respawn |
+| `fence-failure` | the fence service answers `fail`, never (`hang`) or `late`, while one node is frozen so that it gets fenced | answering `pass` again, thawing the node |
+| `agent-failure` | a rule making an action of `Probe` fail, hang or wait | removing the rules |
+
+Faults are placed in disjoint windows of a run. After the activity every fault is healed,
+nodes that are off are booted, and the driver waits until the cluster settles.
+
+## Checks
+
+These checks are listed in `testbed/checks.py`; a run passes when all of them pass.
+
+- **`sanitizer`:** no AddressSanitizer or UBSan report, from any daemon or command.
+- **`crash`:** no subdaemon exited unexpectedly except the ones killed on purpose, no core
+  file, and all daemons run at the end.
+- **`bad-news`:** no log line saying `crit`, an election storm or loop, a diverging CIB,
+  a failed assertion or `I_ERROR`. `error:` lines are counted in the summary, not failed:
+  several are expected under faults.
+- **`single-dc`, `cib-agree`, `attrd-converge`:** after the cluster settles, every node:
+  - sees every node online and the same DC;
+  - has the same CIB;
+  - gives the same values of the attributes the workload used.
+- **`exclusive`:** no primitive was active on two nodes at the same time.
+  - Activity comes from the ledger. It runs from the beginning of a start until a stop
+    ends successfully or the node is powered off.
+  - The check relies on the test bed's fencing really powering nodes off.
+- **`quiesce`:** the cluster settled after the faults healed.
+
+Self-tests show that the checks detect what they are meant to detect:
+
+- **`selftest-lying-fence`:** the fence service answers success without powering off the
+  node that runs `p1`. `exclusive` must fail.
+- **`up --selftest-sanitizer`:** a program with a heap overflow runs under the nodes'
+  sanitizer options. `sanitizer` must find its report.
+
+## The trace (`events.jsonl`)
+
+There is one JSON object per line, ordered by `t`:
+
+- **`t`:** nanoseconds since the epoch. All nodes share the kernel's clock.
+- **`src`:** one of `driver`, `ledger` or `<node>/<program>`.
+- **`type`:** the kind of event, from the list below.
+
+| `type` | From | Fields |
+|---|---|---|
+| `op-start`, `op-end` | driver | `op_id`, `node`, `op`, `argv`; at the end `rc` (null on `timeout` or `error`), `stdout`, `stderr` |
+| `fault`, `heal`, `fault-error`, `heal-all` | driver | the fault as planned (`id`, `node`, ...) |
+| `fence-req`, `fence-resp` | driver | `id`, `action`, `target`, `requester`, `mode`; `rc` |
+| `power` | driver | `node`, `state` (`on`/`off`), `reason` |
+| `snapshot-cib`, `activity-start`, `activity-end`, `stopped` | driver | |
+| `ledger` | Probe | `node`, `rsc`, `op` (`start`/`stop`), `phase` (`begin`/`end`), `rc` |
+| `log` | Pacemaker's and corosync's logs | `prog`, `pid`, `func`, `loc` (when tracing), `sev`, `msg`; or `raw` for a continuation line |
+
+Driver events also carry `mono`, the driver's monotonic clock. Turning log lines into
+protocol events (attrd's messages, for example) is left to the consumers of the trace.
+
+## Layout
+
+- `run.py`: the driver.
+- `lab.py`: namespaces, network, cgroups, nodes.
+- `node-init.sh`: a node's first process.
+- `faults.py`: injection and the fence service.
+- `workload.py`: scenarios and plans.
+- `trace.py`: the trace.
+- `checks.py`: the checks.
+- `agents/`: `fence_testbed` and `ocf/Probe`.
+- `scenarios/`: the scenarios.
+- `corpus/`: records of failed runs that were triaged as problems of the test bed itself
+  (the scenario, the seed, the commit and why), named by campaign triage.

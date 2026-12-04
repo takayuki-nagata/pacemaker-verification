@@ -1,0 +1,19 @@
+{
+  "name": "attrd-faults",
+  "description": "Attribute commands from every node under partitions, hangs, crashes and delays",
+  "target": "cluster/faults",
+  "nodes": 3,
+  "duration": 240,
+  "think": [0.2, 2.0],
+  "ops": {"attrd-update": 5, "attrd-update-both": 2, "attrd-update-delay": 1, "attrd-delete": 1,
+          "attrd-query": 2, "attrd-update-other": 2, "crm-attribute-reboot": 1},
+  "attributes": ["a1", "a2", "a3"],
+  "faults": [
+    {"id": "partition", "count": 1, "duration": [15, 40]},
+    {"id": "hang", "count": 1, "duration": [5, 30]},
+    {"id": "crash-reboot", "count": 1, "duration": [5, 20], "disk": ["keep", "old"]},
+    {"id": "daemon-crash", "count": 1, "daemons": ["pacemaker-attrd", "pacemaker-based", "pacemaker-controld"]},
+    {"id": "delay", "count": 1, "duration": [10, 30], "ms": [100, 500, 2000]}
+  ],
+  "quiesce_timeout": 240
+}

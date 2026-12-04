@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""fence_testbed: a fence agent for the test bed that has the driver power nodes off.
+
+Pacemaker's fencer runs it with `key=value` lines on standard input (or `-o ACTION -n
+NODE`). For off and reboot it writes a request to /testbed-ctl/fence/<id>.req and waits for
+the driver's answer <id>.resp ({"rc": n}); the driver decides, by its fence mode, whether
+to kill the node and what to answer (testbed/faults.py). It never pretends: unless the mode
+says otherwise, success means the node was killed. `on` (unfencing) always succeeds.
+"""
+
+import json
+import os
+import socket
+import sys
+import time
+import uuid
+
+CTL = "/testbed-ctl"
+
+METADATA = """<?xml version="1.0" ?>
+<resource-agent name="fence_testbed" shortdesc="Test-bed fencing through the driver">
+  <longdesc>Asks the test-bed driver to power a node off; for testing only.</longdesc>
+  <parameters>
+    <parameter name="port" unique="0" required="0">
+      <getopt mixed="-n, --plug=[name]"/>
+      <content type="string"/>
+      <shortdesc lang="en">Node to fence</shortdesc>
+    </parameter>
+  </parameters>
+  <actions>
+    <action name="on"/>
+    <action name="off"/>
+    <action name="reboot"/>
+    <action name="status"/>
+    <action name="monitor"/>
+    <action name="list"/>
+    <action name="metadata"/>
+    <action name="validate-all"/>
+  </actions>
+</resource-agent>
+"""
+
+
+def options() -> dict:
+    opts = {}
+    args = sys.argv[1:]
+    for flag, key in (("-o", "action"), ("-n", "port")):
+        if flag in args and args.index(flag) + 1 < len(args):
+            opts[key] = args[args.index(flag) + 1]
+    if not sys.stdin.isatty():
+        for line in sys.stdin.read().splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                opts.setdefault(k.strip(), v.strip())
+    if "option" in opts:
+        opts.setdefault("action", opts["option"])
+    return opts
+
+
+def ask_driver(action: str, target: str) -> int:
+    rid = uuid.uuid4().hex
+    req = {"id": rid, "action": action, "target": target, "from": socket.gethostname(),
+           "t": time.time_ns()}
+    d = os.path.join(CTL, "fence")
+    tmp = os.path.join(d, f".{rid}.tmp")
+    with open(tmp, "w") as f:
+        json.dump(req, f)
+    os.rename(tmp, os.path.join(d, f"{rid}.req"))
+    resp = os.path.join(d, f"{rid}.resp")
+    while not os.path.exists(resp):  # the fencer's timeout ends a request the driver ignores
+        time.sleep(0.1)
+    with open(resp) as f:
+        return int(json.load(f)["rc"])
+
+
+def main() -> int:
+    opts = options()
+    action = opts.get("action", "reboot")
+    target = opts.get("port") or opts.get("plug") or opts.get("nodename") or ""
+    if action == "metadata":
+        sys.stdout.write(METADATA)
+        return 0
+    if action in ("validate-all", "monitor", "status", "on"):
+        return 0
+    if action == "list":
+        try:
+            with open(os.path.join(CTL, "nodes")) as f:
+                sys.stdout.write(f.read())
+        except OSError:
+            pass
+        return 0
+    if action in ("off", "reboot"):
+        if not target:
+            print("no node to fence", file=sys.stderr)
+            return 1
+        return ask_driver(action, target)
+    print(f"unsupported action {action}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

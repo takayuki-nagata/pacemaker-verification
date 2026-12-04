@@ -53,6 +53,22 @@ def head_commit() -> str:
     return git("rev-parse", "HEAD")
 
 
+def campaign_commit(commit: str | None) -> str:
+    """The commit a campaign records: HEAD of a clean work tree, which `commit` (if given)
+    must equal; where git cannot tell, `commit` must be given. Raises ValueError."""
+    try:
+        head = head_commit()
+    except RuntimeError as e:
+        raise ValueError(str(e)) from None
+    except (OSError, subprocess.CalledProcessError):
+        head = None  # git cannot tell here (for example not a repository): --commit says
+    if head is None and not commit:
+        raise ValueError("git cannot tell the commit; pass --commit")
+    if head is not None and commit and commit != head:
+        raise ValueError(f"--commit {commit} is not HEAD ({head})")
+    return commit or head
+
+
 def campaign(subsystem: str, summary: driver.Summary, seed: int, count: int, commit: str,
              image: str | None) -> dict:
     """A campaign record of a run (without an id) for scripts/inventory.py add-campaign."""
@@ -97,19 +113,10 @@ def main(argv: list[str]) -> int:
     commit = args.commit
     if args.campaign:
         try:
-            head = head_commit()
-        except RuntimeError as e:
+            commit = campaign_commit(commit)
+        except ValueError as e:
             print(f"difftest: --campaign: {e}", file=sys.stderr)
             return 2
-        except (OSError, subprocess.CalledProcessError):
-            head = None  # git cannot tell here (for example not a repository): --commit says
-        if head is None and not commit:
-            print("difftest: --campaign: git cannot tell the commit; pass --commit", file=sys.stderr)
-            return 2
-        if head is not None and commit and commit != head:
-            print(f"difftest: --campaign: --commit {commit} is not HEAD ({head})", file=sys.stderr)
-            return 2
-        commit = commit or head
 
     module, binary = SUBSYSTEMS[args.subsystem]
     harness = args.harness / binary

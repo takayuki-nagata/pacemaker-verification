@@ -1,0 +1,286 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Injection of the faults of coverage/faults.json into a running lab, and the fence service.
+
+Every fault has an injection and a heal; `heal_all` undoes whatever is still in effect.
+The ids are those of coverage/faults.json; an id that is not there is refused.
+
+* delay: netem on the node's interface (only where the kernel has sch_netem; `netem_works`)
+* partition: nft rules in the nodes' network namespaces dropping traffic from the other
+  group (one direction only for an asymmetric partition, which is stress, not a fault of
+  the model)
+* hang: freeze of the node's cgroup
+* crash-reboot: kill of the node's cgroup, then a boot from its disk, kept, wiped, or with
+  the CIB of an earlier snapshot
+* daemon-crash: SIGKILL of one Pacemaker subdaemon (pacemakerd respawns it)
+* fence-failure: the fence service answers fail, never (hang) or late
+* agent-failure: a rule for the Probe agent (fail, hang or delay of one action)
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from testbed.lab import IFACE, Lab, LabError, Node, in_net, run
+from testbed.trace import Recorder
+
+ROOT = Path(__file__).resolve().parents[1]
+DAEMONS = ("pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd",
+           "pacemaker-fenced", "pacemaker-schedulerd")
+FENCE_MODES = ("pass", "fail", "hang", "late", "lie")
+
+
+def fault_ids() -> set[str]:
+    data = json.loads((ROOT / "coverage" / "faults.json").read_text(encoding="utf-8"))
+    return {f["id"] for f in data["faults"]}
+
+
+def netem_works(lab: Lab) -> bool:
+    """Whether netem can be attached here (the kernel module may be missing)."""
+    n = lab.nodes[0]
+    p = in_net(n.netns, ["tc", "qdisc", "add", "dev", IFACE, "root", "netem", "delay", "1ms"],
+               check=False)
+    if p.returncode != 0:
+        return False
+    in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
+    return True
+
+
+class FenceService:
+    """Answers the requests of fence_testbed, by the current mode.
+
+    pass: kill the target (if it runs), boot it again after `reboot_after` seconds for a
+    reboot, answer success. fail: answer failure. hang: never answer. late: kill, answer
+    success after `late_by` seconds. lie: answer success without killing (self-tests only).
+    """
+
+    def __init__(self, lab: Lab, rec: Recorder, reboot_after: float = 5.0):
+        self.lab, self.rec = lab, rec
+        self.mode = "pass"
+        self.late_by = 20.0
+        self.reboot_after = reboot_after
+        self.off: set[str] = set()
+        self.dir = lab.ctl / "fence"
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.lock = threading.Lock()
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def close(self) -> None:
+        self.stop.set()
+        self.thread.join(timeout=5)
+
+    def _loop(self) -> None:
+        seen: set[str] = set()
+        while not self.stop.is_set():
+            for req in sorted(self.dir.glob("*.req")):
+                if req.name in seen:
+                    continue
+                seen.add(req.name)
+                threading.Thread(target=self._handle, args=(req,), daemon=True).start()
+            time.sleep(0.1)
+
+    def _handle(self, req: Path) -> None:
+        r = json.loads(req.read_text())
+        mode = self.mode
+        self.rec.event("driver", "fence-req", id=r["id"], action=r["action"], target=r["target"],
+                       requester=r["from"], mode=mode)
+        if mode == "hang":
+            return
+        rc = 0
+        if mode == "fail":
+            rc = 1
+        elif mode in ("pass", "late"):
+            self._power_off(r["target"])
+            if mode == "late":
+                time.sleep(self.late_by)
+            if r["action"] == "reboot":
+                threading.Timer(self.reboot_after, self._power_on, args=(r["target"],)).start()
+        self._answer(req, r, rc)
+
+    def _answer(self, req: Path, r: dict, rc: int) -> None:
+        tmp = self.dir / f".{r['id']}.resp.tmp"
+        tmp.write_text(json.dumps({"rc": rc}))
+        tmp.rename(self.dir / f"{r['id']}.resp")
+        self.rec.event("driver", "fence-resp", id=r["id"], target=r["target"], rc=rc)
+
+    def _power_off(self, target: str) -> None:
+        with self.lock:
+            n = self.lab.node(target)
+            self.lab.kill(n)
+            self.off.add(target)
+            self.rec.event("driver", "power", node=target, state="off", reason="fencing")
+
+    def _power_on(self, target: str) -> None:
+        with self.lock:
+            if self.stop.is_set() or target not in self.off:
+                return
+            n = self.lab.node(target)
+            if not n.running:
+                self.lab.boot(n)
+            self.off.discard(target)
+            self.rec.event("driver", "power", node=target, state="on", reason="fencing reboot")
+
+    def power_on_all(self) -> None:
+        for target in sorted(self.off):
+            self._power_on(target)
+
+
+class Injector:
+    """Injects and heals faults; every action is recorded as a `fault` or `heal` event."""
+
+    def __init__(self, lab: Lab, rec: Recorder, fence: FenceService, netem: bool):
+        self.lab, self.rec, self.fence, self.netem = lab, rec, fence, netem
+        self.known = fault_ids()
+        self.snapshots: dict[str, Path] = {}
+        self.lock = threading.Lock()
+
+    def snapshot(self) -> None:
+        """Keep the CIB on every node's disk, for a later boot with an old CIB."""
+        for n in self.lab.nodes:
+            dst = self.lab.dir / "snapshots" / n.name
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(n.disk / "var-lib-pacemaker" / "cib", dst, symlinks=True)
+            self.snapshots[n.name] = dst
+        self.rec.event("driver", "snapshot-cib", nodes=[n.name for n in self.lab.nodes])
+
+    def inject(self, f: dict) -> None:
+        fid = f["id"]
+        if fid not in self.known:
+            raise LabError(f"fault {fid!r} is not in coverage/faults.json")
+        with self.lock:
+            getattr(self, "_" + fid.replace("-", "_"))(f, heal=False)
+        self.rec.event("driver", "fault", **f)
+
+    def heal(self, f: dict) -> None:
+        with self.lock:
+            getattr(self, "_" + f["id"].replace("-", "_"))(f, heal=True)
+        self.rec.event("driver", "heal", **f)
+
+    def heal_all(self) -> None:
+        """Ends every fault: network rules, freezes, fence and agent modes, nodes that are off."""
+        self.fence.mode = "pass"
+        for n in self.lab.nodes:
+            self.lab.thaw(n)
+            in_net(n.netns, ["nft", "delete", "table", "inet", "testbed"], check=False)
+            if self.netem:
+                in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
+        agent = self.lab.ctl / "agent"
+        if agent.exists():
+            shutil.rmtree(agent)
+            agent.mkdir()
+        self.fence.power_on_all()
+        for n in self.lab.nodes:
+            if not n.running:
+                self.lab.boot(n)
+                self.rec.event("driver", "power", node=n.name, state="on", reason="heal")
+        self.rec.event("driver", "heal-all")
+
+    # ---- the faults ----
+
+    def _delay(self, f: dict, heal: bool) -> None:
+        n = self.lab.node(f["node"])
+        if heal:
+            in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
+            return
+        if not self.netem:
+            raise LabError("delay needs netem, which this kernel does not offer")
+        argv = ["tc", "qdisc", "add", "dev", IFACE, "root", "netem", "delay", f"{f['ms']}ms"]
+        if f.get("jitter_ms"):
+            argv += [f"{f['jitter_ms']}ms", "distribution", "normal"]
+        in_net(n.netns, argv)
+
+    def _partition(self, f: dict, heal: bool) -> None:
+        groups = f["groups"]
+        for gi, group in enumerate(groups):
+            for name in group:
+                n = self.lab.node(name)
+                in_net(n.netns, ["nft", "delete", "table", "inet", "testbed"], check=False)
+                if heal or (f.get("asymmetric") and gi != 0):
+                    continue
+                others = [self.lab.node(m).address for g in groups if g is not group for m in g]
+                rules = (
+                    "table inet testbed {\n chain input {\n"
+                    "  type filter hook input priority 0; policy accept;\n"
+                    f"  ip saddr {{ {', '.join(others)} }} drop\n }}\n}}\n"
+                )
+                in_net(n.netns, ["nft", "-f", "-"], input=rules)
+
+    def _hang(self, f: dict, heal: bool) -> None:
+        n = self.lab.node(f["node"])
+        (self.lab.thaw if heal else self.lab.freeze)(n)
+
+    def _crash_reboot(self, f: dict, heal: bool) -> None:
+        n = self.lab.node(f["node"])
+        if not heal:
+            self.lab.kill(n)
+            disk = f.get("disk", "keep")
+            cib = n.disk / "var-lib-pacemaker" / "cib"
+            if disk == "wipe":
+                for p in cib.iterdir():
+                    p.unlink()
+            elif disk == "old":
+                snap = self.snapshots.get(n.name)
+                if snap is None:
+                    raise LabError("crash-reboot with an old CIB needs a snapshot first")
+                for p in cib.iterdir():
+                    p.unlink()
+                for p in snap.iterdir():
+                    shutil.copy2(p, cib / p.name)
+                run(["chown", "-R", "hacluster:haclient", str(cib)])
+            return
+        if not n.running and n.name not in self.fence.off:
+            self.lab.boot(n)
+
+    def _daemon_crash(self, f: dict, heal: bool) -> None:
+        if heal:
+            return  # pacemakerd respawns it
+        n = self.lab.node(f["node"])
+        if f["daemon"] not in DAEMONS:
+            raise LabError(f"unknown daemon {f['daemon']}")
+        self.lab.exec(n, ["pkill", "-KILL", "-f", f"libexec/pacemaker/{f['daemon']}( |$)"], timeout=10)
+
+    def _fence_failure(self, f: dict, heal: bool) -> None:
+        mode = f["mode"]
+        if mode not in FENCE_MODES:
+            raise LabError(f"unknown fence mode {mode}")
+        self.fence.mode = "pass" if heal else mode
+        if f.get("late_by"):
+            self.fence.late_by = f["late_by"]
+        # A fencing request needs a node to fence: freeze one for the window ("@<rsc>": the
+        # node where that resource runs when the fault starts).
+        if f.get("node"):
+            if f["node"].startswith("@") and not heal:
+                f["node"] = self.locate(f["node"][1:])
+            n = self.lab.node(f["node"])
+            if heal:
+                self.lab.thaw(n)
+            else:
+                self.lab.freeze(n)
+
+    def locate(self, rsc: str) -> str:
+        """The node where resource rsc runs, as a running node reports it."""
+        for n in self.lab.nodes:
+            if not n.running or n.frozen():
+                continue
+            p = self.lab.exec(n, ["crm_resource", "--locate", "-r", rsc, "-Q"], timeout=20)
+            names = p.stdout.split()
+            if p.returncode == 0 and names:
+                return names[0]
+        raise LabError(f"cannot tell where {rsc} runs")
+
+    def _agent_failure(self, f: dict, heal: bool) -> None:
+        for name in f["nodes"]:
+            for action, what in f["rules"].items():
+                p = self.lab.ctl / "agent" / name / f["rsc"] / action
+                if heal:
+                    p.unlink(missing_ok=True)
+                else:
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(what + "\n")

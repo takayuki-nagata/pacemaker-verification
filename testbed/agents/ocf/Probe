@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Probe: an OCF resource agent for the test bed (provider "testbed").
+#
+# It records every start and stop, when it begins and when it ends, in the shared ledger
+# /testbed-ctl/ledger.jsonl, from which the driver checks that a primitive was never active
+# on two nodes at once. Its state is a file in the node's /run, so a crash of the node loses
+# it, like a real service. The driver injects agent failures by writing a rule file
+#   /testbed-ctl/agent/<node>/<resource>/<action>
+# containing "fail <rc>", "hang" or "delay <seconds>"; a rule is used once.
+# It does not depend on resource-agents' ocf-shellfuncs.
+
+CTL=/testbed-ctl
+rsc=${OCF_RESOURCE_INSTANCE:-probe}
+base=${rsc%%:*}
+node=$(hostname)
+state="/run/Probe-$base.state"
+action=${1:-}
+
+ledger() {
+    printf '{"t": %s, "node": "%s", "rsc": "%s", "op": "%s", "phase": "%s", "rc": %s}\n' \
+        "$(date +%s%N)" "$node" "$base" "$action" "$1" "${2:-null}" >> "$CTL/ledger.jsonl"
+}
+
+inject() {
+    rule="$CTL/agent/$node/$base/$action"
+    [ -f "$rule" ] || return 0
+    what=$(cat "$rule")
+    rm -f "$rule"
+    case "$what" in
+        fail\ *) exit "${what#fail }" ;;
+        hang) while :; do sleep 3600; done ;;
+        delay\ *) sleep "${what#delay }" ;;
+    esac
+}
+
+meta_data() {
+    cat <<'EOF'
+<?xml version="1.0"?>
+<resource-agent name="Probe" version="1.0">
+  <version>1.1</version>
+  <longdesc lang="en">A test-bed resource that records its starts and stops.</longdesc>
+  <shortdesc lang="en">Test-bed probe resource</shortdesc>
+  <parameters/>
+  <actions>
+    <action name="start" timeout="20s"/>
+    <action name="stop" timeout="20s"/>
+    <action name="monitor" timeout="20s" interval="10s" depth="0"/>
+    <action name="meta-data" timeout="5s"/>
+    <action name="validate-all" timeout="5s"/>
+  </actions>
+</resource-agent>
+EOF
+}
+
+case "$action" in
+    meta-data) meta_data; exit 0 ;;
+    validate-all) exit 0 ;;
+    start)
+        ledger begin
+        inject
+        touch "$state"
+        ledger end 0
+        exit 0 ;;
+    stop)
+        ledger begin
+        inject
+        rm -f "$state"
+        ledger end 0
+        exit 0 ;;
+    monitor)
+        inject
+        [ -f "$state" ] && exit 0
+        exit 7 ;;
+    *) exit 3 ;;
+esac
