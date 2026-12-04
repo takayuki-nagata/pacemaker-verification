@@ -1,0 +1,53 @@
+{
+  "faults": [
+    {
+      "id": "delay",
+      "description": "messages between nodes are delayed or reordered with respect to local events",
+      "model": "asynchronous interleaving of message delivery with every local step; timers and timeouts fire nondeterministically (an over-approximation of real time)",
+      "inject": "tc netem delay on the nodes' interfaces"
+    },
+    {
+      "id": "partition",
+      "description": "the network splits into groups of nodes and later heals",
+      "model": "corosync membership change splitting the view, and a later merge",
+      "inject": "disconnect and reconnect container networks, or drop traffic with iptables"
+    },
+    {
+      "id": "hang",
+      "description": "a node stops making progress and later resumes",
+      "model": "the node is removed from the global membership but keeps its own stale view and may take local steps (timers, agent results, client requests) before it learns of the change",
+      "inject": "pause and unpause the node's container (SIGSTOP and SIGCONT of all its processes)"
+    },
+    {
+      "id": "crash-reboot",
+      "description": "a node crashes and boots again",
+      "model": "the node loses its volatile state (transient attributes, operation history, queued messages) and rejoins with the CIB on its disk, possibly an old one",
+      "inject": "kill and start the node's container, keeping or wiping the Pacemaker state directory"
+    },
+    {
+      "id": "daemon-crash",
+      "description": "one Pacemaker daemon crashes and is respawned",
+      "model": "the daemon loses its state and starts again while the other daemons of the node keep theirs",
+      "inject": "SIGKILL of one subdaemon"
+    },
+    {
+      "id": "fence-failure",
+      "description": "fencing fails, times out or reports late",
+      "model": "a fencing request ends in success, failure or timeout, delivered after an arbitrary delay",
+      "inject": "a test fence agent configured to fail, hang or succeed late"
+    },
+    {
+      "id": "agent-failure",
+      "description": "a resource agent fails, hangs or reports late",
+      "model": "a resource operation ends with any result or a timeout, delivered after an arbitrary delay",
+      "inject": "a test resource agent configured to fail, hang or succeed late"
+    }
+  ],
+  "out_of_scope": [
+    "clock skew between nodes (to be considered for rules, dates and attribute dampening)",
+    "faults of corosync itself: its membership agreement and total order within a view are assumed",
+    "Byzantine behaviour",
+    "disk failures",
+    "asymmetric partitions (they may break corosync's assumptions; used only as stress in the test bed)"
+  ]
+}

@@ -1,0 +1,57 @@
+# Coverage
+
+What the project means to search (scope), and what it has searched (campaigns).
+`python3 -I scripts/inventory.py check` checks these files and
+`python3 -I scripts/inventory.py report` summarizes them.
+
+## Areas: `<area>.json`
+
+```json
+{
+  "area": "scores",
+  "targets": [
+    {"id": "scores/add_scores", "kind": "difftest", "description": "...",
+     "upstream": ["lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11"],
+     "goal": {"compared": 100000}}
+  ],
+  "fault_model": [],
+  "out_of_scope": ["..."]
+}
+```
+
+A target is something to establish, by one method (`kind`), with a goal:
+
+| `kind` | `goal` | Reached when |
+|---|---|---|
+| `difftest` | `{"compared": n}` | the campaigns of the target compared at least `n` requests |
+| `explore` | bounds, for example `{"nodes": 3, "depth": 12, "client_ops": 2, "faults": {"partition": 1, "hang": 1}}` | a complete exploration reached every bound |
+| `trace` | `{"runs": n}` | the campaigns of the target validated at least `n` runs |
+| `proof` | `{"theorems": [<Lean names>]}` | the theorems exist (the Lean checks establish them) |
+
+`fault_model` lists the faults (from `faults.json`) that the area's models and test runs
+consider; explorations and test runs of the area may use only those. `out_of_scope` says
+what the area deliberately leaves out.
+
+## Faults: `faults.json`
+
+The vocabulary of faults shared by the models (how a fault is represented) and the test bed
+(how it is injected), and the faults left out of every area. Claims about distributed
+behaviour hold relative to this fault model; see `docs/METHODOLOGY.md`.
+
+## Campaigns: `campaigns/C-NNNN.json`
+
+One record per run, numbered by `python3 -I scripts/inventory.py add-campaign FILE`.
+Common keys: `date`, `kind`,
+`area`, `targets` (of that area and of the same kind), `commit` (full id of the commit that
+ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `result` and
+`triage`.
+
+| `kind` | `params` | `result` | Failures |
+|---|---|---|---|
+| `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
+| `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
+| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
+
+A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
+`{"corpus": "difftest/corpus/..."}`. Only a complete exploration (`complete: true`)
+supports an *explored* claim.

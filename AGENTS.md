@@ -46,6 +46,9 @@ difftest/           the differential-test driver (Python): request generators pe
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
 docs/               METHODOLOGY.md (what is proved and tested), PUBLISHING.md
+findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
+coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
+                    with a record of every run that was made (see "Inventory")
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
 ```
 
@@ -116,10 +119,29 @@ decides to.
    depends only on the standard axioms
 6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
 7. `python3 -I -m unittest discover -s tests/scripts`
-8. `scripts/check_public_safety.py --tree` (see "Public safety")
+8. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
+   "Inventory")
+9. `scripts/check_public_safety.py --tree` (see "Public safety")
 
 CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
 `leanprover/lean-action`, then runs the same script.
+
+## Inventory
+
+`findings/` and `coverage/` record what was found and how far the search went; the
+formats are in `findings/README.md` and `coverage/README.md`, and
+`scripts/inventory.py` creates, checks and reports them.
+
+- Every disagreement, failed proof attempt that reveals a difference between `Model` and
+  `Spec`, counterexample of an exploration and violation seen in a test run ends up either
+  as a finding (when Pacemaker or its documentation may be wrong) or in the regression
+  corpus (when the model was wrong). A campaign with failures names where each went.
+- Every differential test, exploration or trace validation whose result a document cites
+  is recorded as a campaign (`scripts/inventory.py add-campaign`), run on a committed tree.
+- Before reporting a finding upstream, check whether upstream's development branch still
+  has the problem and record it in `upstream_main`.
+- A suspected bug that may be a security problem is not committed before it is disclosed;
+  keep it in the private directory described in `findings/README.md`.
 
 ## Agent workflow rules
 
