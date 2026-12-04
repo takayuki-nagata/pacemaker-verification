@@ -97,20 +97,20 @@ class Fixture:
 
     def write(self) -> Path:
         r = self.root
-        (r / "upstream/pacemaker/lib/common").mkdir(parents=True)
+        (r / "upstream/pacemaker/lib/common").mkdir(parents=True, exist_ok=True)
         (r / "upstream/pacemaker/lib/common/scores.c").write_text("int\npcmk__add_scores(int a, int b)\n")
-        (r / "PcmkVerif/Proofs").mkdir(parents=True)
+        (r / "PcmkVerif/Proofs").mkdir(parents=True, exist_ok=True)
         (r / "PcmkVerif/Proofs/A.lean").write_text(
             "namespace PcmkVerif.Proofs\n\ntheorem add_comm : True := trivial\n\nend PcmkVerif.Proofs\n"
         )
-        (r / "difftest/corpus/scores").mkdir(parents=True)
+        (r / "difftest/corpus/scores").mkdir(parents=True, exist_ok=True)
         (r / "difftest/corpus/scores/a.jsonl").write_text(
             "".join(json.dumps(e) + "\n" for e in self.corpus)
         )
-        (r / "findings").mkdir()
+        (r / "findings").mkdir(exist_ok=True)
         for fid, meta in self.findings.items():
             (r / "findings" / f"{fid}.md").write_text(finding_text(meta))
-        (r / "coverage/campaigns").mkdir(parents=True)
+        (r / "coverage/campaigns").mkdir(parents=True, exist_ok=True)
         (r / "coverage/faults.json").write_text(json.dumps(self.faults))
         for name, data in self.areas.items():
             (r / "coverage" / f"{name}.json").write_text(json.dumps(data))
@@ -144,7 +144,7 @@ class InventoryTest(unittest.TestCase):
         inv = inventory.check(self.fx.write(), None)
         text = inventory.report(inv)
         self.assertIn("F-0001  confirmed", text)
-        self.assertRegex(text, r"scores/add\s+difftest\s+reached\s+compared 12/10, disagree 1")
+        self.assertRegex(text, r"scores/add\s+difftest\s+failing\s+compared 12/10, disagree 1")
         self.assertRegex(text, r"attrd/explore\s+explore\s+reached")
         self.assertRegex(text, r"attrd/trace\s+trace\s+open\s+runs 2/5")
         self.assertRegex(text, r"partition\s+explored\n")
@@ -168,7 +168,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_unknown_upstream_function(self):
         self.fx.findings["F-0001"]["upstream"] = ["lib/common/scores.c:no_such_fn @ Pacemaker-2.1.11"]
-        self.assertProblem("no_such_fn does not appear")
+        self.assertProblem("no definition of no_such_fn")
 
     def test_unknown_upstream_file(self):
         self.fx.findings["F-0001"]["upstream"] = ["lib/x.c:f @ Pacemaker-2.1.11"]
@@ -200,7 +200,46 @@ class InventoryTest(unittest.TestCase):
 
     def test_confirmed_needs_more_than_lean(self):
         self.fx.findings["F-0001"]["evidence"] = [{"type": "lean", "name": "PcmkVerif.Proofs.add_comm"}]
-        self.assertProblem("needs evidence other than a Lean declaration")
+        self.assertProblem("status confirmed needs a reproduction")
+
+    def test_confirmed_is_not_met_by_a_document(self):
+        self.fx.findings["F-0001"]["evidence"] = [{"type": "doc", "path": "coverage/faults.json"}]
+        self.assertProblem("status confirmed needs a reproduction")
+
+    def test_confirmed_is_not_met_by_an_unrelated_campaign(self):
+        self.fx.findings["F-0001"]["evidence"] = [{"type": "campaign", "id": "C-0002"}]
+        self.assertProblem("status confirmed needs a reproduction")
+
+    def test_confirmed_by_a_campaign_that_triaged_to_it(self):
+        self.fx.findings["F-0001"]["evidence"] = [{"type": "campaign", "id": "C-0001"}]
+        self.assertEqual(self.fx.errors(), [])
+
+    def test_undefined_behaviour_confirmed_by_upstream_lines(self):
+        self.fx.findings["F-0001"]["evidence"] = [
+            {"type": "upstream", "ref": "lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11",
+             "lines": [1, 2]}]
+        self.assertEqual(self.fx.errors(), [])
+        self.fx.findings["F-0001"]["kind"] = "safety"
+        self.assertProblem("status confirmed needs a reproduction")
+
+    def test_upstream_lines_must_include_the_definition(self):
+        self.fx.findings["F-0001"]["evidence"].append(
+            {"type": "upstream", "ref": "lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11",
+             "lines": [1, 1]})
+        self.assertProblem("must be in the file and include the definition")
+
+    def test_upstream_reference_needs_a_definition(self):
+        self.fx.findings["F-0001"]["upstream"] = ["lib/common/scores.c:int @ Pacemaker-2.1.11"]
+        self.assertProblem("no definition of int")
+
+    def test_lean_names_in_comments_do_not_count(self):
+        self.fx.write()
+        (self.fx.root / "PcmkVerif/Proofs/B.lean").write_text(
+            "namespace PcmkVerif.Proofs\n/-- theorem ghost : True -/\n-- theorem ghost2\nend PcmkVerif.Proofs\n")
+        names = inventory.Refs(self.fx.root).lean_names()
+        self.assertIn("PcmkVerif.Proofs.add_comm", names)
+        self.assertNotIn("PcmkVerif.Proofs.ghost", names)
+        self.assertNotIn("PcmkVerif.Proofs.ghost2", names)
 
     def test_fixed_upstream_needs_upstream_main(self):
         self.fx.findings["F-0001"]["status"] = "fixed-upstream"
@@ -222,6 +261,75 @@ class InventoryTest(unittest.TestCase):
         (self.fx.root / "findings/F-0001.md").write_text("# F-0001\n")
         errors = inventory.check(self.fx.root, None).errors
         self.assertTrue(any("```json" in e for e in errors), errors)
+
+    # malformed input is reported, never raised
+
+    def test_unhashable_values_are_reported(self):
+        cases = [
+            lambda fx: fx.findings["F-0001"].update(status="duplicate", duplicate_of=[1]),
+            lambda fx: fx.findings["F-0001"]["evidence"].append({"type": "lean", "name": [1]}),
+            lambda fx: fx.findings["F-0001"]["evidence"].append({"type": "campaign", "id": {}}),
+            lambda fx: fx.campaigns["C-0001"].update(area=[]),
+            lambda fx: fx.campaigns["C-0001"].update(targets=[["x"]]),
+            lambda fx: fx.campaigns["C-0003"]["params"].update(faults=[["hang"]]),
+            lambda fx: fx.campaigns["C-0001"].update(triage=[{"finding": []}]),
+            lambda fx: fx.corpus[0].update(finding=[]),
+            lambda fx: fx.areas["scores"]["targets"][1]["goal"].update(theorems=[[1]]),
+            lambda fx: fx.faults.update(out_of_scope=5),
+            lambda fx: fx.campaigns["C-0003"]["params"].update(runs="2"),
+        ]
+        for i, change in enumerate(cases):
+            with self.subTest(case=i), tempfile.TemporaryDirectory() as d:
+                fx = Fixture(Path(d))
+                change(fx)
+                errors = fx.errors()
+                self.assertTrue(errors)
+                self.assertFalse(any("internal error" in e for e in errors), errors)
+
+    def test_unreadable_files_are_reported(self):
+        root = self.fx.write()
+        (root / "findings/F-0002.md").write_bytes(b"\xff\xfe")
+        (root / "coverage/campaigns/C-0009.json").mkdir()
+        errors = inventory.check(root, None).errors
+        self.assertTrue(any("F-0002.md: not valid UTF-8" in e for e in errors), errors)
+        self.assertTrue(any("C-0009.json: a campaign file" in e for e in errors), errors)
+
+    def test_unexpected_shapes_become_an_error(self):
+        self.fx.areas["scores"]["targets"][0]["goal"] = {"compared": 10}
+        self.fx.campaigns["C-0001"]["params"] = {"seed": 0, "count": 5}
+        root = self.fx.write()
+        orig = inventory.check_faults
+        inventory.check_faults = lambda inv: 1 / 0
+        try:
+            errors = inventory.check(root, None).errors
+        finally:
+            inventory.check_faults = orig
+        self.assertTrue(any("internal error" in e for e in errors), errors)
+
+    # private findings
+
+    def private_finding(self) -> None:
+        self.fx.private.mkdir()
+        meta = dict(FINDING, id="F-0002", status="suspected", evidence=[])
+        (self.fx.private / "F-0002.md").write_text(finding_text(meta))
+
+    def test_tree_corpus_may_not_name_a_private_finding(self):
+        self.private_finding()
+        self.fx.corpus[0]["finding"] = "F-0002"
+        self.assertProblem("names F-0002, which is private")
+
+    def test_tree_triage_may_not_name_a_private_finding(self):
+        self.private_finding()
+        self.fx.campaigns["C-0001"]["triage"] = [{"finding": "F-0002"}]
+        self.assertProblem("triage names F-0002, which is private")
+
+    def test_faults_file_needs_its_keys(self):
+        self.fx.faults = {}
+        self.assertProblem("'faults' must be a non-empty list")
+        self.fx.faults = {"faults": [{"id": "hang", "description": "", "model": "", "inject": ""},
+                                     {"id": "partition", "description": "", "model": "", "inject": ""}],
+                          "out_of_scope": "abc"}
+        self.assertProblem("'out_of_scope' must be a list of strings")
 
     # areas and faults
 
@@ -256,7 +364,7 @@ class InventoryTest(unittest.TestCase):
         inv = inventory.check(self.fx.write(), None)
         self.assertEqual(inv.errors, [])
         text = inventory.report(inv)
-        self.assertRegex(text, r"scores/add\s+difftest\s+open\s+compared 4/10, disagree 1")
+        self.assertRegex(text, r"scores/add\s+difftest\s+failing\s+compared 4/10, disagree 1")
         self.assertRegex(text, r"scores/parse\s+difftest\s+reached\s+compared 8/5, disagree 0")
 
     def test_by_target_must_add_up(self):
@@ -296,6 +404,36 @@ class InventoryTest(unittest.TestCase):
         self.fx.campaigns["C-0002"]["params"]["bounds"]["faults"]["daemon-crash"] = 1
         self.assertProblem("fault 'daemon-crash' is not in the area's fault_model")
 
+    def test_difftest_with_several_targets_needs_by_target(self):
+        self.fx.areas["scores"]["targets"].append(
+            {"id": "scores/parse", "kind": "difftest", "description": "parse", "upstream": [],
+             "goal": {"compared": 5}})
+        self.fx.campaigns["C-0001"]["targets"] = ["scores/add", "scores/parse"]
+        self.assertProblem("result.by_target is required")
+
+    def test_params_are_validated(self):
+        self.fx.campaigns["C-0001"]["params"] = {"seed": "x", "count": -1}
+        self.fx.campaigns["C-0002"]["params"]["properties"] = []
+        self.fx.campaigns["C-0003"]["params"]["runs"] = 3
+        errors = self.fx.errors()
+        for needle in ("params.seed must be an integer", "params.count must be a positive count",
+                       "params.properties must be", "accepted + result.rejected must equal params.runs"):
+            self.assertTrue(any(needle in e for e in errors), (needle, errors))
+
+    def test_report_counts_a_repeated_run_once(self):
+        again = dict(copy.deepcopy(DIFFTEST), id="C-0004", triage=[{"finding": "F-0001"}])
+        self.fx.campaigns["C-0004"] = again
+        text = inventory.report(inventory.check(self.fx.write(), None))
+        self.assertRegex(text, r"scores/add\s+difftest\s+failing\s+compared 12/10")
+
+    def test_violations_do_not_count_as_explored(self):
+        self.fx.campaigns["C-0002"]["result"]["violations"] = 3
+        self.fx.campaigns["C-0002"]["triage"] = [{"finding": "F-0001"}]
+        text = inventory.report(inventory.check(self.fx.write(), None))
+        self.assertRegex(text, r"attrd/explore\s+explore\s+failing")
+        self.assertRegex(text, r"partition\s+none")
+        self.assertRegex(text, r"hang\s+traced")
+
     def test_commit_is_full(self):
         self.fx.campaigns["C-0001"]["commit"] = "abc123"
         self.assertProblem("'commit' must be a full commit id")
@@ -322,6 +460,18 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(path.name, "C-0004.json")
         self.assertEqual(json.loads(path.read_text())["id"], "C-0004")
+
+    def test_add_campaign_leaves_nothing_when_the_check_fails(self):
+        root = self.fx.write()
+        src = Path(self.tmp.name) / "odd.json"
+        rec = {k: v for k, v in DIFFTEST.items() if k != "id"}
+        rec["area"] = []
+        src.write_text(json.dumps(rec))
+        path, errors = inventory.add_campaign(root, None, src)
+        self.assertIsNone(path)
+        self.assertTrue(errors)
+        self.assertEqual(sorted(p.name for p in (root / "coverage/campaigns").iterdir()),
+                         ["C-0001.json", "C-0002.json", "C-0003.json"])
 
     def test_add_campaign_rejects_invalid(self):
         root = self.fx.write()

@@ -53,8 +53,15 @@ ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `re
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
 | `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
 
-A `difftest` result may split its counts by target in `by_target` (target -> the four
-counts), as `difftest/run.py` does; the report then credits each target with its own
-counts. A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
-`{"corpus": "difftest/corpus/..."}`. Only a complete exploration (`complete: true`)
-supports an *explored* claim.
+A `difftest` result splits its counts by target in `by_target` (target -> the four
+counts), as `difftest/run.py` does; it is required when the campaign has several targets,
+so that each target is credited with its own counts. For a `trace`, `accepted + rejected`
+equals `runs`. `commit` must be in the history of `HEAD` (checked where the clone is not
+shallow). A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
+`{"corpus": "difftest/corpus/..."}`; the findings must be in the tree, not private. Only
+a complete exploration (`complete: true`) supports an *explored* claim.
+
+The report shows each target as `open`, `reached` (the goal is met and no campaign of the
+target failed) or `failing` (some campaign of the target had failures). Differential-test
+runs with the same seed and count are counted once. A fault counts as explored or traced
+only through complete, failure-free campaigns.

@@ -31,18 +31,32 @@ Body sections: `## Summary` (required), `## Evidence`, `## Reproduction`, `## Up
 
 | Key | Values |
 |---|---|
-| `status` | `suspected` (not reproduced yet), `reproduced-model` (in the model or a proof attempt), `reproduced-impl` (in Pacemaker itself), `confirmed`, `not-a-bug` (for example a counterexample that real timing excludes), `intended`, `duplicate` (with `duplicate_of`), `fixed-upstream` |
+| `status` | see "Status" below |
 | `kind` | `spec-mismatch`, `undefined-behaviour`, `crash`, `safety`, `liveness`, `documentation` |
 | `discovered.how` | `model-writing`, `proof`, `difftest`, `explore`, `trace`, `testbed`, `review` |
-| `upstream` | references `<path>:<function> @ Pacemaker-2.1.11`; the function must appear in that file of `upstream/pacemaker` |
-| `evidence` | `{"type": "lean", "name": <declaration>}`, `{"type": "corpus", "path": "difftest/corpus/...", "line": n}`, `{"type": "campaign", "id": "C-NNNN"}`, `{"type": "doc", "path": <file in the repository>}` |
+| `upstream` | references `<path>:<function> @ Pacemaker-2.1.11`; the function must be defined in that file of `upstream/pacemaker` |
+| `evidence` | `{"type": "lean", "name": <declaration>}`, `{"type": "corpus", "path": "difftest/corpus/...", "line": n}`, `{"type": "campaign", "id": "C-NNNN"}`, `{"type": "upstream", "ref": <upstream reference>, "lines": [first, last]}` (lines of the pinned source, including the function's definition), `{"type": "doc", "path": <file in the repository>}` |
 | `upstream_main` | `null`, or `{"checked": date, "commit": <sha>, "result": "reproduces" \| "fixed" \| "unknown"}`: whether the problem is still in upstream's development branch |
 | `report` | `null` or the https URL of the report to upstream |
 
-`fixed-upstream` needs `upstream_main.result` `fixed`; `reproduced-impl` and `confirmed`
-need evidence other than a Lean declaration.
+## Status
+
+| Status | Meaning | Evidence `check` requires |
+|---|---|---|
+| `suspected` | a reason to think Pacemaker or its documentation is wrong, not yet reproduced | none |
+| `reproduced-model` | the problem shows in the model: a failed proof attempt with a counterexample, or a counterexample of an exploration | a `lean` or `campaign` entry |
+| `reproduced-impl` | the problem shows in Pacemaker itself | a `corpus` line, or a `campaign` whose `triage` names this finding |
+| `confirmed` | the problem is established | as for `reproduced-impl`; or, for `undefined-behaviour` only, the `upstream` lines that show it (undefined behaviour need not be observable to be a bug) |
+| `not-a-bug` | on closer reading, not a problem (for example a counterexample that real timing excludes) | none |
+| `intended` | the behaviour is deliberate upstream | none |
+| `duplicate` | the same problem as `duplicate_of` | `duplicate_of` |
+| `fixed-upstream` | fixed in upstream's development branch | `upstream_main.result` `fixed` |
+
+A `doc` entry points at our own prose and never establishes a status.
 
 A suspected bug that may be a security problem (for example one that defeats fencing) is
 not committed until it has been disclosed to upstream: keep it in the same format in the
 private directory (`pcmk-private-findings/` inside the git directory, or `--private DIR`),
-which `check` and `report` also read.
+which `check` and `report` also read. Nothing in the tree (corpus lines, campaign triage,
+`duplicate_of` of a public finding) may name a private finding: that would publish it, or
+its triggering input, before disclosure.

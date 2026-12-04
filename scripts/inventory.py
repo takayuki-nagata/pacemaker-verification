@@ -45,7 +45,7 @@ FINDING_STATUS = (
 )
 FINDING_KIND = ("spec-mismatch", "undefined-behaviour", "crash", "safety", "liveness", "documentation")
 FINDING_HOW = ("model-writing", "proof", "difftest", "explore", "trace", "testbed", "review")
-EVIDENCE_TYPES = ("lean", "corpus", "campaign", "doc")
+EVIDENCE_TYPES = ("lean", "corpus", "campaign", "upstream", "doc")
 UPSTREAM_MAIN_RESULT = ("reproduces", "fixed", "unknown")
 TARGET_KIND = ("difftest", "explore", "trace", "proof")
 CAMPAIGN_KIND = ("difftest", "explore", "trace")
@@ -81,6 +81,8 @@ LEAN_DECL = re.compile(
     re.M,
 )
 LEAN_NAMESPACE = re.compile(r"^\s*(namespace|end)\s+([\w.]+)\s*$", re.M)
+LEAN_BLOCK_COMMENT = re.compile(r"/-.*?-/", re.S)  # docstrings too; nesting is not handled
+LEAN_LINE_COMMENT = re.compile(r"--[^\n]*")
 
 
 # --------------------------------------------------------------------------- loading
@@ -91,6 +93,7 @@ class Finding:
     path: Path
     meta: dict
     body: str
+    private: bool = False
 
 
 @dataclass
@@ -98,7 +101,7 @@ class Inventory:
     root: Path
     findings: list[Finding] = field(default_factory=list)
     areas: dict[str, tuple[Path, dict]] = field(default_factory=dict)
-    faults: dict = field(default_factory=dict)
+    faults: dict | None = None
     campaigns: list[tuple[Path, dict]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -123,9 +126,21 @@ def default_private_dir(root: Path) -> Path | None:
     return Path(out) / "pcmk-private-findings"
 
 
+def read_text(path: Path) -> tuple[str | None, str | None]:
+    """(text, error) of a UTF-8 file."""
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except UnicodeDecodeError:
+        return None, "not valid UTF-8"
+    except OSError as e:
+        return None, f"cannot be read: {e.strerror or e}"
+
+
 def parse_finding(path: Path) -> tuple[dict | None, str, str | None]:
     """(metadata, body, error) of a finding file."""
-    text = path.read_text(encoding="utf-8")
+    text, error = read_text(path)
+    if text is None:
+        return None, "", error
     if not text.startswith("```json\n"):
         return None, "", "must start with a ```json metadata block"
     end = text.find("\n```\n", len("```json\n") - 1)
@@ -141,8 +156,12 @@ def parse_finding(path: Path) -> tuple[dict | None, str, str | None]:
 
 
 def load_json(inv: Inventory, path: Path) -> dict | None:
+    text, error = read_text(path)
+    if text is None:
+        inv.err(path, error)
+        return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text)
     except json.JSONDecodeError as e:
         inv.err(path, f"not valid JSON: {e}")
         return None
@@ -154,30 +173,33 @@ def load_json(inv: Inventory, path: Path) -> dict | None:
 
 def load(root: Path, private: Path | None) -> Inventory:
     inv = Inventory(root)
-    dirs = [root / "findings"] + ([private] if private and private.is_dir() else [])
-    for d in dirs:
+    dirs = [(root / "findings", False)] + ([(private, True)] if private and private.is_dir() else [])
+    for d, is_private in dirs:
         if not d.is_dir():
             continue
         for path in sorted(d.iterdir()):
             if path.name in (".gitkeep", "README.md"):
                 continue
-            if not (path.suffix == ".md" and FINDING_ID.fullmatch(path.stem)):
+            if not (path.is_file() and path.suffix == ".md" and FINDING_ID.fullmatch(path.stem)):
                 inv.err(path, "a finding file must be named F-NNNN.md")
                 continue
             meta, body, error = parse_finding(path)
             if error:
                 inv.err(path, error)
             else:
-                inv.findings.append(Finding(path, meta, body))
+                inv.findings.append(Finding(path, meta, body, is_private))
     cov = root / "coverage"
     faults_path = cov / "faults.json"
     if faults_path.is_file():
-        inv.faults = load_json(inv, faults_path) or {}
+        inv.faults = load_json(inv, faults_path)
     else:
         inv.err(faults_path, "missing")
     if cov.is_dir():
         for path in sorted(cov.glob("*.json")):
             if path.name == "faults.json":
+                continue
+            if not path.is_file():
+                inv.err(path, "not a file")
                 continue
             data = load_json(inv, path)
             if data is not None:
@@ -187,7 +209,7 @@ def load(root: Path, private: Path | None) -> Inventory:
         for path in sorted(camp.iterdir()):
             if path.name == ".gitkeep":
                 continue
-            if not (path.suffix == ".json" and CAMPAIGN_ID.fullmatch(path.stem)):
+            if not (path.is_file() and path.suffix == ".json" and CAMPAIGN_ID.fullmatch(path.stem)):
                 inv.err(path, "a campaign file must be named C-NNNN.json")
                 continue
             data = load_json(inv, path)
@@ -211,7 +233,10 @@ class Refs:
         if self._lean is None:
             names: set[str] = set()
             for path in sorted((self.root / "PcmkVerif").rglob("*.lean")):
-                src = path.read_text(encoding="utf-8")
+                src, _ = read_text(path)
+                if src is None:
+                    continue
+                src = LEAN_LINE_COMMENT.sub("", LEAN_BLOCK_COMMENT.sub("", src))
                 events = [(m.start(), "ns", m.group(1), m.group(2)) for m in LEAN_NAMESPACE.finditer(src)]
                 events += [(m.start(), "decl", None, m.group(1)) for m in LEAN_DECL.finditer(src)]
                 stack: list[str] = []
@@ -226,22 +251,37 @@ class Refs:
             self._lean = names
         return self._lean
 
-    def upstream_error(self, ref: str) -> str | None:
-        m = UPSTREAM_REF.fullmatch(ref)
-        if not m:
-            return f"upstream reference {ref!r} must read '<path>:<function> @ Pacemaker-{PACEMAKER}'"
-        rel = m.group("path")
+    def upstream_source(self, rel: str) -> str | None:
         if rel not in self._upstream:
             path = self.root / "upstream" / "pacemaker" / rel
             if ".." in Path(rel).parts or not path.is_file():
                 self._upstream[rel] = None
             else:
                 self._upstream[rel] = path.read_text(encoding="utf-8", errors="replace")
-        src = self._upstream[rel]
+        return self._upstream[rel]
+
+    @staticmethod
+    def definition_line(src: str, func: str) -> int | None:
+        """Line (from 1) where a C function is defined: its name at column 0, or after its
+        return type, followed by '(' on a line that does not end a declaration."""
+        pattern = re.compile(r"(?:[A-Za-z_][\w \t*]*[ \t*])?" + re.escape(func) + r"\s*\(")
+        for n, line in enumerate(src.splitlines(), 1):
+            if pattern.match(line) and not line.rstrip().endswith(";"):
+                return n
+        return None
+
+    def upstream_error(self, ref: object) -> str | None:
+        if not isinstance(ref, str):
+            return f"upstream reference {ref!r} must be a string"
+        m = UPSTREAM_REF.fullmatch(ref)
+        if not m:
+            return f"upstream reference {ref!r} must read '<path>:<function> @ Pacemaker-{PACEMAKER}'"
+        rel = m.group("path")
+        src = self.upstream_source(rel)
         if src is None:
             return f"upstream file {rel} not found in upstream/pacemaker"
-        if not re.search(r"\b" + re.escape(m.group("func")) + r"\b", src):
-            return f"{m.group('func')} does not appear in upstream {rel}"
+        if self.definition_line(src, m.group("func")) is None:
+            return f"no definition of {m.group('func')} in upstream {rel}"
         return None
 
     def repo_file(self, rel: object, under: str = "") -> Path | None:
@@ -273,7 +313,7 @@ def is_count(v: object) -> bool:
 def check_faults(inv: Inventory) -> set[str]:
     path = inv.root / "coverage" / "faults.json"
     data = inv.faults
-    if not data:
+    if data is None:
         return set()
     ids: set[str] = set()
     for key in data:
@@ -282,7 +322,7 @@ def check_faults(inv: Inventory) -> set[str]:
     faults = data.get("faults")
     if not isinstance(faults, list) or not faults:
         inv.err(path, "'faults' must be a non-empty list")
-        return ids
+        faults = []
     for f in faults:
         if not isinstance(f, dict) or set(f) != {"id", "description", "model", "inject"}:
             inv.err(path, f"each fault needs exactly id, description, model, inject: {f!r}")
@@ -293,7 +333,8 @@ def check_faults(inv: Inventory) -> set[str]:
             inv.err(path, f"duplicate fault id {f['id']}")
         else:
             ids.add(f["id"])
-    if not all(isinstance(s, str) for s in data.get("out_of_scope", [])):
+    oos = data.get("out_of_scope")
+    if not isinstance(oos, list) or not all(isinstance(s, str) for s in oos):
         inv.err(path, "'out_of_scope' must be a list of strings")
     return ids
 
@@ -326,7 +367,7 @@ def check_goal(inv: Inventory, refs: Refs, path: Path, tid: str, kind: str, goal
             inv.err(path, f"{where} of a proof target is {{\"theorems\": [<Lean names>]}}")
             return
         for n in names:
-            if n not in refs.lean_names():
+            if not isinstance(n, str) or n not in refs.lean_names():
                 inv.err(path, f"{where}: Lean declaration {n!r} not found under PcmkVerif/")
     elif kind == "explore":
         check_bounds(inv, path, where, goal, fault_model)
@@ -399,8 +440,10 @@ def check_areas(inv: Inventory, refs: Refs, fault_ids: set[str]) -> dict[str, tu
     return targets
 
 
-def check_findings(inv: Inventory, refs: Refs, campaign_ids: set[str]) -> set[str]:
+def check_findings(inv: Inventory, refs: Refs, campaign_triage: dict[str, set[str]]) -> dict[str, bool]:
+    """Returns finding id -> whether the finding is private."""
     ids: dict[str, Path] = {}
+    private: dict[str, bool] = {}
     for f in inv.findings:
         fid = f.meta.get("id")
         if fid != f.path.stem:
@@ -409,6 +452,7 @@ def check_findings(inv: Inventory, refs: Refs, campaign_ids: set[str]) -> set[st
             inv.err(f.path, f"duplicate finding id {fid} (also {inv.rel(ids[fid])})")
         else:
             ids[fid] = f.path
+            private[fid] = f.private
     for f in inv.findings:
         m, path = f.meta, f.path
         extra, missing = set(m) - FINDING_KEYS, FINDING_REQUIRED - set(m)
@@ -433,7 +477,7 @@ def check_findings(inv: Inventory, refs: Refs, campaign_ids: set[str]) -> set[st
             inv.err(path, "'evidence' must be a list")
             ev = []
         for e in ev:
-            check_evidence(inv, refs, path, e, campaign_ids)
+            check_evidence(inv, refs, path, e, campaign_triage)
         um = m["upstream_main"]
         if um is not None and not (
             isinstance(um, dict) and set(um) == {"checked", "commit", "result"} and is_date(um["checked"])
@@ -447,32 +491,54 @@ def check_findings(inv: Inventory, refs: Refs, campaign_ids: set[str]) -> set[st
         status = m["status"]
         if status == "duplicate":
             dup = m.get("duplicate_of")
-            if dup not in ids or dup == m["id"]:
+            if not isinstance(dup, str) or dup not in ids or dup == m["id"]:
                 inv.err(path, "a duplicate needs 'duplicate_of', the id of another finding")
+            elif private.get(dup) and not f.private:
+                inv.err(path, f"'duplicate_of' names {dup}, which is private")
         elif "duplicate_of" in m:
             inv.err(path, "'duplicate_of' is only for status duplicate")
         if status == "fixed-upstream" and not (isinstance(um, dict) and um.get("result") == "fixed"):
             inv.err(path, "status fixed-upstream needs upstream_main.result 'fixed'")
-        if status in ("reproduced-impl", "confirmed") and not any(
-            isinstance(e, dict) and e.get("type") != "lean" for e in ev
-        ):
-            inv.err(path, f"status {status} needs evidence other than a Lean declaration")
+        fid = m["id"]
+        in_impl = any(
+            isinstance(e, dict) and (
+                e.get("type") == "corpus"
+                or (e.get("type") == "campaign" and fid in campaign_triage.get(str(e.get("id")), set()))
+            )
+            for e in ev
+        )
+        in_source = any(isinstance(e, dict) and e.get("type") == "upstream" for e in ev)
+        in_model = in_impl or any(isinstance(e, dict) and e.get("type") in ("lean", "campaign") for e in ev)
+        if status == "reproduced-model" and not in_model:
+            inv.err(path, "status reproduced-model needs a Lean declaration or a campaign as evidence")
+        if status == "reproduced-impl" and not in_impl:
+            inv.err(path, "status reproduced-impl needs a corpus line, or a campaign that triaged "
+                          "its failures to this finding")
+        if status == "confirmed" and not (in_impl or (m["kind"] == "undefined-behaviour" and in_source)):
+            inv.err(path, "status confirmed needs a reproduction in Pacemaker (corpus line, or a "
+                          "campaign that triaged its failures to this finding) or, for "
+                          "undefined-behaviour, the upstream lines that show it")
         if not re.search(r"^## Summary\s*\n\s*\S", f.body, re.M):
             inv.err(path, "the body needs a non-empty '## Summary' section")
-    return set(ids)
+    return private
 
 
-def check_evidence(inv: Inventory, refs: Refs, path: Path, e: object, campaign_ids: set[str]) -> None:
+def check_evidence(inv: Inventory, refs: Refs, path: Path, e: object,
+                   campaign_triage: dict[str, set[str]]) -> None:
     if not isinstance(e, dict) or e.get("type") not in EVIDENCE_TYPES:
         inv.err(path, f"evidence {e!r}: 'type' must be one of {', '.join(EVIDENCE_TYPES)}")
         return
     t = e["type"]
     if t == "lean":
-        if set(e) != {"type", "name"} or e["name"] not in refs.lean_names():
+        if set(e) != {"type", "name"} or not isinstance(e["name"], str) or e["name"] not in refs.lean_names():
             inv.err(path, f"evidence {e!r}: Lean declaration not found under PcmkVerif/")
     elif t == "campaign":
-        if set(e) != {"type", "id"} or e["id"] not in campaign_ids:
+        if set(e) != {"type", "id"} or not isinstance(e["id"], str) or e["id"] not in campaign_triage:
             inv.err(path, f"evidence {e!r}: no such campaign")
+    elif t == "upstream":
+        error = upstream_lines_error(refs, e)
+        if error:
+            inv.err(path, f"evidence {e!r}: {error}")
     elif t == "doc":
         if set(e) != {"type", "path"} or refs.repo_file(e["path"]) is None:
             inv.err(path, f"evidence {e!r}: no such file in the repository")
@@ -481,15 +547,63 @@ def check_evidence(inv: Inventory, refs: Refs, path: Path, e: object, campaign_i
             inv.err(path, f"evidence {e!r}: no such corpus line")
 
 
+def upstream_lines_error(refs: Refs, e: dict) -> str | None:
+    """Evidence {"type": "upstream", "ref": <reference>, "lines": [first, last]}: lines of
+    the pinned upstream source, which must include the function's definition."""
+    if set(e) != {"type", "ref", "lines"}:
+        return "needs exactly type, ref and lines"
+    error = refs.upstream_error(e["ref"])
+    if error:
+        return error
+    lines = e["lines"]
+    if not (isinstance(lines, list) and len(lines) == 2 and all(is_count(n) and n > 0 for n in lines)
+            and lines[0] <= lines[1]):
+        return "'lines' is [first, last], from 1"
+    m = UPSTREAM_REF.fullmatch(e["ref"])
+    src = refs.upstream_source(m.group("path")) or ""
+    defined = refs.definition_line(src, m.group("func"))
+    if lines[1] > len(src.splitlines()) or defined is None or not lines[0] <= defined <= lines[1]:
+        return f"lines {lines} must be in the file and include the definition of {m.group('func')}"
+    return None
+
+
 def corpus_line(refs: Refs, rel: object, line: object) -> str | None:
     p = refs.repo_file(rel, "difftest/corpus/")
     if p is None or not is_count(line) or line == 0:
         return None
-    lines = p.read_text(encoding="utf-8").splitlines()
+    text, _ = read_text(p)
+    if text is None:
+        return None
+    lines = text.splitlines()
     return lines[line - 1] if line <= len(lines) and lines[line - 1].strip() else None
 
 
-def check_campaigns(inv: Inventory, refs: Refs, targets: dict, finding_ids: set[str]) -> None:
+class Commits:
+    """Whether a commit is in the history of HEAD, where git can tell (not in a shallow clone)."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.usable = self._git("rev-parse", "--is-shallow-repository") == "false"
+
+    def _git(self, *args: str) -> str | None:
+        try:
+            r = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True)
+        except OSError:
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def error(self, sha: str) -> str | None:
+        if not self.usable:
+            return None
+        if self._git("cat-file", "-e", sha + "^{commit}") is None:
+            return f"commit {sha} is not in the repository"
+        if self._git("merge-base", "--is-ancestor", sha, "HEAD") is None:
+            return f"commit {sha} is not in the history of HEAD"
+        return None
+
+
+def check_campaigns(inv: Inventory, refs: Refs, targets: dict, findings: dict[str, bool]) -> None:
+    commits = Commits(inv.root)
     for path, c in inv.campaigns:
         if c.get("id") != path.stem:
             inv.err(path, f"'id' must be {path.stem!r}, the file name")
@@ -497,11 +611,15 @@ def check_campaigns(inv: Inventory, refs: Refs, targets: dict, finding_ids: set[
         if extra or missing:
             inv.err(path, f"unknown keys {sorted(extra)}, missing keys {sorted(missing)}")
             continue
-        check_campaign_body(inv, refs, path, c, targets, finding_ids)
+        check_campaign_body(inv, refs, path, c, targets, findings)
+        if isinstance(c["commit"], str) and SHA.fullmatch(c["commit"]):
+            error = commits.error(c["commit"])
+            if error:
+                inv.err(path, error)
 
 
 def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets: dict,
-                        finding_ids: set[str]) -> None:
+                        findings: dict[str, bool]) -> None:
     kind = c["kind"]
     if kind not in CAMPAIGN_KIND:
         inv.err(path, f"'kind' must be one of {', '.join(CAMPAIGN_KIND)}")
@@ -515,13 +633,16 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
     if "image" in c and not isinstance(c["image"], str):
         inv.err(path, "'image' must be a string")
     area = c["area"]
-    if area not in inv.areas:
+    if not isinstance(area, str) or area not in inv.areas:
         inv.err(path, f"no coverage/{area}.json for area {area!r}")
         return
     fault_model: set[str] = set()
     ts = c["targets"]
     if not isinstance(ts, list) or not ts:
         inv.err(path, "'targets' must be a non-empty list")
+        ts = []
+    if not all(isinstance(t, str) for t in ts):
+        inv.err(path, "'targets' must be a list of target ids")
         ts = []
     for t in ts:
         if t not in targets or targets[t][0] != area:
@@ -549,31 +670,56 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
         elif k in result and not is_count(v):
             inv.err(path, f"result.{k} must be a count")
     if kind == "difftest":
+        if not (isinstance(params.get("seed"), int) and not isinstance(params.get("seed"), bool)):
+            inv.err(path, "params.seed must be an integer")
+        if not (is_count(params.get("count")) and params.get("count") > 0):
+            inv.err(path, "params.count must be a positive count")
         if is_count(result.get("compared")) and is_count(result.get("agree")) and is_count(result.get("disagree")):
             if result["compared"] != result["agree"] + result["disagree"]:
                 inv.err(path, "result.compared must equal agree + disagree")
         if "by_target" in result:
             check_by_target(inv, path, ts, result)
-    elif kind == "explore" and "bounds" in params:
-        check_bounds(inv, path, "params.bounds", params["bounds"], fault_model)
+        elif len(ts) > 1:
+            inv.err(path, "result.by_target is required when a difftest has several targets")
+    elif kind == "explore":
+        if not (isinstance(params.get("model"), str) and params.get("model")):
+            inv.err(path, "params.model must name the model")
+        props = params.get("properties")
+        if not (isinstance(props, list) and props and all(isinstance(x, str) for x in props)):
+            inv.err(path, "params.properties must be a non-empty list of names")
+        if "bounds" in params:
+            check_bounds(inv, path, "params.bounds", params["bounds"], fault_model)
     elif kind == "trace":
+        if not (isinstance(params.get("scenario"), str) and params.get("scenario")):
+            inv.err(path, "params.scenario must name the scenario")
         fs = params.get("faults", [])
-        if not isinstance(fs, list):
+        if not isinstance(fs, list) or not all(isinstance(f, str) for f in fs):
             inv.err(path, "params.faults must be a list of fault ids")
             fs = []
         for f in fs:
             if f not in fault_model:
                 inv.err(path, f"params.faults: fault {f!r} is not in the area's fault_model")
-        if not isinstance(params.get("workload", []), list):
-            inv.err(path, "params.workload must be a list")
+        wl = params.get("workload", [])
+        if not isinstance(wl, list) or not all(isinstance(w, str) for w in wl):
+            inv.err(path, "params.workload must be a list of operation names")
+        runs = params.get("runs")
+        if not (is_count(runs) and runs > 0):
+            inv.err(path, "params.runs must be a positive count")
+        elif is_count(result.get("accepted")) and is_count(result.get("rejected")):
+            if result["accepted"] + result["rejected"] != runs:
+                inv.err(path, "result.accepted + result.rejected must equal params.runs")
     failures = result.get(FAILURE_KEY[kind])
     triage = c.get("triage", [])
     if not isinstance(triage, list):
         inv.err(path, "'triage' must be a list")
         triage = []
     for t in triage:
-        if isinstance(t, dict) and set(t) == {"finding"} and t["finding"] in finding_ids:
-            continue
+        if isinstance(t, dict) and set(t) == {"finding"} and isinstance(t["finding"], str):
+            if findings.get(t["finding"]) is False:
+                continue
+            if findings.get(t["finding"]):
+                inv.err(path, f"triage names {t['finding']}, which is private")
+                continue
         if (isinstance(t, dict) and set(t) == {"corpus"}
                 and refs.repo_file(t["corpus"], "difftest/corpus/") is not None):
             continue
@@ -603,12 +749,16 @@ def check_by_target(inv: Inventory, path: Path, targets: list, result: dict) -> 
             inv.err(path, f"result.by_target: the {k} counts do not add up to result.{k}")
 
 
-def check_corpus(inv: Inventory, finding_ids: set[str]) -> None:
+def check_corpus(inv: Inventory, findings: dict[str, bool]) -> None:
     base = inv.root / "difftest" / "corpus"
     if not base.is_dir():
         return
     for path in sorted(base.rglob("*.jsonl")):
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text, error = read_text(path)
+        if text is None:
+            inv.err(path, error)
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
             if not line.strip():
                 continue
             try:
@@ -619,19 +769,40 @@ def check_corpus(inv: Inventory, finding_ids: set[str]) -> None:
             cls = entry.get("class") if isinstance(entry, dict) else None
             if cls not in CORPUS_CLASS:
                 inv.err(path, f"line {n}: 'class' must be one of {', '.join(CORPUS_CLASS)}")
-            elif cls == "implementation-bug" and entry.get("finding") not in finding_ids:
-                inv.err(path, f"line {n}: an implementation-bug needs 'finding', the id of a finding")
+            elif cls == "implementation-bug":
+                fid = entry.get("finding")
+                if not isinstance(fid, str) or fid not in findings:
+                    inv.err(path, f"line {n}: an implementation-bug needs 'finding', the id of a finding")
+                elif findings[fid]:
+                    inv.err(path, f"line {n}: names {fid}, which is private")
+
+
+def campaign_triage(inv: Inventory) -> dict[str, set[str]]:
+    """Campaign id -> the findings its triage names."""
+    out: dict[str, set[str]] = {}
+    for path, c in inv.campaigns:
+        names = set()
+        triage = c.get("triage")
+        for t in triage if isinstance(triage, list) else []:
+            if isinstance(t, dict) and isinstance(t.get("finding"), str):
+                names.add(t["finding"])
+        out[path.stem] = names
+    return out
 
 
 def check(root: Path, private: Path | None = None) -> Inventory:
-    inv = load(root, private)
-    refs = Refs(root)
-    fault_ids = check_faults(inv)
-    targets = check_areas(inv, refs, fault_ids)
-    campaign_ids = {p.stem for p, _ in inv.campaigns}
-    finding_ids = check_findings(inv, refs, campaign_ids)
-    check_campaigns(inv, refs, targets, finding_ids)
-    check_corpus(inv, finding_ids)
+    inv = Inventory(root)
+    try:
+        inv = load(root, private)
+        refs = Refs(root)
+        fault_ids = check_faults(inv)
+        targets = check_areas(inv, refs, fault_ids)
+        findings = check_findings(inv, refs, campaign_triage(inv))
+        check_campaigns(inv, refs, targets, findings)
+        check_corpus(inv, findings)
+    except Exception as e:  # a malformed record must be reported, never crash the check
+        inv.errors.append(f"internal error while checking ({type(e).__name__}: {e}); "
+                          "a record has an unexpected shape")
     return inv
 
 
@@ -672,20 +843,25 @@ def report(inv: Inventory) -> str:
             cs = by_target.get(tid, [])
             ids = ", ".join(c["id"] for c in cs) or "none"
             if kind == "difftest":
-                counts = [c["result"].get("by_target", {}).get(tid, c["result"]) for c in cs]
-                total = sum(n["compared"] for n in counts)
-                fails = sum(n["disagree"] for n in counts)
-                state = "reached" if total >= goal["compared"] else "open"
+                # the same seed and count generate the same requests: count them once (latest)
+                runs: dict[tuple, dict] = {}
+                for c in sorted(cs, key=lambda c: c["id"]):
+                    runs[(c["params"]["seed"], c["params"]["count"])] = \
+                        c["result"].get("by_target", {}).get(tid, c["result"])
+                total = sum(n["compared"] for n in runs.values())
+                fails = sum(n["disagree"] for n in runs.values())
+                state = "failing" if fails else "reached" if total >= goal["compared"] else "open"
                 line = f"compared {total}/{goal['compared']}, disagree {fails}"
             elif kind == "trace":
                 total = sum(c["params"]["runs"] for c in cs)
-                state = "reached" if total >= goal["runs"] else "open"
-                line = f"runs {total}/{goal['runs']}, rejected {sum(c['result']['rejected'] for c in cs)}"
+                fails = sum(c["result"]["rejected"] for c in cs)
+                state = "failing" if fails else "reached" if total >= goal["runs"] else "open"
+                line = f"runs {total}/{goal['runs']}, rejected {fails}"
             elif kind == "explore":
                 done = [c for c in cs if c["result"]["complete"] and bounds_reach(c["params"]["bounds"], goal)]
-                state = "reached" if done else "open"
-                viol = sum(c["result"]["violations"] for c in cs)
-                line = f"goal {json.dumps(goal, sort_keys=True)}, violations {viol}"
+                fails = sum(c["result"]["violations"] for c in cs)
+                state = "failing" if fails else "reached" if done else "open"
+                line = f"goal {json.dumps(goal, sort_keys=True)}, violations {fails}"
             else:
                 state = "stated"
                 line = f"{len(goal['theorems'])} theorems"
@@ -696,16 +872,17 @@ def report(inv: Inventory) -> str:
             out.append("  faults:")
             for fid in fm:
                 explored = any(
-                    c["kind"] == "explore" and c["result"]["complete"]
+                    c["kind"] == "explore" and c["result"]["complete"] and c["result"]["violations"] == 0
                     and c["params"]["bounds"].get("faults", {}).get(fid, 0) > 0
                     for _, c in inv.campaigns if c.get("area") == name
                 )
                 traced = any(
-                    c["kind"] == "trace" and fid in c["params"]["faults"]
+                    c["kind"] == "trace" and fid in c["params"]["faults"] and c["result"]["rejected"] == 0
                     for _, c in inv.campaigns if c.get("area") == name
                 )
                 state = " and ".join(s for s, b in (("explored", explored), ("traced", traced)) if b) or "none"
                 out.append(f"    {fid:<16} {state}")
+            out.append("  (a fault counts as explored or traced only through campaigns without failures)")
         for s in data.get("out_of_scope", []):
             out.append(f"  out of scope: {s}")
     return "\n".join(out)
@@ -757,18 +934,32 @@ def new_finding(root: Path, private: Path | None, args: argparse.Namespace) -> P
 
 
 def add_campaign(root: Path, private: Path | None, source: Path) -> tuple[Path | None, list[str]]:
-    data = json.loads(source.read_text(encoding="utf-8"))
+    """Number the campaign in `source`, store it, and keep it only if the inventory is then
+    consistent."""
+    text, error = read_text(source)
+    try:
+        data = json.loads(text) if text is not None else None
+    except json.JSONDecodeError as e:
+        error = f"not valid JSON: {e}"
+        data = None
     if not isinstance(data, dict):
-        return None, [f"{source}: must be a JSON object"]
+        return None, [f"{source}: {error or 'must be a JSON object'}"]
+    before = check(root, private).errors
+    if before:
+        return None, ["the inventory has problems already; fix them first"] + before
     inv = load(root, private)
     cid = next_id("C", [p.stem for p, _ in inv.campaigns])
     data = {"id": cid, **{k: v for k, v in data.items() if k != "id"}}
     dest = root / "coverage" / "campaigns" / f"{cid}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(dump(data), encoding="utf-8")
-    errors = check(root, private).errors
+    errors = ["internal error"]
+    try:
+        errors = check(root, private).errors
+    finally:
+        if errors:
+            dest.unlink()
     if errors:
-        dest.unlink()
         return None, errors
     return dest, []
 
