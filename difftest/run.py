@@ -12,7 +12,8 @@ boundary cases and `--count` random requests of each operation from `--seed`. Ex
 
 `--campaign FILE` also writes the run as a campaign record (coverage/README.md) without an
 id, for `scripts/inventory.py add-campaign`. It names the commit that ran, which must be
-the checked-out HEAD of a clean work tree (or `--commit` where git is unavailable), and
+the checked-out HEAD of a clean work tree (`--commit`, where git cannot tell, must name it
+in full; where git can, it must equal HEAD), and
 one target `<subsystem>/<op>` per operation, with per-target counts.
 """
 
@@ -94,12 +95,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--image", help="oracle image tag to record (with --campaign)")
     args = ap.parse_args(argv)
     commit = args.commit
-    if args.campaign and not commit:
+    if args.campaign:
         try:
-            commit = head_commit()
-        except (OSError, subprocess.CalledProcessError, RuntimeError) as e:
-            print(f"difftest: --campaign: {e} (or pass --commit)", file=sys.stderr)
+            head = head_commit()
+        except RuntimeError as e:
+            print(f"difftest: --campaign: {e}", file=sys.stderr)
             return 2
+        except (OSError, subprocess.CalledProcessError):
+            head = None  # git cannot tell here (for example not a repository): --commit says
+        if head is None and not commit:
+            print("difftest: --campaign: git cannot tell the commit; pass --commit", file=sys.stderr)
+            return 2
+        if head is not None and commit and commit != head:
+            print(f"difftest: --campaign: --commit {commit} is not HEAD ({head})", file=sys.stderr)
+            return 2
+        commit = commit or head
 
     module, binary = SUBSYSTEMS[args.subsystem]
     harness = args.harness / binary
