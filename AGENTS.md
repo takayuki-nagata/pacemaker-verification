@@ -35,22 +35,19 @@ PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
 spec.lock           pretty-printed statements of every Spec declaration
 scripts/            checks and setup (see "Checks")
 scripts/lean/       Lean meta-programs: CheckAxioms.lean, SpecLock.lean
-tests/scripts/      unit tests of the Python checks
+tests/scripts/      unit tests of the Python checks and of the difftest driver
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
+oracle/harness/     C programs that call Pacemaker's library functions (for example score
+                    arithmetic) and answer like pcmk-model; built inside jobs by
+                    oracle/harness/build.sh against the image's /opt/pacemaker, not into it
+difftest/           the differential-test driver (Python): request generators per subsystem,
+                    run.py feeding the same requests to pcmk-model and to a harness, and
+                    corpus/ of inputs that once disagreed, each tagged as a model bug, an
+                    implementation bug or an intended difference
 docs/               METHODOLOGY.md (what is proved and tested), PUBLISHING.md
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
 ```
-
-Planned, not yet present:
-
-- `oracle/harness/`: small C programs that call internal library functions of Pacemaker
-  (for example score arithmetic) and print JSON; built inside jobs against the image's
-  `/opt/pacemaker-src`, not into the image.
-- `difftest/`: the differential-test driver (Python): input generators, normalizers of
-  Pacemaker's output, runners that feed the same input to the oracle and to `pcmk-model`,
-  and `corpus/` of inputs that once disagreed, each tagged as a model bug, an
-  implementation bug or an intended difference.
 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
 adding one is a maintainer decision), Python 3 standard library only, git. Scripts take

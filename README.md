@@ -4,9 +4,10 @@ A Lean 4 specification, executable model and proofs of parts of
 [Pacemaker](https://github.com/ClusterLabs/pacemaker) 2.1.11, checked against the real
 implementation by differential testing.
 
-**Status:** scaffolding. No part of Pacemaker is modeled yet.
+**Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
+tested; see "Current claims" in `docs/METHODOLOGY.md`. Nothing else is modeled yet.
 
-What the project claims, once it claims anything:
+What the project claims:
 
 - **proved** (by the Lean kernel): the model satisfies the specification;
 - **tested** (differential tests): the model agrees with Pacemaker 2.1.11 on the inputs
