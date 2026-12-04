@@ -1,0 +1,58 @@
+{
+  "area": "scores",
+  "targets": [
+    {
+      "id": "scores/add_scores",
+      "kind": "difftest",
+      "description": "addition of two scores, boundaries of every comparison and random integers within a C int",
+      "upstream": ["lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11"],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "scores/readable_score",
+      "kind": "difftest",
+      "description": "display of a score as a string",
+      "upstream": ["lib/common/scores.c:pcmk_readable_score @ Pacemaker-2.1.11"],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "scores/char2score",
+      "kind": "difftest",
+      "description": "parsing a score string with the node health values, including upstream's unit-test inputs and strtoll edge cases",
+      "upstream": ["lib/common/scores.c:char2score @ Pacemaker-2.1.11"],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "scores/parse_score",
+      "kind": "difftest",
+      "description": "parsing a score string with a default for NULL, through the strtoll scan",
+      "upstream": [
+        "lib/common/scores.c:pcmk_parse_score @ Pacemaker-2.1.11",
+        "lib/common/strings.c:pcmk__scan_ll @ Pacemaker-2.1.11"
+      ],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "scores/proofs",
+      "kind": "proof",
+      "description": "the model of score arithmetic satisfies the documented rules, and the facts beyond the documentation",
+      "upstream": [],
+      "goal": {
+        "theorems": [
+          "PcmkVerif.Proofs.addScores_spec",
+          "PcmkVerif.Proofs.char2score_spec",
+          "PcmkVerif.Proofs.readableScore_spec",
+          "PcmkVerif.Proofs.addScores_comm",
+          "PcmkVerif.Proofs.addScores_not_assoc",
+          "PcmkVerif.Proofs.addScores_inRange",
+          "PcmkVerif.Proofs.addScores_clamp"
+        ]
+      }
+    }
+  ],
+  "out_of_scope": [
+    "how the scheduler sets red, yellow and green from the node health options (they are inputs here)",
+    "strings that are not ASCII or contain NUL (the model answers unsupported)",
+    "integers beyond a C int (the model answers unsupported)"
+  ]
+}

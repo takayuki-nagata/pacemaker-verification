@@ -137,16 +137,17 @@ forms); the facts beyond the documentation hold for every integer:
   bounds as the bound.
 
 **Tested** (`python3 -I difftest/run.py scores`, harness `oracle/harness/scores.c` linked
-with Pacemaker 2.1.11's libcrmcommon): with `--seed 0 --count 100000`, 394,149 requests
-compared, all in agreement; 6,803 requests outside the modeled subset (integers beyond a
-C `int`, strings that are not ASCII or contain NUL) skipped. The requests cover the
+with Pacemaker 2.1.11's libcrmcommon; campaign `C-0001` in `coverage/campaigns/`): with
+`--seed 0 --count 100000`, 394,149 requests compared, all in agreement; 6,803 requests
+outside the modeled subset (integers beyond a C `int`, strings that are not ASCII or
+contain NUL) skipped. The requests cover the
 boundaries of every comparison in the code, the inputs of upstream's unit tests, edge cases
 of `strtoll` (white space, signs, trailing text, values beyond `long long`) and random
 requests, with random values for `red`, `yellow` and `green`.
 
-Finding about Pacemaker: `pcmk__add_scores` adds its arguments before checking them, so
-arguments near the limits of `int` (for example `INT_MAX` and 1) overflow a signed `int`,
-which is undefined behaviour in C. The overflowed sum is never returned, and the tests
+Finding about Pacemaker (`findings/F-0001.md`): `pcmk__add_scores` adds its arguments
+before checking them, so arguments near the limits of `int` (for example `INT_MAX` and 1)
+overflow a signed `int`, which is undefined behaviour in C. The overflowed sum is never returned, and the tests
 agree on such inputs with the build in the oracle image.
 
 Not covered: how the scheduler sets `red`, `yellow` and `green` from the node health

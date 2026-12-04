@@ -1,0 +1,51 @@
+{
+  "id": "C-0001",
+  "date": "2026-12-04",
+  "kind": "difftest",
+  "area": "scores",
+  "targets": [
+    "scores/add_scores",
+    "scores/char2score",
+    "scores/parse_score",
+    "scores/readable_score"
+  ],
+  "commit": "709233b7881c9a82abaafad9bd2ebfc8f8ffb211",
+  "pacemaker": "2.1.11",
+  "params": {
+    "seed": 0,
+    "count": 100000
+  },
+  "result": {
+    "compared": 394149,
+    "agree": 394149,
+    "disagree": 0,
+    "skipped": 6803,
+    "by_target": {
+      "scores/add_scores": {
+        "compared": 97023,
+        "agree": 97023,
+        "disagree": 0,
+        "skipped": 3418
+      },
+      "scores/char2score": {
+        "compared": 100134,
+        "agree": 100134,
+        "disagree": 0,
+        "skipped": 6
+      },
+      "scores/parse_score": {
+        "compared": 98686,
+        "agree": 98686,
+        "disagree": 0,
+        "skipped": 1664
+      },
+      "scores/readable_score": {
+        "compared": 98306,
+        "agree": 98306,
+        "disagree": 0,
+        "skipped": 1715
+      }
+    }
+  },
+  "image": "a17cdda5cd3f"
+}

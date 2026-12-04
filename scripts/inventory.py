@@ -688,7 +688,7 @@ def report(inv: Inventory) -> str:
                 line = f"goal {json.dumps(goal, sort_keys=True)}, violations {viol}"
             else:
                 state = "stated"
-                line = f"theorems {', '.join(goal['theorems'])}"
+                line = f"{len(goal['theorems'])} theorems"
                 ids = "-"
             out.append(f"  {tid:<32} {kind:<9} {state:<8} {line}; campaigns: {ids}")
         fm = data.get("fault_model", [])
