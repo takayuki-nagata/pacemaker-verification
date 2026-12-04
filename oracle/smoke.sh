@@ -4,7 +4,8 @@
 # Smoke test of a built oracle image; runs inside it:
 #   podman run --rm <image> bash -s -- <LEAN_TOOLCHAIN> <PCMK_COMMIT> < oracle/smoke.sh
 # Checks that Lean is the toolchain lean-toolchain names, that Pacemaker was built from the
-# recorded commit, and that crm_simulate runs one of upstream's scheduler inputs offline.
+# recorded commit, that crm_simulate runs one of upstream's scheduler inputs offline, that the
+# sanitizer build is the same commit, and that the test bed's tools are installed.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: smoke.sh <LEAN_TOOLCHAIN> <PCMK_COMMIT>" >&2; exit 2; }
@@ -31,6 +32,27 @@ out=$(mktemp -d)
 crm_simulate -x "$input" -S -s > "$out/simulate.txt" 2>&1 || { cat "$out/simulate.txt" >&2; fail "crm_simulate -x $input -S"; }
 grep -q "Transition Summary" "$out/simulate.txt" || { cat "$out/simulate.txt" >&2; fail "no transition summary"; }
 rm -rf "$out"
+
+# The sanitizer build: the same build hash, the sanitizers in its features, and its own
+# libraries (through RUNPATH) rather than those of /opt/pacemaker that ldconfig knows.
+san=/opt/pacemaker-san
+san_features=$("$san/sbin/pacemakerd" --features 2>&1)
+echo "smoke: sanitizer build: $(head -n 1 <<<"$san_features")"
+grep -qF "(Build: $short)" <<<"$san_features" || fail "$san/sbin/pacemakerd is not build $short"
+for f in asan ubsan; do
+    grep -qw "$f" <<<"$san_features" || fail "$san/sbin/pacemakerd --features lacks $f"
+done
+for exe in "$san/sbin/pacemakerd" "$san/libexec/pacemaker/pacemaker-attrd"; do
+    libs=$(ldd "$exe")
+    grep -q 'libasan' <<<"$libs" || fail "$exe is not linked with libasan"
+    grep -q "libcrmcommon.so.* => $san/lib/" <<<"$libs" || fail "$exe does not load $san/lib/libcrmcommon"
+done
+
+# The test bed's tools
+corosync -v | head -n 1 | sed 's/^/smoke: /'
+for tool in corosync corosync-keygen corosync-cmapctl ip nft tc nsenter unshare pgrep; do
+    command -v "$tool" >/dev/null || fail "$tool missing"
+done
 
 [ -s /usr/share/doc/pcmk-verif-ci/SOURCES.md ] || fail "SOURCES.md missing"
 for tool in python3 xmllint git; do

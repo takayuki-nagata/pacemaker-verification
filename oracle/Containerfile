@@ -2,7 +2,9 @@
 #
 # The oracle image: Pacemaker built from the commit the upstream/pacemaker submodule records,
 # with oracle/patches/ applied, and the Lean toolchain that lean-toolchain names, for the
-# differential tests and scripts/check_all.sh (on a remote podman host, and later in CI).
+# differential tests and scripts/check_all.sh (on a remote podman host, and later in CI);
+# and, for the multi-node test bed, corosync, the network tools that inject faults, and a
+# second build of the same Pacemaker source with AddressSanitizer and UBSan.
 #
 # Every build arg comes from oracle/image-tag.sh, whose tag is a hash of exactly the inputs
 # this build depends on. The args have no defaults on purpose: a missing one fails the build.
@@ -15,6 +17,9 @@
 #   /opt/pacemaker       Pacemaker's installation (bin, sbin, lib, share)
 #   /opt/pacemaker-src   the source and build tree, kept for harnesses that use internal headers
 #                        and libraries (libcrmcommon's internal API is not installed)
+#   /opt/pacemaker-san   the same source built with --with-sanitizers=asan,ubsan, for the test
+#                        bed; its state, logs and configuration are in the usual /var and /etc
+#                        (its libraries are found through RUNPATH, not ldconfig)
 #   /opt/elan            elan and the pinned Lean toolchain
 #   /usr/share/doc/pcmk-verif-ci/SOURCES.md   what was built, from which sources
 FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
@@ -85,6 +90,31 @@ RUN --network=none elan default "${LEAN_TOOLCHAIN}" \
     && version="${LEAN_TOOLCHAIN#leanprover/lean4:v}" \
     && lean --version | tee /dev/stderr | grep -q "version ${version}[ ,]" \
     && lake --version
+
+# ---- The test bed: corosync, the tools that build nodes from namespaces and inject faults ----
+# Added after the layers above so that they stay cached when only the test bed changes.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        corosync iproute2 iputils-ping nftables procps psmisc \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---- Pacemaker again, from the same commit and patches, with sanitizers ----
+# A fresh shallow clone of the commit checked out in /opt/pacemaker-src (a shallow clone
+# itself: only a fetch with --depth is allowed from it; and not a worktree, whose .git file
+# makes configure take the build hash from the directory name), patched again; removed after
+# installation (the source is /opt/pacemaker-src).
+ENV PCMK_SAN_CONFIGURE_OPTIONS="--prefix=/opt/pacemaker-san --localstatedir=/var --sysconfdir=/etc --disable-fatal-warnings --disable-nls --with-daemon-user=hacluster --with-daemon-group=haclient --with-sanitizers=asan,ubsan"
+RUN git init -q /opt/pacemaker-san-src && cd /opt/pacemaker-san-src \
+    && git fetch -q --depth 1 file:///opt/pacemaker-src HEAD && git checkout -q --detach FETCH_HEAD \
+    && head=$(git rev-parse HEAD) \
+    && { [ "$head" = "${PCMK_COMMIT}" ] || { echo "checked out $head, not ${PCMK_COMMIT}" >&2; exit 1; }; } \
+    && for p in /opt/oracle/patches/*.patch; do \
+        [ -e "$p" ] || continue; echo "applying $p"; git apply --verbose "$p"; \
+    done \
+    && ./autogen.sh \
+    && ./configure ${PCMK_SAN_CONFIGURE_OPTIONS} \
+    && make -j"$(nproc)" \
+    && make install \
+    && cd / && rm -rf /opt/pacemaker-san-src
 
 # ---- What this image redistributes, and where its sources are ----
 COPY write-sources.sh /opt/oracle/write-sources.sh

@@ -24,6 +24,8 @@ lean_version="${LEAN_TOOLCHAIN#leanprover/lean4:v}"
     echo "- Configure options: ${PCMK_CONFIGURE_OPTIONS}"
     echo "- Installed in: /opt/pacemaker"
     echo "- License texts: /opt/pacemaker-src/COPYING, /opt/pacemaker-src/licenses/"
+    echo "- The same source with the same patches is built a second time with sanitizers:"
+    echo "  configure options ${PCMK_SAN_CONFIGURE_OPTIONS}; installed in /opt/pacemaker-san"
     echo
     echo "### Patches applied"
     echo
