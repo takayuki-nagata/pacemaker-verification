@@ -37,16 +37,16 @@ scripts/            checks and setup (see "Checks")
 scripts/lean/       Lean meta-programs: CheckAxioms.lean, SpecLock.lean
 tests/scripts/      unit tests of the Python checks
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
+oracle/             the oracle container image (see "Oracle image")
 docs/               METHODOLOGY.md (what is proved and tested), PUBLISHING.md
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
 ```
 
 Planned, not yet present:
 
-- `oracle/`: a container image (`Containerfile`) that builds Pacemaker 2.1.11 from the
-  submodule, small C harnesses that call internal library functions (for example score
-  arithmetic) and print JSON, and `oracle/patches/` for any instrumentation patch applied
-  at build time.
+- `oracle/harness/`: small C programs that call internal library functions of Pacemaker
+  (for example score arithmetic) and print JSON; built inside jobs against the image's
+  `/opt/pacemaker-src`, not into the image.
 - `difftest/`: the differential-test driver (Python): input generators, normalizers of
   Pacemaker's output, runners that feed the same input to the oracle and to `pcmk-model`,
   and `corpus/` of inputs that once disagreed, each tagged as a model bug, an
@@ -55,6 +55,29 @@ Planned, not yet present:
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
 adding one is a maintainer decision), Python 3 standard library only, git. Scripts take
 these from `PATH` and never change it.
+
+## Oracle image
+
+`oracle/` defines the container image the differential tests run Pacemaker in. Remote CI
+tooling only builds, pulls and runs it; its definition lives here.
+
+- `oracle/Containerfile`: Ubuntu 24.04 (pinned by digest); Pacemaker fetched by the
+  submodule's commit, checked, patched with `oracle/patches/*.patch`, built and installed
+  in `/opt/pacemaker`, with the source and build tree kept in `/opt/pacemaker-src`; elan and
+  the toolchain in `/opt/elan`, both checked by sha256 (`oracle/lean-toolchains.sha256`
+  lists the toolchains `lean-toolchain` may name); `SOURCES.md` for the corresponding
+  source of what the image redistributes (`oracle/write-sources.sh`).
+- `oracle/image-tag.sh`: the only definition of the image tag and build args, a hash of
+  the index entries of `lean-toolchain`, the submodule's gitlink and `oracle/` (without
+  `harness/`). It refuses to run when those differ from the index.
+- `oracle/smoke.sh`: checks a built image (toolchain, build hash, one scheduler input).
+- `.github/workflows/image.yml`: on pushes to `main` that change those inputs (or by
+  hand), builds the image, runs the smoke test and publishes it as
+  `ghcr.io/<owner>/pcmk-verif-ci:<tag>` if that tag does not exist yet.
+
+Changing the toolchain means adding its archive's sha256 to `oracle/lean-toolchains.sha256`
+in the same commit. Patches to Pacemaker go in `oracle/patches/`, never in the submodule.
+Locally, podman runs on the host (`flatpak-spawn --host podman` from a toolbox).
 
 ## Layers
 

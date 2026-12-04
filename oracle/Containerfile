@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The oracle image: Pacemaker built from the commit the upstream/pacemaker submodule records,
+# with oracle/patches/ applied, and the Lean toolchain that lean-toolchain names, for the
+# differential tests and scripts/check_all.sh (on a remote podman host, and later in CI).
+#
+# Every build arg comes from oracle/image-tag.sh, whose tag is a hash of exactly the inputs
+# this build depends on. The args have no defaults on purpose: a missing one fails the build.
+#
+#   eval "$(oracle/image-tag.sh)"   # tag=..., LEAN_TOOLCHAIN=..., PCMK_COMMIT=...
+#   podman build --build-arg LEAN_TOOLCHAIN="$LEAN_TOOLCHAIN" --build-arg PCMK_COMMIT="$PCMK_COMMIT" \
+#       -t pcmk-verif-ci:"$tag" -f oracle/Containerfile oracle
+#
+# Layout inside the image:
+#   /opt/pacemaker       Pacemaker's installation (bin, sbin, lib, share)
+#   /opt/pacemaker-src   the source and build tree, kept for harnesses that use internal headers
+#                        and libraries (libcrmcommon's internal API is not installed)
+#   /opt/elan            elan and the pinned Lean toolchain
+#   /usr/share/doc/pcmk-verif-ci/SOURCES.md   what was built, from which sources
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+# Pacemaker's build dependencies (INSTALL.md, Debian column, with the corosync stack), the
+# tools the checks use (git, python3, xmllint), and zstd for the Lean archive. The tree is
+# mounted from another uid in CI, so git must accept any owner.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        autoconf automake autopoint build-essential ca-certificates curl gettext git libtool \
+        libbz2-dev libcfg-dev libcmap-dev libcorosync-common-dev libcpg-dev libquorum-dev \
+        libglib2.0-dev libgnutls28-dev libltdl-dev libpam0g-dev libqb-dev libxml2-dev \
+        libxml2-utils libxslt1-dev pkg-config python3 uuid-dev xsltproc zstd \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
+
+# ---- Pacemaker, from the recorded commit plus our patches ----
+ARG PCMK_COMMIT
+ENV PCMK_CONFIGURE_OPTIONS="--prefix=/opt/pacemaker --disable-fatal-warnings --disable-nls --with-daemon-user=hacluster --with-daemon-group=haclient"
+COPY patches/ /opt/oracle/patches/
+RUN [ -n "${PCMK_COMMIT}" ] || { echo "PCMK_COMMIT is not set (see oracle/image-tag.sh)" >&2; exit 1; } \
+    && groupadd -r haclient && useradd -r -g haclient -d /var/lib/pacemaker -s /usr/sbin/nologin hacluster \
+    && git init -q /opt/pacemaker-src && cd /opt/pacemaker-src \
+    && git fetch -q --depth 1 https://github.com/ClusterLabs/pacemaker.git "${PCMK_COMMIT}" \
+    && git checkout -q --detach FETCH_HEAD \
+    && head=$(git rev-parse HEAD) \
+    && { [ "$head" = "${PCMK_COMMIT}" ] || { echo "fetched $head, not ${PCMK_COMMIT}" >&2; exit 1; }; } \
+    && for p in /opt/oracle/patches/*.patch; do \
+        [ -e "$p" ] || continue; echo "applying $p"; git apply --verbose "$p"; \
+    done \
+    && ./autogen.sh \
+    && ./configure ${PCMK_CONFIGURE_OPTIONS} \
+    && make -j"$(nproc)" \
+    && make install \
+    && echo /opt/pacemaker/lib > /etc/ld.so.conf.d/pacemaker.conf && ldconfig
+
+# ---- Lean: elan, then the toolchain lean-toolchain names, both checked by sha256 ----
+# The toolchain archive is unpacked where elan keeps toolchains, so elan never downloads it
+# (that download would be unchecked); the check below runs without network to prove it.
+ARG LEAN_TOOLCHAIN
+ENV ELAN_HOME=/opt/elan
+ENV PATH=/opt/elan/bin:/opt/pacemaker/sbin:/opt/pacemaker/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV ELAN_VERSION=v4.5.0 \
+    ELAN_SHA256=797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+COPY lean-toolchains.sha256 /opt/oracle/lean-toolchains.sha256
+RUN [ -n "${LEAN_TOOLCHAIN}" ] || { echo "LEAN_TOOLCHAIN is not set (see oracle/image-tag.sh)" >&2; exit 1; } \
+    && tmp=$(mktemp -d) \
+    && curl -fsSL -o "$tmp/elan.tar.gz" \
+        "https://github.com/leanprover/elan/releases/download/${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz" \
+    && echo "${ELAN_SHA256}  $tmp/elan.tar.gz" | sha256sum -c - \
+    && tar -xzf "$tmp/elan.tar.gz" -C "$tmp" \
+    && "$tmp/elan-init" -y --no-modify-path --default-toolchain none \
+    && case "${LEAN_TOOLCHAIN}" in \
+        leanprover/lean4:v*) ;; \
+        *) echo "unsupported toolchain ${LEAN_TOOLCHAIN}" >&2; exit 1 ;; \
+    esac \
+    && version="${LEAN_TOOLCHAIN#leanprover/lean4:v}" \
+    && sha=$(awk -v t="${LEAN_TOOLCHAIN}" '$1 == t { print $2 }' /opt/oracle/lean-toolchains.sha256) \
+    && { [ -n "$sha" ] || { echo "no sha256 for ${LEAN_TOOLCHAIN} in oracle/lean-toolchains.sha256" >&2; exit 1; }; } \
+    && curl -fsSL -o "$tmp/lean.tar.zst" \
+        "https://github.com/leanprover/lean4/releases/download/v${version}/lean-${version}-linux.tar.zst" \
+    && echo "$sha  $tmp/lean.tar.zst" | sha256sum -c - \
+    && dir="${ELAN_HOME}/toolchains/$(echo "${LEAN_TOOLCHAIN}" | sed 's|/|--|; s|:|---|')" \
+    && mkdir -p "$dir" && tar --zstd -xf "$tmp/lean.tar.zst" -C "$dir" --strip-components=1 \
+    && rm -rf "$tmp"
+RUN --network=none elan default "${LEAN_TOOLCHAIN}" \
+    && version="${LEAN_TOOLCHAIN#leanprover/lean4:v}" \
+    && lean --version | tee /dev/stderr | grep -q "version ${version}[ ,]" \
+    && lake --version
+
+# ---- What this image redistributes, and where its sources are ----
+COPY write-sources.sh /opt/oracle/write-sources.sh
+RUN bash /opt/oracle/write-sources.sh
+
+LABEL org.opencontainers.image.title="pcmk-verif-ci" \
+      org.opencontainers.image.description="Pacemaker oracle and Lean toolchain for differential testing. Sources: /usr/share/doc/pcmk-verif-ci/SOURCES.md" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0" \
+      pcmk.commit="${PCMK_COMMIT}" \
+      lean.toolchain="${LEAN_TOOLCHAIN}" \
+      pcmk-verif-ci.build="1"
+
+WORKDIR /workspace

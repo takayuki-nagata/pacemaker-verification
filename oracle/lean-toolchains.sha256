@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# sha256 of the Linux x86-64 release archive (lean-<version>-linux.tar.zst) of every Lean
+# toolchain lean-toolchain may name. oracle/Containerfile refuses a toolchain missing here.
+# Take the value from the release's asset digest, e.g.:
+#   gh api repos/leanprover/lean4/releases/tags/v4.36.0 --jq '.assets[] | select(.name == "lean-4.36.0-linux.tar.zst") | .digest'
+leanprover/lean4:v4.36.0 2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb

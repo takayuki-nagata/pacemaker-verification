@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Builds the oracle image (oracle/Containerfile) for this revision and publishes it to GHCR,
+# so that a remote podman host or a CI job can pull it instead of building Pacemaker. The tag
+# is oracle/image-tag.sh's, so an image is built at most once per set of inputs.
+name: image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "oracle/**"
+      - "lean-toolchain"
+      - "upstream/pacemaker"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild and push even if the tag exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # The image fetches Pacemaker itself by the gitlink's commit: no submodule checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag and build args
+        id: tag
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          oracle/image-tag.sh | tee "$RUNNER_TEMP/tag.env"
+          # shellcheck disable=SC1091
+          . "$RUNNER_TEMP/tag.env"
+          image="ghcr.io/${OWNER,,}/pcmk-verif-ci"
+          {
+            echo "image=$image"
+            echo "tag=$tag"
+            echo "lean_toolchain=$LEAN_TOOLCHAIN"
+            echo "pcmk_commit=$PCMK_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: podman login ghcr.io -u "$ACTOR" --password-stdin <<< "$TOKEN"
+
+      - name: Already published?
+        id: exists
+        env:
+          REF: ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}
+        run: |
+          if skopeo inspect --raw "docker://$REF" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"; echo "$REF exists"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.exists.outputs.yes != 'true' || inputs.force
+        env:
+          REF: ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}
+          LEAN_TOOLCHAIN: ${{ steps.tag.outputs.lean_toolchain }}
+          PCMK_COMMIT: ${{ steps.tag.outputs.pcmk_commit }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          podman build --layers \
+            --build-arg LEAN_TOOLCHAIN="$LEAN_TOOLCHAIN" --build-arg PCMK_COMMIT="$PCMK_COMMIT" \
+            --label org.opencontainers.image.source="$SOURCE" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            -t "$REF" -f oracle/Containerfile oracle
+          podman images
+
+      - name: Smoke test
+        if: steps.exists.outputs.yes != 'true' || inputs.force
+        env:
+          REF: ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}
+          LEAN_TOOLCHAIN: ${{ steps.tag.outputs.lean_toolchain }}
+          PCMK_COMMIT: ${{ steps.tag.outputs.pcmk_commit }}
+        run: podman run --rm -i "$REF" bash -s -- "$LEAN_TOOLCHAIN" "$PCMK_COMMIT" < oracle/smoke.sh
+
+      - name: Push
+        if: steps.exists.outputs.yes != 'true' || inputs.force
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          podman push "$IMAGE:$TAG"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            podman tag "$IMAGE:$TAG" "$IMAGE:latest"
+            podman push "$IMAGE:latest"
+          fi

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Harnesses are built inside jobs, not into the image (and are not part of the image tag)
+harness/
