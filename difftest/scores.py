@@ -52,10 +52,10 @@ def random_int(rng: random.Random) -> int:
     if kind == 0:
         return rng.choice(BOUNDARY_INTS)
     if kind == 1:
-        return rng.choice(BOUNDARY_INTS) + rng.randint(-3, 3)
+        return rng.choice(BOUNDARY_INTS) + rng.randint(-3, 3)  # beyond C int near INT_MIN/MAX
     if kind == 2:
         return rng.randint(-2 * INF, 2 * INF)
-    return rng.randint(INT_MIN - 10, INT_MAX + 10)  # a few beyond C int: unsupported
+    return rng.randint(INT_MIN, INT_MAX)
 
 
 def random_case(rng: random.Random, word: str) -> str:
@@ -114,6 +114,8 @@ def to_oracle(req: dict) -> str:
     harness may answer it with an error); its answers are not compared."""
     op, inp = req["op"], req["input"]
     h = inp.get("health", {})
+    if not isinstance(h, dict):
+        h = {}  # pcmk-model answers error, which is a disagreement whatever the harness says
     colours = f'{h.get("red", 0)} {h.get("yellow", 0)} {h.get("green", 0)}'
     if op == "add_scores":
         return f'add {inp["a"]} {inp["b"]}'

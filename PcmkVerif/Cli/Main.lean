@@ -78,8 +78,9 @@ def strArg (j : Json) (k : String) : Handler (Option String) := do
 def healthArg (j : Json) : Handler PcmkVerif.Model.HealthScores :=
   match j.getObjVal? "health" with
   | .error _ => pure {}
-  | .ok h => do
+  | .ok h@(.obj _) => do
     pure { red := ← intArgD h "red", yellow := ← intArgD h "yellow", green := ← intArgD h "green" }
+  | .ok _ => throw (.error "health: object expected")
 
 def rcName : PcmkVerif.Model.Rc → String
   | .ok => "ok"
