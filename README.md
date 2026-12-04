@@ -1,0 +1,41 @@
+# pacemaker-verification
+
+A Lean 4 specification, executable model and proofs of parts of
+[Pacemaker](https://github.com/ClusterLabs/pacemaker) 2.1.11, checked against the real
+implementation by differential testing.
+
+**Status:** scaffolding. No part of Pacemaker is modeled yet.
+
+What the project claims, once it claims anything:
+
+- **proved** (by the Lean kernel): the model satisfies the specification;
+- **tested** (differential tests): the model agrees with Pacemaker 2.1.11 on the inputs
+  that were run.
+
+See `docs/METHODOLOGY.md` for the exact meaning of each, and `AGENTS.md` for the layout and
+the rules of work.
+
+## Requirements
+
+- [elan](https://github.com/leanprover/elan) with its `bin` directory on `PATH` (for
+  example by sourcing elan's `env` file from your shell profile); `lean-toolchain` selects
+  Lean `v4.36.0`
+- Python 3 (standard library only)
+- git
+
+## Getting started
+
+```sh
+git clone --recurse-submodules <this repository>
+cd pacemaker-verification
+scripts/setup_local.sh      # git hooks, local excludes, local denylist
+scripts/check_all.sh        # build and run every check
+```
+
+`upstream/pacemaker` is a shallow submodule pinned to the tag `Pacemaker-2.1.11`; after a
+clone without `--recurse-submodules`, run `git submodule update --init`.
+
+## License
+
+GPL-2.0-or-later; see `LICENSE`. Pacemaker itself is GPL-2.0-or-later and
+LGPL-2.1-or-later, and is only referenced as a submodule.

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Installed by scripts/setup_local.sh (core.hooksPath). Checks the commit message.
+set -euo pipefail
+python3 -I "$(git rev-parse --show-toplevel)/scripts/check_public_safety.py" --message "$1"

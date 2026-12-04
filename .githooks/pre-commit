@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Installed by scripts/setup_local.sh (core.hooksPath). Checks what is about to be committed.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+python3 -I scripts/check_public_safety.py --staged
+python3 -I scripts/check_lean_hygiene.py --staged
+if command -v gitleaks >/dev/null; then
+  gitleaks git --pre-commit --staged --redact --no-banner
+fi

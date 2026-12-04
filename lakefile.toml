@@ -1,0 +1,14 @@
+name = "pcmk-verif"
+version = "0.1.0"
+defaultTargets = ["PcmkVerif", "pcmk-model"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "PcmkVerif"
+
+[[lean_exe]]
+name = "pcmk-model"
+root = "PcmkVerif.Cli.Main"

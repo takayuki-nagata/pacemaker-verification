@@ -1,0 +1,179 @@
+# pacemaker-verification: Design and Agent Guide
+
+This file is the authority on how the repository is organized and how work is done in it,
+for people and for AI agents alike. When it disagrees with another document, this file wins
+until the other one is fixed.
+
+## Purpose and scope
+
+The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacemaker)
+2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
+checks the model against the real implementation with differential tests.
+
+What the project claims has two parts, and documents must keep them apart:
+
+- **Proved:** the model satisfies the specification (`PcmkVerif.Proofs`), checked by the
+  Lean kernel, with the trusted base listed in `docs/METHODOLOGY.md`.
+- **Tested:** the model agrees with Pacemaker 2.1.11 on the inputs the differential tests
+  ran. This is evidence, not proof.
+
+Never write that Pacemaker, or any part of it, is "verified" or "bug-free" without that
+qualification.
+
+The work proceeds by subsystem, smallest and most self-contained first: score arithmetic,
+rule and date evaluation, resource placement, colocation and ordering with the transition
+graph, then the controller's state machine.
+
+## Repository layout
+
+```
+PcmkVerif/Spec/     specification: declarative statements (recorded in spec.lock)
+PcmkVerif/Model/    executable model that follows the C code
+PcmkVerif/Proofs/   theorems: Model satisfies Spec
+PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
+PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
+spec.lock           pretty-printed statements of every Spec declaration
+scripts/            checks and setup (see "Checks")
+scripts/lean/       Lean meta-programs: CheckAxioms.lean, SpecLock.lean
+tests/scripts/      unit tests of the Python checks
+upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
+docs/               METHODOLOGY.md (what is proved and tested), PUBLISHING.md
+.githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
+```
+
+Planned, not yet present:
+
+- `oracle/`: a container image (`Containerfile`) that builds Pacemaker 2.1.11 from the
+  submodule, small C harnesses that call internal library functions (for example score
+  arithmetic) and print JSON, and `oracle/patches/` for any instrumentation patch applied
+  at build time.
+- `difftest/`: the differential-test driver (Python): input generators, normalizers of
+  Pacemaker's output, runners that feed the same input to the oracle and to `pcmk-model`,
+  and `corpus/` of inputs that once disagreed, each tagged as a model bug, an
+  implementation bug or an intended difference.
+
+Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
+adding one is a maintainer decision), Python 3 standard library only, git. Scripts take
+these from `PATH` and never change it.
+
+## Layers
+
+| Layer | Contents | Rules |
+|---|---|---|
+| `Spec` | Types and propositions saying what Pacemaker should do, written from the documentation (*Pacemaker Explained*), not from the C code | Imports neither `Model`, `Proofs` nor `Cli`. Every declaration is recorded in `spec.lock`. Changes need the maintainer's approval |
+| `Model` | Computable functions that follow the C implementation | May import `Spec`. No `partial`; every definition is total and computable |
+| `Proofs` | `theorem`s relating `Model` to `Spec` | Only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`) |
+| `Cli` | `pcmk-model`: reads `{"op": ..., "input": ...}` per line, answers `{"ok": ...}`, `{"unsupported": ...}` or `{"error": ...}` | Nothing imports it. `partial` is allowed here (I/O loops) |
+
+When the model and the specification disagree, do not bend either to match the other
+without recording why: the disagreement is a finding about Pacemaker or about our reading of
+its documentation. The model answers `unsupported` for inputs outside the modeled subset;
+it never guesses.
+
+### Traceability
+
+Every `Model` definition names what it models in its docstring:
+
+```
+upstream: lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11
+```
+
+Read the upstream source in `upstream/pacemaker` (`git submodule update --init` after a
+fresh clone). Never edit files inside the submodule; `scripts/check_upstream.sh` fails if
+anything there changed. Move the submodule to another release only when the maintainer
+decides to.
+
+## Checks
+
+`scripts/check_all.sh` runs, in order:
+
+1. `lake build` and `lake exe pcmk-model --version`
+2. `scripts/check_lean_hygiene.py`: forbidden constructs and the import direction (below)
+3. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
+4. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
+   depends only on the standard axioms
+5. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
+6. `python3 -I -m unittest discover -s tests/scripts`
+7. `scripts/check_public_safety.py --tree` (see "Public safety")
+
+CI (`.github/workflows/ci.yml`) runs the same script after building with
+`leanprover/lean-action`, which also re-checks the compiled declarations with
+`leanchecker`.
+
+## Agent workflow rules
+
+### Before every commit (mandatory)
+
+Run `scripts/check_all.sh`; do not commit unless it passes. Never bypass the git hooks
+(`--no-verify`, `core.hooksPath` changes, `-c` overrides); if a hook is wrong, fix the hook
+in its own change.
+
+### Forbidden in `PcmkVerif/`
+
+`sorry`, `admit`, any `axiom` declaration, `native_decide`, `implemented_by`, `extern`,
+`unsafe`, `Lean.ofReduceBool`, `Lean.trustCompiler`, `debug.skipKernelTC`, and `partial`
+outside `Cli`. `check_lean_hygiene.py` rejects them in the source and `CheckAxioms.lean`
+rejects their effect in the compiled environment. Do not work around either check (for
+example with macros that expand to a forbidden construct); a proof that needs one of them is
+not finished.
+
+### Specification changes
+
+`Spec` and `spec.lock` define what the project claims. An agent may propose a change, but
+does not make it on its own authority:
+
+1. explain the change and why it is needed (a documented behavior, an observed behavior,
+   a mistake in the old statement);
+2. run `lake env lean --run scripts/lean/SpecLock.lean --update` and show the diff of
+   `spec.lock`;
+3. wait for the maintainer's approval before committing it.
+
+Weakening a statement so that a proof goes through is a specification change.
+
+### Dividing work among agents
+
+- Implementing, proving and fixing stay in one agent: a proof is a tight loop of writing,
+  checking and reading errors, and a new agent would have to rebuild the context.
+- Use a separate agent for what gains from fresh eyes or a short report: an independent
+  review of a finished change (above all, whether each theorem states what its docstring
+  and the documents claim, and whether `Spec` matches Pacemaker's documentation); running a
+  long check and reporting the verdict with its decisive log lines; broad searches of the
+  upstream source.
+- A reviewer does not take the author's word: it reads the code, the statements and the
+  logs itself, and confirms that results belong to the commit under review.
+- Give each agent the commit, the files and the question; it starts without context.
+
+### Commits
+
+One logical change per commit. Messages describe the change by its content. They do not
+refer to local notes, plans or item numbers kept outside the repository.
+
+## Public safety
+
+The repository is private for now and is meant to become public. Nothing environment-specific
+or private may enter it: no absolute paths of anyone's home directory, host or container
+names, private addresses, credentials or tokens, and no references to notes, plans or other
+files kept only locally. This applies to file contents, file names, commit messages and
+author identities.
+
+`scripts/check_public_safety.py` enforces this with two sets of rules:
+
+- generic rules kept in the repository, which also run in CI over the whole history
+  (`.github/workflows/public-safety.yml`, together with gitleaks); and
+- a local denylist kept in the git directory (never committed), which the git hooks apply
+  before every commit and push. `scripts/setup_local.sh` creates it; maintainers add
+  entries to it. Do not copy its contents anywhere.
+
+Run `scripts/setup_local.sh` once after cloning. A finding is fixed by removing the text.
+A generic rule may be waived for a line with `public-safety: allow <rule> <reason>`, or for
+files in `.public-safety-allow`, only for text that is meant to be public (for example a
+documentation example); secrets and local denylist entries cannot be waived.
+`docs/PUBLISHING.md` has the checklist for making the repository public.
+
+## Upstream and licensing
+
+This project is licensed under GPL-2.0-or-later (`LICENSE`). Pacemaker is licensed under
+GPL-2.0-or-later and LGPL-2.1-or-later; the model follows its code, so keep the project's
+license compatible with both. Upstream is referenced through the submodule only; do not
+copy upstream files into the repository (test inputs derived from upstream's test corpus
+keep their origin in a comment or a sidecar file).

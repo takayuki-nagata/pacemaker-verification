@@ -1,0 +1,4 @@
+[submodule "upstream/pacemaker"]
+	path = upstream/pacemaker
+	url = https://github.com/ClusterLabs/pacemaker.git
+	shallow = true
