@@ -7,22 +7,31 @@ until the other one is fixed.
 ## Purpose and scope
 
 The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacemaker)
-2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
-checks the model against the real implementation with differential tests.
+2.1.11 in Lean 4, builds an executable model of them, proves properties of the model,
+explores the model's behaviours exhaustively within bounds, and checks the model against
+the real implementation with differential tests and, for the daemons, by validating traces
+of a multi-node test cluster.
 
-What the project claims has two parts, and documents must keep them apart:
+What the project claims has three parts, and documents must keep them apart:
 
 - **Proved:** the model satisfies the specification (`PcmkVerif.Proofs`), checked by the
   Lean kernel, with the trusted base listed in `docs/METHODOLOGY.md`.
+- **Explored:** the model satisfies a stated property in every state reachable within
+  stated bounds (numbers of nodes, steps, client requests and faults of each kind), found
+  by exhaustive enumeration. This holds only within those bounds.
 - **Tested:** the model agrees with Pacemaker 2.1.11 on the inputs the differential tests
-  ran. This is evidence, not proof.
+  ran, or on the traces the test bed recorded. This is evidence, not proof.
 
-Never write that Pacemaker, or any part of it, is "verified" or "bug-free" without that
-qualification.
+Claims about the distributed behaviour of the daemons hold relative to the fault model and
+the assumptions about the environment stated in `docs/METHODOLOGY.md` ("Fault model").
+Never write that Pacemaker, or any part of it, is "verified" or "bug-free" without these
+qualifications.
 
-The work proceeds by subsystem, smallest and most self-contained first: score arithmetic,
-rule and date evaluation, resource placement, colocation and ordering with the transition
-graph, then the controller's state machine.
+The work proceeds by subsystem, smallest and most self-contained first: score arithmetic;
+then the distributed behaviour of the daemons under faults and concurrent client commands
+(the attribute manager, the CIB, the controller, fencing), with a multi-node test bed;
+then the scheduler (rule and date evaluation, resource placement, colocation and ordering
+with the transition graph).
 
 ## Repository layout
 

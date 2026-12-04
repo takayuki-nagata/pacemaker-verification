@@ -11,6 +11,11 @@
    docstring.
 3. **Proofs** (`PcmkVerif.Proofs`): theorems that the model satisfies the specification.
 
+For the daemons, which react to messages, timers, client commands and faults on several
+nodes, the model is a transition system: a global state made of every node's local state,
+the messages in flight and the membership, and one step per event. The specification then
+states properties of the reachable states and of the runs.
+
 Keeping the specification apart from the model is deliberate: a model copied from the C
 code reproduces the code's bugs, and a proof that "the model does what the model does"
 says nothing. The specification is the independent reading; where the two cannot be
@@ -29,6 +34,25 @@ input. Trusted base:
 - the statements themselves: a theorem is only as meaningful as its statement, which is why
   `Spec` changes are reviewed.
 
+## What is explored
+
+An exploration enumerates every state of a model reachable within stated bounds (for
+example 3 nodes, 12 steps, 2 client requests, one partition and one hang) and checks stated
+properties in each. A complete exploration supports the claim: the model satisfies the
+property in every state reachable within those bounds. It says nothing beyond them. Only
+complete enumerations count; random walks find bugs but support no claim. The explorer is
+a `Model`-layer program under the same rules (total, computable, no forbidden constructs);
+the trusted base adds the explorer's code and the bounds as recorded in the campaign.
+
+Which method a property gets depends on its kind:
+
+- **Safety** (nothing bad happens, for example a resource is not started elsewhere before
+  its node is known to be fenced): proved as an inductive invariant over every event of the
+  fault model where possible, and explored within bounds to find counterexamples early.
+- **Liveness** (something good eventually happens, for example a single DC after the
+  faults stop): it needs fairness and eventual stability, which are not modeled; it is only
+  explored in a bounded form, "within k steps after the last fault".
+
 ## What is tested
 
 The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: tools such as
@@ -41,6 +65,52 @@ not counted as agreement.
 Agreement on the tested inputs is evidence that the model follows the implementation; it is
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the
 model, a bug of Pacemaker, or an intended difference.
+
+Distributed behaviour is tested by trace validation: a multi-node test cluster runs
+Pacemaker 2.1.11 under injected faults and concurrent client commands, its logs are reduced
+to a trace of events, and the model decides whether the trace is one of its behaviours. A
+rejected trace is a bug of the model or of Pacemaker. Independently of the model, the test
+bed checks properties visible from outside (for example a resource active on two nodes)
+and runs Pacemaker built with sanitizers.
+
+## Fault model
+
+Claims about distributed behaviour hold relative to this fault model and these
+assumptions. The vocabulary is `coverage/faults.json`, shared by the models and the test
+bed; each area lists the faults it considers (`coverage/<area>.json`, `fault_model`).
+
+- **delay:** any message may be delayed relative to any local event: the model interleaves
+  delivery with every local step. Timers and timeouts fire nondeterministically, which
+  over-approximates real time: a counterexample may need an ordering that the configured
+  timeouts exclude, and is then classified as not a bug.
+- **partition:** the membership splits and later merges.
+- **hang:** a node stops and resumes. It is removed from the membership but keeps its own,
+  stale view and may act on it (timers, agent results, client requests) before it learns
+  of the change.
+- **crash-reboot:** a node loses its volatile state (transient attributes, operation
+  history, queued messages) and rejoins with the CIB on its disk, possibly an old one.
+- **daemon-crash:** one daemon loses its state and is respawned; the others keep theirs.
+- **fence-failure** and **agent-failure:** a fencing request or a resource operation ends
+  with success, failure or timeout, after any delay.
+
+Client commands (the tools that change attributes, the CIB or resources) arrive at any
+node at any time, interleaved with messages and faults; what a command's success
+guarantees is part of the specification.
+
+Assumed, and therefore not covered: the correctness of corosync (agreement on membership
+and total order of messages within a view), the absence of Byzantine behaviour, and
+reliable disks. Clock skew is not modeled yet. Asymmetric partitions may break corosync's
+assumptions; the test bed uses them as stress only.
+
+## Inventory
+
+Suspected bugs are kept in `findings/` (one file each, with status, evidence and whether
+upstream's development branch still has the problem). The scope of the search is kept in
+`coverage/<area>.json` (targets with goals, the faults considered, what is out of scope),
+and every run that a claim rests on is a campaign in `coverage/campaigns/` (commit,
+parameters, results, and where each failure was triaged). `python3 -I
+scripts/inventory.py report` shows the findings and, per target and per fault, what has
+been reached.
 
 ## Current claims
 
