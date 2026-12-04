@@ -40,7 +40,8 @@ behaviour hold relative to this fault model; see `docs/METHODOLOGY.md`.
 
 ## Campaigns: `campaigns/C-NNNN.json`
 
-One record per run, numbered by `python3 -I scripts/inventory.py add-campaign FILE`.
+One record per run, numbered by `python3 -I scripts/inventory.py add-campaign FILE`
+(`difftest/run.py --campaign FILE` writes such a file for a differential test).
 Common keys: `date`, `kind`,
 `area`, `targets` (of that area and of the same kind), `commit` (full id of the commit that
 ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `result` and
@@ -52,6 +53,8 @@ ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `re
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
 | `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
 
-A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
+A `difftest` result may split its counts by target in `by_target` (target -> the four
+counts), as `difftest/run.py` does; the report then credits each target with its own
+counts. A campaign with failures lists in `triage` where each went: `{"finding": "F-NNNN"}` or
 `{"corpus": "difftest/corpus/..."}`. Only a complete exploration (`complete: true`)
 supports an *explored* claim.

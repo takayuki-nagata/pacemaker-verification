@@ -29,20 +29,32 @@ class Disagreement:
     oracle: object
 
 
+OUTCOMES = ("agree", "disagree", "skipped")
+
+
 @dataclass
 class Summary:
     agree: int = 0
     skipped: int = 0
     disagreements: list[Disagreement] = field(default_factory=list)
+    by_op: dict[str, dict[str, int]] = field(default_factory=dict)  # op -> outcome -> count
 
     @property
     def compared(self) -> int:
         return self.agree + len(self.disagreements)
 
+    def count(self, op: object, outcome: str) -> None:
+        tally = self.by_op.setdefault(str(op), dict.fromkeys(OUTCOMES, 0))
+        tally[outcome] += 1
+
     def add(self, other: "Summary") -> None:
         self.agree += other.agree
         self.skipped += other.skipped
         self.disagreements.extend(other.disagreements)
+        for op, tally in other.by_op.items():
+            mine = self.by_op.setdefault(op, dict.fromkeys(OUTCOMES, 0))
+            for k in OUTCOMES:
+                mine[k] += tally[k]
 
 
 def compare(requests: Sequence[dict], model: Sequence[object], oracle: Sequence[object]) -> Summary:
@@ -54,12 +66,16 @@ def compare(requests: Sequence[dict], model: Sequence[object], oracle: Sequence[
         )
     summary = Summary()
     for req, m, o in zip(requests, model, oracle):
+        op = req.get("op") if isinstance(req, dict) else None
         if isinstance(m, dict) and set(m) == {"unsupported"}:
             summary.skipped += 1
+            summary.count(op, "skipped")
         elif isinstance(m, dict) and isinstance(o, dict) and set(m) == {"ok"} and m == o:
             summary.agree += 1
+            summary.count(op, "agree")
         else:
             summary.disagreements.append(Disagreement(req, m, o))
+            summary.count(op, "disagree")
     return summary
 
 

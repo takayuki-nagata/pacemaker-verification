@@ -137,7 +137,8 @@ formats are in `findings/README.md` and `coverage/README.md`, and
   as a finding (when Pacemaker or its documentation may be wrong) or in the regression
   corpus (when the model was wrong). A campaign with failures names where each went.
 - Every differential test, exploration or trace validation whose result a document cites
-  is recorded as a campaign (`scripts/inventory.py add-campaign`), run on a committed tree.
+  is recorded as a campaign (`difftest/run.py --campaign`, then
+  `scripts/inventory.py add-campaign`), run on a committed tree.
 - Before reporting a finding upstream, check whether upstream's development branch still
   has the problem and record it in `upstream_main`.
 - A suspected bug that may be a security problem is not committed before it is disclosed;

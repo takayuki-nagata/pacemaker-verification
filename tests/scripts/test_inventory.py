@@ -243,6 +243,27 @@ class InventoryTest(unittest.TestCase):
 
     # campaigns
 
+    def test_by_target_credits_each_target(self):
+        self.fx.areas["scores"]["targets"].append(
+            {"id": "scores/parse", "kind": "difftest", "description": "parse", "upstream": [],
+             "goal": {"compared": 5}})
+        c = self.fx.campaigns["C-0001"]
+        c["targets"] = ["scores/add", "scores/parse"]
+        c["result"]["by_target"] = {
+            "scores/add": {"compared": 4, "agree": 3, "disagree": 1, "skipped": 0},
+            "scores/parse": {"compared": 8, "agree": 8, "disagree": 0, "skipped": 0},
+        }
+        inv = inventory.check(self.fx.write(), None)
+        self.assertEqual(inv.errors, [])
+        text = inventory.report(inv)
+        self.assertRegex(text, r"scores/add\s+difftest\s+open\s+compared 4/10, disagree 1")
+        self.assertRegex(text, r"scores/parse\s+difftest\s+reached\s+compared 8/5, disagree 0")
+
+    def test_by_target_must_add_up(self):
+        self.fx.campaigns["C-0001"]["result"]["by_target"] = {
+            "scores/add": {"compared": 2, "agree": 1, "disagree": 1, "skipped": 0}}
+        self.assertProblem("the compared counts do not add up")
+
     def test_failures_need_triage(self):
         del self.fx.campaigns["C-0001"]["triage"]
         self.assertProblem("result.disagree is 1: record the triage")

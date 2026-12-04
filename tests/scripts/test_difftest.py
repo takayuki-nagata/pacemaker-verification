@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from difftest import driver, scores  # noqa: E402
+from difftest import driver, run, scores  # noqa: E402
 
 PY = sys.executable
 
@@ -38,6 +38,14 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((s.agree, s.skipped, len(s.disagreements), s.compared), (1, 1, 3, 4))
         self.assertEqual([d.request["input"] for d in s.disagreements], [2, 3, 4])
 
+    def test_tallies_by_operation(self):
+        reqs = [{"op": "a", "input": 1}, {"op": "a", "input": 2}, {"op": "b", "input": 3}]
+        s = driver.compare(reqs, [{"ok": 1}, {"unsupported": "r"}, {"ok": 1}],
+                           [{"ok": 1}, {"ok": 1}, {"ok": 2}])
+        s.add(driver.compare(reqs[:1], [{"ok": 1}], [{"ok": 1}]))
+        self.assertEqual(s.by_op, {"a": {"agree": 2, "disagree": 0, "skipped": 1},
+                                   "b": {"agree": 0, "disagree": 1, "skipped": 0}})
+
     def test_count_mismatch_is_an_error(self):
         with self.assertRaises(ValueError):
             driver.compare([{}], [], [{}])
@@ -52,6 +60,21 @@ class CompareTest(unittest.TestCase):
     def test_run_fails_on_exit_status(self):
         with self.assertRaises(RuntimeError):
             driver.run_lines([PY, "-I", "-c", "import sys; sys.exit(3)"], ["x"])
+
+
+class CampaignTest(unittest.TestCase):
+    def test_record(self):
+        reqs = [{"op": "add_scores", "input": 1}, {"op": "char2score", "input": 2},
+                {"op": "char2score", "input": 3}]
+        s = driver.compare(reqs, [{"ok": 1}, {"ok": 1}, {"unsupported": "r"}],
+                           [{"ok": 1}, {"ok": 2}, {"ok": 1}])
+        rec = run.campaign("scores", s, 3, 7, "f" * 40, "tag")
+        self.assertEqual(rec["targets"], ["scores/add_scores", "scores/char2score"])
+        self.assertEqual(rec["result"]["by_target"]["scores/char2score"],
+                         {"compared": 1, "agree": 0, "disagree": 1, "skipped": 1})
+        self.assertEqual((rec["result"]["compared"], rec["result"]["skipped"]), (2, 1))
+        self.assertEqual((rec["params"], rec["image"], rec["kind"]), ({"seed": 3, "count": 7}, "tag", "difftest"))
+        self.assertNotIn("id", rec)
 
 
 class ScoresTest(unittest.TestCase):

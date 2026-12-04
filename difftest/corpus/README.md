@@ -5,13 +5,15 @@ Inputs on which `pcmk-model` and Pacemaker once disagreed, one directory per sub
 
 ```json
 {"request": {"op": "...", "input": {...}}, "class": "model-bug", "note": "what was wrong"}
+{"request": {"op": "...", "input": {...}}, "class": "implementation-bug", "finding": "F-0002", "note": "..."}
 ```
 
 `class` is one of:
 
 - `model-bug`: the model did not follow Pacemaker; fixed in the model.
 - `implementation-bug`: Pacemaker does something its documentation says it should not;
-  the model follows Pacemaker, and the finding is described in `note`.
+  the model follows Pacemaker. The line names the finding (`"finding": "F-NNNN"`, a file
+  in `findings/`) and `note` says briefly what differs.
 - `intended`: a difference kept on purpose, with the reason in `note`; the model answers
   `unsupported` for such inputs, so that replaying them skips rather than fails.
 

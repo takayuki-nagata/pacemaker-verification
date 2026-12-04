@@ -552,6 +552,8 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
         if is_count(result.get("compared")) and is_count(result.get("agree")) and is_count(result.get("disagree")):
             if result["compared"] != result["agree"] + result["disagree"]:
                 inv.err(path, "result.compared must equal agree + disagree")
+        if "by_target" in result:
+            check_by_target(inv, path, ts, result)
     elif kind == "explore" and "bounds" in params:
         check_bounds(inv, path, "params.bounds", params["bounds"], fault_model)
     elif kind == "trace":
@@ -578,6 +580,27 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
         inv.err(path, f"triage entry {t!r}: needs an existing {{\"finding\"}} or {{\"corpus\"}}")
     if is_count(failures) and failures > 0 and not triage:
         inv.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
+
+
+DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
+
+
+def check_by_target(inv: Inventory, path: Path, targets: list, result: dict) -> None:
+    """result.by_target of a difftest: the counts split by target, adding up to the totals."""
+    bt = result["by_target"]
+    if not isinstance(bt, dict) or set(bt) != set(targets):
+        inv.err(path, "result.by_target must have exactly the campaign's targets as keys")
+        return
+    for t, counts in bt.items():
+        if not (isinstance(counts, dict) and set(counts) == set(DIFFTEST_COUNTS)
+                and all(is_count(v) for v in counts.values())):
+            inv.err(path, f"result.by_target.{t} needs the counts {', '.join(DIFFTEST_COUNTS)}")
+            return
+        if counts["compared"] != counts["agree"] + counts["disagree"]:
+            inv.err(path, f"result.by_target.{t}: compared must equal agree + disagree")
+    for k in DIFFTEST_COUNTS:
+        if sum(c[k] for c in bt.values()) != result.get(k):
+            inv.err(path, f"result.by_target: the {k} counts do not add up to result.{k}")
 
 
 def check_corpus(inv: Inventory, finding_ids: set[str]) -> None:
@@ -649,8 +672,9 @@ def report(inv: Inventory) -> str:
             cs = by_target.get(tid, [])
             ids = ", ".join(c["id"] for c in cs) or "none"
             if kind == "difftest":
-                total = sum(c["result"]["compared"] for c in cs)
-                fails = sum(c["result"]["disagree"] for c in cs)
+                counts = [c["result"].get("by_target", {}).get(tid, c["result"]) for c in cs]
+                total = sum(n["compared"] for n in counts)
+                fails = sum(n["disagree"] for n in counts)
                 state = "reached" if total >= goal["compared"] else "open"
                 line = f"compared {total}/{goal['compared']}, disagree {fails}"
             elif kind == "trace":
