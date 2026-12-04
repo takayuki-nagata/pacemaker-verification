@@ -74,24 +74,33 @@ inductive ScanResult where
   | erange
   deriving Repr, DecidableEq
 
+/-- Split an optional sign off the front: whether it was `-`, and the rest.
+
+upstream: C library `strtoll` (sign handling), used by lib/common/strings.c:scan_ll -/
+def splitSign : List Char → Bool × List Char
+  | '-' :: r => (true, r)
+  | '+' :: r => (false, r)
+  | r => (false, r)
+
+/-- The value of a run of decimal digits after an optional minus sign: no digits is
+`EINVAL`, a value beyond `long long` is `ERANGE`.
+
+upstream: C library `strtoll` (conversion), used by lib/common/strings.c:scan_ll -/
+def scanDigits (negative : Bool) (digits : List Char) : ScanResult :=
+  if digits.isEmpty then .einval
+  else
+    let magnitude : Int := Nat.ofDigitChars 10 digits 0
+    let value := if negative then -magnitude else magnitude
+    if value < llongMin ∨ value > llongMax then .erange else .ok value
+
 /-- Scan a base-10 `long long` the way `strtoll(text, &end, 10)` does in the C locale:
 leading white space, an optional sign, then the longest run of decimal digits; anything
 after the digits is ignored.
 
 upstream: lib/common/strings.c:pcmk__scan_ll @ Pacemaker-2.1.11 (and `scan_ll`) -/
 def scanLL (cs : List Char) : ScanResult :=
-  let rest := cs.dropWhile isCSpace
-  let (negative, rest) : Bool × List Char :=
-    match rest with
-    | '-' :: r => (true, r)
-    | '+' :: r => (false, r)
-    | r => (false, r)
-  let digits := rest.takeWhile Char.isDigit
-  if digits.isEmpty then .einval
-  else
-    let magnitude : Int := Nat.ofDigitChars 10 digits 0
-    let value := if negative then -magnitude else magnitude
-    if value < llongMin ∨ value > llongMax then .erange else .ok value
+  let signed := splitSign (cs.dropWhile isCSpace)
+  scanDigits signed.1 (signed.2.takeWhile Char.isDigit)
 
 /-- Standard Pacemaker return codes that `pcmk_parse_score` can return. -/
 inductive Rc where
