@@ -12,9 +12,10 @@
 3. **Proofs** (`PcmkVerif.Proofs`): theorems that the model satisfies the specification.
 
 For the daemons, which react to messages, timers, client commands and faults on several
-nodes, the model is a transition system: a global state made of every node's local state,
-the messages in flight and the membership, and one step per event. The specification then
-states properties of the reachable states and of the runs.
+nodes, the model is to be a transition system: a global state made of every node's local
+state, the messages in flight and the membership, and one step per event. The
+specification will then state properties of the reachable states and of the runs. No such
+model exists yet; this section and the next ones say how it will be claimed and checked.
 
 Keeping the specification apart from the model is deliberate: a model copied from the C
 code reproduces the code's bugs, and a proof that "the model does what the model does"
@@ -36,13 +37,20 @@ input. Trusted base:
 
 ## What is explored
 
-An exploration enumerates every state of a model reachable within stated bounds (for
-example 3 nodes, 12 steps, 2 client requests, one partition and one hang) and checks stated
-properties in each. A complete exploration supports the claim: the model satisfies the
-property in every state reachable within those bounds. It says nothing beyond them. Only
-complete enumerations count; random walks find bugs but support no claim. The explorer is
-a `Model`-layer program under the same rules (total, computable, no forbidden constructs);
-the trusted base adds the explorer's code and the bounds as recorded in the campaign.
+No exploration has been made yet. An exploration enumerates every state of a model
+reachable within stated bounds (for example 3 nodes, 12 steps, 2 client requests, one
+partition and one hang) and checks stated properties of each state or, for bounded
+properties of runs, of each run. A complete exploration supports the claim: the model
+satisfies the property in every state (or run) reachable within those bounds. It says
+nothing beyond them. Only complete enumerations count; random walks find bugs but support
+no claim.
+
+The explorer is a `Model`-layer program under the same rules (total, computable, no
+forbidden constructs), but its verdict comes from running compiled code, not from the
+kernel. The trusted base of an explored claim therefore adds the explorer's code, the Lean
+compiler and runtime, the C compiler that builds them, and the record of the run (bounds,
+`complete`, number of states), which `scripts/inventory.py` checks for shape only. A
+property that matters is proved where possible.
 
 Which method a property gets depends on its kind:
 
@@ -66,12 +74,12 @@ Agreement on the tested inputs is evidence that the model follows the implementa
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the
 model, a bug of Pacemaker, or an intended difference.
 
-Distributed behaviour is tested by trace validation: a multi-node test cluster runs
-Pacemaker 2.1.11 under injected faults and concurrent client commands, its logs are reduced
-to a trace of events, and the model decides whether the trace is one of its behaviours. A
-rejected trace is a bug of the model or of Pacemaker. Independently of the model, the test
-bed checks properties visible from outside (for example a resource active on two nodes)
-and runs Pacemaker built with sanitizers.
+Distributed behaviour is to be tested by trace validation (not built yet): a multi-node
+test cluster runs Pacemaker 2.1.11 under injected faults and concurrent client commands,
+its logs are reduced to a trace of events, and the model decides whether the trace is one
+of its behaviours. A rejected trace is a bug of the model or of Pacemaker. Independently of
+the model, the test bed is to check properties visible from outside (for example a
+resource active on two nodes) and to run Pacemaker built with sanitizers.
 
 ## Fault model
 
@@ -79,8 +87,8 @@ Claims about distributed behaviour hold relative to this fault model and these
 assumptions. The vocabulary is `coverage/faults.json`, shared by the models and the test
 bed; each area lists the faults it considers (`coverage/<area>.json`, `fault_model`).
 
-- **delay:** any message may be delayed relative to any local event: the model interleaves
-  delivery with every local step. Timers and timeouts fire nondeterministically, which
+- **delay:** any message may be delayed relative to any local event: the models are to
+  interleave delivery with every local step. Timers and timeouts fire nondeterministically, which
   over-approximates real time: a counterexample may need an ordering that the configured
   timeouts exclude, and is then classified as not a bug.
 - **partition:** the membership splits and later merges.
@@ -147,11 +155,12 @@ requests, with random values for `red`, `yellow` and `green`.
 
 Finding about Pacemaker (`findings/F-0001.md`): `pcmk__add_scores` adds its arguments
 before checking them, so arguments near the limits of `int` (for example `INT_MAX` and 1)
-overflow a signed `int`, which is undefined behaviour in C. The overflowed sum is never returned, and the tests
-agree on such inputs with the build in the oracle image.
+overflow a signed `int`, which is undefined behaviour in C. The overflowed sum is never
+returned, and the tests agree on such inputs with the build in the oracle image.
 
-Not covered: how the scheduler sets `red`, `yellow` and `green` from the node health
-options (they are inputs here), and strings that are not ASCII.
+Not covered (as `out_of_scope` in `coverage/scores.json`): how the scheduler sets `red`,
+`yellow` and `green` from the node health options (they are inputs here), strings that are
+not ASCII or contain NUL, and integers beyond a C `int`.
 
 ## What is not covered
 

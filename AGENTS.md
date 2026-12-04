@@ -7,20 +7,23 @@ until the other one is fixed.
 ## Purpose and scope
 
 The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacemaker)
-2.1.11 in Lean 4, builds an executable model of them, proves properties of the model,
-explores the model's behaviours exhaustively within bounds, and checks the model against
-the real implementation with differential tests and, for the daemons, by validating traces
-of a multi-node test cluster.
+2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
+checks the model against the real implementation with differential tests. For the daemons
+it is to add exhaustive exploration of the model within bounds and the validation of
+traces recorded on a multi-node test cluster; neither exists yet.
 
-What the project claims has three parts, and documents must keep them apart:
+What the project claims has three kinds, and documents must keep them apart. So far only
+proved and tested claims have been made (see "Current claims" in `docs/METHODOLOGY.md`):
 
 - **Proved:** the model satisfies the specification (`PcmkVerif.Proofs`), checked by the
   Lean kernel, with the trusted base listed in `docs/METHODOLOGY.md`.
-- **Explored:** the model satisfies a stated property in every state reachable within
-  stated bounds (numbers of nodes, steps, client requests and faults of each kind), found
-  by exhaustive enumeration. This holds only within those bounds.
+- **Explored:** the model satisfies a stated property in every state, or every run,
+  reachable within stated bounds (numbers of nodes, steps, client requests and faults of
+  each kind), found by exhaustive enumeration. This holds only within those bounds, and
+  its trusted base is larger than that of a proof (see `docs/METHODOLOGY.md`).
 - **Tested:** the model agrees with Pacemaker 2.1.11 on the inputs the differential tests
-  ran, or on the traces the test bed recorded. This is evidence, not proof.
+  ran (and, once the test bed exists, on the traces it records). This is evidence, not
+  proof.
 
 Claims about the distributed behaviour of the daemons hold relative to the fault model and
 the assumptions about the environment stated in `docs/METHODOLOGY.md` ("Fault model").
@@ -144,7 +147,8 @@ formats are in `findings/README.md` and `coverage/README.md`, and
 - Every disagreement, failed proof attempt that reveals a difference between `Model` and
   `Spec`, counterexample of an exploration and violation seen in a test run ends up either
   as a finding (when Pacemaker or its documentation may be wrong) or in the regression
-  corpus (when the model was wrong). A campaign with failures names where each went.
+  corpus (when the model was wrong). A campaign with failures lists the findings and
+  corpus files its failures were triaged to.
 - Every differential test, exploration or trace validation whose result a document cites
   is recorded as a campaign (`difftest/run.py --campaign`, then
   `scripts/inventory.py add-campaign`), run on a committed tree.

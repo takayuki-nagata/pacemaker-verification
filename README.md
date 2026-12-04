@@ -10,10 +10,10 @@ tested; see "Current claims" in `docs/METHODOLOGY.md`. Nothing else is modeled y
 What the project claims:
 
 - **proved** (by the Lean kernel): the model satisfies the specification;
-- **explored** (exhaustive enumeration): the model satisfies a property in every state
-  reachable within stated bounds;
-- **tested** (differential tests, trace validation): the model agrees with Pacemaker
-  2.1.11 on the inputs and runs that were made.
+- **explored** (exhaustive enumeration, planned for the daemons; none yet): the model
+  satisfies a property in every state reachable within stated bounds;
+- **tested** (differential tests; trace validation is planned): the model agrees with
+  Pacemaker 2.1.11 on the inputs that were run.
 
 Suspected bugs of Pacemaker are kept in `findings/`, and the scope of the search and every
 run made in `coverage/`; `python3 -I scripts/inventory.py report` summarizes both.
