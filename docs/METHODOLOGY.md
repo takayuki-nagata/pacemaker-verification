@@ -49,7 +49,9 @@ model, a bug of Pacemaker, or an intended difference.
 Modeled: `pcmk__add_scores`, `pcmk_readable_score` (and `score2char`), `pcmk_parse_score`
 with the `strtoll` scan of `pcmk__scan_ll`, and `char2score` (`PcmkVerif.Model.Score`).
 
-**Proved** (`PcmkVerif.Proofs.Score`), for every input:
+**Proved** (`PcmkVerif.Proofs.Score`). The three specification theorems hold for every
+score within `±INFINITY` (and, for parsing, every non-`NULL` string of the documented
+forms); the facts beyond the documentation hold for every integer:
 
 - `addScores_spec`: addition follows the documented rules (`-INFINITY` added to any score
   is `-INFINITY`; `INFINITY` plus any score other than `-INFINITY` is `INFINITY`) and, as our
@@ -71,6 +73,11 @@ C `int`, strings that are not ASCII or contain NUL) skipped. The requests cover 
 boundaries of every comparison in the code, the inputs of upstream's unit tests, edge cases
 of `strtoll` (white space, signs, trailing text, values beyond `long long`) and random
 requests, with random values for `red`, `yellow` and `green`.
+
+Finding about Pacemaker: `pcmk__add_scores` adds its arguments before checking them, so
+arguments near the limits of `int` (for example `INT_MAX` and 1) overflow a signed `int`,
+which is undefined behaviour in C. The overflowed sum is never returned, and the tests
+agree on such inputs with the build in the oracle image.
 
 Not covered: how the scheduler sets `red`, `yellow` and `green` from the node health
 options (they are inputs here), and strings that are not ASCII.

@@ -35,8 +35,10 @@ bounded to `±INFINITY`. Arguments beyond the bounds count as the bound.
 
 upstream: lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11
 
-The C code computes `score1 + score2` first; the sum is used only when both arguments lie
-strictly between the bounds, where it cannot overflow. -/
+The C code computes `score1 + score2` before any check, so arguments near `INT_MAX` or
+`INT_MIN` (for example `INT_MAX + 1`) overflow a signed `int` there, which is undefined
+behaviour in C. The sum is used only when both arguments lie strictly between the bounds,
+where it cannot overflow; the model computes it exactly and follows the returned value. -/
 def addScores (score1 score2 : Int) : Int :=
   let result := score1 + score2
   if score1 ≤ -scoreInfinity ∨ score2 ≤ -scoreInfinity then -scoreInfinity
