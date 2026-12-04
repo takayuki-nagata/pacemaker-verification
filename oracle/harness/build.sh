@@ -3,7 +3,10 @@
 #
 # Build the oracle harnesses against the Pacemaker installed in the oracle image:
 #   oracle/harness/build.sh <output directory>
-# Run inside the image (see oracle/Containerfile); PCMK_PREFIX overrides /opt/pacemaker.
+# Run inside the image (see oracle/Containerfile); PCMK_PREFIX overrides /opt/pacemaker, and
+# HARNESS_CFLAGS adds compiler flags. Against the sanitizer build, the harness must be built
+# with the same sanitizers (ASan's runtime has to come first):
+#   PCMK_PREFIX=/opt/pacemaker-san HARNESS_CFLAGS="-fsanitize=address,undefined" build.sh DIR
 # Checks first that libcrmcommon exports the internal symbols the harnesses declare.
 set -euo pipefail
 
@@ -21,7 +24,8 @@ for sym in pcmk__add_scores pcmk__score_red pcmk__score_yellow pcmk__score_green
 done
 
 mkdir -p "$out"
-cc -std=c11 -O2 -Wall -Wextra -Werror \
+# shellcheck disable=SC2086  # HARNESS_CFLAGS is a list of flags
+cc -std=c11 -O2 -Wall -Wextra -Werror ${HARNESS_CFLAGS:-} \
     -I"$prefix/include/pacemaker" \
     "$here/scores.c" -o "$out/scores" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lcrmcommon
