@@ -1,0 +1,55 @@
+{
+  "id": "C-0004",
+  "date": "2026-12-04",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/faults"
+  ],
+  "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 5,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "result": {
+    "events": 220104,
+    "passed": 1,
+    "failed": 4
+  },
+  "image": "f62c6583f451",
+  "triage": [
+    {
+      "finding": "F-0003"
+    },
+    {
+      "corpus": "testbed/corpus/cib-resync-notice.json"
+    },
+    {
+      "corpus": "testbed/corpus/cib-disconnect-cascade.json"
+    }
+  ]
+}

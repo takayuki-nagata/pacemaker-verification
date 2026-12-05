@@ -1,0 +1,44 @@
+{
+  "id": "C-0005",
+  "date": "2026-12-05",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/fencing"
+  ],
+  "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "cluster-fencing",
+    "faults": [
+      "agent-failure",
+      "fence-failure",
+      "hang"
+    ],
+    "workload": [
+      "attrd-query",
+      "attrd-update",
+      "ban",
+      "standby"
+    ],
+    "runs": 5,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "result": {
+    "events": 184492,
+    "passed": 3,
+    "failed": 2
+  },
+  "image": "f62c6583f451",
+  "triage": [
+    {
+      "corpus": "testbed/corpus/cib-resync-notice.json"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "id": "C-0003",
+  "date": "2026-12-04",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-workload"
+  ],
+  "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-basic",
+    "faults": [],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 20,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 279445,
+    "passed": 20,
+    "failed": 0
+  },
+  "image": "f62c6583f451"
+}
