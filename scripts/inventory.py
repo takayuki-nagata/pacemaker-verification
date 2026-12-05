@@ -900,10 +900,10 @@ def report(inv: Inventory) -> str:
                     for _, c in inv.campaigns if c.get("area") == name
                 ) for k in ("trace", "testbed"))
                 state = " and ".join(
-                    s for s, b in (("explored", explored), ("traced", traced), ("tested", tested)) if b
+                    s for s, b in (("explored", explored), ("traced", traced), ("checked", tested)) if b
                 ) or "none"
                 out.append(f"    {fid:<16} {state}")
-            out.append("  (a fault counts as explored, traced or tested only through campaigns without failures)")
+            out.append("  (a fault counts as explored, traced or checked only through campaigns without failures)")
         for s in data.get("out_of_scope", []):
             out.append(f"  out of scope: {s}")
     return "\n".join(out)

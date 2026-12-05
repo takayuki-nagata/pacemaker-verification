@@ -473,7 +473,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.fx.errors(), [])
         text = inventory.report(inventory.check(self.fx.write(), None))
         self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 3/3, failed 0")
-        self.assertRegex(text, r"partition\s+tested\n")
+        self.assertRegex(text, r"partition\s+checked\n")
         self.assertRegex(text, r"hang\s+none\n")
 
     def test_testbed_failures_are_not_tested(self):

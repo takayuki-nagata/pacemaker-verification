@@ -5,7 +5,8 @@ A Lean 4 specification, executable model and proofs of parts of
 implementation by differential testing.
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
-tested; see "Current claims" in `docs/METHODOLOGY.md`. Nothing else is modeled yet.
+tested. The cluster's daemons are checked on a multi-node test bed but not modeled yet. See
+"Current claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
@@ -13,7 +14,10 @@ What the project claims:
 - **explored** (exhaustive enumeration, planned for the daemons; none yet): the model
   satisfies a property in every state reachable within stated bounds;
 - **tested** (differential tests; trace validation is planned): the model agrees with
-  Pacemaker 2.1.11 on the inputs that were run.
+  Pacemaker 2.1.11 on the inputs that were run;
+- **checked** (the multi-node test bed, `testbed/`): Pacemaker 2.1.11 passed external
+  checks, such as no sanitizer report and no resource active on two nodes, in the runs
+  that were made; no model is involved.
 
 Suspected bugs of Pacemaker are kept in `findings/`, and the scope of the search and every
 run made in `coverage/`; `python3 -I scripts/inventory.py report` summarizes both.

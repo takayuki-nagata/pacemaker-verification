@@ -75,4 +75,4 @@ supports an *explored* claim.
 The report shows each target as `open`, `reached` (the goal is met and no campaign of the
 target failed) or `failing` (some campaign of the target had failures). Differential-test
 runs with the same seed and count are counted once. A fault counts as explored, traced or
-tested (by the test bed) only through complete, failure-free campaigns.
+checked (by the test bed) only through complete, failure-free campaigns.

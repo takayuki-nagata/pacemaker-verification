@@ -74,12 +74,52 @@ Agreement on the tested inputs is evidence that the model follows the implementa
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the
 model, a bug of Pacemaker, or an intended difference.
 
-Distributed behaviour is to be tested by trace validation (not built yet): a multi-node
-test cluster runs Pacemaker 2.1.11 under injected faults and concurrent client commands,
-its logs are reduced to a trace of events, and the model decides whether the trace is one
-of its behaviours. A rejected trace is a bug of the model or of Pacemaker. Independently of
-the model, the test bed is to check properties visible from outside (for example a
-resource active on two nodes) and to run Pacemaker built with sanitizers.
+Distributed behaviour is to be tested by trace validation (not built yet). The traces the
+test bed (below) records are reduced to the events of a model, and the model decides
+whether each trace is one of its behaviours. A rejected trace is then a bug of the model or
+of Pacemaker.
+
+## What is checked
+
+The multi-node test bed (`testbed/`, described in `testbed/README.md`) runs Pacemaker
+2.1.11 itself and judges the runs by checks made from outside. A **checked** claim says
+that Pacemaker passed those checks in the recorded runs; no model is involved.
+
+- **The cluster.** Three Pacemaker 2.1.11 nodes, built with AddressSanitizer and UBSan, run
+  inside one container of the oracle image. Each node is a set of namespaces with its own
+  corosync and its own disk, and a cgroup.
+- **A run.** Every node issues client commands concurrently while the faults of the fault
+  model are injected. Every fault is then healed and the cluster is left to settle.
+- **The trace.** The commands with their exit codes and times, the faults, the fencing
+  requests, the resource agent's starts and stops, and the daemons' logs are kept as a trace
+  of the run.
+
+A run is judged by these checks:
+
+- no sanitizer report;
+- no unexpected daemon exit;
+- no log line that means an internal error;
+- after the cluster settles, one DC and equal CIBs and attribute values on every node;
+- no primitive active on two nodes at once.
+
+The last check rests on the test bed's fencing, which really powers the fenced node off.
+Self-tests show that the checks detect a fence agent that lies and a sanitizer report.
+
+A run that passes shows that, in that run, these checks found nothing. That is evidence
+about those schedules of commands and faults, not about others. It also says nothing about
+what a command's success guarantees: that needs a model.
+
+The trusted base of these runs consists of:
+
+- the isolation the kernel's namespaces and cgroups give the nodes;
+- the driver, the test agents and the checks;
+- the parsing of the logs.
+
+Two choices make the test bed differ from a usual deployment:
+
+- **corosync's transport.** corosync uses UDP unicast (`udpu`) instead of knet, which
+  needs privileges a rootless container lacks. The membership protocol is the same.
+- **The clock.** All nodes share one clock.
 
 ## Fault model
 
@@ -155,12 +195,40 @@ requests, with random values for `red`, `yellow` and `green`.
 
 Finding about Pacemaker (`findings/F-0001.md`): `pcmk__add_scores` adds its arguments
 before checking them, so arguments near the limits of `int` (for example `INT_MAX` and 1)
-overflow a signed `int`, which is undefined behaviour in C. The overflowed sum is never
-returned, and the tests agree on such inputs with the build in the oracle image.
+overflow a signed `int`, which is undefined behaviour in C. UBSan reports the overflow when
+the harness runs against the sanitizer build. The overflowed sum is never returned, and the
+tests agree on such inputs with the build in the oracle image.
 
 Not covered (as `out_of_scope` in `coverage/scores.json`): how the scheduler sets `red`,
 `yellow` and `green` from the node health options (they are inputs here), strings that are
 not ASCII or contain NUL, and integers beyond a C `int`.
+
+### The cluster on the test bed (`testbed/`)
+
+**Checked** (campaigns `C-0002` to `C-0005` in `coverage/campaigns/`, image
+`f62c6583f451`). No model is involved: these runs are judged only by the external checks.
+
+- `attrd-basic`: 20 runs with commands from every node and no faults. All passed.
+- `attrd-faults`: 5 runs, with each run injecting a delay, a partition, a hang, a
+  crash-reboot and a daemon kill. 1 passed.
+- `cluster-fencing`: 5 runs with failing fencing, failing resource agents and hangs. 3
+  passed.
+- `attrd-wait-cluster`: 3 runs, all failed, all on F-0002.
+
+The failures were triaged, and every failure in these four campaigns is accounted for:
+
+- **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
+  Pacemaker for errors.
+- **Findings about Pacemaker:**
+  - `findings/F-0002.md`: pacemaker-attrd reads the integer keys of a table as pointers
+    and crashes on every node when a peer leaves while an `attrd_updater --wait=cluster`
+    request is pending.
+  - `findings/F-0003.md`: the broadcast by which a rejoining node restores its own
+    attribute value is built with an element name its peers ignore. A stale value
+    therefore stays on the other nodes and in the CIB.
+
+`cluster/attrd-workload` has reached its goal of 20 runs without failures.
+`cluster/faults` and `cluster/fencing` have failed runs and fewer runs than their goal.
 
 ## What is not covered
 

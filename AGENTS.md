@@ -8,12 +8,15 @@ until the other one is fixed.
 
 The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacemaker)
 2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
-checks the model against the real implementation with differential tests. For the daemons
-it is to add exhaustive exploration of the model within bounds and the validation of
-traces recorded on a multi-node test cluster; neither exists yet.
+checks the model against the real implementation with differential tests. For the daemons,
+a multi-node test bed (`testbed/`) runs Pacemaker under injected faults and concurrent
+client commands and checks what is visible from outside. Two things are still to come:
+exhaustive exploration of the model within bounds, and validation of the test bed's traces
+against the model.
 
-What the project claims has three kinds, and documents must keep them apart. So far only
-proved and tested claims have been made (see "Current claims" in `docs/METHODOLOGY.md`):
+What the project claims has four kinds, and documents must keep them apart. So far only
+proved, tested and checked claims have been made (see "Current claims" in
+`docs/METHODOLOGY.md`):
 
 - **Proved:** the model satisfies the specification (`PcmkVerif.Proofs`), checked by the
   Lean kernel, with the trusted base listed in `docs/METHODOLOGY.md`.
@@ -22,8 +25,12 @@ proved and tested claims have been made (see "Current claims" in `docs/METHODOLO
   each kind), found by exhaustive enumeration. This holds only within those bounds, and
   its trusted base is larger than that of a proof (see `docs/METHODOLOGY.md`).
 - **Tested:** the model agrees with Pacemaker 2.1.11 on the inputs the differential tests
-  ran (and, once the test bed exists, on the traces it records). This is evidence, not
-  proof.
+  ran (and, once trace validation exists, on the traces the test bed records). This is
+  evidence, not proof.
+- **Checked:** Pacemaker 2.1.11 passed the test bed's external checks (listed in
+  `testbed/README.md`) in the recorded runs. No model is involved. This is evidence about
+  those runs only, weaker than a tested claim: it says nothing about what Pacemaker should
+  do, only that the checks found nothing.
 
 Claims about the distributed behaviour of the daemons hold relative to the fault model and
 the assumptions about the environment stated in `docs/METHODOLOGY.md` ("Fault model").
@@ -53,11 +60,14 @@ oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score
                     arithmetic) and answer like pcmk-model; built inside jobs by
                     oracle/harness/build.sh against the image's /opt/pacemaker, not into it
+testbed/            the multi-node test bed (Python): a three-node cluster in one container
+                    of the oracle image, fault injection, scenarios, traces, external
+                    checks, and corpus/ of failed runs that were problems of the test bed
 difftest/           the differential-test driver (Python): request generators per subsystem,
                     run.py feeding the same requests to pcmk-model and to a harness, and
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
-docs/               METHODOLOGY.md (what is proved and tested), PUBLISHING.md
+docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
 coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
                     with a record of every run that was made (see "Inventory")
