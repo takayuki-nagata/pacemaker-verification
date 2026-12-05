@@ -293,6 +293,8 @@ class Lab:
         kill_file = cg / "cgroup.kill"
         if kill_file.exists():
             kill_file.write_text("1")
+            if (cg / "cgroup.freeze").exists():  # a frozen node: let the killed tasks run to exit
+                (cg / "cgroup.freeze").write_text("0")
         else:  # kernels before cgroup.kill: freeze, kill each process, thaw
             (cg / "cgroup.freeze").write_text("1")
             for pid in (cg / "cgroup.procs").read_text().split():
@@ -301,12 +303,20 @@ class Lab:
                 except ProcessLookupError:
                     pass
             (cg / "cgroup.freeze").write_text("0")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if not (cg / "cgroup.procs").read_text().strip():
                 return
             time.sleep(0.05)
-        raise LabError(f"processes of {cg} survived SIGKILL")
+        left = []
+        for pid in (cg / "cgroup.procs").read_text().split():
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text()
+                left.append(f"{pid} {stat[stat.index('(') : stat.rindex(')') + 1]} "
+                            f"{stat[stat.rindex(')') + 2]}")
+            except (OSError, ValueError):
+                left.append(pid)
+        raise LabError(f"processes of {cg} survived SIGKILL for 30 s: {', '.join(left)}")
 
     def freeze(self, n: Node) -> None:
         (n.cgroup / "cgroup.freeze").write_text("1")

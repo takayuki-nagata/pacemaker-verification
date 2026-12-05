@@ -1,0 +1,11 @@
+{
+  "problem": "test bed",
+  "summary": "bad-news failed runs on the controller's I_ERROR right after the CIB manager of the same node was killed on purpose",
+  "runs": [
+    {"scenario": "attrd-faults", "seed": 0, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"},
+    {"scenario": "attrd-faults", "seed": 3, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"}
+  ],
+  "line": "pacemaker-controld: error: Input I_ERROR received in state S_IDLE from handle_cib_disconnect",
+  "why": "The daemon-crash fault killed pacemaker-based on that node; within 20 ms its controller lost the connection and entered S_RECOVERY, after which the node was fenced. That is the designed reaction to losing the CIB manager, and part of the cascade the checks already allow for 120 s on the node of an injected daemon-crash.",
+  "change": "checks.py adds 'I_ERROR ... handle_cib_disconnect' to the lines allowed in that cascade"
+}

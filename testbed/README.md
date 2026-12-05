@@ -100,9 +100,14 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
 - **`sanitizer`:** no AddressSanitizer or UBSan report, from any daemon or command.
 - **`crash`:** no subdaemon exited unexpectedly except the ones killed on purpose, no core
   file, and all daemons run at the end.
-- **`bad-news`:** no log line saying `crit`, an election storm or loop, a diverging CIB,
-  a failed assertion or `I_ERROR`. `error:` lines are counted in the summary, not failed:
-  several are expected under faults.
+- **`bad-news`:** no log line saying `crit`, an election storm or loop, a failed assertion
+  or `I_ERROR`. Some lines are counted in the summary instead of failing the check:
+  - `error:` lines, because several are expected under faults;
+  - CIB digest mismatches ("Local CIB ... differs"). The CIB manager repairs them by
+    resending its CIB; `cib-agree` checks the result.
+
+  For 120 s after a daemon is killed, lines on that node that follow from the kill are
+  allowed: lost connections, and the controller's recovery from losing the CIB manager.
 - **`single-dc`, `cib-agree`, `attrd-converge`:** after the cluster settles, every node:
   - sees every node online and the same DC;
   - has the same CIB;

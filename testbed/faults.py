@@ -96,7 +96,13 @@ class FenceService:
         if mode == "fail":
             rc = 1
         elif mode in ("pass", "late"):
-            self._power_off(r["target"])
+            try:
+                self._power_off(r["target"])
+            except Exception as e:  # the node may still run: fencing failed, say so
+                self.rec.event("driver", "fault-error", id="fence-power-off", node=r["target"],
+                               error=str(e))
+                self._answer(req, r, 1)
+                return
             if mode == "late":
                 time.sleep(self.late_by)
             if r["action"] == "reboot":

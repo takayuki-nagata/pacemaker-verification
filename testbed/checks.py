@@ -10,8 +10,10 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     daemon was killed there on purpose are expected), no core file, and every
                     daemon runs at the end
     bad-news        no log line of the kinds that mean an internal error (crit, election
-                    storms, diverging CIBs, assertions); lost connections on a node within 120 s
-                    after a daemon was killed there are expected
+                    storms, assertions, I_ERROR); lost connections, and the controller's
+                    recovery after losing the CIB manager, on a node within 120 s after a
+                    daemon was killed there are expected. CIB digest mismatches, which the
+                    CIB manager repairs by resending its CIB, are counted, not failed
     single-dc       at the end every node sees every node online and the same DC
     cib-agree       at the end every node has the same CIB (version and content)
     attrd-converge  at the end every node gives the same value of every attribute used
@@ -37,7 +39,6 @@ RESPAWN = re.compile(r"Respawning (\S+) subdaemon after unexpected exit")
 BAD_NEWS = [re.compile(p) for p in (
     r"Election storm",
     r"We appear to be in an election loop",
-    r"Local CIB .* differs",
     r"share the same cluster nodeid",
     r"Assertion .* failed",
     r"Triggered fatal assertion",
@@ -47,7 +48,12 @@ BAD_NEWS = [re.compile(p) for p in (
 # After an injected daemon-crash the other subdaemons of that node may lose their connection
 # to it, exit and be respawned (or the node be fenced): expected for this long, on that node.
 CASCADE_NS = 120 * 1_000_000_000
-CASCADE_NEWS = re.compile(r"Lost connection to |Connection to .* (closed|lost)|shutting down")
+CASCADE_NEWS = re.compile(r"Lost connection to |Connection to .* (closed|lost)|shutting down"
+                          r"|I_ERROR.*handle_cib_disconnect")
+# The CIB manager compares digests with its peers and, when they differ, logs this and
+# resends its CIB to them: the designed repair, expected after partitions and rejoins.
+# Counted in the summary; whether the CIBs agree in the end is cib-agree's question.
+CIB_RESYNC = re.compile(r"Local CIB .* differs from ")
 VOLATILE_CIB_ATTRS = ("cib-last-written", "update-origin", "update-client", "update-user",
                       "execution-date", "have-quorum")
 PRIMITIVES = ("p1", "p2")
@@ -98,8 +104,8 @@ def crash(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict) -
     return not problems, problems
 
 
-def bad_news(events: list[dict]) -> tuple[bool, list[str], int]:
-    found, errors = [], 0
+def bad_news(events: list[dict]) -> tuple[bool, list[str], int, int]:
+    found, errors, resyncs = [], 0, 0
     windows = cascades(events)
     for ev in events:
         if ev.get("type") != "log":
@@ -107,11 +113,14 @@ def bad_news(events: list[dict]) -> tuple[bool, list[str], int]:
         if ev.get("sev") == "error":
             errors += 1
         msg = ev.get("msg", ev.get("raw", ""))
+        if CIB_RESYNC.search(msg):
+            resyncs += 1
+            continue
         if CASCADE_NEWS.search(msg) and in_cascade(windows, ev["src"].split("/")[0], ev.get("t", 0)):
             continue
         if ev.get("sev") in ("crit", "alert", "emerg") or any(p.search(msg) for p in BAD_NEWS):
             found.append(f"{ev['src']}: {ev.get('sev', '?')}: {msg[:200]}")
-    return not found, found[:50], errors
+    return not found, found[:50], errors, resyncs
 
 
 def _xml(text: str) -> ET.Element | None:
@@ -202,8 +211,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict,
     results["sanitizer"] = {"ok": ok, "details": d}
     ok, d = crash(run_dir, nodes, events, snapshot)
     results["crash"] = {"ok": ok, "details": d}
-    ok, d, errors = bad_news(events)
-    results["bad-news"] = {"ok": ok, "details": d, "error_lines": errors}
+    ok, d, errors, resyncs = bad_news(events)
+    results["bad-news"] = {"ok": ok, "details": d, "error_lines": errors, "cib_resyncs": resyncs}
     for name, fn in (("single-dc", single_dc), ("cib-agree", cib_agree),
                      ("attrd-converge", attrd_converge)):
         ok, d = fn(nodes, snapshot)

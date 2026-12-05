@@ -193,6 +193,10 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(checks.bad_news([kill, lost])[0])
         self.assertFalse(checks.bad_news([kill, dict(lost, src="node1/pacemaker-attrd")])[0])
         self.assertFalse(checks.bad_news([lost])[0])
+        err = {"t": 6, "src": "node3/pacemaker-controld", "type": "log", "sev": "error",
+               "msg": "Input I_ERROR received in state S_IDLE from handle_cib_disconnect"}
+        self.assertTrue(checks.bad_news([kill, err])[0])
+        self.assertFalse(checks.bad_news([err])[0])
 
     def test_sanitizer(self):
         with tempfile.TemporaryDirectory() as d:
@@ -209,10 +213,13 @@ class ChecksTest(unittest.TestCase):
         ev = [{"src": "node1/pacemaker-controld", "type": "log", "sev": "error", "msg": "x"},
               {"src": "node1/pacemaker-controld", "type": "log", "sev": "warning",
                "msg": "Election storm detected: 40 elections"}]
-        ok, details, errors = checks.bad_news(ev)
+        ok, details, errors, resyncs = checks.bad_news(ev)
         self.assertFalse(ok)
         self.assertEqual(errors, 1)
         self.assertEqual(len(details), 1)
+        resync = {"src": "node2/pacemaker-based", "type": "log", "sev": "notice",
+                  "msg": "Local CIB 0.12.803.c2 differs from node1: 0.12.801.d7 0x50c0"}
+        self.assertEqual(checks.bad_news([resync]), (True, [], 0, 1))
 
     CRM_MON = ('<pacemaker-result><summary><current_dc present="true" name="{dc}"/></summary>'
                '<nodes><node name="node1" online="true"/><node name="node2" online="{o2}"/></nodes>'
