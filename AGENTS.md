@@ -163,23 +163,22 @@ decides to.
 1. `lake build` and `lake exe pcmk-model --version`
 2. `scripts/run_leanchecker.sh`: the toolchain's `leanchecker` re-checks the compiled
    declarations of every module under `PcmkVerif/`
-3. `scripts/check_lean_hygiene.py`: forbidden constructs and the import direction (below)
-4. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
-5. `lake env lean --run scripts/lean/CheckEnv.lean`: in the compiled environment, the
+3. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
+4. `lake env lean --run scripts/lean/CheckEnv.lean`: in the compiled environment, the
    library imports only itself and the toolchain and has no `initialize` code, every
    declaration depends only on the standard axioms, the layers import in the allowed
    direction, nothing is `unsafe`, `@[extern]` or `@[implemented_by]`, `partial` only in
    `Cli`, and every `Model` declaration has its `upstream:` line ("Traceability")
-6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
-7. `scripts/check_python.sh`: ruff and mypy (strict, the tests included)
-8. `scripts/check_shell.sh`: ShellCheck over the shell scripts, actionlint and zizmor over
+5. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
+6. `scripts/check_python.sh`: ruff and mypy (strict, the tests included)
+7. `scripts/check_shell.sh`: ShellCheck over the shell scripts, actionlint and zizmor over
    the workflows
-9. `scripts/check_tests.sh`: the tests (`tests/`) in one pytest run under branch coverage;
+8. `scripts/check_tests.sh`: the tests (`tests/`) in one pytest run under branch coverage;
    every measured file keeps the floor `scripts/check_coverage.py` records for it (raise a
    floor freely, lower it only with the reason in the commit message)
-10. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
+9. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
    "Inventory")
-11. `scripts/check_public_safety.py --tree` (see "Public safety")
+10. `scripts/check_public_safety.py --tree` (see "Public safety")
 
 CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
 `leanprover/lean-action`, installs uv, then runs the same script.
@@ -217,10 +216,10 @@ in its own change.
 `unsafe`, `Lean.ofReduceBool`, `Lean.trustCompiler`, `debug.skipKernelTC`, `initialize`,
 imports from outside the library and the toolchain, and `partial` outside `Cli`.
 `CheckEnv.lean` rejects them, or their effect, in the compiled environment, and leanchecker
-re-checks what `debug.skipKernelTC` would let through; `check_lean_hygiene.py` also
-rejects most of them in the source, earlier and with a line number. Do not work around
-these checks (for example with macros that expand to a forbidden construct); a proof that
-needs one of them is not finished.
+re-checks what `debug.skipKernelTC` would let through; the pre-commit hook's
+`check_lean_hygiene.py --staged` only catches an obvious `sorry` or `debug.skipKernelTC`
+early. Do not work around these checks (for example with macros that expand to a forbidden
+construct); a proof that needs one of them is not finished.
 
 ### Specification changes
 

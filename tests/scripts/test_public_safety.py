@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Tests of scripts/check_public_safety.py and scripts/check_lean_hygiene.py.
+"""Tests of scripts/check_public_safety.py.
 
 Run with the other tests (see AGENTS.md, "Checks"). The positive examples are
 assembled from pieces at run time, so that this file itself passes the public-safety check.
@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from scripts import check_lean_hygiene as lh
 from scripts import check_public_safety as ps
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -227,34 +226,3 @@ class GitModes(unittest.TestCase):
         result = self.run_check("--push", stdin=f"refs/heads/main {head} refs/heads/main {first}\n")
         self.assertIn("message:1: [private-ipv4]", result.stderr)
 
-
-class LeanHygiene(unittest.TestCase):
-    def problems(self, path: str, src: str) -> list[str]:
-        return lh.check(path, src)
-
-    def test_forbidden_tokens(self) -> None:
-        for token in ["sorry", "admit", "native_decide", "axiom foo : False"]:
-            with self.subTest(token=token):
-                self.assertTrue(self.problems("PcmkVerif/Proofs/X.lean", f"theorem t : True := by {token}\n"))
-        self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "@[implemented_by f] def g := 1\n"))
-        self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "unsafe def g := 1\n"))
-
-    def test_comments_and_strings_ignored(self) -> None:
-        src = '-- sorry\n/- admit /- nested sorry -/ -/\ndef s := "native_decide"\n'
-        self.assertEqual(self.problems("PcmkVerif/Model/X.lean", src), [])
-
-    def test_identifiers_containing_tokens(self) -> None:
-        src = "def sorryCount := 1\ndef my_axiom_list := 2\ntheorem foo.admit' : True := trivial\n"
-        self.assertEqual(self.problems("PcmkVerif/Model/X.lean", src), [])
-
-    def test_partial_only_in_cli(self) -> None:
-        src = "partial def loop : Nat → Nat := fun n => loop n\n"
-        self.assertTrue(self.problems("PcmkVerif/Model/X.lean", src))
-        self.assertEqual(self.problems("PcmkVerif/Cli/Main.lean", src), [])
-
-    def test_layering(self) -> None:
-        self.assertTrue(self.problems("PcmkVerif/Spec/X.lean", "import PcmkVerif.Model.Basic\n"))
-        self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "import PcmkVerif.Proofs.Basic\n"))
-        self.assertTrue(self.problems("PcmkVerif.lean", "import PcmkVerif.Cli.Main\n"))
-        self.assertEqual(self.problems("PcmkVerif/Model/X.lean", "import PcmkVerif.Spec.Basic\n"), [])
-        self.assertEqual(self.problems("PcmkVerif/Proofs/X.lean", "import PcmkVerif.Model.Basic\n"), [])

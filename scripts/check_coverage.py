@@ -22,7 +22,7 @@ FLOORS = {
     "difftest/run.py": 22,  # the command line around subprocesses; driver.py is the logic
     "difftest/scores.py": 96,
     "scripts/check_coverage.py": 94,
-    "scripts/check_lean_hygiene.py": 68,
+    "scripts/check_lean_hygiene.py": 96,
     "scripts/check_public_safety.py": 87,
     "scripts/fork_issue.py": 38,  # posting through gh is not tested (no network)
     "scripts/guard_upstream.py": 94,
