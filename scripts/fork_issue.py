@@ -29,8 +29,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import inventory  # noqa: E402
+if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import inventory  # noqa: E402
 
 UPSTREAM_REPO = "ClusterLabs/pacemaker"
 PINNED_TAG = "Pacemaker-2.1.11"
@@ -109,12 +111,12 @@ def set_fork_issue(path: Path, url: str) -> None:
     path.write_text(new)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("finding", help="F-NNNN")
     ap.add_argument("--post", action="store_true", help="create the issue (default: show it)")
     ap.add_argument("--private", type=Path, help="private findings directory")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     root = Path(__file__).resolve().parents[1]
     private = args.private or inventory.default_private_dir(root)

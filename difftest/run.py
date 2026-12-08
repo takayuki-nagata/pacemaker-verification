@@ -27,10 +27,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from difftest import driver, scores  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
 
 SUBSYSTEMS = {"scores": (scores, "scores")}  # name -> (module, harness binary)
 
@@ -97,7 +99,7 @@ def campaign(subsystem: str, summary: driver.Summary, seed: int, count: int, com
     return record
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("subsystem", choices=sorted(SUBSYSTEMS))
     ap.add_argument("--harness", required=True, type=Path, help="directory of the built harnesses")
@@ -149,4 +151,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

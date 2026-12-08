@@ -1,18 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of scripts/guard_upstream.py, the hook that keeps tools from writing upstream."""
 
-import importlib.util
+import contextlib
+import io
 import json
-import subprocess
-import sys
 import unittest
-from pathlib import Path
+from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "guard_upstream.py"
-spec = importlib.util.spec_from_file_location("guard_upstream", SCRIPT)
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
+from scripts import guard_upstream as guard
 
 
 def bash(command: str, cwd: str = "/work") -> dict:
@@ -75,12 +70,8 @@ class GuardTest(unittest.TestCase):
 
     def test_exit_codes(self):
         def run(stdin: str) -> int:
-            return subprocess.run([sys.executable, "-I", str(SCRIPT)], input=stdin,
-                                  capture_output=True, text=True).returncode
+            with mock.patch("sys.stdin", io.StringIO(stdin)), contextlib.redirect_stderr(io.StringIO()):
+                return guard.main()
         self.assertEqual(run(json.dumps(BLOCKED[0])), 2)
         self.assertEqual(run(json.dumps(ALLOWED[0])), 0)
         self.assertEqual(run("not json"), 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

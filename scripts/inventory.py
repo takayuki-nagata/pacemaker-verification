@@ -988,7 +988,7 @@ def add_campaign(root: Path, private: Path | None, source: Path) -> tuple[Path |
 # --------------------------------------------------------------------------- main
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, default=DEFAULT_ROOT, help=argparse.SUPPRESS)
     ap.add_argument("--private", type=Path, help="directory of findings kept out of the tree")
@@ -1033,4 +1033,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

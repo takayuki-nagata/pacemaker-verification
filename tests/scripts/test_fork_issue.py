@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of scripts/fork_issue.py (without network: only the text it would post)."""
 
-import sys
 import unittest
 from pathlib import Path
 
+from scripts import fork_issue, inventory
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-import fork_issue  # noqa: E402
-import inventory  # noqa: E402
 
 
 class ForkIssueTest(unittest.TestCase):
@@ -45,7 +43,3 @@ class ForkIssueTest(unittest.TestCase):
             f"https://github.com/{inventory.FORK_REPO}/issues/1"))
         self.assertIsNone(inventory.FORK_ISSUE.fullmatch(
             "https://github.com/ClusterLabs/pacemaker/issues/1"))
-
-
-if __name__ == "__main__":
-    unittest.main()

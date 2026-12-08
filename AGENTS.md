@@ -54,7 +54,7 @@ PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
 spec.lock           pretty-printed statements of every Spec declaration
 scripts/            checks and setup (see "Checks")
 scripts/lean/       Lean meta-programs: CheckAxioms.lean, SpecLock.lean
-tests/scripts/      unit tests of the Python checks and of the difftest driver
+tests/scripts/      unit tests of the Python checks, the difftest driver and the test bed
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score
@@ -79,6 +79,17 @@ coverage/           the scope of the search per area, the fault vocabulary, and 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
 adding one is a maintainer decision), Python 3 standard library only, git. Scripts take
 these from `PATH` and never change it.
+
+The Python of `scripts/`, `difftest/`, `testbed/` and `tests/` is one set of packages rooted
+at the top level of the repository: modules import each other as `from scripts import
+inventory`, `from difftest import driver` or `from testbed import checks`, never by adding a
+directory to `sys.path` or loading a file with `importlib`. A script that is run as a file
+(`python3 -I scripts/fork_issue.py`) and imports another module of the project starts with
+`if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing else does.
+Every command line is `main(argv: list[str] | None = None) -> int` (the hook
+`guard_upstream.py` reads only stdin: `main() -> int`), and the tests call it in-process;
+only `tests/scripts/test_entry_points.py` runs the scripts as files. Tests do not measure
+wall-clock time: keep the algorithms linear instead.
 
 ## Oracle image
 
@@ -142,7 +153,7 @@ decides to.
 5. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
    depends only on the standard axioms
 6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
-7. `python3 -I -m unittest discover -s tests/scripts`
+7. `python3 -I -m unittest discover -s tests -t .`: the tests of the Python (`tests/`)
 8. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
    "Inventory")
 9. `scripts/check_public_safety.py --tree` (see "Public safety")

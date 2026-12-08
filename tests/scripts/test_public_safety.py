@@ -1,33 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of scripts/check_public_safety.py and scripts/check_lean_hygiene.py.
 
-Run with `python3 -I -m unittest discover -s tests/scripts`. The positive examples are
+Run with the other tests (see AGENTS.md, "Checks"). The positive examples are
 assembled from pieces at run time, so that this file itself passes the public-safety check.
 """
 
 from __future__ import annotations
 
-import importlib.util
+import contextlib
+import io
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NamedTuple
+from unittest import mock
+
+from scripts import check_lean_hygiene as lh
+from scripts import check_public_safety as ps
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load(name: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-ps = load("check_public_safety")
-lh = load("check_lean_hygiene")
+class Result(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
 
 # Pieces of positive examples.
 HOME = "/" + "home/" + "alice/"
@@ -124,7 +123,7 @@ class LocalDenylist(unittest.TestCase):
 
 
 class GitModes(unittest.TestCase):
-    """Run the script as the hooks do, in a scratch repository."""
+    """Run the check's main as the hooks do, in a scratch repository."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -148,15 +147,17 @@ class GitModes(unittest.TestCase):
             ["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True, text=True
         ).stdout
 
-    def run_check(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, "-I", str(ROOT / "scripts" / "check_public_safety.py"), *args],
-            cwd=self.repo,
-            env=self.env,
-            input=stdin,
-            capture_output=True,
-            text=True,
-        )
+    def run_check(self, *args: str, stdin: str = "") -> Result:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            contextlib.chdir(self.repo),
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch("sys.stdin", io.StringIO(stdin)),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = ps.main(list(args))
+        return Result(code, out.getvalue(), err.getvalue())
 
     def write(self, name: str, text: str) -> None:
         path = self.repo / name
@@ -257,7 +258,3 @@ class LeanHygiene(unittest.TestCase):
         self.assertTrue(self.problems("PcmkVerif.lean", "import PcmkVerif.Cli.Main\n"))
         self.assertEqual(self.problems("PcmkVerif/Model/X.lean", "import PcmkVerif.Spec.Basic\n"), [])
         self.assertEqual(self.problems("PcmkVerif/Proofs/X.lean", "import PcmkVerif.Model.Basic\n"), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

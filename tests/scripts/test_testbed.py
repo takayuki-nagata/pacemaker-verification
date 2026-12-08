@@ -2,25 +2,22 @@
 """Tests of the parts of the test bed that need no container: scenarios, plans, the trace
 and the checks.
 
-Run with `python3 -I -m unittest discover -s tests/scripts`.
+Run with the other tests (see AGENTS.md, "Checks").
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from testbed import checks, faults, lab, trace, workload
+from testbed import run as tbrun
 
-from testbed import checks, faults, lab, trace, workload  # noqa: E402
-from testbed import run as tbrun  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 SCENARIOS = sorted(p.stem for p in (ROOT / "testbed" / "scenarios").glob("*.json"))
 
@@ -399,8 +396,8 @@ class DriverTest(unittest.TestCase):
 
 class CampaignTest(unittest.TestCase):
     def test_record_is_a_valid_campaign(self):
-        from test_inventory import Fixture, SHA
-        import inventory
+        from tests.scripts.test_inventory import SHA, Fixture
+        from scripts import inventory
         s = workload.load("attrd-faults")
         summaries = [{"seed": 0, "passed": True, "events": 10, "faults": ["hang", "partition"]},
                      {"seed": 1, "passed": False, "events": 12, "faults": ["crash-reboot"]}]
@@ -419,7 +416,3 @@ class CampaignTest(unittest.TestCase):
             fx.campaigns["C-0004"] = rec
             self.assertEqual(fx.errors(), [])
             self.assertIn("cluster/faults", inventory.report(inventory.check(fx.write(), None)))
-
-
-if __name__ == "__main__":
-    unittest.main()

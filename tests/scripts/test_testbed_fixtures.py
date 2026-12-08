@@ -9,22 +9,20 @@ covers a record of testbed/corpus/ (named in its "corpus" field): a run the chec
 failed wrongly, which they must now pass. Every corpus record has such a fixture (see
 testbed/README.md).
 
-Run with `python3 -I -m unittest discover -s tests/scripts`.
+Run with the other tests (see AGENTS.md, "Checks").
 """
 
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+from testbed import checks
 
-from testbed import checks  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 FIXTURES = ROOT / "tests" / "fixtures" / "testbed"
 CORPUS = ROOT / "testbed" / "corpus"
@@ -98,7 +96,3 @@ class FixtureTest(unittest.TestCase):
                 base = dict(fx, snapshot=clean["snapshot"], files={}, quiesced=True,
                             events=[ev for ev in fx["events"] if ev in clean["events"]])
                 self.assertTrue(all(r["ok"] for r in judge(base).values()))
-
-
-if __name__ == "__main__":
-    unittest.main()

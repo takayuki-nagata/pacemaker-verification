@@ -148,7 +148,9 @@ def check(path: str, src: str) -> list[str]:
     return problems
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
     staged = argv == ["--staged"]
     if argv and not staged:
         print("usage: check_lean_hygiene.py [--staged]", file=sys.stderr)
@@ -167,4 +169,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

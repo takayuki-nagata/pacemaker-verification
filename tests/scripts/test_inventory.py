@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of scripts/inventory.py on small inventories built in a temporary directory.
 
-Run with `python3 -I -m unittest discover -s tests/scripts`.
+Run with the other tests (see AGENTS.md, "Checks").
 """
 
 from __future__ import annotations
@@ -9,15 +9,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+from scripts import inventory
 
-import inventory  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -571,7 +569,3 @@ class InventoryTest(unittest.TestCase):
         path = inventory.new_finding(root, None, args)
         self.assertEqual(path.name, "F-0002.md")
         self.assertEqual(inventory.check(root, None).errors, [])
-
-
-if __name__ == "__main__":
-    unittest.main()

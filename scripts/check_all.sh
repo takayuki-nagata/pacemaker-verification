@@ -20,7 +20,7 @@ step python3 -I scripts/check_lean_hygiene.py
 step scripts/check_upstream.sh
 step lake env lean --run scripts/lean/CheckAxioms.lean
 step lake env lean --run scripts/lean/SpecLock.lean --check
-step python3 -I -m unittest discover -s tests/scripts
+step python3 -I -m unittest discover -s tests -t .
 step python3 -I scripts/inventory.py check
 step python3 -I scripts/check_public_safety.py --tree
 echo "check-all: OK"

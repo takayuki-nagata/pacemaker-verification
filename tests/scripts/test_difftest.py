@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of the differential-test driver (difftest/), without the oracle.
 
-Run with `python3 -I -m unittest discover -s tests/scripts`.
+Run with the other tests (see AGENTS.md, "Checks").
 """
 
 from __future__ import annotations
@@ -10,10 +10,9 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+from difftest import driver, run, scores
 
-from difftest import driver, run, scores  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 PY = sys.executable
 
@@ -103,7 +102,3 @@ class ScoresTest(unittest.TestCase):
                          {"add_scores", "readable_score", "char2score", "parse_score"})
         for r in a:
             scores.to_oracle(r)  # every request has an oracle line
-
-
-if __name__ == "__main__":
-    unittest.main()

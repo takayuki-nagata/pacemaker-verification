@@ -34,14 +34,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from difftest.run import campaign_commit  # noqa: E402
 from testbed import checks, trace, workload  # noqa: E402
 from testbed.faults import FenceService, Injector, netem_works  # noqa: E402
 from testbed.lab import Lab, LabError, Node  # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / ".lake" / "testbed" / "runs"
 OP_TIMEOUT = 60.0
 
@@ -295,7 +296,7 @@ def campaign(s: dict, summaries: list[dict], commit: str, image: str | None) -> 
     return record
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     up = sub.add_parser("up", help="start, configure, check and stop a cluster")
@@ -412,4 +413,4 @@ def cmd_up(args) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
