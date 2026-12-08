@@ -44,6 +44,11 @@ lean_version="${LEAN_TOOLCHAIN#leanprover/lean4:v}"
     echo "- elan ${ELAN_VERSION} (Apache-2.0 OR MIT): https://github.com/leanprover/elan/releases/tag/${ELAN_VERSION},"
     echo "  sha256 ${ELAN_SHA256}"
     echo
+    echo "## uv ${UV_VERSION} (Apache-2.0 OR MIT)"
+    echo
+    echo "- https://github.com/astral-sh/uv/releases/tag/${UV_VERSION},"
+    echo "  uv-x86_64-unknown-linux-gnu.tar.gz, sha256 ${UV_SHA256}; in this image: /usr/local/bin/uv"
+    echo
     echo "## Ubuntu 24.04 packages"
     echo
     echo "Base image docker.io/library/ubuntu:24.04 (pinned by digest in oracle/Containerfile)."

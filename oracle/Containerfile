@@ -21,6 +21,7 @@
 #                        bed; its state, logs and configuration are in the usual /var and /etc
 #                        (its libraries are found through RUNPATH, not ldconfig)
 #   /opt/elan            elan and the pinned Lean toolchain
+#   /usr/local/bin/uv    uv, which fetches the Python development tools uv.lock pins
 #   /usr/share/doc/pcmk-verif-ci/SOURCES.md   what was built, from which sources
 FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
@@ -116,13 +117,33 @@ RUN git init -q /opt/pacemaker-san-src && cd /opt/pacemaker-san-src \
     && make install \
     && cd / && rm -rf /opt/pacemaker-san-src
 
+# ---- uv, for scripts/check_python.sh: one binary, checked by sha256 ----
+# It fetches the Python tools uv.lock pins (ruff, mypy, ...) on first use. The paths below
+# are relative: uv takes the environment's relative to the project's top level and the
+# cache's relative to the working directory, so both are under .lake/ of the mounted tree
+# when uv runs from the top level (scripts/check_python.sh does), and a host keeps them
+# across jobs. Python itself is the image's python3, never downloaded.
+ENV UV_VERSION=0.11.6 \
+    UV_SHA256=0c6bab77a67a445dc849ed5e8ee8d3cb333b6e2eba863643ce1e228075f27943 \
+    UV_CACHE_DIR=.lake/uv-cache \
+    UV_PROJECT_ENVIRONMENT=.lake/uv-venv \
+    UV_PYTHON_DOWNLOADS=never
+RUN tmp=$(mktemp -d) \
+    && curl -fsSL -o "$tmp/uv.tar.gz" \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+    && echo "${UV_SHA256}  $tmp/uv.tar.gz" | sha256sum -c - \
+    && tar -xzf "$tmp/uv.tar.gz" -C "$tmp" \
+    && install -m 0755 "$tmp/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv \
+    && rm -rf "$tmp" \
+    && uv --version | tee /dev/stderr | grep -q "^uv ${UV_VERSION}[ ]"
+
 # ---- What this image redistributes, and where its sources are ----
 COPY write-sources.sh /opt/oracle/write-sources.sh
 RUN bash /opt/oracle/write-sources.sh
 
 LABEL org.opencontainers.image.title="pcmk-verif-ci" \
       org.opencontainers.image.description="Pacemaker oracle and Lean toolchain for differential testing. Sources: /usr/share/doc/pcmk-verif-ci/SOURCES.md" \
-      org.opencontainers.image.licenses="GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND (Apache-2.0 OR MIT)" \
       pcmk.commit="${PCMK_COMMIT}" \
       lean.toolchain="${LEAN_TOOLCHAIN}" \
       pcmk-verif-ci.build="1"

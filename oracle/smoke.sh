@@ -55,6 +55,7 @@ for tool in corosync corosync-keygen corosync-cmapctl ip nft tc nsenter unshare 
 done
 
 [ -s /usr/share/doc/pcmk-verif-ci/SOURCES.md ] || fail "SOURCES.md missing"
+uv --version | grep -q "^uv ${UV_VERSION} " || fail "uv is not ${UV_VERSION}"
 for tool in python3 xmllint git; do
     command -v "$tool" >/dev/null || fail "$tool missing"
 done
