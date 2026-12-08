@@ -98,16 +98,30 @@ nodes that are off are booted, and the driver waits until the cluster settles.
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.
 
 - **`sanitizer`:** no AddressSanitizer or UBSan report, from any daemon or command.
-- **`crash`:** no subdaemon exited unexpectedly except the ones killed on purpose, no core
-  file, and all daemons run at the end.
+- **`crash`:** no subdaemon exited unexpectedly, and all daemons run at the end. A daemon
+  killed on purpose opens a window on its node (below), in which one respawn of that daemon
+  is expected, and one of each daemon that exits by design when it loses the killed one
+  (after a kill of the CIB manager: the attribute manager, the controller and the fencer).
+  A second respawn, or a respawn of another daemon, counts. Crashes are seen through these
+  respawns and the sanitizer reports, not through core files. Where cores go is the
+  kernel's `core_pattern`, which belongs to the host and which the test bed cannot set; a
+  host that pipes cores to its own handler keeps them out of the container's sight. And
+  AddressSanitizer by default turns off core dumps of the subdaemons (its
+  `disable_coredump` option on 64-bit systems).
 - **`bad-news`:** no log line saying `crit`, an election storm or loop, a failed assertion
   or `I_ERROR`. Some lines are counted in the summary instead of failing the check:
   - `error:` lines, because several are expected under faults;
   - CIB digest mismatches ("Local CIB ... differs"). The CIB manager repairs them by
     resending its CIB; `cib-agree` checks the result.
 
-  For 120 s after a daemon is killed, lines on that node that follow from the kill are
-  allowed: lost connections, and the controller's recovery from losing the CIB manager.
+  In the window after a daemon is killed, lines on that node that follow from the kill are
+  allowed: `crit` lines about lost connections, and the controller's `I_ERROR` on losing
+  the killed daemon, with its transition to `S_RECOVERY`. Election storms, loops and assertions are never allowed.
+
+  The window opens 1 s before the recorded kill and lasts 120 s. It ends sooner, 1 s before
+  the next of these: a fault, or the end of a fault, on that node or one that changes the
+  membership (partition, hang, crash-reboot, fence-failure) on any node; the end of all
+  faults; any node powered off or on. What follows them may be their doing, not the kill's.
 - **`single-dc`, `cib-agree`, `attrd-converge`:** after the cluster settles, every node:
   - sees every node online and the same DC;
   - has the same CIB;
@@ -159,4 +173,12 @@ protocol events (attrd's messages, for example) is left to the consumers of the 
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself
-  (the scenario, the seed, the commit and why), named by campaign triage.
+  (the scenario, the seed, the commit and why), named by campaign triage. Each record has a
+  fixture in `tests/fixtures/testbed/` (`corpus-<name>.json`, naming the record in its
+  `corpus` field) with a small run the checks must now pass; adding a record without one
+  fails the unit tests.
+
+The checks themselves are tested without a container: `tests/scripts/test_testbed.py` per
+check, and `tests/scripts/test_testbed_fixtures.py` on whole runs in
+`tests/fixtures/testbed/`, each with the verdict of every check. A change to `checks.py`
+that changes a verdict changes a fixture in the same commit.

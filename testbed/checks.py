@@ -2,18 +2,20 @@
 """Checks of a run made from outside, without a model of Pacemaker.
 
 Each check returns (ok, details). A run passes when every check passes. The checks read
-the run directory (sanitizer logs, cores), the merged trace (events.jsonl) and the final
+the run directory (sanitizer logs), the merged trace (events.jsonl) and the final
 snapshot the driver took after every fault had healed and the cluster had settled.
 
     sanitizer       no AddressSanitizer or UBSan report from any process
-    crash           no subdaemon exited unexpectedly (respawns on a node within 120 s after a
-                    daemon was killed there on purpose are expected), no core file, and every
-                    daemon runs at the end
+    crash           no subdaemon exited unexpectedly, and every daemon runs at the end. In
+                    the window after a daemon was killed on purpose (see `cascades`), one
+                    respawn of that daemon on that node is expected, and one of each daemon
+                    that exits by design when it loses the killed one (DEPENDENTS)
     bad-news        no log line of the kinds that mean an internal error (crit, election
-                    storms, assertions, I_ERROR); lost connections, and the controller's
-                    recovery after losing the CIB manager, on a node within 120 s after a
-                    daemon was killed there are expected. CIB digest mismatches, which the
-                    CIB manager repairs by resending its CIB, are counted, not failed
+                    storms, assertions, I_ERROR). In the same window, lost connections and
+                    the controller's I_ERROR on losing the killed daemon are expected on that
+                    node; storms, loops and assertions never are. CIB digest mismatches,
+                    which the CIB manager repairs by resending its CIB, are counted, not
+                    failed
     single-dc       at the end every node sees every node online and the same DC
     cib-agree       at the end every node has the same CIB (version and content)
     attrd-converge  at the end every node gives the same value of every attribute used
@@ -24,6 +26,12 @@ snapshot the driver took after every fault had healed and the cluster had settle
 
 `error:` lines are counted in the summary but are not a failure by themselves: several are
 expected under injected faults.
+
+Crashes are seen through pacemakerd's respawns and the sanitizer reports, not through core
+files: where cores go is the kernel's core_pattern, which belongs to the host and which the
+test bed cannot set (a host that pipes cores to its own handler keeps them out of the
+container's sight), and AddressSanitizer by default turns off core dumps of the subdaemons
+(its disable_coredump option on 64-bit systems).
 """
 
 from __future__ import annotations
@@ -32,24 +40,51 @@ import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 DAEMONS = ("pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld",
            "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd")
 RESPAWN = re.compile(r"Respawning (\S+) subdaemon after unexpected exit")
+# The lines Pacemaker 2.1.11 logs for these conditions (and glibc's message of a failed
+# assert(), should a daemon's standard error reach a log)
 BAD_NEWS = [re.compile(p) for p in (
-    r"Election storm",
-    r"We appear to be in an election loop",
-    r"share the same cluster nodeid",
+    r"election storm detected",  # lib/cluster/election.c: "<name> election storm detected"
+    r"We appear to be in an election loop",  # daemons/controld/controld_timers.c
+    r"share the same cluster nodeid",  # lib/cluster/membership.c
     r"Assertion .* failed",
-    r"Triggered fatal assertion",
-    r"I_ERROR",
-    r"Shutting down cluster resource manager due to unrecoverable",
+    r"Triggered fatal assertion",  # lib/common/results.c
+    r"I_ERROR",  # daemons/controld/controld_fsa.c: "Input I_ERROR received in state ..."
 )]
 # After an injected daemon-crash the other subdaemons of that node may lose their connection
 # to it, exit and be respawned (or the node be fenced): expected for this long, on that node.
 CASCADE_NS = 120 * 1_000_000_000
-CASCADE_NEWS = re.compile(r"Lost connection to |Connection to .* (closed|lost)|shutting down"
-                          r"|I_ERROR.*handle_cib_disconnect")
+# The fault event is recorded after pkill returns, and log times have millisecond precision.
+CASCADE_EARLY_NS = 1_000_000_000
+# crit lines that follow from losing a daemon of the same node
+CASCADE_NEWS = re.compile(r"Lost connection to |Connection to .* (closed|lost)|shutting down")
+# Subdaemons that exit by design when they lose the connection to the killed one, so that
+# pacemakerd respawns them too
+DEPENDENTS = {
+    "pacemaker-based": (
+        "pacemaker-attrd",  # daemons/attrd/attrd_cib.c:attrd_cib_destroy_cb -> attrd_shutdown
+        "pacemaker-controld",  # daemons/controld/controld_cib.c:handle_cib_disconnect -> I_ERROR
+        "pacemaker-fenced",  # daemons/fenced/fenced_cib.c:cib_connection_destroy -> stonith_shutdown
+    ),
+    "pacemaker-execd": (
+        "pacemaker-controld",  # daemons/controld/controld_execd.c:lrm_connection_destroy -> I_ERROR
+    ),
+}
+# The controller's I_ERROR on losing the killed daemon, named by the function that raised it
+# (daemons/controld/controld_fsa.c): "Input I_ERROR received in state ... from <function>",
+# and the transition it causes, "State transition ... -> S_RECOVERY | input=I_ERROR ...
+# origin=<function>"
+DISCONNECT_ERRORS = {
+    "pacemaker-based": re.compile(r"I_ERROR .*(from |origin=)handle_cib_disconnect\b"),
+    "pacemaker-execd": re.compile(r"I_ERROR .*(from |origin=)lrm_connection_destroy\b"),
+}
+# Faults that change the membership, and with it what every node's daemons do, whichever
+# node they are injected on
+MEMBERSHIP_FAULTS = {"partition", "hang", "crash-reboot", "fence-failure"}
 # The CIB manager compares digests with its peers and, when they differ, logs this and
 # resends its CIB to them: the designed repair, expected after partitions and rejoins.
 # Counted in the summary; whether the CIBs agree in the end is cib-agree's question.
@@ -69,35 +104,85 @@ def sanitizer(run_dir: Path, nodes: list[str]) -> tuple[bool, list[str]]:
     return not found, found
 
 
-def cascades(events: list[dict]) -> list[tuple[str, int, int]]:
-    """(node, from, to): the windows after each injected daemon-crash."""
-    return [(ev["node"], ev["t"], ev["t"] + CASCADE_NS) for ev in events
-            if ev.get("src") == "driver" and ev.get("type") == "fault" and ev.get("id") == "daemon-crash"]
+class Window(NamedTuple):
+    node: str
+    daemon: str
+    lo: int
+    hi: int
 
 
-def in_cascade(windows: list[tuple[str, int, int]], node: str, t: int) -> bool:
-    return any(n == node and lo <= t <= hi for n, lo, hi in windows)
+def _fault_nodes(ev: dict) -> set[str]:
+    if "node" in ev:
+        return {ev["node"]}
+    if "nodes" in ev:
+        return set(ev["nodes"])
+    return {n for g in ev.get("groups", []) for n in g}
 
 
-def crash(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict) -> tuple[bool, list[str]]:
-    """Unexpected respawns: a respawn counts unless it is on a node within the window after an
-    injected daemon-crash there (the killed daemon, or another one that lost it)."""
-    allowed: dict[tuple[str, str], int] = defaultdict(int)
+def _closes(ev: dict, node: str) -> bool:
+    """Whether a driver event ends the window of an earlier kill on `node`: what follows it
+    may be its doing rather than the kill's. A fault, or the end of a fault, that involves
+    the node or changes the membership; the end of every fault; a node powered off or on
+    (fencing, crash-reboot, heal), which changes the membership. Another kill on the node
+    opens its own window; a kill on another node, or the end of a kill (pacemakerd respawns
+    the daemon by itself), leaves the window open."""
+    typ, fid = ev.get("type"), ev.get("id")
+    if typ in ("heal-all", "power"):
+        return True
+    if typ not in ("fault", "heal"):
+        return False
+    if fid == "daemon-crash":
+        return typ == "fault" and node in _fault_nodes(ev)
+    return node in _fault_nodes(ev) or fid in MEMBERSHIP_FAULTS
+
+
+def cascades(events: list[dict]) -> list[Window]:
+    """The windows after each injected daemon-crash. A window opens CASCADE_EARLY_NS before
+    the recorded kill and closes CASCADE_NS later, or CASCADE_EARLY_NS before the next driver
+    event that `_closes` it, if sooner."""
+    driver = sorted((ev for ev in events if ev.get("src") == "driver"), key=lambda ev: ev["t"])
+    windows = []
+    for i, ev in enumerate(driver):
+        if ev.get("type") != "fault" or ev.get("id") != "daemon-crash":
+            continue
+        end = ev["t"] + CASCADE_NS
+        for later in driver[i + 1:]:
+            if later["t"] - CASCADE_EARLY_NS > end:
+                break
+            if _closes(later, ev["node"]):
+                end = min(end, later["t"] - CASCADE_EARLY_NS)
+                break
+        windows.append(Window(ev["node"], ev["daemon"], ev["t"] - CASCADE_EARLY_NS, end))
+    return windows
+
+
+def _windows_at(windows: list[Window], node: str, t: int) -> list[Window]:
+    return [w for w in windows if w.node == node and w.lo <= t <= w.hi]
+
+
+def crash(nodes: list[str], events: list[dict], snapshot: dict) -> tuple[bool, list[str]]:
+    """Unexpected respawns. Each window after an injected daemon-crash explains one respawn,
+    on its node, of the killed daemon and of each of its DEPENDENTS; any other respawn (a
+    second one in the window, one of an unrelated daemon, one outside every window) counts."""
     windows = cascades(events)
-    seen: dict[tuple[str, str], int] = defaultdict(int)
-    for ev in events:
-        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemakerd"):
-            m = RESPAWN.search(ev.get("msg", ""))
-            if m:
-                node = ev["src"].split("/")[0]
-                if in_cascade(windows, node, ev["t"]):
-                    allowed[(node, m.group(1))] += 1
-                seen[(node, m.group(1))] += 1
-    problems = [f"{n}: {d} exited unexpectedly {k} time(s), {allowed[(n, d)]} killed on purpose"
-                for (n, d), k in sorted(seen.items()) if k > allowed[(n, d)]]
+    budget = [{w.daemon: 1, **{d: 1 for d in DEPENDENTS.get(w.daemon, ())}} for w in windows]
+    unexplained: dict[tuple[str, str], int] = defaultdict(int)
+    for ev in sorted(events, key=lambda ev: ev.get("t", 0)):
+        if ev.get("type") != "log" or not ev.get("src", "").endswith("/pacemakerd"):
+            continue
+        m = RESPAWN.search(ev.get("msg", ""))
+        if not m:
+            continue
+        node, daemon = ev["src"].split("/")[0], m.group(1)
+        for i, w in enumerate(windows):
+            if w.node == node and w.lo <= ev["t"] <= w.hi and budget[i].get(daemon, 0) > 0:
+                budget[i][daemon] -= 1
+                break
+        else:
+            unexplained[(node, daemon)] += 1
+    problems = [f"{n}: {d} exited unexpectedly {k} time(s) that no daemon kill explains"
+                for (n, d), k in sorted(unexplained.items())]
     for n in nodes:
-        for p in sorted((run_dir / n / "var-lib-pacemaker" / "cores").glob("*")):
-            problems.append(f"{n}: core file {p.name}")
         missing = [d for d in DAEMONS if d not in snapshot.get(n, {}).get("daemons", [])]
         if missing:
             problems.append(f"{n}: not running at the end: {', '.join(missing)}")
@@ -105,6 +190,9 @@ def crash(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict) -
 
 
 def bad_news(events: list[dict]) -> tuple[bool, list[str], int, int]:
+    """Lines that mean an internal error. In the window of a kill on the line's node, the
+    controller's I_ERROR on losing the killed daemon and crit lines about lost connections
+    are expected; every other match of BAD_NEWS (storms, loops, assertions) is not."""
     found, errors, resyncs = [], 0, 0
     windows = cascades(events)
     for ev in events:
@@ -113,12 +201,14 @@ def bad_news(events: list[dict]) -> tuple[bool, list[str], int, int]:
         if ev.get("sev") == "error":
             errors += 1
         msg = ev.get("msg", ev.get("raw", ""))
-        if CIB_RESYNC.search(msg):
+        here = _windows_at(windows, ev["src"].split("/")[0], ev.get("t", 0))
+        if any(p.search(msg) for p in BAD_NEWS):
+            if not any(w.daemon in DISCONNECT_ERRORS and DISCONNECT_ERRORS[w.daemon].search(msg)
+                       for w in here):
+                found.append(f"{ev['src']}: {ev.get('sev', '?')}: {msg[:200]}")
+        elif CIB_RESYNC.search(msg):
             resyncs += 1
-            continue
-        if CASCADE_NEWS.search(msg) and in_cascade(windows, ev["src"].split("/")[0], ev.get("t", 0)):
-            continue
-        if ev.get("sev") in ("crit", "alert", "emerg") or any(p.search(msg) for p in BAD_NEWS):
+        elif ev.get("sev") in ("crit", "alert", "emerg") and not (here and CASCADE_NEWS.search(msg)):
             found.append(f"{ev['src']}: {ev.get('sev', '?')}: {msg[:200]}")
     return not found, found[:50], errors, resyncs
 
@@ -209,7 +299,7 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict,
     results = {}
     ok, d = sanitizer(run_dir, nodes)
     results["sanitizer"] = {"ok": ok, "details": d}
-    ok, d = crash(run_dir, nodes, events, snapshot)
+    ok, d = crash(nodes, events, snapshot)
     results["crash"] = {"ok": ok, "details": d}
     ok, d, errors, resyncs = bad_news(events)
     results["bad-news"] = {"ok": ok, "details": d, "error_lines": errors, "cib_resyncs": resyncs}

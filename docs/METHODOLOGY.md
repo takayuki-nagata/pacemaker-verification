@@ -209,9 +209,27 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 
 **Checked** (campaigns `C-0002` to `C-0005` in `coverage/campaigns/`, image
 `f62c6583f451`). No model is involved: these runs are judged only by the external checks,
-as they were at the campaigns' commits. Those checks failed two kinds of lines that are
-designed reactions of Pacemaker; they have been relaxed since (`testbed/corpus/`), and the
-campaigns have not been run again.
+as they were at the campaigns' commits. The checks have changed since, and the campaigns
+have not been run again, so their results could differ in either direction under the
+current checks:
+
+- they failed two kinds of lines that are designed reactions of Pacemaker, and have been
+  relaxed for them (`testbed/corpus/`);
+- the window in which respawns and lost connections after a daemon kill are allowed now
+  opens 1 s before the recorded kill and ends at the next fault, or end of a fault, that
+  involves the node or changes the membership, at the end of all faults, and when any node
+  is powered off or on;
+- a window now explains one respawn of the killed daemon and of each daemon that depends
+  on it, not every respawn on the node, and allows only the `I_ERROR` of losing the killed
+  daemon; storms, loops and assertions fail even when a line also reads like a lost
+  connection;
+- the check for core files was removed: where cores go depends on the host's
+  `core_pattern`, which the test bed cannot set, so crashes are seen through respawns and
+  sanitizer reports (`testbed/README.md`);
+- bad-news looked for election storms with a pattern that never matched Pacemaker's line
+  (`<name> election storm detected`), and now uses the right one. On 2026-12-05 the logs
+  of every run of these campaigns were searched for that line and for election loops,
+  without regard to case: none had either, so this did not change any of the results below.
 
 - `attrd-basic`: 20 runs with commands from every node and no faults. All passed.
 - `attrd-faults`: 5 runs, planned with a delay, a partition, a hang, a crash-reboot and a

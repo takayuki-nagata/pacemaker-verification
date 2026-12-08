@@ -171,19 +171,85 @@ class ChecksTest(unittest.TestCase):
         resp = {"t": 10, "src": "node1/pacemakerd", "type": "log", "sev": "error",
                 "msg": "Respawning pacemaker-attrd subdaemon after unexpected exit"}
         snap = {"node1": {"daemons": list(checks.DAEMONS)}}
-        with tempfile.TemporaryDirectory() as d:
-            ok, details = checks.crash(Path(d), ["node1"], [resp], snap)
-            self.assertFalse(ok)
-            kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node1",
-                    "daemon": "pacemaker-attrd"}
-            self.assertEqual(checks.crash(Path(d), ["node1"], [kill, resp], snap), (True, []))
-            late = dict(resp, t=checks.CASCADE_NS + 1)
-            self.assertFalse(checks.crash(Path(d), ["node1"], [kill, resp, late], snap)[0])
-            other = dict(resp, src="node2/pacemakerd")
-            self.assertFalse(checks.crash(Path(d), ["node1", "node2"], [kill, other],
-                                          {**snap, "node2": snap["node1"]})[0])
-            snap["node1"]["daemons"].remove("pacemaker-execd")
-            self.assertFalse(checks.crash(Path(d), ["node1"], [kill, resp], snap)[0])
+        ok, details = checks.crash(["node1"], [resp], snap)
+        self.assertFalse(ok)
+        kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node1",
+                "daemon": "pacemaker-attrd"}
+        self.assertEqual(checks.crash(["node1"], [kill, resp], snap), (True, []))
+        late = dict(resp, t=checks.CASCADE_NS + 1)
+        self.assertFalse(checks.crash(["node1"], [kill, resp, late], snap)[0])
+        other = dict(resp, src="node2/pacemakerd")
+        self.assertFalse(checks.crash(["node1", "node2"], [kill, other],
+                                      {**snap, "node2": snap["node1"]})[0])
+        snap["node1"]["daemons"].remove("pacemaker-execd")
+        self.assertFalse(checks.crash(["node1"], [kill, resp], snap)[0])
+
+    def test_crash_budget_of_a_window(self):
+        snap = {"node1": {"daemons": list(checks.DAEMONS)}}
+
+        def respawn(t, d):
+            return {"t": t, "src": "node1/pacemakerd", "type": "log", "sev": "error",
+                    "msg": f"Respawning {d} subdaemon after unexpected exit"}
+
+        def kill(t, d):
+            return {"t": t, "src": "driver", "type": "fault", "id": "daemon-crash",
+                    "node": "node1", "daemon": d}
+
+        based = kill(0, "pacemaker-based")
+        cascade = [respawn(10, d) for d in ("pacemaker-based", "pacemaker-attrd",
+                                            "pacemaker-controld", "pacemaker-fenced")]
+        self.assertEqual(checks.crash(["node1"], [based, *cascade], snap), (True, []))
+        # a loop of the killed daemon in the window: the second respawn counts
+        attrd = kill(0, "pacemaker-attrd")
+        ok, details = checks.crash(["node1"], [attrd, respawn(10, "pacemaker-attrd"),
+                                               respawn(20, "pacemaker-attrd")], snap)
+        self.assertFalse(ok)
+        self.assertIn("pacemaker-attrd exited unexpectedly 1 time(s)", details[0])
+        # a daemon that does not depend on the killed one
+        self.assertFalse(checks.crash(["node1"], [attrd, respawn(10, "pacemaker-execd")], snap)[0])
+        # two kills: one respawn each
+        again = kill(30 * 10**9, "pacemaker-attrd")
+        self.assertTrue(checks.crash(["node1"], [attrd, respawn(10, "pacemaker-attrd"), again,
+                                                 respawn(31 * 10**9, "pacemaker-attrd")], snap)[0])
+
+    def test_cascade_window(self):
+        s = 1_000_000_000
+
+        def ev(t, typ, fid=None, **kw):
+            e = {"t": t * s, "src": "driver", "type": typ, **kw}
+            if fid:
+                e["id"] = fid
+            return e
+
+        kill = ev(10, "fault", "daemon-crash", node="node2", daemon="pacemaker-based")
+        part = ev(40, "fault", "partition", groups=[["node1"], ["node2", "node3"]])
+        delay = ev(15, "fault", "delay", node="node1")
+        hang = ev(20, "fault", "hang", node="node1")
+        agent = ev(25, "fault", "agent-failure", nodes=["node1", "node2", "node3"])
+
+        def window(*events):
+            return [(w.node, w.lo, w.hi) for w in checks.cascades([kill, *events])]
+
+        self.assertEqual(window(), [("node2", 9 * s, 130 * s)])
+        # a delay on another node leaves the window open; a hang anywhere closes it
+        self.assertEqual(window(delay, part), [("node2", 9 * s, 39 * s)])
+        self.assertEqual(window(delay, hang, part), [("node2", 9 * s, 19 * s)])
+        self.assertEqual(window(agent), [("node2", 9 * s, 24 * s)])
+        # the end of a fault that began before the kill closes it, as do heal-all and power
+        self.assertEqual(window(ev(15, "heal", "partition", groups=[["node1"], ["node2", "node3"]])),
+                         [("node2", 9 * s, 14 * s)])
+        self.assertEqual(window(ev(15, "heal", "delay", node="node1")), [("node2", 9 * s, 130 * s)])
+        self.assertEqual(window(ev(30, "heal-all")), [("node2", 9 * s, 29 * s)])
+        self.assertEqual(window(ev(30, "power", node="node3", state="off")),
+                         [("node2", 9 * s, 29 * s)])
+        # the end of the kill itself, and a kill on another node, leave it open
+        self.assertEqual(window(ev(18, "heal", "daemon-crash", node="node2"),
+                                ev(19, "fault", "daemon-crash", node="node1", daemon="pacemaker-attrd"))[0],
+                         ("node2", 9 * s, 130 * s))
+        lost = {"t": 50 * s, "src": "node2/pacemaker-attrd", "type": "log", "sev": "crit",
+                "msg": "Lost connection to Corosync process group, shutting down"}
+        self.assertFalse(checks.bad_news([kill, part, lost])[0])
+        self.assertTrue(checks.bad_news([kill, dict(lost, t=int(9.5 * s))])[0])
 
     def test_bad_news_after_an_injected_kill(self):
         kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node3",
@@ -197,6 +263,18 @@ class ChecksTest(unittest.TestCase):
                "msg": "Input I_ERROR received in state S_IDLE from handle_cib_disconnect"}
         self.assertTrue(checks.bad_news([kill, err])[0])
         self.assertFalse(checks.bad_news([err])[0])
+        trans = dict(err, sev="warning", msg="State transition S_IDLE -> S_RECOVERY | input=I_ERROR "
+                     "cause=C_FSA_INTERNAL origin=handle_cib_disconnect")
+        self.assertTrue(checks.bad_news([kill, trans])[0])
+        self.assertFalse(checks.bad_news([trans])[0])
+        # only the I_ERROR of losing the daemon that was killed
+        attrd = dict(kill, daemon="pacemaker-attrd")
+        self.assertFalse(checks.bad_news([attrd, err])[0])
+        other = dict(err, msg="Input I_ERROR received in state S_IDLE from do_lrm_control")
+        self.assertFalse(checks.bad_news([kill, other])[0])
+        # storms, loops and assertions are never expected, even worded like a lost connection
+        fatal = dict(lost, msg="Triggered fatal assertion at x.c:1 : y, shutting down")
+        self.assertFalse(checks.bad_news([kill, fatal])[0])
 
     def test_sanitizer(self):
         with tempfile.TemporaryDirectory() as d:
@@ -212,7 +290,7 @@ class ChecksTest(unittest.TestCase):
     def test_bad_news(self):
         ev = [{"src": "node1/pacemaker-controld", "type": "log", "sev": "error", "msg": "x"},
               {"src": "node1/pacemaker-controld", "type": "log", "sev": "warning",
-               "msg": "Election storm detected: 40 elections"}]
+               "msg": "DC election storm detected: 5 wins in 2 seconds"}]
         ok, details, errors, resyncs = checks.bad_news(ev)
         self.assertFalse(ok)
         self.assertEqual(errors, 1)
