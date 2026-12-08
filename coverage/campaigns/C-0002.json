@@ -33,6 +33,9 @@
   "triage": [
     {
       "finding": "F-0002"
+    },
+    {
+      "corpus": "testbed/corpus/cib-resync-notice.json"
     }
   ]
 }

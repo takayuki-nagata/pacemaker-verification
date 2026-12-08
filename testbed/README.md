@@ -118,7 +118,8 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   - The check relies on the test bed's fencing really powering nodes off.
 - **`quiesce`:** the cluster settled after the faults healed.
 
-Self-tests show that the checks detect what they are meant to detect:
+Self-tests are meant to show that the checks detect what they are meant to detect. They are
+run by hand and not recorded as campaigns:
 
 - **`selftest-lying-fence`:** the fence service answers success without powering off the
   node that runs `p1`. `exclusive` must fail.

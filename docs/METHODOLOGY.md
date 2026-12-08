@@ -103,7 +103,9 @@ A run is judged by these checks:
 - no primitive active on two nodes at once.
 
 The last check rests on the test bed's fencing, which really powers the fenced node off.
-Self-tests show that the checks detect a fence agent that lies and a sanitizer report.
+Self-tests are meant to show that the checks detect a fence agent that lies and a
+sanitizer report. They passed when the test bed was built but are not recorded as
+campaigns yet.
 
 A run that passes shows that, in that run, these checks found nothing. That is evidence
 about those schedules of commands and faults, not about others. It also says nothing about
@@ -206,14 +208,18 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 ### The cluster on the test bed (`testbed/`)
 
 **Checked** (campaigns `C-0002` to `C-0005` in `coverage/campaigns/`, image
-`f62c6583f451`). No model is involved: these runs are judged only by the external checks.
+`f62c6583f451`). No model is involved: these runs are judged only by the external checks,
+as they were at the campaigns' commits. Those checks failed two kinds of lines that are
+designed reactions of Pacemaker; they have been relaxed since (`testbed/corpus/`), and the
+campaigns have not been run again.
 
 - `attrd-basic`: 20 runs with commands from every node and no faults. All passed.
-- `attrd-faults`: 5 runs, with each run injecting a delay, a partition, a hang, a
-  crash-reboot and a daemon kill. 1 passed.
+- `attrd-faults`: 5 runs, planned with a delay, a partition, a hang, a crash-reboot and a
+  daemon kill each. 1 passed.
 - `cluster-fencing`: 5 runs with failing fencing, failing resource agents and hangs. 3
   passed.
-- `attrd-wait-cluster`: 3 runs, all failed, all on F-0002.
+- `attrd-wait-cluster`: 3 runs, all failed on F-0002. One also failed `bad-news` on a CIB
+  digest mismatch notice, a test bed problem.
 
 The failures were triaged, and every failure in these four campaigns is accounted for:
 
@@ -221,7 +227,7 @@ The failures were triaged, and every failure in these four campaigns is accounte
   Pacemaker for errors.
 - **Findings about Pacemaker:**
   - `findings/F-0002.md`: pacemaker-attrd reads the integer keys of a table as pointers
-    and crashes on every node when a peer leaves while an `attrd_updater --wait=cluster`
+    and crashes when a peer leaves, on every node where an `attrd_updater --wait=cluster`
     request is pending.
   - `findings/F-0003.md`: the broadcast by which a rejoining node restores its own
     attribute value is built with an element name its peers ignore. A stale value

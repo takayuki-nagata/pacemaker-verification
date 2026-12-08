@@ -2,10 +2,31 @@
   "problem": "test bed",
   "summary": "bad-news failed runs on the CIB manager's digest mismatch notice, which is its designed repair, not an internal error",
   "runs": [
-    {"scenario": "attrd-faults", "seed": 0, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"},
-    {"scenario": "attrd-faults", "seed": 2, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"},
-    {"scenario": "cluster-fencing", "seed": 1, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"},
-    {"scenario": "cluster-fencing", "seed": 3, "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"}
+    {
+      "scenario": "attrd-wait-cluster",
+      "seed": 1,
+      "commit": "9b7c2b2decd45b50fa86c25cd44411b2c3976ae6"
+    },
+    {
+      "scenario": "attrd-faults",
+      "seed": 0,
+      "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"
+    },
+    {
+      "scenario": "attrd-faults",
+      "seed": 2,
+      "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"
+    },
+    {
+      "scenario": "cluster-fencing",
+      "seed": 1,
+      "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"
+    },
+    {
+      "scenario": "cluster-fencing",
+      "seed": 3,
+      "commit": "bb6dbfc3ce229dbe9404be1521e8781dac3c3c97"
+    }
   ],
   "line": "pacemaker-based: notice: Local CIB 0.12.803.<digest> differs from node1: 0.12.801.<digest>",
   "why": "daemons/based/based_callbacks.c logs this when a peer's answer to its digest ping differs and then calls sync_our_cib to resend its CIB. Mismatches follow partitions (both sides update the same version) and rejoins with an old CIB. In every one of these runs cib-agree passed after the cluster settled.",
