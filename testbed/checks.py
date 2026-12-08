@@ -40,7 +40,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 DAEMONS = ("pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld",
            "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd")
@@ -111,7 +111,7 @@ class Window(NamedTuple):
     hi: int
 
 
-def _fault_nodes(ev: dict) -> set[str]:
+def _fault_nodes(ev: dict[str, Any]) -> set[str]:
     if "node" in ev:
         return {ev["node"]}
     if "nodes" in ev:
@@ -119,7 +119,7 @@ def _fault_nodes(ev: dict) -> set[str]:
     return {n for g in ev.get("groups", []) for n in g}
 
 
-def _closes(ev: dict, node: str) -> bool:
+def _closes(ev: dict[str, Any], node: str) -> bool:
     """Whether a driver event ends the window of an earlier kill on `node`: what follows it
     may be its doing rather than the kill's. A fault, or the end of a fault, that involves
     the node or changes the membership; the end of every fault; a node powered off or on
@@ -136,7 +136,7 @@ def _closes(ev: dict, node: str) -> bool:
     return node in _fault_nodes(ev) or fid in MEMBERSHIP_FAULTS
 
 
-def cascades(events: list[dict]) -> list[Window]:
+def cascades(events: list[dict[str, Any]]) -> list[Window]:
     """The windows after each injected daemon-crash. A window opens CASCADE_EARLY_NS before
     the recorded kill and closes CASCADE_NS later, or CASCADE_EARLY_NS before the next driver
     event that `_closes` it, if sooner."""
@@ -160,12 +160,12 @@ def _windows_at(windows: list[Window], node: str, t: int) -> list[Window]:
     return [w for w in windows if w.node == node and w.lo <= t <= w.hi]
 
 
-def crash(nodes: list[str], events: list[dict], snapshot: dict) -> tuple[bool, list[str]]:
+def crash(nodes: list[str], events: list[dict[str, Any]], snapshot: dict[str, Any]) -> tuple[bool, list[str]]:
     """Unexpected respawns. Each window after an injected daemon-crash explains one respawn,
     on its node, of the killed daemon and of each of its DEPENDENTS; any other respawn (a
     second one in the window, one of an unrelated daemon, one outside every window) counts."""
     windows = cascades(events)
-    budget = [{w.daemon: 1, **{d: 1 for d in DEPENDENTS.get(w.daemon, ())}} for w in windows]
+    budget = [{w.daemon: 1, **dict.fromkeys(DEPENDENTS.get(w.daemon, ()), 1)} for w in windows]
     unexplained: dict[tuple[str, str], int] = defaultdict(int)
     for ev in sorted(events, key=lambda ev: ev.get("t", 0)):
         if ev.get("type") != "log" or not ev.get("src", "").endswith("/pacemakerd"):
@@ -189,7 +189,7 @@ def crash(nodes: list[str], events: list[dict], snapshot: dict) -> tuple[bool, l
     return not problems, problems
 
 
-def bad_news(events: list[dict]) -> tuple[bool, list[str], int, int]:
+def bad_news(events: list[dict[str, Any]]) -> tuple[bool, list[str], int, int]:
     """Lines that mean an internal error. In the window of a kill on the line's node, the
     controller's I_ERROR on losing the killed daemon and crit lines about lost connections
     are expected; every other match of BAD_NEWS (storms, loops, assertions) is not."""
@@ -220,7 +220,7 @@ def _xml(text: str) -> ET.Element | None:
         return None
 
 
-def single_dc(nodes: list[str], snapshot: dict) -> tuple[bool, list[str]]:
+def single_dc(nodes: list[str], snapshot: dict[str, Any]) -> tuple[bool, list[str]]:
     problems, dcs = [], set()
     for n in nodes:
         root = _xml(snapshot.get(n, {}).get("crm_mon", ""))
@@ -244,7 +244,7 @@ def _canonical(e: ET.Element) -> str:
     return f"<{e.tag} {sorted(attrs.items())}>{inner}</{e.tag}>"
 
 
-def cib_agree(nodes: list[str], snapshot: dict) -> tuple[bool, list[str]]:
+def cib_agree(nodes: list[str], snapshot: dict[str, Any]) -> tuple[bool, list[str]]:
     versions, contents, problems = {}, {}, []
     for n in nodes:
         root = _xml(snapshot.get(n, {}).get("cib", ""))
@@ -260,7 +260,7 @@ def cib_agree(nodes: list[str], snapshot: dict) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
-def attrd_converge(nodes: list[str], snapshot: dict) -> tuple[bool, list[str]]:
+def attrd_converge(nodes: list[str], snapshot: dict[str, Any]) -> tuple[bool, list[str]]:
     problems = []
     names = sorted({a for n in nodes for a in snapshot.get(n, {}).get("attrs", {})})
     for a in names:
@@ -271,7 +271,7 @@ def attrd_converge(nodes: list[str], snapshot: dict) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
-def exclusive(events: list[dict]) -> tuple[bool, list[str]]:
+def exclusive(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Overlapping activity of a primitive on two nodes, from the ledger and power events."""
     active: dict[str, dict[str, int]] = defaultdict(dict)  # rsc -> node -> since
     problems = []
@@ -294,8 +294,8 @@ def exclusive(events: list[dict]) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
-def run_all(run_dir: Path, nodes: list[str], events: list[dict], snapshot: dict,
-            quiesced: bool) -> dict:
+def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snapshot: dict[str, Any],
+            quiesced: bool) -> dict[str, Any]:
     results = {}
     ok, d = sanitizer(run_dir, nodes)
     results["sanitizer"] = {"ok": ok, "details": d}

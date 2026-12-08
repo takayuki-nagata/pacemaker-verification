@@ -16,15 +16,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Sequence
+from typing import Any
 
 BATCH = 10000
 
 
 @dataclass
 class Disagreement:
-    request: dict
+    request: dict[str, Any]
     model: object
     oracle: object
 
@@ -47,7 +48,7 @@ class Summary:
         tally = self.by_op.setdefault(str(op), dict.fromkeys(OUTCOMES, 0))
         tally[outcome] += 1
 
-    def add(self, other: "Summary") -> None:
+    def add(self, other: Summary) -> None:
         self.agree += other.agree
         self.skipped += other.skipped
         self.disagreements.extend(other.disagreements)
@@ -57,7 +58,7 @@ class Summary:
                 mine[k] += tally[k]
 
 
-def compare(requests: Sequence[dict], model: Sequence[object], oracle: Sequence[object]) -> Summary:
+def compare(requests: Sequence[dict[str, Any]], model: Sequence[object], oracle: Sequence[object]) -> Summary:
     """Classify each request by the two answers given to it."""
     if not (len(requests) == len(model) == len(oracle)):
         raise ValueError(
@@ -65,7 +66,7 @@ def compare(requests: Sequence[dict], model: Sequence[object], oracle: Sequence[
             f"{len(oracle)} from the oracle"
         )
     summary = Summary()
-    for req, m, o in zip(requests, model, oracle):
+    for req, m, o in zip(requests, model, oracle, strict=True):
         op = req.get("op") if isinstance(req, dict) else None
         if isinstance(m, dict) and set(m) == {"unsupported"}:
             summary.skipped += 1
@@ -102,13 +103,13 @@ def run_lines(cmd: Sequence[str], lines: Sequence[str]) -> list[object]:
 def run(
     model_cmd: Sequence[str],
     oracle_cmd: Sequence[str],
-    requests: Iterable[dict],
-    to_oracle: Callable[[dict], str],
+    requests: Iterable[dict[str, Any]],
+    to_oracle: Callable[[dict[str, Any]], str],
     batch: int = BATCH,
 ) -> Summary:
     """Run the requests through both programs in batches and compare the answers."""
     summary = Summary()
-    pending: list[dict] = []
+    pending: list[dict[str, Any]] = []
 
     def flush() -> None:
         if not pending:

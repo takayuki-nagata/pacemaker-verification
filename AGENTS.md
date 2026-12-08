@@ -72,13 +72,19 @@ findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
 coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
                     with a record of every run that was made (see "Inventory")
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
+pyproject.toml      the Python development tools (the dev group) and their settings; uv.lock
+                    pins them
 .claude/settings.json  Claude Code hook running scripts/guard_upstream.py before shell and
                     GitHub tool calls (see "Upstream and licensing")
 ```
 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
-adding one is a maintainer decision), Python 3 standard library only, git. Scripts take
-these from `PATH` and never change it.
+adding one is a maintainer decision), Python 3, uv, git. Scripts take these from `PATH` and
+never change it. The project's Python (what the hooks, the difftest driver and the test bed
+run) uses the standard library only. The development tools (ruff, mypy, pytest, coverage,
+hypothesis, mutmut, ShellCheck, actionlint, zizmor) are the `dev` group of `pyproject.toml`,
+pinned in `uv.lock`; the checks run them with `uv run --locked --group dev` from the top
+level of the work tree, and their caches are under `.lake/`.
 
 The Python of `scripts/`, `difftest/`, `testbed/` and `tests/` is one set of packages rooted
 at the top level of the repository: modules import each other as `from scripts import
@@ -153,13 +159,18 @@ decides to.
 5. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
    depends only on the standard axioms
 6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
-7. `python3 -I -m unittest discover -s tests -t .`: the tests of the Python (`tests/`)
-8. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
+7. `scripts/check_python.sh`: ruff and mypy (strict, the tests included)
+8. `scripts/check_shell.sh`: ShellCheck over the shell scripts, actionlint and zizmor over
+   the workflows
+9. `scripts/check_tests.sh`: the tests (`tests/`) in one pytest run under branch coverage;
+   every measured file keeps the floor `scripts/check_coverage.py` records for it (raise a
+   floor freely, lower it only with the reason in the commit message)
+10. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
    "Inventory")
-9. `scripts/check_public_safety.py --tree` (see "Public safety")
+11. `scripts/check_public_safety.py --tree` (see "Public safety")
 
 CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
-`leanprover/lean-action`, then runs the same script.
+`leanprover/lean-action`, installs uv, then runs the same script.
 
 ## Inventory
 

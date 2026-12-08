@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 # Pacemaker's log file: "<Mon dd HH:MM:SS.mmm> <node> <daemon>[pid] (func[@file:line]) <tag> <sev>: <msg>"
 PCMK_LINE = re.compile(
@@ -46,7 +47,7 @@ def log_time(ts: str, year: int) -> int:
     return secs * 1_000_000_000 + int((frac + "000000000")[:9])
 
 
-def parse_pacemaker_line(line: str, year: int) -> dict | None:
+def parse_pacemaker_line(line: str, year: int) -> dict[str, Any] | None:
     m = PCMK_LINE.match(line)
     if not m:
         return None
@@ -57,7 +58,7 @@ def parse_pacemaker_line(line: str, year: int) -> dict | None:
     return ev
 
 
-def parse_corosync_line(line: str, year: int) -> dict | None:
+def parse_corosync_line(line: str, year: int) -> dict[str, Any] | None:
     m = COROSYNC_LINE.match(line)
     if not m:
         return None
@@ -73,7 +74,7 @@ class Recorder:
         self.lock = threading.Lock()
         self.f = path.open("a", encoding="utf-8")
 
-    def event(self, src: str, type: str, **fields) -> dict:
+    def event(self, src: str, type: str, **fields: Any) -> dict[str, Any]:
         ev = {"t": time.time_ns(), "mono": time.monotonic_ns(), "src": src, "type": type, **fields}
         with self.lock:
             self.f.write(json.dumps(ev, sort_keys=True) + "\n")
@@ -85,7 +86,7 @@ class Recorder:
             self.f.close()
 
 
-def read_jsonl(path: Path) -> list[dict]:
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     out = []
@@ -99,7 +100,7 @@ def read_jsonl(path: Path) -> list[dict]:
     return out
 
 
-def node_log_events(node: str, disk: Path, year: int) -> list[dict]:
+def node_log_events(node: str, disk: Path, year: int) -> list[dict[str, Any]]:
     """The log lines of a node's Pacemaker and corosync as events (unparsed lines kept raw)."""
     events = []
     for rel, parse in (("var-log/pacemaker/pacemaker.log", parse_pacemaker_line),
@@ -118,7 +119,7 @@ def node_log_events(node: str, disk: Path, year: int) -> list[dict]:
     return events
 
 
-def collect(run_dir: Path, nodes: list[str], year: int) -> list[dict]:
+def collect(run_dir: Path, nodes: list[str], year: int) -> list[dict[str, Any]]:
     """Merges the driver's events, the ledger and the nodes' logs into events.jsonl."""
     events = read_jsonl(run_dir / "driver.jsonl")
     for ev in read_jsonl(run_dir / "ctl" / "ledger.jsonl"):

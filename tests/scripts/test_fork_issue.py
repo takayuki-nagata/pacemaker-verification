@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class ForkIssueTest(unittest.TestCase):
-    def test_leaks(self):
+    def test_leaks(self) -> None:
         for text in ("see ClusterLabs/pacemaker#3456",
                      "https://github.com/ClusterLabs/pacemaker/pull/12",
                      "https://github.com/clusterlabs/pacemaker/issues/7",
@@ -23,14 +23,14 @@ class ForkIssueTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(fork_issue.leaks(text), [])
 
-    def test_source_link(self):
+    def test_source_link(self) -> None:
         self.assertEqual(
             fork_issue.source_link("lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11",
                                    [167, 191]),
             "[`lib/common/scores.c:pcmk__add_scores`](https://github.com/ClusterLabs/pacemaker/"
             "blob/Pacemaker-2.1.11/lib/common/scores.c#L167-L191)")
 
-    def test_committed_findings_make_clean_issues(self):
+    def test_committed_findings_make_clean_issues(self) -> None:
         inv = inventory.check(ROOT, None)
         for f in inv.findings:
             with self.subTest(finding=f.path.stem):
@@ -38,7 +38,7 @@ class ForkIssueTest(unittest.TestCase):
                 self.assertTrue(title.startswith(f"[{f.path.stem}] "))
                 self.assertEqual(fork_issue.leaks(title + "\n" + body), [])
 
-    def test_fork_issue_pattern(self):
+    def test_fork_issue_pattern(self) -> None:
         self.assertTrue(inventory.FORK_ISSUE.fullmatch(
             f"https://github.com/{inventory.FORK_REPO}/issues/1"))
         self.assertIsNone(inventory.FORK_ISSUE.fullmatch(

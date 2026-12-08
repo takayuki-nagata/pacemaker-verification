@@ -115,7 +115,7 @@ def mask(text: str) -> str:
 
 def git(*args: str, input_bytes: bytes | None = None) -> bytes:
     proc = subprocess.run(
-        ["git", *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ["git", *args], input=input_bytes, capture_output=True
     )
     if proc.returncode != 0:
         err = proc.stderr.decode(errors="replace").strip()

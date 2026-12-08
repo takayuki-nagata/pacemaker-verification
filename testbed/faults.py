@@ -23,8 +23,9 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
-from testbed.lab import IFACE, Lab, LabError, Node, in_net, run
+from testbed.lab import IFACE, Lab, LabError, in_net, run
 from testbed.trace import Recorder
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,15 +106,15 @@ class FenceService:
             except Exception as e:  # the node may still run: fencing failed, say so
                 self.rec.event("driver", "fault-error", id="fence-power-off", node=r["target"],
                                error=str(e))
-                self._answer(req, r, 1)
+                self._answer(r, 1)
                 return
             if mode == "late":
                 time.sleep(self.late_by)
             if r["action"] == "reboot":
                 threading.Timer(self.reboot_after, self._power_on, args=(r["target"],)).start()
-        self._answer(req, r, rc)
+        self._answer(r, rc)
 
-    def _answer(self, req: Path, r: dict, rc: int) -> None:
+    def _answer(self, r: dict[str, Any], rc: int) -> None:
         tmp = self.dir / f".{r['id']}.resp.tmp"
         tmp.write_text(json.dumps({"rc": rc}))
         tmp.rename(self.dir / f"{r['id']}.resp")
@@ -167,7 +168,7 @@ class Injector:
             self.snapshots[n.name] = dst
         self.rec.event("driver", "snapshot-cib", nodes=[n.name for n in self.lab.nodes])
 
-    def inject(self, f: dict) -> None:
+    def inject(self, f: dict[str, Any]) -> None:
         fid = f["id"]
         if fid not in self.known:
             raise LabError(f"fault {fid!r} is not in coverage/faults.json")
@@ -175,7 +176,7 @@ class Injector:
             getattr(self, "_" + fid.replace("-", "_"))(f, heal=False)
         self.rec.event("driver", "fault", **f)
 
-    def heal(self, f: dict) -> None:
+    def heal(self, f: dict[str, Any]) -> None:
         with self.lock:
             getattr(self, "_" + f["id"].replace("-", "_"))(f, heal=True)
         self.rec.event("driver", "heal", **f)
@@ -203,7 +204,7 @@ class Injector:
 
     # ---- the faults ----
 
-    def _delay(self, f: dict, heal: bool) -> None:
+    def _delay(self, f: dict[str, Any], heal: bool) -> None:
         n = self.lab.node(f["node"])
         if heal:
             in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
@@ -215,7 +216,7 @@ class Injector:
             argv += [f"{f['jitter_ms']}ms", "distribution", "normal"]
         in_net(n.netns, argv)
 
-    def _partition(self, f: dict, heal: bool) -> None:
+    def _partition(self, f: dict[str, Any], heal: bool) -> None:
         groups = f["groups"]
         for gi, group in enumerate(groups):
             for name in group:
@@ -231,11 +232,11 @@ class Injector:
                 )
                 in_net(n.netns, ["nft", "-f", "-"], input=rules)
 
-    def _hang(self, f: dict, heal: bool) -> None:
+    def _hang(self, f: dict[str, Any], heal: bool) -> None:
         n = self.lab.node(f["node"])
         (self.lab.thaw if heal else self.lab.freeze)(n)
 
-    def _crash_reboot(self, f: dict, heal: bool) -> None:
+    def _crash_reboot(self, f: dict[str, Any], heal: bool) -> None:
         n = self.lab.node(f["node"])
         if heal:
             with self.fence.lock:
@@ -259,7 +260,7 @@ class Injector:
                     shutil.copy2(p, cib / p.name)
                 run(["chown", "-R", "hacluster:haclient", str(cib)])
 
-    def _daemon_crash(self, f: dict, heal: bool) -> None:
+    def _daemon_crash(self, f: dict[str, Any], heal: bool) -> None:
         if heal:
             return  # pacemakerd respawns it
         n = self.lab.node(f["node"])
@@ -267,7 +268,7 @@ class Injector:
             raise LabError(f"unknown daemon {f['daemon']}")
         self.lab.exec(n, ["pkill", "-KILL", "-f", f"libexec/pacemaker/{f['daemon']}( |$)"], timeout=10)
 
-    def _fence_failure(self, f: dict, heal: bool) -> None:
+    def _fence_failure(self, f: dict[str, Any], heal: bool) -> None:
         mode = f["mode"]
         if mode not in FENCE_MODES:
             raise LabError(f"unknown fence mode {mode}")
@@ -296,7 +297,7 @@ class Injector:
                 return names[0]
         raise LabError(f"cannot tell where {rsc} runs")
 
-    def _agent_failure(self, f: dict, heal: bool) -> None:
+    def _agent_failure(self, f: dict[str, Any], heal: bool) -> None:
         for name in f["nodes"]:
             for action, what in f["rules"].items():
                 p = self.lab.ctl / "agent" / name / f["rsc"] / action

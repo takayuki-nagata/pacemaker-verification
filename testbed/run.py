@@ -33,6 +33,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from subprocess import TimeoutExpired
+from typing import Any
 
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -62,12 +63,12 @@ PROPERTIES = {"stonith-enabled": "true", "stonith-timeout": "40s",
 
 
 def log(msg: str) -> None:
-    print(f"{datetime.datetime.now(datetime.timezone.utc):%H:%M:%S} testbed: {msg}", flush=True)
+    print(f"{datetime.datetime.now(datetime.UTC):%H:%M:%S} testbed: {msg}", flush=True)
 
 
 # ---- cluster state ----
 
-def cluster_view(lab: Lab, n: Node) -> tuple[str | None, set[str]] | None:
+def cluster_view(lab: Lab, n: Node) -> tuple[str | None, set[str | None]] | None:
     """(DC, nodes online) as node n sees them, or None if it cannot tell."""
     try:
         p = lab.exec(n, ["crm_mon", "-1", "--output-as=xml"], timeout=20)
@@ -85,11 +86,10 @@ def cluster_view(lab: Lab, n: Node) -> tuple[str | None, set[str]] | None:
 def settled(lab: Lab) -> bool:
     names = {n.name for n in lab.nodes}
     views = [cluster_view(lab, n) for n in lab.nodes]
-    if any(v is None or v[0] is None or v[1] != names for v in views):
+    dcs = {v[0] for v in views if v is not None and v[1] == names}
+    if len(dcs) != 1 or None in dcs or any(v is None or v[1] != names for v in views):
         return False
-    if len({v[0] for v in views}) != 1:
-        return False
-    dc = lab.node(views[0][0])
+    dc = lab.node(dcs.pop() or "")
     try:
         p = lab.exec(dc, ["crmadmin", "-S", dc.name], timeout=20)
     except (TimeoutExpired, LabError):
@@ -127,10 +127,10 @@ def configure(lab: Lab) -> None:
                 xml.format(hosts=hosts)], "creating a resource")
 
 
-def take_snapshot(lab: Lab, attrs: list[str]) -> dict:
-    snap: dict = {}
+def take_snapshot(lab: Lab, attrs: list[str]) -> dict[str, Any]:
+    snap: dict[str, Any] = {}
     for n in lab.nodes:
-        s: dict = {"daemons": [], "attrs": {}}
+        s: dict[str, Any] = {"daemons": [], "attrs": {}}
         snap[n.name] = s
         if not n.running:
             continue
@@ -156,7 +156,7 @@ def take_snapshot(lab: Lab, attrs: list[str]) -> dict:
 
 # ---- one run ----
 
-def client(lab: Lab, rec: trace.Recorder, ops: list[dict], start: float) -> None:
+def client(lab: Lab, rec: trace.Recorder, ops: list[tuple[int, dict[str, Any]]], start: float) -> None:
     for i, op in ops:
         delay = start + op["at"] - time.monotonic()
         if delay > 0:
@@ -173,10 +173,10 @@ def client(lab: Lab, rec: trace.Recorder, ops: list[dict], start: float) -> None
             rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, error=str(e))
 
 
-def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict) -> list[dict]:
+def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any]) -> list[dict[str, Any]]:
     """Issues the plan's commands and faults; returns the faults that were injected."""
     start = time.monotonic()
-    by_node: dict[str, list] = {}
+    by_node: dict[str, list[tuple[int, dict[str, Any]]]] = {}
     for i, op in enumerate(plan["ops"]):
         by_node.setdefault(op["node"], []).append((i, op))
     threads = [threading.Thread(target=client, args=(lab, rec, ops, start), daemon=True)
@@ -206,7 +206,7 @@ def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict) -> list[di
     return injected
 
 
-def one_run(s: dict, seed: int, out: Path) -> dict:
+def one_run(s: dict[str, Any], seed: int, out: Path) -> dict[str, Any]:
     run_dir = out / f"{s['name']}-{seed}"
     if run_dir.exists():
         raise LabError(f"{run_dir} exists; remove it or choose another --out")
@@ -225,8 +225,8 @@ def one_run(s: dict, seed: int, out: Path) -> dict:
     fence = FenceService(lab, rec)
     fence.start()
     inj = Injector(lab, rec, fence, netem)
-    started = datetime.datetime.now(datetime.timezone.utc)
-    summary: dict = {"scenario": s["name"], "seed": seed, "target": s.get("target"),
+    started = datetime.datetime.now(datetime.UTC)
+    summary: dict[str, Any] = {"scenario": s["name"], "seed": seed, "target": s.get("target"),
                      "started": started.isoformat(), "netem": netem,
                      "skipped_faults": [f["id"] for f in skipped]}
     try:
@@ -248,7 +248,7 @@ def one_run(s: dict, seed: int, out: Path) -> dict:
         inj.heal_all()
         quiesced = wait_settled(lab, float(s.get("quiesce_timeout", 180)))
         time.sleep(6)  # the longest dampening delay of the workload
-        attrs = sorted({a for a in s.get("attributes", ["a1", "a2", "a3"])}
+        attrs = sorted(set(s.get("attributes", ["a1", "a2", "a3"]))
                        | {f"r-{a}" for a in s.get("attributes", ["a1", "a2", "a3"])})
         snap = take_snapshot(lab, attrs)
         (run_dir / "snapshot.json").write_text(json.dumps(snap, indent=1) + "\n")
@@ -270,7 +270,7 @@ def one_run(s: dict, seed: int, out: Path) -> dict:
     return summary
 
 
-def campaign(s: dict, summaries: list[dict], commit: str, image: str | None) -> dict:
+def campaign(s: dict[str, Any], summaries: list[dict[str, Any]], commit: str, image: str | None) -> dict[str, Any]:
     record = {
         "date": datetime.date.today().isoformat(),
         "kind": "testbed",
@@ -370,7 +370,7 @@ def selftest_sanitizer(lab: Lab) -> bool:
     return not clean
 
 
-def cmd_up(args) -> int:
+def cmd_up(args: argparse.Namespace) -> int:
     run_dir = args.out / f"up-{int(time.time())}"
     lab = Lab(run_dir, nodes=args.nodes)
     try:

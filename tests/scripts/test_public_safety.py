@@ -44,14 +44,14 @@ ANTHROPIC = "sk-" + "ant-" + "x" * 24
 ASSIGN = "api_key" + ' = "' + "q" * 16 + '"'
 
 
-def rules_hit(text: str, local: list | None = None) -> set[str]:
+def rules_hit(text: str, local: list[ps.Rule] | None = None) -> set[str]:
     scanner = ps.Scanner(local or [], [])
     scanner.scan_text("t", text)
     return {f.rule for f in scanner.findings}
 
 
 class GenericRules(unittest.TestCase):
-    def test_positive(self):
+    def test_positive(self) -> None:
         cases = {
             "home-path": [HOME, VAR_HOME, MAC_HOME, "C:" + "\\" + "Users" + "\\bob"],
             "claude-local-state": [PLAN_DIR, PROJ_DIR],
@@ -69,7 +69,7 @@ class GenericRules(unittest.TestCase):
                 with self.subTest(rule=rule, text=text):
                     self.assertIn(rule, rules_hit(f"see {text} here"))
 
-    def test_negative(self):
+    def test_negative(self) -> None:
         for text in [
             "/usr/share/doc",
             "~/.elan/env",
@@ -85,28 +85,28 @@ class GenericRules(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(rules_hit(text), set())
 
-    def test_inline_waiver(self):
+    def test_inline_waiver(self) -> None:
         waived = f"{IP}  # public-safety: allow private-ipv4 documentation example"
         self.assertEqual(rules_hit(waived), set())
         no_reason = f"{IP}  # public-safety: allow private-ipv4"
         self.assertIn("private-ipv4", rules_hit(no_reason))
 
-    def test_secrets_cannot_be_waived(self):
+    def test_secrets_cannot_be_waived(self) -> None:
         text = f"{GH_TOKEN}  # public-safety: allow secret-github-token test"
         self.assertIn("secret-github-token", rules_hit(text))
 
-    def test_masking(self):
+    def test_masking(self) -> None:
         self.assertEqual(ps.mask("abcdefgh"), "abc*****")
         self.assertEqual(ps.mask("abc"), "***")
 
-    def test_own_sources_are_clean(self):
+    def test_own_sources_are_clean(self) -> None:
         for rel in ["scripts/check_public_safety.py", "tests/scripts/test_public_safety.py"]:
             with self.subTest(file=rel):
                 self.assertEqual(rules_hit((ROOT / rel).read_text(encoding="utf-8")), set())
 
 
 class LocalDenylist(unittest.TestCase):
-    def test_literal_and_regex(self):
+    def test_literal_and_regex(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "denylist.txt"
             path.write_text("# comment\n\nSecretHost\nre:\\bXY-\\d+\\b\n", encoding="utf-8")
@@ -116,7 +116,7 @@ class LocalDenylist(unittest.TestCase):
         self.assertTrue(rules_hit("see XY-12", local))
         self.assertFalse(rules_hit("see XY-a", local))
 
-    def test_local_entries_cannot_be_waived(self):
+    def test_local_entries_cannot_be_waived(self) -> None:
         local = [ps._rule("local-denylist:1", "zzz")]
         text = "zzz # public-safety: allow local-denylist reason"
         self.assertTrue(rules_hit(text, local))
@@ -125,7 +125,7 @@ class LocalDenylist(unittest.TestCase):
 class GitModes(unittest.TestCase):
     """Run the check's main as the hooks do, in a scratch repository."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name)
         self.env = {
@@ -139,7 +139,7 @@ class GitModes(unittest.TestCase):
         }
         self.git("init", "-q", "-b", "main")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def git(self, *args: str) -> str:
@@ -164,7 +164,7 @@ class GitModes(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def test_staged_and_tree(self):
+    def test_staged_and_tree(self) -> None:
         self.write("ok.txt", "nothing to see\n")
         self.git("add", "ok.txt")
         self.assertEqual(self.run_check("--staged").returncode, 0)
@@ -177,14 +177,14 @@ class GitModes(unittest.TestCase):
         self.assertIn("bad.txt (staged):1: [home-path]", result.stderr)
         self.assertNotIn("alice", result.stderr)  # masked
 
-    def test_forbidden_file_name(self):
+    def test_forbidden_file_name(self) -> None:
         self.write("CLAUDE" + ".local.md", "notes\n")
         self.git("add", "-A")
         result = self.run_check("--staged")
         self.assertEqual(result.returncode, 1)
         self.assertIn("forbidden-file", result.stderr)
 
-    def test_large_file_not_read(self):
+    def test_large_file_not_read(self) -> None:
         (self.repo / "big.bin").write_bytes(b"\0" * (ps.MAX_BLOB_BYTES + 1))
         self.git("add", "big.bin")
         result = self.run_check("--staged")
@@ -194,13 +194,13 @@ class GitModes(unittest.TestCase):
         self.git("add", ".public-safety-allow")
         self.assertEqual(self.run_check("--staged").returncode, 0)
 
-    def test_message_skips_comments(self):
+    def test_message_skips_comments(self) -> None:
         self.write("msg", f"Add a check\n\n# {IP} is only in a comment\n")
         self.assertEqual(self.run_check("--message", "msg").returncode, 0)
         self.write("msg", f"Add a check\n\nTested on {IP}\n")
         self.assertEqual(self.run_check("--message", "msg").returncode, 1)
 
-    def test_local_denylist(self):
+    def test_local_denylist(self) -> None:
         common = Path(self.git("rev-parse", "--absolute-git-dir").strip())
         (common / "public-safety").mkdir()
         (common / "public-safety" / "denylist.txt").write_text("MyLab\n", encoding="utf-8")
@@ -208,7 +208,7 @@ class GitModes(unittest.TestCase):
         self.assertEqual(self.run_check("--tree").returncode, 1)
         self.assertEqual(self.run_check("--tree", "--no-local").returncode, 0)
 
-    def test_history_and_push(self):
+    def test_history_and_push(self) -> None:
         self.write("a.txt", "fine\n")
         self.git("add", "a.txt")
         self.git("commit", "-q", "-m", "first")
@@ -232,27 +232,27 @@ class LeanHygiene(unittest.TestCase):
     def problems(self, path: str, src: str) -> list[str]:
         return lh.check(path, src)
 
-    def test_forbidden_tokens(self):
+    def test_forbidden_tokens(self) -> None:
         for token in ["sorry", "admit", "native_decide", "axiom foo : False"]:
             with self.subTest(token=token):
                 self.assertTrue(self.problems("PcmkVerif/Proofs/X.lean", f"theorem t : True := by {token}\n"))
         self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "@[implemented_by f] def g := 1\n"))
         self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "unsafe def g := 1\n"))
 
-    def test_comments_and_strings_ignored(self):
+    def test_comments_and_strings_ignored(self) -> None:
         src = '-- sorry\n/- admit /- nested sorry -/ -/\ndef s := "native_decide"\n'
         self.assertEqual(self.problems("PcmkVerif/Model/X.lean", src), [])
 
-    def test_identifiers_containing_tokens(self):
+    def test_identifiers_containing_tokens(self) -> None:
         src = "def sorryCount := 1\ndef my_axiom_list := 2\ntheorem foo.admit' : True := trivial\n"
         self.assertEqual(self.problems("PcmkVerif/Model/X.lean", src), [])
 
-    def test_partial_only_in_cli(self):
+    def test_partial_only_in_cli(self) -> None:
         src = "partial def loop : Nat → Nat := fun n => loop n\n"
         self.assertTrue(self.problems("PcmkVerif/Model/X.lean", src))
         self.assertEqual(self.problems("PcmkVerif/Cli/Main.lean", src), [])
 
-    def test_layering(self):
+    def test_layering(self) -> None:
         self.assertTrue(self.problems("PcmkVerif/Spec/X.lean", "import PcmkVerif.Model.Basic\n"))
         self.assertTrue(self.problems("PcmkVerif/Model/X.lean", "import PcmkVerif.Proofs.Basic\n"))
         self.assertTrue(self.problems("PcmkVerif.lean", "import PcmkVerif.Cli.Main\n"))

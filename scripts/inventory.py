@@ -36,6 +36,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, TypeGuard
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 PACEMAKER = "2.1.11"
@@ -102,7 +103,7 @@ LEAN_LINE_COMMENT = re.compile(r"--[^\n]*")
 @dataclass
 class Finding:
     path: Path
-    meta: dict
+    meta: dict[str, Any]
     body: str
     private: bool = False
 
@@ -111,9 +112,9 @@ class Finding:
 class Inventory:
     root: Path
     findings: list[Finding] = field(default_factory=list)
-    areas: dict[str, tuple[Path, dict]] = field(default_factory=dict)
-    faults: dict | None = None
-    campaigns: list[tuple[Path, dict]] = field(default_factory=list)
+    areas: dict[str, tuple[Path, dict[str, Any]]] = field(default_factory=dict)
+    faults: dict[str, Any] | None = None
+    campaigns: list[tuple[Path, dict[str, Any]]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def rel(self, path: Path) -> str:
@@ -147,7 +148,7 @@ def read_text(path: Path) -> tuple[str | None, str | None]:
         return None, f"cannot be read: {e.strerror or e}"
 
 
-def parse_finding(path: Path) -> tuple[dict | None, str, str | None]:
+def parse_finding(path: Path) -> tuple[dict[str, Any] | None, str, str | None]:
     """(metadata, body, error) of a finding file."""
     text, error = read_text(path)
     if text is None:
@@ -166,10 +167,10 @@ def parse_finding(path: Path) -> tuple[dict | None, str, str | None]:
     return meta, text[end + len("\n```\n"):], None
 
 
-def load_json(inv: Inventory, path: Path) -> dict | None:
+def load_json(inv: Inventory, path: Path) -> dict[str, Any] | None:
     text, error = read_text(path)
     if text is None:
-        inv.err(path, error)
+        inv.err(path, error or "unreadable")
         return None
     try:
         data = json.loads(text)
@@ -195,8 +196,8 @@ def load(root: Path, private: Path | None) -> Inventory:
                 inv.err(path, "a finding file must be named F-NNNN.md")
                 continue
             meta, body, error = parse_finding(path)
-            if error:
-                inv.err(path, error)
+            if meta is None:
+                inv.err(path, error or "unreadable")
             else:
                 inv.findings.append(Finding(path, meta, body, is_private))
     cov = root / "coverage"
@@ -317,7 +318,7 @@ def is_date(v: object) -> bool:
     return True
 
 
-def is_count(v: object) -> bool:
+def is_count(v: object) -> TypeGuard[int]:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
@@ -563,7 +564,7 @@ def check_evidence(inv: Inventory, refs: Refs, path: Path, e: object,
             inv.err(path, f"evidence {e!r}: no such corpus line")
 
 
-def upstream_lines_error(refs: Refs, e: dict) -> str | None:
+def upstream_lines_error(refs: Refs, e: dict[str, Any]) -> str | None:
     """Evidence {"type": "upstream", "ref": <reference>, "lines": [first, last]}: lines of
     the pinned upstream source, which must include the function's definition."""
     if set(e) != {"type", "ref", "lines"}:
@@ -576,6 +577,7 @@ def upstream_lines_error(refs: Refs, e: dict) -> str | None:
             and lines[0] <= lines[1]):
         return "'lines' is [first, last], from 1"
     m = UPSTREAM_REF.fullmatch(e["ref"])
+    assert m is not None  # upstream_error accepted the reference
     src = refs.upstream_source(m.group("path")) or ""
     defined = refs.definition_line(src, m.group("func"))
     if lines[1] > len(src.splitlines()) or defined is None or not lines[0] <= defined <= lines[1]:
@@ -618,7 +620,7 @@ class Commits:
         return None
 
 
-def check_campaigns(inv: Inventory, refs: Refs, targets: dict, findings: dict[str, bool]) -> None:
+def check_campaigns(inv: Inventory, refs: Refs, targets: dict[str, Any], findings: dict[str, bool]) -> None:
     commits = Commits(inv.root)
     for path, c in inv.campaigns:
         if c.get("id") != path.stem:
@@ -634,7 +636,7 @@ def check_campaigns(inv: Inventory, refs: Refs, targets: dict, findings: dict[st
                 inv.err(path, error)
 
 
-def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets: dict,
+def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict[str, Any], targets: dict[str, Any],
                         findings: dict[str, bool]) -> None:
     kind = c["kind"]
     if kind not in CAMPAIGN_KIND:
@@ -688,7 +690,8 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
     if kind == "difftest":
         if not (isinstance(params.get("seed"), int) and not isinstance(params.get("seed"), bool)):
             inv.err(path, "params.seed must be an integer")
-        if not (is_count(params.get("count")) and params.get("count") > 0):
+        count = params.get("count")
+        if not (is_count(count) and count > 0):
             inv.err(path, "params.count must be a positive count")
         if is_count(result.get("compared")) and is_count(result.get("agree")) and is_count(result.get("disagree")):
             if result["compared"] != result["agree"] + result["disagree"]:
@@ -749,7 +752,7 @@ def check_campaign_body(inv: Inventory, refs: Refs, path: Path, c: dict, targets
 DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
 
 
-def check_by_target(inv: Inventory, path: Path, targets: list, result: dict) -> None:
+def check_by_target(inv: Inventory, path: Path, targets: list[Any], result: dict[str, Any]) -> None:
     """result.by_target of a difftest: the counts split by target, adding up to the totals."""
     bt = result["by_target"]
     if not isinstance(bt, dict) or set(bt) != set(targets):
@@ -774,7 +777,7 @@ def check_corpus(inv: Inventory, findings: dict[str, bool]) -> None:
     for path in sorted(base.rglob("*.jsonl")):
         text, error = read_text(path)
         if text is None:
-            inv.err(path, error)
+            inv.err(path, error or "unreadable")
             continue
         for n, line in enumerate(text.splitlines(), 1):
             if not line.strip():
@@ -827,7 +830,7 @@ def check(root: Path, private: Path | None = None) -> Inventory:
 # --------------------------------------------------------------------------- report
 
 
-def bounds_reach(have: dict, goal: dict) -> bool:
+def bounds_reach(have: dict[str, Any], goal: dict[str, Any]) -> bool:
     for k, v in goal.items():
         if k == "faults":
             hf = have.get("faults", {})
@@ -849,7 +852,7 @@ def report(inv: Inventory) -> str:
         m = f.meta
         out.append(f"  {m.get('id')}  {m.get('status'):<16} {m.get('kind'):<20} "
                    f"{m.get('subsystem')}: {m.get('title')}")
-    by_target: dict[str, list[dict]] = {}
+    by_target: dict[str, list[dict[str, Any]]] = {}
     for _, c in inv.campaigns:
         for t in c.get("targets", []):
             by_target.setdefault(t, []).append(c)
@@ -862,7 +865,7 @@ def report(inv: Inventory) -> str:
             ids = ", ".join(c["id"] for c in cs) or "none"
             if kind == "difftest":
                 # the same seed and count generate the same requests: count them once (latest)
-                runs: dict[tuple, dict] = {}
+                runs: dict[tuple[object, object], dict[str, Any]] = {}
                 for c in sorted(cs, key=lambda c: c["id"]):
                     runs[(c["params"]["seed"], c["params"]["count"])] = \
                         c["result"].get("by_target", {}).get(tid, c["result"])
@@ -917,7 +920,7 @@ def next_id(prefix: str, existing: list[str]) -> str:
     return f"{prefix}-{max(nums, default=0) + 1:04d}"
 
 
-def dump(data: dict) -> str:
+def dump(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 

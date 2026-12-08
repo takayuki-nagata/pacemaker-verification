@@ -25,7 +25,9 @@ import itertools
 import json
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -37,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUBSYSTEMS = {"scores": (scores, "scores")}  # name -> (module, harness binary)
 
 
-def corpus(name: str):
+def corpus(name: str) -> Iterator[dict[str, Any]]:
     """Requests of the regression corpus: one JSON object with a "request" per line."""
     for path in sorted((ROOT / "difftest" / "corpus" / name).glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -68,11 +70,13 @@ def campaign_commit(commit: str | None) -> str:
         raise ValueError("git cannot tell the commit; pass --commit")
     if head is not None and commit and commit != head:
         raise ValueError(f"--commit {commit} is not HEAD ({head})")
-    return commit or head
+    result = commit or head
+    assert result is not None  # one of them is set, or ValueError was raised above
+    return result
 
 
 def campaign(subsystem: str, summary: driver.Summary, seed: int, count: int, commit: str,
-             image: str | None) -> dict:
+             image: str | None) -> dict[str, Any]:
     """A campaign record of a run (without an id) for scripts/inventory.py add-campaign."""
     by_target = {
         f"{subsystem}/{op}": {"compared": t["agree"] + t["disagree"], **t}

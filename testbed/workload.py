@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
@@ -34,16 +36,16 @@ class ScenarioError(ValueError):
     pass
 
 
-def load(name: str) -> dict:
+def load(name: str) -> dict[str, Any]:
     path = HERE / "scenarios" / f"{name}.json"
     if not path.exists():
         raise ScenarioError(f"no scenario {path}")
-    s = json.loads(path.read_text(encoding="utf-8"))
+    s: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     check(s, name)
     return s
 
 
-def check(s: dict, name: str) -> None:
+def check(s: dict[str, Any], name: str) -> None:
     extra = set(s) - SCENARIO_KEYS
     if extra:
         raise ScenarioError(f"scenario {name}: unknown keys {sorted(extra)}")
@@ -65,7 +67,7 @@ def nodes_of(n: int) -> list[str]:
 
 
 def command(op: str, node: str, rng: random.Random, attrs: list[str], all_nodes: list[str],
-            serial: int, waits: list[str] = list(WAITS)) -> list[str]:
+            serial: int, waits: Sequence[str] = WAITS) -> list[str]:
     """The argv of one client operation issued on `node`; values are unique per command.
     Attribute updates wait for one of `waits` (attrd_updater --wait)."""
     value = f"v{serial}"
@@ -98,12 +100,12 @@ def command(op: str, node: str, rng: random.Random, attrs: list[str], all_nodes:
     raise ScenarioError(f"unknown operation {op}")
 
 
-def fault_instance(spec: dict, rng: random.Random, nodes: list[str], window: float) -> dict:
+def fault_instance(spec: dict[str, Any], rng: random.Random, nodes: list[str], window: float) -> dict[str, Any]:
     """A concrete fault from a scenario's fault spec, lasting at most `window` seconds."""
     fid = spec["id"]
     lo, hi = spec.get("duration", [5, 20])
     duration = min(rng.uniform(lo, hi), window)
-    f: dict = {"id": fid, "duration": round(duration, 3)}
+    f: dict[str, Any] = {"id": fid, "duration": round(duration, 3)}
     if fid == "partition":
         alone = rng.choice(nodes)
         f["groups"] = [[alone], [n for n in nodes if n != alone]]
@@ -130,7 +132,7 @@ def fault_instance(spec: dict, rng: random.Random, nodes: list[str], window: flo
     return f
 
 
-def plan(s: dict, seed: int) -> dict:
+def plan(s: dict[str, Any], seed: int) -> dict[str, Any]:
     """The schedule of a run: {"ops": [...], "faults": [...]}, times in seconds from the start."""
     rng = random.Random(f"{s['name']}:{seed}")
     nodes = nodes_of(s.get("nodes", 3))
@@ -141,7 +143,7 @@ def plan(s: dict, seed: int) -> dict:
     ops = []
     serial = 0
     if weights:
-        names, w = zip(*sorted(weights.items()))
+        names, w = zip(*sorted(weights.items()), strict=True)
         for node in nodes:
             t = rng.uniform(0, think_hi)
             while t < duration:
@@ -168,5 +170,5 @@ def plan(s: dict, seed: int) -> dict:
             "ops": ops, "faults": faults}
 
 
-def workload_names(s: dict) -> list[str]:
+def workload_names(s: dict[str, Any]) -> list[str]:
     return sorted(op for op, w in s.get("ops", {}).items() if w > 0)

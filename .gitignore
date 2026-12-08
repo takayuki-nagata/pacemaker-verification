@@ -3,6 +3,10 @@
 # Python
 __pycache__/
 *.pyc
+# Python development tools (pyproject.toml): uv's environment and mutmut's work tree; the
+# tools' caches are under .lake/
+/.venv/
+/mutants/
 # Editors and OS
 *~
 *.swp

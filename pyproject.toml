@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Python of this project (scripts/, difftest/, testbed/) uses the standard library only
+# and runs with python3 -I; nothing here is installed to run it. This file pins the
+# development tools (the dev group, locked in uv.lock) and configures them. Their caches
+# and data go under .lake/, which git ignores.
+
+[project]
+name = "pcmk-verif"
+version = "0"
+description = "Lean 4 specification, model and proofs of parts of Pacemaker, with differential tests"
+requires-python = ">=3.12"  # the oracle image (Ubuntu 24.04) has 3.12
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "actionlint-py>=1.7.12.25",
+    "coverage>=7.18.0",
+    "hypothesis>=6.170.28",
+    "mutmut>=3.3",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "ruff>=0.14",
+    "shellcheck-py>=0.11.0.1",
+    "zizmor>=1.33.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+cache-dir = ".lake/ruff-cache"
+extend-exclude = ["upstream", ".lake", "mutants"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "RET", "SIM", "ARG"]
+ignore = [
+    "A002",    # parameters named after what they pass on: subprocess's input, an event's type
+    "SIM102",  # nested ifs inside elif chains that dispatch on a kind read better than merged
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["N802"]  # helpers named like unittest's assertions (assertProblem)
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["scripts", "difftest", "testbed", "tests"]
+cache_dir = ".lake/mypy-cache"
+exclude = ["^upstream/", "^\\.lake/", "^mutants/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+cache_dir = ".lake/pytest-cache"
+
+# Branch coverage of the tests (scripts/check_tests.sh); the floors per file are in
+# scripts/check_coverage.py. Not measured: what needs the test bed's container and network
+# namespaces to run (the lab, the fault injection and the run driver of testbed/), which
+# the test bed's own runs exercise.
+[tool.coverage.run]
+branch = true
+source = ["scripts", "difftest", "testbed"]
+omit = ["testbed/lab.py", "testbed/faults.py", "testbed/run.py"]
+data_file = ".lake/coverage/data"
+
+[tool.coverage.report]
+skip_empty = true

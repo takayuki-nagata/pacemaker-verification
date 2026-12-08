@@ -49,10 +49,10 @@ def judge(fx: dict[str, Any]) -> dict[str, Any]:
 
 
 class FixtureTest(unittest.TestCase):
-    def test_there_are_fixtures(self):
+    def test_there_are_fixtures(self) -> None:
         self.assertGreater(len(list(FIXTURES.glob("*.json"))), 10)
 
-    def test_every_check_gives_the_expected_verdict(self):
+    def test_every_check_gives_the_expected_verdict(self) -> None:
         for path in sorted(FIXTURES.glob("*.json")):
             with self.subTest(fixture=path.stem):
                 fx = load(path)
@@ -68,7 +68,7 @@ class FixtureTest(unittest.TestCase):
                 for key, n in fx.get("counts", {}).items():
                     self.assertEqual(results["bad-news"][key], n, key)
 
-    def test_every_corpus_record_has_a_fixture(self):
+    def test_every_corpus_record_has_a_fixture(self) -> None:
         covered = {load(p).get("corpus") for p in FIXTURES.glob("*.json")}
         for record in sorted(CORPUS.glob("*.json")):
             with self.subTest(record=record.name):
@@ -82,7 +82,7 @@ class FixtureTest(unittest.TestCase):
                 self.assertTrue((CORPUS / fx["corpus"]).is_file())
                 self.assertTrue(all(fx["expect"].values()), "a corpus run must pass now")
 
-    def test_failing_fixtures_fail_by_their_additions(self):
+    def test_failing_fixtures_fail_by_their_additions(self) -> None:
         """Each failing fixture fails because of what it adds to the clean run: without its
         own events, snapshot changes, files and settling, the run passes. (Which rule makes
         it fail is the expected verdicts' business.)"""

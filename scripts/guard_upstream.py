@@ -27,6 +27,7 @@ import json
 import re
 import shlex
 import sys
+from typing import Any
 
 FORK = "takayuki-nagata/pacemaker"
 UPSTREAM_OWNER = "clusterlabs"
@@ -150,7 +151,7 @@ def check_bash(command: str, cwd: str) -> str | None:
     return None
 
 
-def check_mcp(tool: str, tool_input: dict) -> str | None:
+def check_mcp(tool: str, tool_input: dict[str, Any]) -> str | None:
     if "github" not in tool.lower() or MCP_READ.search(tool):
         return None
     owner = str(tool_input.get("owner", "")).lower()
@@ -160,7 +161,7 @@ def check_mcp(tool: str, tool_input: dict) -> str | None:
     return None
 
 
-def decide(payload: dict) -> str | None:
+def decide(payload: dict[str, Any]) -> str | None:
     tool = payload.get("tool_name", "")
     tool_input = payload.get("tool_input") or {}
     if tool == "Bash":

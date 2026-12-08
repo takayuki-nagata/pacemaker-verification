@@ -34,5 +34,12 @@ jobs:
           lint: false
           use-mathlib-cache: false
           leanchecker: false
+      # uv for check_python.sh, check_shell.sh and check_tests.sh (the tools uv.lock pins)
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.6"
+          enable-cache: false
       - name: Pre-commit checks
+        env:
+          UV_PYTHON_DOWNLOADS: never # the runner's python3, as in the oracle image
         run: scripts/check_all.sh

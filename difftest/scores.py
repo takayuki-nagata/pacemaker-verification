@@ -7,7 +7,8 @@ The oracle is oracle/harness/scores.c; see its header for the line format.
 from __future__ import annotations
 
 import random
-from typing import Iterator
+from collections.abc import Iterator
+from typing import Any
 
 INF = 1000000
 INT_MIN = -(2**31)
@@ -42,8 +43,10 @@ WORDS = ["INFINITY", "+INFINITY", "-INFINITY", "red", "yellow", "green"]
 SPACES = " \t\n\v\f\r"
 
 
-def health(rng: random.Random) -> dict:
-    pick = lambda: rng.choice([0, 0, rng.choice(BOUNDARY_INTS), rng.randint(-INF, INF)])
+def health(rng: random.Random) -> dict[str, Any]:
+    def pick() -> int:
+        return rng.choice([0, 0, rng.choice(BOUNDARY_INTS), rng.randint(-INF, INF)])
+
     return {"red": pick(), "yellow": pick(), "green": pick()}
 
 
@@ -78,9 +81,9 @@ def random_string(rng: random.Random) -> str:
     return prefix + sign + digits + suffix
 
 
-def requests(seed: int, count: int) -> Iterator[dict]:
+def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
     """Every boundary case, then `count` random requests of each operation."""
-    strings: list = [None] + UPSTREAM_STRINGS + EDGE_STRINGS
+    strings: list[Any] = [None] + UPSTREAM_STRINGS + EDGE_STRINGS
     for a in BOUNDARY_INTS:
         yield {"op": "readable_score", "input": {"score": a}}
         for b in BOUNDARY_INTS:
@@ -102,14 +105,14 @@ def requests(seed: int, count: int) -> Iterator[dict]:
                "input": {"score": s, "default": random_int(rng), "health": health(rng)}}
 
 
-def encode_str(s) -> str:
+def encode_str(s: str | None) -> str:
     """A string argument of the harness: `null` or `x` and the hex of its UTF-8 bytes."""
     if s is None:
         return "null"
     return "x" + s.encode("utf-8").hex()
 
 
-def to_oracle(req: dict) -> str:
+def to_oracle(req: dict[str, Any]) -> str:
     """The harness line for a request. A request pcmk-model refuses still gets a line (the
     harness may answer it with an error); its answers are not compared."""
     op, inp = req["op"], req["input"]

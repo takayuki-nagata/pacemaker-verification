@@ -30,7 +30,9 @@ the rules of work.
 - [elan](https://github.com/leanprover/elan) with its `bin` directory on `PATH` (for
   example by sourcing elan's `env` file from your shell profile); `lean-toolchain` selects
   Lean `v4.36.0`
-- Python 3 (standard library only)
+- Python 3 (3.12 or later; the project's scripts use the standard library only)
+- [uv](https://docs.astral.sh/uv/), which runs the development tools `uv.lock` pins
+  (ruff, mypy, pytest, ...) for the checks
 - git
 
 ## Getting started

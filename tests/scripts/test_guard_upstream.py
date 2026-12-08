@@ -5,12 +5,13 @@ import contextlib
 import io
 import json
 import unittest
+from typing import Any
 from unittest import mock
 
 from scripts import guard_upstream as guard
 
 
-def bash(command: str, cwd: str = "/work") -> dict:
+def bash(command: str, cwd: str = "/work") -> dict[str, Any]:
     return {"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}}
 
 
@@ -58,17 +59,17 @@ ALLOWED = [
 
 
 class GuardTest(unittest.TestCase):
-    def test_blocked(self):
+    def test_blocked(self) -> None:
         for payload in BLOCKED:
             with self.subTest(payload=payload):
                 self.assertIsNotNone(guard.decide(payload))
 
-    def test_allowed(self):
+    def test_allowed(self) -> None:
         for payload in ALLOWED:
             with self.subTest(payload=payload):
                 self.assertIsNone(guard.decide(payload))
 
-    def test_exit_codes(self):
+    def test_exit_codes(self) -> None:
         def run(stdin: str) -> int:
             with mock.patch("sys.stdin", io.StringIO(stdin)), contextlib.redirect_stderr(io.StringIO()):
                 return guard.main()

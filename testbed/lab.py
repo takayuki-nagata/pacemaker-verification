@@ -23,6 +23,7 @@ which remounts /sys and fails in a rootless container.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -30,6 +31,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
@@ -56,14 +58,14 @@ class LabError(RuntimeError):
 
 
 def run(argv: list[str], check: bool = True, timeout: float | None = 60,
-        input: str | None = None) -> subprocess.CompletedProcess:
+        input: str | None = None) -> subprocess.CompletedProcess[str]:
     p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input)
     if check and p.returncode != 0:
         raise LabError(f"{' '.join(argv)}: exit {p.returncode}: {p.stderr.strip() or p.stdout.strip()}")
     return p
 
 
-def in_net(netns: str, argv: list[str], **kw) -> subprocess.CompletedProcess:
+def in_net(netns: str, argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
     return run(["nsenter", f"--net=/run/netns/{netns}", *argv], **kw)
 
 
@@ -105,7 +107,7 @@ class Node:
     netns: str
     cgroup: Path
     env: dict[str, str] = field(default_factory=dict)
-    proc: subprocess.Popen | None = None
+    proc: subprocess.Popen[bytes] | None = None
 
     @property
     def name(self) -> str:
@@ -262,11 +264,10 @@ class Lab:
             "unshare --mount --uts --ipc --pid --fork --mount-proc --propagation private "
             f"/bin/sh {HERE / 'node-init.sh'}"
         )
-        log = open(n.disk / "init.log", "ab")
-        n.proc = subprocess.Popen(["/bin/sh", "-c", script], env=self.node_env(n),
-                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                  start_new_session=True)
-        log.close()
+        with open(n.disk / "init.log", "ab") as log:  # the child keeps its own descriptor
+            n.proc = subprocess.Popen(["/bin/sh", "-c", script], env=self.node_env(n),
+                                      stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                      start_new_session=True)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if n.running:
@@ -280,10 +281,8 @@ class Lab:
         """Power the node off: every process of its cgroup, at once."""
         self._kill_cgroup(n.cgroup)
         if n.proc is not None:
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 n.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
             n.proc = None
 
     @staticmethod
@@ -298,10 +297,8 @@ class Lab:
         else:  # kernels before cgroup.kill: freeze, kill each process, thaw
             (cg / "cgroup.freeze").write_text("1")
             for pid in (cg / "cgroup.procs").read_text().split():
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.kill(int(pid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
             (cg / "cgroup.freeze").write_text("0")
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -338,7 +335,7 @@ class Lab:
                 f"--net --mount --uts --ipc --pid -- {inner}"]
 
     def exec(self, n: Node, argv: list[str], timeout: float = 60,
-             input: str | None = None) -> subprocess.CompletedProcess:
+             input: str | None = None) -> subprocess.CompletedProcess[str]:
         """Runs argv in node n and returns its result; raises TimeoutExpired on timeout."""
         env = self.node_env(n)
         return subprocess.run(self.command(n, argv), capture_output=True, text=True,
