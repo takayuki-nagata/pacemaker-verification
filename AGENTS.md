@@ -142,6 +142,11 @@ Every `Model` definition names what it models in its docstring:
 upstream: lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11
 ```
 
+What comes from the C library, or has no counterpart upstream, says so instead:
+``upstream: C library `LLONG_MAX` `` or `upstream: none (<why>)`. Instances (derived ones
+included) need no line of their own, so a hand-written instance only wraps traced
+definitions.
+
 Read the upstream source in `upstream/pacemaker` (`git submodule update --init` after a
 fresh clone). Never edit files inside the submodule; `scripts/check_upstream.sh` fails if
 anything there changed. Move the submodule to another release only when the maintainer

@@ -63,13 +63,19 @@ upstream: C library `isspace` (C locale), used by `strtoll` and `pcmk_parse_scor
 def isCSpace (c : Char) : Bool :=
   c = ' ' || c = '\t' || c = '\n' || c = '\x0B' || c = '\x0C' || c = '\r'
 
-/-- The range of C's `long long`. -/
+/-- The range of C's `long long` (64 bits on the platforms Pacemaker runs on).
+
+upstream: C library `LLONG_MIN` -/
 def llongMin : Int := -(2 ^ 63)
-/-- The range of C's `long long`. -/
+/-- The range of C's `long long` (64 bits on the platforms Pacemaker runs on).
+
+upstream: C library `LLONG_MAX` -/
 def llongMax : Int := 2 ^ 63 - 1
 
 /-- Outcome of scanning an integer: a value, no digits (`EINVAL`) or out of the range of
-`long long` (`ERANGE`, which `scan_ll` reports as `EOVERFLOW`). -/
+`long long` (`ERANGE`, which `scan_ll` reports as `EOVERFLOW`).
+
+upstream: lib/common/strings.c:scan_ll @ Pacemaker-2.1.11 (strtoll's `ERANGE` and end pointer) -/
 inductive ScanResult where
   | ok (value : Int)
   | einval
@@ -104,7 +110,9 @@ def scanLL (cs : List Char) : ScanResult :=
   let signed := splitSign (cs.dropWhile isCSpace)
   scanDigits signed.1 (signed.2.takeWhile Char.isDigit)
 
-/-- Standard Pacemaker return codes that `pcmk_parse_score` can return. -/
+/-- Standard Pacemaker return codes that `pcmk_parse_score` can return.
+
+upstream: include/crm/common/results.h:pcmk_rc_ok @ Pacemaker-2.1.11 (and `EINVAL`) -/
 inductive Rc where
   | ok
   | einval
