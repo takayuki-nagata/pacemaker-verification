@@ -5,7 +5,7 @@
 - Quick checks while iterating:
   - `lake build` and `lake env lean <file>` for a single module
   - `python3 -I scripts/check_lean_hygiene.py`
-  - `lake env lean --run scripts/lean/CheckAxioms.lean`
+  - `lake env lean --run scripts/lean/CheckEnv.lean`
   - `lake env lean --run scripts/lean/SpecLock.lean --check`
   - `python3 -I scripts/inventory.py check` and `... report` (findings and coverage)
   - `scripts/check_python.sh` (ruff, mypy), `scripts/check_tests.sh` (pytest with coverage),

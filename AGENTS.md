@@ -53,8 +53,9 @@ PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential test
 PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
 spec.lock           pretty-printed statements of every Spec declaration
 scripts/            checks and setup (see "Checks")
-scripts/lean/       Lean meta-programs: CheckAxioms.lean, SpecLock.lean
+scripts/lean/       Lean meta-programs: CheckEnv.lean, SpecLock.lean
 tests/scripts/      unit tests of the Python checks, the difftest driver and the test bed
+tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score
@@ -94,7 +95,8 @@ directory to `sys.path` or loading a file with `importlib`. A script that is run
 `if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing else does.
 Every command line is `main(argv: list[str] | None = None) -> int` (the hook
 `guard_upstream.py` reads only stdin: `main() -> int`), and the tests call it in-process;
-only `tests/scripts/test_entry_points.py` runs the scripts as files. Tests do not measure
+only `tests/scripts/test_entry_points.py` runs the scripts as files (and
+`tests/scripts/test_check_env.py` runs `CheckEnv.lean` through lake). Tests do not measure
 wall-clock time: keep the algorithms linear instead.
 
 ## Oracle image
@@ -145,7 +147,9 @@ upstream: lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11
 What comes from the C library, or has no counterpart upstream, says so instead:
 ``upstream: C library `LLONG_MAX` `` or `upstream: none (<why>)`. Instances (derived ones
 included) need no line of their own, so a hand-written instance only wraps traced
-definitions.
+definitions. `scripts/lean/CheckEnv.lean` checks that every other `Model` declaration has
+such a line and, for the first form, that the file exists in the submodule and contains the
+name as an identifier.
 
 Read the upstream source in `upstream/pacemaker` (`git submodule update --init` after a
 fresh clone). Never edit files inside the submodule; `scripts/check_upstream.sh` fails if
@@ -161,8 +165,11 @@ decides to.
    declarations of every module under `PcmkVerif/`
 3. `scripts/check_lean_hygiene.py`: forbidden constructs and the import direction (below)
 4. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
-5. `lake env lean --run scripts/lean/CheckAxioms.lean`: every declaration of the project
-   depends only on the standard axioms
+5. `lake env lean --run scripts/lean/CheckEnv.lean`: in the compiled environment, the
+   library imports only itself and the toolchain and has no `initialize` code, every
+   declaration depends only on the standard axioms, the layers import in the allowed
+   direction, nothing is `unsafe`, `@[extern]` or `@[implemented_by]`, `partial` only in
+   `Cli`, and every `Model` declaration has its `upstream:` line ("Traceability")
 6. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
 7. `scripts/check_python.sh`: ruff and mypy (strict, the tests included)
 8. `scripts/check_shell.sh`: ShellCheck over the shell scripts, actionlint and zizmor over
@@ -207,11 +214,13 @@ in its own change.
 ### Forbidden in `PcmkVerif/`
 
 `sorry`, `admit`, any `axiom` declaration, `native_decide`, `implemented_by`, `extern`,
-`unsafe`, `Lean.ofReduceBool`, `Lean.trustCompiler`, `debug.skipKernelTC`, and `partial`
-outside `Cli`. `check_lean_hygiene.py` rejects them in the source and `CheckAxioms.lean`
-rejects their effect in the compiled environment. Do not work around either check (for
-example with macros that expand to a forbidden construct); a proof that needs one of them is
-not finished.
+`unsafe`, `Lean.ofReduceBool`, `Lean.trustCompiler`, `debug.skipKernelTC`, `initialize`,
+imports from outside the library and the toolchain, and `partial` outside `Cli`.
+`CheckEnv.lean` rejects them, or their effect, in the compiled environment, and leanchecker
+re-checks what `debug.skipKernelTC` would let through; `check_lean_hygiene.py` also
+rejects most of them in the source, earlier and with a line number. Do not work around
+these checks (for example with macros that expand to a forbidden construct); a proof that
+needs one of them is not finished.
 
 ### Specification changes
 

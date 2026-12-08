@@ -19,7 +19,7 @@ step lake exe pcmk-model --version
 step scripts/run_leanchecker.sh
 step python3 -I scripts/check_lean_hygiene.py
 step scripts/check_upstream.sh
-step lake env lean --run scripts/lean/CheckAxioms.lean
+step lake env lean --run scripts/lean/CheckEnv.lean
 step lake env lean --run scripts/lean/SpecLock.lean --check
 step scripts/check_python.sh
 step scripts/check_shell.sh

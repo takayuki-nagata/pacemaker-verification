@@ -12,3 +12,14 @@ name = "PcmkVerif"
 [[lean_exe]]
 name = "pcmk-model"
 root = "PcmkVerif.Cli.Main"
+
+# Modules with deliberate violations for tests/scripts/test_check_env.py; not a default
+# target, and outside PcmkVerif/, so no other check reads them.
+[[lean_lib]]
+name = "CheckEnvFixture"
+srcDir = "tests/lean"
+
+# Modules whose `initialize` code CheckEnv must refuse before running it.
+[[lean_lib]]
+name = "CheckEnvInit"
+srcDir = "tests/lean"

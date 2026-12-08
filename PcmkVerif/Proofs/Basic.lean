@@ -5,7 +5,7 @@ import PcmkVerif.Model.Basic
 /-!
 # Proofs layer
 
-Theorems that the model satisfies the specification. `scripts/lean/CheckAxioms.lean` checks
+Theorems that the model satisfies the specification. `scripts/lean/CheckEnv.lean` checks
 that every theorem here depends only on the standard axioms.
 -/
 

@@ -30,8 +30,8 @@ input. Trusted base:
 - the Lean 4 kernel of the toolchain named in `lean-toolchain` (`scripts/run_leanchecker.sh`
   re-checks the compiled declarations with `leanchecker`);
 - the axioms `propext`, `Classical.choice` and `Quot.sound` (checked by
-  `scripts/lean/CheckAxioms.lean`; `sorry`, `native_decide`, `implemented_by` and custom
-  axioms are rejected);
+  `scripts/lean/CheckEnv.lean`; `sorry`, `native_decide`, `implemented_by`, `extern`,
+  `unsafe`, `partial` outside the command line and custom axioms are rejected);
 - the statements themselves: a theorem is only as meaningful as its statement, which is why
   `Spec` changes are reviewed.
 

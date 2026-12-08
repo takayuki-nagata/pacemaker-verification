@@ -80,7 +80,7 @@ class GenericRules(unittest.TestCase):
             "172.32.0.1",
             "token = get_token()",
             "github.com/ClusterLabs/pacemaker",
-            "lake env lean --run scripts/lean/CheckAxioms.lean",
+            "lake env lean --run scripts/lean/CheckEnv.lean",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(rules_hit(text), set())
