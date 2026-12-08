@@ -47,5 +47,5 @@ class EntryPoints(unittest.TestCase):
     def test_hooks(self) -> None:
         """The scripts the git and Claude Code hooks run, which take no --help."""
         self.assertEqual(self.run_file("scripts/check_lean_hygiene.py", "--bogus"), 2)  # usage error
-        self.assertEqual(self.run_file("scripts/guard_upstream.py", stdin="{}"), 0)
-        self.assertEqual(self.run_file("scripts/guard_upstream.py", stdin="not json"), 2)
+        self.assertEqual(self.run_file("scripts/guard.py", stdin="{}"), 0)
+        self.assertEqual(self.run_file("scripts/guard.py", stdin="not json"), 0)  # asks, never blocks

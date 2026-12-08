@@ -76,8 +76,10 @@ coverage/           the scope of the search per area, the fault vocabulary, and 
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
 pyproject.toml      the Python development tools (the dev group) and their settings; uv.lock
                     pins them
-.claude/settings.json  Claude Code hook running scripts/guard_upstream.py before shell and
-                    GitHub tool calls (see "Upstream and licensing")
+.claude/settings.json  Claude Code permissions (no GitHub MCP tools, no file-tool writes
+                    to .git/, ask before changing the hooks, the guard or the settings) and
+                    the hook running scripts/guard.py before shell commands (see "Upstream
+                    and licensing")
 ```
 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
@@ -94,8 +96,8 @@ inventory`, `from difftest import driver` or `from testbed import checks`, never
 directory to `sys.path` or loading a file with `importlib`. A script that is run as a file
 (`python3 -I scripts/fork_issue.py`) and imports another module of the project starts with
 `if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing else does.
-Every command line is `main(argv: list[str] | None = None) -> int` (the hook
-`guard_upstream.py` reads only stdin: `main() -> int`), and the tests call it in-process;
+Every command line is `main(argv: list[str] | None = None) -> int` (the hook `guard.py`
+reads only stdin: `main() -> int`), and the tests call it in-process;
 only `tests/scripts/test_entry_points.py` runs the scripts as files (and
 `tests/scripts/test_check_env.py` runs `CheckEnv.lean` through lake, and
 `tests/scripts/test_setup_local.py` runs `setup_local.sh` and the pre-push hook). Tests do
@@ -300,9 +302,14 @@ finding's `report`). The details of findings are published instead as issues on 
 maintainer's fork, `takayuki-nagata/pacemaker`, with `scripts/fork_issue.py` and only after
 the maintainer agrees (see `findings/README.md`). These guards back this rule:
 
-- `scripts/guard_upstream.py`, a PreToolUse hook in `.claude/settings.json`, blocks shell
-  and GitHub tool calls that would write upstream. It also blocks `gh issue`/`gh pr`
-  writes without `--repo` naming the fork: in a clone of a fork, gh targets the parent.
+- `.claude/settings.json` denies the GitHub MCP tools (gh is the only way to GitHub).
+  `scripts/guard.py`, a PreToolUse hook there, stops obvious slips in shell commands: it
+  denies `gh issue`/`gh pr`/`gh release` writes without `--repo` naming the fork (in the
+  submodule or a clone of a fork, gh targets upstream), such writes that name ClusterLabs
+  or `@` mention someone, `gh api` writes to ClusterLabs, `--no-verify` and
+  `git commit -n`, and removing or moving files inside `.git`; it asks before setting
+  `core.hooksPath` and `git commit-tree`. It reads the command as words, not as a shell
+  would run it: it is a guard against mistakes, not a sandbox.
 - `scripts/setup_local.sh` makes git itself refuse pushes to ClusterLabs: in this
   repository and in the submodule, `url.<path>.pushInsteadOf` rewrites the usual spellings
   of its GitHub URLs (https, ssh, scp-like) into a path that does not exist, and the

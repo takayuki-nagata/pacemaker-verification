@@ -1,12 +1,27 @@
 {
+  "permissions": {
+    "deny": [
+      "mcp__github",
+      "mcp__github__*",
+      "mcp__*github*",
+      "mcp__*GitHub*",
+      "mcp__*Github*",
+      "Edit(/.git/**)"
+    ],
+    "ask": [
+      "Edit(/.githooks/**)",
+      "Edit(/scripts/guard.py)",
+      "Edit(/.claude/settings.json)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|mcp__.*[Gg]it[Hh]ub.*",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/scripts/guard_upstream.py\""
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/scripts/guard.py\""
           }
         ]
       }
