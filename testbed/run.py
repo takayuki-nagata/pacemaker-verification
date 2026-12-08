@@ -109,16 +109,21 @@ def wait_settled(lab: Lab, timeout: float, rounds: int = 2) -> bool:
 
 def configure(lab: Lab) -> None:
     n = lab.nodes[0]
-    for name, value in PROPERTIES.items():
-        p = lab.exec(n, ["crm_attribute", "-t", "crm_config", "-n", name, "-v", value])
+
+    def run_ok(argv: list[str], what: str) -> None:
+        try:
+            p = lab.exec(n, argv)
+        except TimeoutExpired as e:
+            raise LabError(f"{what}: no answer within {e.timeout} s") from e
         if p.returncode:
-            raise LabError(f"setting {name}: {p.stderr.strip()}")
+            raise LabError(f"{what}: {p.stderr.strip()}")
+
+    for name, value in PROPERTIES.items():
+        run_ok(["crm_attribute", "-t", "crm_config", "-n", name, "-v", value], f"setting {name}")
     hosts = " ".join(m.name for m in lab.nodes)
     for xml in RESOURCES:
-        p = lab.exec(n, ["cibadmin", "--create", "--scope", "resources", "--xml-text",
-                         xml.format(hosts=hosts)])
-        if p.returncode:
-            raise LabError(f"creating a resource: {p.stderr.strip()}")
+        run_ok(["cibadmin", "--create", "--scope", "resources", "--xml-text",
+                xml.format(hosts=hosts)], "creating a resource")
 
 
 def take_snapshot(lab: Lab, attrs: list[str]) -> dict:
@@ -330,7 +335,7 @@ def main(argv: list[str]) -> int:
     for seed in range(args.seed, args.seed + args.runs):
         try:
             summaries.append(one_run(s, seed, args.out))
-        except (LabError, OSError) as e:
+        except (LabError, OSError, TimeoutExpired) as e:
             print(f"testbed: run {seed}: setup error: {e}", file=sys.stderr)
             return 2
     passed = sum(1 for x in summaries if x["passed"])
@@ -398,7 +403,7 @@ def cmd_up(args) -> int:
         fence.close()
         rec.close()
         return 0 if ok else 1
-    except (LabError, OSError) as e:
+    except (LabError, OSError, TimeoutExpired) as e:
         print(f"testbed: {e}", file=sys.stderr)
         return 2
     finally:

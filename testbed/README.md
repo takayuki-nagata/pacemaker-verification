@@ -151,7 +151,8 @@ There is one JSON object per line, ordered by `t`:
 | `type` | From | Fields |
 |---|---|---|
 | `op-start`, `op-end` | driver | `op_id`, `node`, `op`, `argv`; at the end `rc` (null on `timeout` or `error`), `stdout`, `stderr` |
-| `fault`, `heal`, `fault-error`, `heal-all` | driver | the fault as planned (`id`, `node`, ...) |
+| `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...) |
+| `fault-error` | driver | an injection or heal that failed (`what`, `fault`, `error`), or a power-off or power-on of the fence service that failed (`id` `fence-power-off` or `fence-power-on`, `node`, `error`) |
 | `fence-req`, `fence-resp` | driver | `id`, `action`, `target`, `requester`, `mode`; `rc` |
 | `power` | driver | `node`, `state` (`on`/`off`), `reason` |
 | `snapshot-cib`, `activity-start`, `activity-end`, `stopped` | driver | |

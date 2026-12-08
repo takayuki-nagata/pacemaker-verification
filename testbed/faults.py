@@ -55,6 +55,10 @@ class FenceService:
     pass: kill the target (if it runs), boot it again after `reboot_after` seconds for a
     reboot, answer success. fail: answer failure. hang: never answer. late: kill, answer
     success after `late_by` seconds. lie: answer success without killing (self-tests only).
+
+    `lock` guards the nodes' power: `off`, and every boot and kill of a node, here and in
+    the Injector, so that a fencing reboot and the heal of a crash-reboot do not both boot
+    the same node.
     """
 
     def __init__(self, lab: Lab, rec: Recorder, reboot_after: float = 5.0):
@@ -123,12 +127,19 @@ class FenceService:
             self.rec.event("driver", "power", node=target, state="off", reason="fencing")
 
     def _power_on(self, target: str) -> None:
+        """Boots a fenced node. Runs in a Timer thread, where an exception would be lost: a
+        failed boot is recorded and the node stays off, for `power_on_all` to try again."""
         with self.lock:
             if self.stop.is_set() or target not in self.off:
                 return
             n = self.lab.node(target)
-            if not n.running:
-                self.lab.boot(n)
+            try:
+                if not n.running:
+                    self.lab.boot(n)
+            except Exception as e:
+                self.rec.event("driver", "fault-error", id="fence-power-on", node=target,
+                               error=str(e))
+                return
             self.off.discard(target)
             self.rec.event("driver", "power", node=target, state="on", reason="fencing reboot")
 
@@ -182,10 +193,12 @@ class Injector:
             shutil.rmtree(agent)
             agent.mkdir()
         self.fence.power_on_all()
-        for n in self.lab.nodes:
-            if not n.running:
-                self.lab.boot(n)
-                self.rec.event("driver", "power", node=n.name, state="on", reason="heal")
+        with self.fence.lock:
+            for n in self.lab.nodes:
+                if not n.running:
+                    self.lab.boot(n)
+                    self.fence.off.discard(n.name)
+                    self.rec.event("driver", "power", node=n.name, state="on", reason="heal")
         self.rec.event("driver", "heal-all")
 
     # ---- the faults ----
@@ -224,7 +237,12 @@ class Injector:
 
     def _crash_reboot(self, f: dict, heal: bool) -> None:
         n = self.lab.node(f["node"])
-        if not heal:
+        if heal:
+            with self.fence.lock:
+                if not n.running and n.name not in self.fence.off:
+                    self.lab.boot(n)
+            return
+        with self.fence.lock:
             self.lab.kill(n)
             disk = f.get("disk", "keep")
             cib = n.disk / "var-lib-pacemaker" / "cib"
@@ -240,9 +258,6 @@ class Injector:
                 for p in snap.iterdir():
                     shutil.copy2(p, cib / p.name)
                 run(["chown", "-R", "hacluster:haclient", str(cib)])
-            return
-        if not n.running and n.name not in self.fence.off:
-            self.lab.boot(n)
 
     def _daemon_crash(self, f: dict, heal: bool) -> None:
         if heal:

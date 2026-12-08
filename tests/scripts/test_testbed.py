@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -323,6 +324,77 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(checks.attrd_converge(["n1", "n2"], snap)[0])
         snap["n2"]["attrs"]["a1"] = [["n1", "v2"]]
         self.assertFalse(checks.attrd_converge(["n1", "n2"], snap)[0])
+
+
+class FakeNode:
+    def __init__(self, name):
+        self.name, self.running = name, False
+
+
+class FakeLab:
+    """Records boots and kills; a boot fails while `fail_boot` is set."""
+
+    def __init__(self, ctl):
+        self.ctl, self.calls, self.fail_boot = ctl, [], False
+        self.nodes = [FakeNode(f"node{i}") for i in (1, 2, 3)]
+
+    def node(self, name):
+        return next(n for n in self.nodes if n.name == name)
+
+    def boot(self, n):
+        if self.fail_boot:
+            raise lab.LabError(f"{n.name} did not start")
+        self.calls.append(("boot", n.name))
+        n.running = True
+
+    def kill(self, n):
+        self.calls.append(("kill", n.name))
+        n.running = False
+
+    def exec(self, n, argv, timeout=60):
+        raise TimeoutExpired(argv, timeout)
+
+
+class FakeRecorder:
+    def __init__(self):
+        self.events = []
+
+    def event(self, src, typ, **kw):
+        self.events.append({"src": src, "type": typ, **kw})
+
+
+class DriverTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.lab, self.rec = FakeLab(Path(d.name)), FakeRecorder()
+        self.fence = faults.FenceService(self.lab, self.rec)
+
+    def test_failed_fencing_reboot_is_recorded_and_retried(self):
+        self.fence._power_off("node2")
+        self.lab.fail_boot = True
+        self.fence._power_on("node2")  # what the Timer runs: it must not raise
+        self.assertIn("node2", self.fence.off)
+        self.assertEqual(self.rec.events[-1]["type"], "fault-error")
+        self.assertEqual(self.rec.events[-1]["id"], "fence-power-on")
+        self.lab.fail_boot = False
+        self.fence.power_on_all()
+        self.assertNotIn("node2", self.fence.off)
+        self.assertTrue(self.lab.node("node2").running)
+
+    def test_crash_reboot_heal_leaves_a_fenced_node_to_the_fence_service(self):
+        # the rule the shared lock makes atomic; the race itself needs threads and is not tested
+        inj = faults.Injector(self.lab, self.rec, self.fence, netem=False)
+        fault = {"id": "crash-reboot", "node": "node2"}
+        self.fence._power_off("node2")
+        inj.heal(fault)
+        self.assertNotIn(("boot", "node2"), self.lab.calls)
+        self.fence._power_on("node2")
+        self.assertEqual(self.lab.calls.count(("boot", "node2")), 1)
+
+    def test_configure_reports_a_timeout_as_a_setup_error(self):
+        with self.assertRaises(lab.LabError):
+            tbrun.configure(self.lab)
 
 
 class CampaignTest(unittest.TestCase):
