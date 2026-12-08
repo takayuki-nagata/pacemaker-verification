@@ -18,16 +18,17 @@ whole history, not only the current tree.
 | Where | When | What |
 |---|---|---|
 | `.githooks/pre-commit` | before each commit | `check_public_safety.py --staged` (generic rules and local denylist), `check_lean_hygiene.py --staged`, and `gitleaks` if it is installed |
-| `.githooks/commit-msg` | before each commit | `check_public_safety.py --message` |
-| `.githooks/pre-push` | before each push | `check_public_safety.py --push`: contents, messages and identities of every commit to be sent |
+| `.githooks/commit-msg` | before each commit | `check_public_safety.py --message`: the generic rules, the local denylist, and references to upstream issues and pull requests |
+| `.githooks/pre-push` | before each push | refuses a push to ClusterLabs; `check_public_safety.py --push --remote <name>`: contents, messages and identities of every commit the remote does not have yet |
 | `scripts/check_all.sh` | before each commit (manually) | `check_public_safety.py --tree` |
 | `.github/workflows/public-safety.yml` | on push and pull request | generic rules over the whole history and tree, and gitleaks (pinned version, checksum verified) |
 
 The **generic rules** live in `scripts/check_public_safety.py`; see its docstring for the
 list. The **local denylist** lives in the git directory (`public-safety/denylist.txt` under
 `git rev-parse --git-common-dir`), so it is never committed; `scripts/setup_local.sh`
-creates it with this machine's user name, home directory, host name and container name, and
-maintainers add their own private strings. CI cannot see the local denylist; it relies on
+creates it with this machine's user name, home directory, host name and container name
+(leaving out, with a warning, a value the tracked files already contain as a word: a common
+word there would fail every check), and maintainers add their own private strings. CI cannot see the local denylist; it relies on
 the hooks for it.
 
 Findings are printed masked. Fix a finding by removing the text, and by rewriting the

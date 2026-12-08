@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,7 +34,8 @@ VAR_HOME = "/var" + "/home/" + "alice/"
 MAC_HOME = "/" + "Users/" + "alice/"
 PLAN_DIR = "~/.claude/" + "plans/"
 PROJ_DIR = ".claude/" + "projects/"
-PLAN_NAME = "curious-" + "churning-" + "eagle.md"
+PLAN_NAME = "plans/" + "curious-" + "churning-" + "eagle.md"
+SESSION_PLAN_NAME = "curious-" + "churning-" + "eagle-of-" + "0123abcd-" + "4567-89ab-cdef-" + "0123456789ab.md"
 IP = "192." + "168.1.20"
 HOST = "build01." + "intern" + "al"
 KEY = "-----BEGIN " + "OPENSSH PRIVATE KEY" + "-----"
@@ -54,7 +56,7 @@ class GenericRules(unittest.TestCase):
         cases = {
             "home-path": [HOME, VAR_HOME, MAC_HOME, "C:" + "\\" + "Users" + "\\bob"],
             "claude-local-state": [PLAN_DIR, PROJ_DIR],
-            "claude-plan-name": [PLAN_NAME],
+            "claude-plan-name": [PLAN_NAME, SESSION_PLAN_NAME],
             "private-ipv4": [IP, "10." + "0.0.1", "172." + "20.3.4"],
             "internal-hostname": [HOST, "nas" + ".local", "pi" + ".lan"],
             "secret-private-key": [KEY],
@@ -80,9 +82,35 @@ class GenericRules(unittest.TestCase):
             "token = get_token()",
             "github.com/ClusterLabs/pacemaker",
             "lake env lean --run scripts/lean/CheckEnv.lean",
+            "docs/load-testing-guide.md",
+            "nas.local.example.com",
+            "see ClusterLabs/pacemaker#12",  # only commit messages are checked for this
         ]:
             with self.subTest(text=text):
                 self.assertEqual(rules_hit(text), set())
+
+    def test_internal_hostname_ends_a_sentence(self) -> None:
+        self.assertIn("internal-hostname", rules_hit("copied it to " + "nas" + ".local."))
+
+    def test_upstream_reference_in_messages(self) -> None:
+        for text in [
+            "Fixes ClusterLabs/" + "pacemaker#3456",
+            "see https://github.com/clusterlabs/" + "pacemaker/pull/12",
+        ]:
+            with self.subTest(text=text):
+                scanner = ps.Scanner([], [])
+                ps.scan_message_text(scanner, "m", f"Subject\n\n{text}\n")
+                self.assertEqual({f.rule for f in scanner.findings}, {"upstream-reference"})
+        scanner = ps.Scanner([], [])
+        ps.scan_message_text(scanner, "m", "Pin https://github.com/ClusterLabs/pacemaker/blob/x/a.c\n")
+        self.assertEqual(scanner.findings, [])
+
+    def test_bare_plan_name_in_messages(self) -> None:
+        bare = "snappy-" + "dancing-" + "otter.md"
+        self.assertEqual(rules_hit(f"see {bare}"), set())  # files: an ordinary name
+        scanner = ps.Scanner([], [])
+        ps.scan_message_text(scanner, "m", f"Implement {bare}\n")
+        self.assertEqual({f.rule for f in scanner.findings}, {"claude-plan-name"})
 
     def test_inline_waiver(self) -> None:
         waived = f"{IP}  # public-safety: allow private-ipv4 documentation example"
@@ -193,6 +221,18 @@ class GitModes(unittest.TestCase):
         self.git("add", ".public-safety-allow")
         self.assertEqual(self.run_check("--staged").returncode, 0)
 
+    def test_message_relative_to_a_subdirectory(self) -> None:
+        self.write("sub/msg", f"Add a check\n\nTested on {IP}\n")
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            contextlib.chdir(self.repo / "sub"),
+            mock.patch.dict(os.environ, self.env, clear=True),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(ps.main(["--message", "msg"]), 1)
+        self.assertIn("private-ipv4", err.getvalue())
+
     def test_message_skips_comments(self) -> None:
         self.write("msg", f"Add a check\n\n# {IP} is only in a comment\n")
         self.assertEqual(self.run_check("--message", "msg").returncode, 0)
@@ -226,3 +266,44 @@ class GitModes(unittest.TestCase):
         result = self.run_check("--push", stdin=f"refs/heads/main {head} refs/heads/main {first}\n")
         self.assertIn("message:1: [private-ipv4]", result.stderr)
 
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen to sign a commit")
+    def test_signed_commits_with_show_signature(self) -> None:
+        """log.showSignature puts the signature check before a signed commit's record."""
+        key = self.repo / "key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        self.git("config", "gpg.format", "ssh")
+        self.git("config", "user.signingkey", f"{key}.pub")
+        self.git("config", "log.showSignature", "true")
+        self.write("a.txt", "fine\n")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-S", "-m", "signed")
+        result = self.run_check("--history")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 commits", result.stdout)
+
+    def test_push_of_a_new_branch_by_remote(self) -> None:
+        """A new branch sends what the named remote lacks, even if another remote has it."""
+        for name in ("origin", "other"):
+            self.git("init", "-q", "--bare", str(self.repo / f"{name}.git"))
+            self.git("remote", "add", name, str(self.repo / f"{name}.git"))
+        self.write("a.txt", f"server {HOST}\n")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "first")
+        self.git("push", "-q", "other", "main")
+        head = self.git("rev-parse", "HEAD").strip()
+        push = f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"
+        self.assertEqual(self.run_check("--push", stdin=push).returncode, 0)  # some remote has it
+        self.assertEqual(self.run_check("--push", "--remote", "other", stdin=push).returncode, 0)
+        result = self.run_check("--push", "--remote", "origin", stdin=push)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("internal-hostname", result.stderr)
+        url = str(self.repo / "origin.git")  # a URL: no remote-tracking branches to trust
+        self.assertEqual(self.run_check("--push", "--remote", url, stdin=push).returncode, 1)
+
+    def test_remote_needs_push(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_check("--tree", "--remote", "origin")
+
+    def test_missing_object(self) -> None:
+        with contextlib.chdir(self.repo), ps.Objects() as objects, self.assertRaises(RuntimeError):
+            objects.read("0" * 40)

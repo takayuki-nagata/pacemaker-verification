@@ -32,16 +32,16 @@ from pathlib import Path
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import inventory  # noqa: E402
+from scripts import check_public_safety, inventory  # noqa: E402
 
 UPSTREAM_REPO = "ClusterLabs/pacemaker"
 PINNED_TAG = "Pacemaker-2.1.11"
 # Text that would reach upstream from an issue on the fork: a reference to an upstream issue
-# or pull request adds a cross-reference to its timeline, and @name notifies that person.
+# or pull request adds a cross-reference to its timeline (the rules commit messages are
+# checked with), and @name notifies that person.
 LEAKS = [
-    (re.compile(r"clusterlabs/pacemaker#\d+", re.I), "a reference to an upstream issue"),
-    (re.compile(r"github\.com/clusterlabs/[\w.-]+/(issues|pull|discussions)/\d+", re.I),
-     "a link to an upstream issue or pull request"),
+    *((rule.pattern, "a reference to an upstream issue or pull request")
+      for rule in check_public_safety.UPSTREAM_REFERENCE_RULES),
     (re.compile(r"(?<![\w`.])@[A-Za-z0-9][A-Za-z0-9-]*(?![\w.-]*`)"), "an @mention"),
 ]
 REF = re.compile(r"^(?P<file>[^:\s]+):(?P<fn>\w+) @ " + re.escape(PINNED_TAG) + r"$")

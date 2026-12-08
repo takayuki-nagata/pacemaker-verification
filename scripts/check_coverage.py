@@ -23,7 +23,7 @@ FLOORS = {
     "difftest/scores.py": 96,
     "scripts/check_coverage.py": 94,
     "scripts/check_lean_hygiene.py": 96,
-    "scripts/check_public_safety.py": 87,
+    "scripts/check_public_safety.py": 88,
     "scripts/fork_issue.py": 38,  # posting through gh is not tested (no network)
     "scripts/guard_upstream.py": 94,
     "scripts/inventory.py": 77,  # 77.3% in a shallow clone (CI), where the commit checks are skipped

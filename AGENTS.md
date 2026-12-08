@@ -96,8 +96,9 @@ directory to `sys.path` or loading a file with `importlib`. A script that is run
 Every command line is `main(argv: list[str] | None = None) -> int` (the hook
 `guard_upstream.py` reads only stdin: `main() -> int`), and the tests call it in-process;
 only `tests/scripts/test_entry_points.py` runs the scripts as files (and
-`tests/scripts/test_check_env.py` runs `CheckEnv.lean` through lake). Tests do not measure
-wall-clock time: keep the algorithms linear instead.
+`tests/scripts/test_check_env.py` runs `CheckEnv.lean` through lake, and
+`tests/scripts/test_setup_local.py` runs `setup_local.sh` and the pre-push hook). Tests do
+not measure wall-clock time: keep the algorithms linear instead.
 
 ## Oracle image
 
@@ -268,6 +269,11 @@ author identities.
   before every commit and push. `scripts/setup_local.sh` creates it; maintainers add
   entries to it. Do not copy its contents anywhere.
 
+Commit messages are also checked for references to upstream issues and pull requests
+(`ClusterLabs/pacemaker#<n>` or a link to one): once pushed to a public repository, they
+would add a cross-reference to upstream's timeline. Describe an upstream issue by its
+content instead.
+
 Run `scripts/setup_local.sh` once after cloning. A finding is fixed by removing the text.
 A generic rule may be waived for a line with `public-safety: allow <rule> <reason>`, or for
 files in `.public-safety-allow`, only for text that is meant to be public (for example a
@@ -287,13 +293,18 @@ the project's tools: no issues, pull requests, comments, reviews, releases or pu
 Reporting a finding upstream is the maintainer's decision and is done by hand (the
 finding's `report`). The details of findings are published instead as issues on the
 maintainer's fork, `takayuki-nagata/pacemaker`, with `scripts/fork_issue.py` and only after
-the maintainer agrees (see `findings/README.md`). Three guards back this rule:
+the maintainer agrees (see `findings/README.md`). These guards back this rule:
 
 - `scripts/guard_upstream.py`, a PreToolUse hook in `.claude/settings.json`, blocks shell
   and GitHub tool calls that would write upstream. It also blocks `gh issue`/`gh pr`
   writes without `--repo` naming the fork: in a clone of a fork, gh targets the parent.
-- `scripts/setup_local.sh` gives the submodule's remotes a push URL that fails.
+- `scripts/setup_local.sh` makes git itself refuse pushes to ClusterLabs: in this
+  repository and in the submodule, `url.<path>.pushInsteadOf` rewrites the usual spellings
+  of its GitHub URLs (https, ssh, scp-like) into a path that does not exist, and the
+  submodule's remotes get a push URL that fails. The pre-push hook refuses any other
+  spelling (`github.com[:/]clusterlabs/`, case ignored).
 - `scripts/fork_issue.py` refuses text that would reach upstream from the fork:
-  references to upstream issues or pull requests, and `@` mentions.
+  references to upstream issues or pull requests, and `@` mentions; the commit-msg and
+  pre-push hooks refuse such references in commit messages.
 
 Do not work around these guards; if one is wrong, fix it in its own change.

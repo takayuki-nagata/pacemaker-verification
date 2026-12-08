@@ -7,7 +7,8 @@ Run it with `python3 -I` from anywhere inside the work tree. Modes (one per run)
   --tree            tracked files and untracked files that are not ignored (the work tree)
   --staged          the staged version of every added or modified file (pre-commit hook)
   --message FILE    a commit message (commit-msg hook); lines starting with '#' are skipped
-  --push            the commits a push would send, read from the pre-push hook's stdin
+  --push            the commits a push would send, read from the pre-push hook's stdin;
+                    --remote NAME passes the hook's first argument, the remote's name or URL
   --history         every commit reachable from any ref (content, messages, identities)
 
 Two sets of rules apply:
@@ -16,6 +17,10 @@ Two sets of rules apply:
 * the local denylist, `<git common dir>/public-safety/denylist.txt`, which is never
   committed and holds environment-specific strings. One entry per line: a literal string
   (matched case-insensitively) or `re:<regular expression>`; `#` starts a comment.
+
+Commit messages are also checked for references to upstream issues and pull requests
+(UPSTREAM_REFERENCE_RULES), which GitHub would cross-reference on upstream's side, and
+for bare plan names (MESSAGE_RULES).
 
 A line may carry `public-safety: allow <rule> <reason>` to waive one generic rule on that
 line; secrets and the local denylist cannot be waived. `.public-safety-allow` waives a rule
@@ -53,23 +58,31 @@ def _rule(name: str, regex: str, flags: int = 0) -> Rule:
     return Rule(name, re.compile(regex, flags))
 
 
-# Each regular expression is written so that its own source text does not match it (for
-# example `project[s]` instead of `projects`), so this file passes its own check.
+# The patterns are written as they are; none matches its own source text (a test checks
+# that this file passes). Should one ever do so, waive it for this file in .public-safety-allow.
 GENERIC_RULES: tuple[Rule, ...] = (
     _rule("home-path", r"(?<![\w.~])/(?:var/)?home/[A-Za-z0-9._-]+/"),
-    _rule("home-path", r"(?<![\w.])/User[s]/[A-Za-z0-9._ -]+/"),
-    _rule("home-path", r"\b[A-Za-z]:\\User[s]\\"),
-    _rule("claude-local-state", r"\.claude[/\\](?:plan[s]|project[s])[/\\]"),
-    _rule("claude-plan-name", r"\b[a-z]+-[a-z]+ing-[a-z]+(?:-of-[0-9a-f-]{36})?\.m[d]\b"),
+    _rule("home-path", r"(?<![\w.])/Users/[A-Za-z0-9._ -]+/"),
+    _rule("home-path", r"\b[A-Za-z]:\\Users\\"),
+    _rule("claude-local-state", r"\.claude[/\\](?:plans|projects)[/\\]"),
+    # The names Claude Code gives to plan files: three words with a session id, or three
+    # words in a plans directory. Other names of that shape (load-testing-guide.md) pass.
+    _rule(
+        "claude-plan-name",
+        r"\b[a-z]+-[a-z]+ing-[a-z]+-of-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.md\b"
+        r"|\bplans/[a-z]+-[a-z]+ing-[a-z]+\.md\b",
+    ),
     _rule(
         "private-ipv4",
         r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.])",
     ),
+    # Not followed by another label (`nas.local.example.com` is public), but a full stop
+    # that ends a sentence does not hide the name.
     _rule(
         "internal-hostname",
-        r"\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:loca[l]|la[n]|interna[l]|cor[p]|home\.arp[a])(?![\w.-])",
+        r"\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:local|lan|internal|corp|home\.arpa)(?![\w-])(?!\.[\w-])",
     ),
-    _rule("secret-private-key", r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KE[Y]-----"),
+    _rule("secret-private-key", r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
     _rule("secret-github-token", r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})\b"),
     _rule("secret-aws-key", r"\bAKIA[0-9A-Z]{16}\b"),
     _rule("secret-slack-token", r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
@@ -78,6 +91,26 @@ GENERIC_RULES: tuple[Rule, ...] = (
         "secret-assignment",
         r"""(?i)\b(?:api[_-]?key|secret|passw(?:or)?d|token)\s*[:=]\s*['"][^'"\s]{12,}['"]""",
     ),
+)
+
+# A reference to an upstream issue or pull request in a commit message makes GitHub add a
+# cross-reference to that issue's timeline once the commit is pushed to a public repository.
+# Files do not, so these rules apply to commit messages only. scripts/fork_issue.py applies
+# them to the issues it writes.
+UPSTREAM_REFERENCE_RULES: tuple[Rule, ...] = (
+    _rule("upstream-reference", r"clusterlabs/pacemaker#\d+", re.IGNORECASE),
+    _rule(
+        "upstream-reference",
+        r"github\.com/clusterlabs/[\w.-]+/(?:issues|pull|discussions)/\d+",
+        re.IGNORECASE,
+    ),
+)
+
+# Rules for commit messages only. A message has no reason to name a file of the shape of a
+# plan's name, so there the bare name is enough; in files it would catch ordinary names.
+MESSAGE_RULES: tuple[Rule, ...] = (
+    *UPSTREAM_REFERENCE_RULES,
+    _rule("claude-plan-name", r"\b[a-z]+-[a-z]+ing-[a-z]+\.md\b"),
 )
 
 # Files that must never be published, whatever they hold.
@@ -169,10 +202,12 @@ class Scanner:
             for glob, allowed in self.file_allows
         )
 
-    def scan_text(self, label: str, text: str, path: str | None = None) -> None:
+    def scan_text(
+        self, label: str, text: str, path: str | None = None, extra: tuple[Rule, ...] = ()
+    ) -> None:
         for lineno, line in enumerate(text.splitlines(), 1):
             waived = set(ALLOW_MARK.findall(line))
-            for rule in (*GENERIC_RULES, *self.local_rules):
+            for rule in (*GENERIC_RULES, *extra, *self.local_rules):
                 for m in rule.pattern.finditer(line):
                     if rule.name in waived and not rule.name.startswith(UNWAIVABLE_PREFIXES):
                         continue
@@ -237,21 +272,64 @@ def staged_entries() -> list[tuple[str, str, str]]:
     return entries
 
 
-def scan_object(scanner: Scanner, label: str, path: str, sha: str) -> None:
-    """Scan a blob of the object store, without loading it when it is too large."""
-    size = int(git("cat-file", "-s", sha).decode())
-    if size > MAX_BLOB_BYTES:
+class Objects:
+    """Blobs of the object store, read through one `git cat-file --batch` process."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen[bytes] | None = None
+
+    def __enter__(self) -> Objects:
+        return self
+
+    def __exit__(self, exc_type: object, *exc: object) -> None:
+        if self.proc is not None:
+            assert self.proc.stdin is not None and self.proc.stdout is not None
+            if exc_type is not None:
+                self.proc.kill()  # it may be blocked writing a blob nobody reads any more
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+            self.proc.wait()
+
+    def read(self, sha: str) -> tuple[int, bytes | None]:
+        """The blob's size and content; None for content larger than MAX_BLOB_BYTES."""
+        if self.proc is None:
+            self.proc = subprocess.Popen(
+                ["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            )
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(sha.encode() + b"\n")
+        self.proc.stdin.flush()
+        header = self.proc.stdout.readline().split()
+        if len(header) != 3:
+            raise RuntimeError(f"git cat-file: cannot read object {sha}")
+        size = int(header[2])
+        if size <= MAX_BLOB_BYTES:
+            data = self.proc.stdout.read(size)
+            self.proc.stdout.read(1)  # the newline after the content
+            return size, data
+        remaining = size + 1
+        while remaining:  # too large to scan: skip it without holding it in memory
+            chunk = self.proc.stdout.read(min(remaining, 1 << 16))
+            if not chunk:
+                raise RuntimeError(f"git cat-file: object {sha} is truncated")
+            remaining -= len(chunk)
+        return size, None
+
+
+def scan_object(scanner: Scanner, objects: Objects, label: str, path: str, sha: str) -> None:
+    size, data = objects.read(sha)
+    if data is None:
         scanner.scan_large(label, path, size)
     else:
-        scanner.scan_blob(label, path, git("cat-file", "blob", sha))
+        scanner.scan_blob(label, path, data)
 
 
-def scan_staged(scanner: Scanner) -> None:
+def scan_staged(scanner: Scanner, objects: Objects) -> None:
     for mode, sha, path in staged_entries():
         if is_gitlink(mode):
             scanner.scan_path_name(f"{path} (staged)", path)
             continue
-        scan_object(scanner, f"{path} (staged)", path, sha)
+        scan_object(scanner, objects, f"{path} (staged)", path, sha)
 
 
 def scan_message_text(scanner: Scanner, label: str, text: str) -> None:
@@ -260,35 +338,53 @@ def scan_message_text(scanner: Scanner, label: str, text: str) -> None:
         if line.startswith("# ------------------------ >8"):
             break  # `git commit -v` diff follows
         kept.append("" if line.startswith("#") else line)
-    scanner.scan_text(label, "\n".join(kept))
+    scanner.scan_text(label, "\n".join(kept), extra=MESSAGE_RULES)
 
 
-def scan_commits(scanner: Scanner, revs: list[str]) -> int:
-    commits = [c for c in git("rev-list", *revs).decode().split() if c]
-    for sha in commits:
+def scan_commits(scanner: Scanner, objects: Objects, revs: list[str]) -> int:
+    # One record per commit: sha, identities, message, each ended by a NUL.
+    # --no-show-signature: log.showSignature would put the signature check before each record.
+    out = git("log", "-z", "--no-show-signature", "--format=%H%x00%an <%ae>%n%cn <%ce>%x00%B", *revs, "--")
+    fields = out.decode(errors="replace").split("\0")
+    count = 0
+    for i in range(0, len(fields) - 2, 3):
+        sha, ident, message = fields[i].strip(), fields[i + 1], fields[i + 2]
         short = sha[:12]
-        ident = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>", sha).decode()
+        count += 1
         # Identities are checked against the local denylist only: the commit e-mail is a
         # deliberate choice of the maintainer, not an accident.
         for line in ident.splitlines():
             for rule in scanner.local_rules:
                 for m in rule.pattern.finditer(line):
                     scanner.findings.append(Finding(f"commit {short} identity", rule.name, m.group(0)))
-        scan_message_text(scanner, f"commit {short} message", git("show", "-s", "--format=%B", sha).decode())
+        scan_message_text(scanner, f"commit {short} message", message)
         out = git("diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames", "--diff-filter=ACM", sha)
-        fields = out.split(b"\0")
-        for i in range(0, len(fields) - 1, 2):
-            meta, path = fields[i].decode(), fields[i + 1].decode()
+        tree = out.split(b"\0")
+        for j in range(0, len(tree) - 1, 2):
+            meta, path = tree[j].decode(), tree[j + 1].decode()
             _, new_mode, _, new_sha, _ = meta.lstrip(":").split(" ")
             label = f"commit {short}:{path}"
             if is_gitlink(new_mode):
                 scanner.scan_path_name(label, path)
             else:
-                scan_object(scanner, label, path, new_sha)
-    return len(commits)
+                scan_object(scanner, objects, label, path, new_sha)
+    return count
 
 
-def push_revs(stdin_text: str) -> list[list[str]]:
+def push_revs(stdin_text: str, remote: str | None = None) -> list[list[str]]:
+    """The revisions a push sends, from the pre-push hook's stdin.
+
+    A new branch sends what the remote does not have yet. With the remote's name (the hook's
+    first argument), that is what none of its remote-tracking branches has; with a URL, which
+    has no remote-tracking branches, it is the branch's whole history. Without `remote`,
+    what no remote-tracking branch of any remote has.
+    """
+    if remote is None:
+        known = ["--not", "--remotes"]
+    elif remote in git("remote").decode().split():
+        known = ["--not", f"--remotes={remote}"]
+    else:
+        known = []
     ranges = []
     for line in stdin_text.splitlines():
         parts = line.split()
@@ -298,7 +394,7 @@ def push_revs(stdin_text: str) -> list[list[str]]:
         if local_sha == ZERO_SHA:
             continue  # branch deletion: nothing is sent
         if remote_sha == ZERO_SHA:
-            ranges.append([local_sha, "--not", "--remotes"])
+            ranges.append([local_sha, *known])
         else:
             ranges.append([f"{remote_sha}..{local_sha}"])
     return ranges
@@ -313,9 +409,15 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--push", action="store_true")
     mode.add_argument("--history", action="store_true")
     parser.add_argument(
+        "--remote", metavar="NAME", help="with --push: the remote's name or URL (the hook's first argument)"
+    )
+    parser.add_argument(
         "--no-local", action="store_true", help="ignore the local denylist (what CI sees)"
     )
     args = parser.parse_args(argv)
+    if args.remote is not None and not args.push:
+        parser.error("--remote goes with --push")
+    message = Path(args.message).resolve() if args.message else None  # before the chdir
 
     try:
         root = Path(git("rev-parse", "--show-toplevel").decode().strip())
@@ -326,21 +428,23 @@ def main(argv: list[str] | None = None) -> int:
         local_rules = [] if args.no_local else load_denylist(common / "public-safety" / "denylist.txt")
         scanner = Scanner(local_rules, load_file_allows(root))
         what = ""
-        if args.tree:
-            scan_tree(scanner, root)
-            what = "work tree"
-        elif args.staged:
-            scan_staged(scanner)
-            what = "staged files"
-        elif args.message:
-            scan_message_text(scanner, "commit message", Path(args.message).read_text(encoding="utf-8"))
-            what = "commit message"
-        elif args.push:
-            count = sum(scan_commits(scanner, revs) for revs in push_revs(sys.stdin.read()))
-            what = f"{count} commits to push"
-        elif args.history:
-            count = scan_commits(scanner, ["--all"]) if git("rev-parse", "--all").strip() else 0
-            what = f"{count} commits"
+        with Objects() as objects:
+            if args.tree:
+                scan_tree(scanner, root)
+                what = "work tree"
+            elif args.staged:
+                scan_staged(scanner, objects)
+                what = "staged files"
+            elif message is not None:
+                scan_message_text(scanner, "commit message", message.read_text(encoding="utf-8"))
+                what = "commit message"
+            elif args.push:
+                revs = push_revs(sys.stdin.read(), args.remote or None)
+                count = sum(scan_commits(scanner, objects, r) for r in revs)
+                what = f"{count} commits to push"
+            elif args.history:
+                count = scan_commits(scanner, objects, ["--all"]) if git("rev-parse", "--all").strip() else 0
+                what = f"{count} commits"
     except (RuntimeError, ValueError, OSError) as e:
         print(f"public-safety: error: {e}", file=sys.stderr)
         return 2

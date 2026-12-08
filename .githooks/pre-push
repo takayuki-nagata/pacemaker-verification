@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Installed by scripts/setup_local.sh (core.hooksPath). Checks every commit a push would send:
-# contents, messages and identities. git passes the refs to push on stdin.
+# Installed by scripts/setup_local.sh (core.hooksPath). git passes the remote's name and URL
+# as arguments and the refs to push on stdin.
+#  - refuses a push to ClusterLabs in any spelling (setup_local.sh's pushInsteadOf rules
+#    catch the usual ones before git connects; this catches the rest)
+#  - checks every commit the push would send: contents, messages and identities
 set -euo pipefail
+url=${2:-}
+case "${url,,}" in
+  *github.com[:/]clusterlabs/*)
+    echo "pre-push: refused: nothing is ever pushed to ClusterLabs (see AGENTS.md," \
+      "\"Upstream and licensing\")" >&2
+    exit 1
+    ;;
+esac
 cd "$(git rev-parse --show-toplevel)"
-python3 -I scripts/check_public_safety.py --push
+python3 -I scripts/check_public_safety.py --push --remote "${1:-}"
