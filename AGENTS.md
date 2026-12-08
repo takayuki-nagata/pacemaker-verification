@@ -68,7 +68,8 @@ difftest/           the differential-test driver (Python): request generators pe
                     run.py feeding the same requests to pcmk-model and to a harness, and
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
-docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md
+docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
+                    REVIEWING.md (what a review of a change looks for)
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
 coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
                     with a record of every run that was made (see "Inventory")
@@ -209,7 +210,9 @@ formats are in `findings/README.md` and `coverage/README.md`, and
 
 Run `scripts/check_all.sh`; do not commit unless it passes. Never bypass the git hooks
 (`--no-verify`, `core.hooksPath` changes, `-c` overrides); if a hook is wrong, fix the hook
-in its own change.
+in its own change. Then have the staged change reviewed by a person or an agent that did
+not write it, and fix or dispute every finding, as `docs/REVIEWING.md` describes. No check
+enforces this step; it is required all the same.
 
 ### Forbidden in `PcmkVerif/`
 
@@ -247,6 +250,8 @@ Weakening a statement so that a proof goes through is a specification change.
 - A reviewer does not take the author's word: it reads the code, the statements and the
   logs itself, and confirms that results belong to the commit under review.
 - Give each agent the commit, the files and the question; it starts without context.
+- What a review looks for, how severe a finding is, and when a finding may be disputed
+  differ between the formal layer and the helper code: see `docs/REVIEWING.md`.
 
 ### Commits
 
