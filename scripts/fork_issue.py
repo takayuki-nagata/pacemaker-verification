@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Publish a finding as an issue on the maintainer's fork of Pacemaker.
 
-    python3 -I scripts/fork_issue.py F-NNNN           show the issue that would be created
-    python3 -I scripts/fork_issue.py F-NNNN --post    create it and record its URL
+    uv run --locked --group dev python scripts/fork_issue.py F-NNNN          show the issue
+    uv run --locked --group dev python scripts/fork_issue.py F-NNNN --post   create it, record its URL
 
 This is the only way the project's tools write an issue. Nothing is ever filed on the
 upstream repository (ClusterLabs/pacemaker); reporting upstream is the maintainer's
 decision and is done by hand (the finding's `report`).
 
 Before posting, the script checks through GitHub's API that the target repository is the
-fork (FORK_REPO in scripts/inventory.py), that it is a fork of ClusterLabs/pacemaker and
+fork (FORK_REPO in scripts/inventory/schema.py), that it is a fork of ClusterLabs/pacemaker and
 that it has issues enabled. It refuses text that would reach upstream from the fork (a
 reference to an upstream issue or pull request, which adds a cross-reference there, or an
 @mention), a private finding (one in the private directory:
@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,7 +36,7 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
 from scripts import check_public_safety, inventory  # noqa: E402
 
 UPSTREAM_REPO = "ClusterLabs/pacemaker"
-PINNED_TAG = "Pacemaker-2.1.11"
+PINNED_TAG = f"Pacemaker-{inventory.PACEMAKER}"
 # Text that would reach upstream from an issue on the fork: a reference to an upstream issue
 # or pull request adds a cross-reference to its timeline (the rules commit messages are
 # checked with), and @name notifies that person.
@@ -44,7 +45,6 @@ LEAKS = [
       for rule in check_public_safety.UPSTREAM_REFERENCE_RULES),
     (re.compile(r"(?<![\w`.])@[A-Za-z0-9][A-Za-z0-9-]*(?![\w.-]*`)"), "an @mention"),
 ]
-REF = re.compile(r"^(?P<file>[^:\s]+):(?P<fn>\w+) @ " + re.escape(PINNED_TAG) + r"$")
 
 
 def _gh(*args: str, stdin: str | None = None) -> str:
@@ -54,14 +54,13 @@ def _gh(*args: str, stdin: str | None = None) -> str:
     return out.stdout
 
 
-def source_link(ref: str, lines: list[int] | None = None) -> str:
-    m = REF.match(ref)
-    if not m:
-        return f"`{ref}`"
-    url = f"https://github.com/{UPSTREAM_REPO}/blob/{PINNED_TAG}/{m['file']}"
-    if lines:
-        url += f"#L{lines[0]}-L{lines[1]}"
-    return f"[`{m['file']}:{m['fn']}`]({url})"
+def source_link(ref: dict[str, Any]) -> str:
+    """A link to a function ({"path", "function"}) or to lines ("lines": [first, last]) of
+    the pinned upstream source."""
+    url = f"https://github.com/{UPSTREAM_REPO}/blob/{PINNED_TAG}/{ref['path']}"
+    if "lines" in ref:
+        url += f"#L{ref['lines'][0]}-L{ref['lines'][1]}"
+    return f"[`{ref['path']}:{ref['function']}`]({url})"
 
 
 def issue_text(finding: inventory.Finding) -> tuple[str, str]:
@@ -80,7 +79,7 @@ def issue_text(finding: inventory.Finding) -> tuple[str, str]:
                      f"(checked {um['checked']})")
     for e in m["evidence"]:
         if e.get("type") == "upstream":
-            facts.append(f"- **Source lines:** {source_link(e['ref'], e.get('lines'))}")
+            facts.append(f"- **Source lines:** {source_link(e)}")
     body = "\n".join(facts) + "\n\n" + finding.body.strip() + "\n\n---\n" + (
         f"Recorded as `findings/{m['id']}.md` of pacemaker-verification. This issue is on a "
         "fork; it has not been reported to ClusterLabs/pacemaker.\n")
@@ -147,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     check_fork()
     url = _gh("issue", "create", "--repo", inventory.FORK_REPO, "--title", title,
               "--body-file", "-", stdin=body).strip().splitlines()[-1]
-    if not inventory.FORK_ISSUE.fullmatch(url):
+    if not inventory.is_fork_issue(url):
         raise SystemExit(f"fork-issue: unexpected answer from gh: {url}")
     set_fork_issue(finding.path, url)
     print(f"fork-issue: created {url}; recorded in {finding.path.relative_to(root)}")

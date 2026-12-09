@@ -16,7 +16,7 @@ issues the planned client commands and faults, heals every fault, waits until th
 settles, takes a snapshot, stops the cluster and checks the run (testbed/checks.py). The
 files of a run are in DIR/<scenario>-<seed>/ (summary.json, plan.json, events.jsonl, the
 nodes' disks and logs). `--campaign FILE` writes a `testbed` campaign record of the runs
-(coverage/README.md) for scripts/inventory.py add-campaign; it records a committed tree.
+(coverage/README.md) for scripts/inventory add-campaign; it records a committed tree.
 
 Exit status: 0 when every run passed (for a self-test scenario: when the checks it expects
 to fail failed in every run), 1 otherwise, 2 on a usage or setup error.

@@ -25,8 +25,8 @@ class ForkIssueTest(unittest.TestCase):
 
     def test_source_link(self) -> None:
         self.assertEqual(
-            fork_issue.source_link("lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11",
-                                   [167, 191]),
+            fork_issue.source_link({"path": "lib/common/scores.c", "function": "pcmk__add_scores",
+                                    "lines": [167, 191]}),
             "[`lib/common/scores.c:pcmk__add_scores`](https://github.com/ClusterLabs/pacemaker/"
             "blob/Pacemaker-2.1.11/lib/common/scores.c#L167-L191)")
 
@@ -39,7 +39,8 @@ class ForkIssueTest(unittest.TestCase):
                 self.assertEqual(fork_issue.leaks(title + "\n" + body), [])
 
     def test_fork_issue_pattern(self) -> None:
-        self.assertTrue(inventory.FORK_ISSUE.fullmatch(
-            f"https://github.com/{inventory.FORK_REPO}/issues/1"))
-        self.assertIsNone(inventory.FORK_ISSUE.fullmatch(
-            "https://github.com/ClusterLabs/pacemaker/issues/1"))
+        self.assertTrue(inventory.is_fork_issue(f"https://github.com/{inventory.FORK_REPO}/issues/1"))
+        for bad in ("https://github.com/ClusterLabs/pacemaker/issues/1",
+                    f"https://github.com/{inventory.FORK_REPO}/issues/01",
+                    f"https://github.com/{inventory.FORK_REPO}/pull/1"):
+            self.assertFalse(inventory.is_fork_issue(bad), bad)

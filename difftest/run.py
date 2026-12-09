@@ -11,7 +11,7 @@ boundary cases and `--count` random requests of each operation from `--seed`. Ex
 0 when every compared request agrees, 1 on a disagreement, 2 on a usage or setup error.
 
 `--campaign FILE` also writes the run as a campaign record (coverage/README.md) without an
-id, for `scripts/inventory.py add-campaign`. It names the commit that ran, which must be
+id, for `scripts/inventory add-campaign`. It names the commit that ran, which must be
 the checked-out HEAD of a clean work tree (`--commit`, where git cannot tell, must name it
 in full; where git can, it must equal HEAD), and
 one target `<subsystem>/<op>` per operation, with per-target counts.
@@ -77,7 +77,7 @@ def campaign_commit(commit: str | None) -> str:
 
 def campaign(subsystem: str, summary: driver.Summary, seed: int, count: int, commit: str,
              image: str | None) -> dict[str, Any]:
-    """A campaign record of a run (without an id) for scripts/inventory.py add-campaign."""
+    """A campaign record of a run (without an id) for scripts/inventory add-campaign."""
     by_target = {
         f"{subsystem}/{op}": {"compared": t["agree"] + t["disagree"], **t}
         for op, t in sorted(summary.by_op.items())

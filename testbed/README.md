@@ -33,7 +33,7 @@ podman run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add NET_RAW \
   - `snapshot.json` is the final state.
   - `node<i>/` is the node's disk with its logs.
 - `--campaign FILE --image TAG` also writes a campaign record of the runs, for
-  `scripts/inventory.py add-campaign`. As for the differential tests, a campaign records a
+  `scripts/inventory add-campaign`. As for the differential tests, a campaign records a
   committed, clean tree.
 
 The faults that cannot be injected on a host are skipped and named in the run's summary

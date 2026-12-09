@@ -88,13 +88,16 @@ never change it. The project's Python (what the hooks, the difftest driver and t
 run) uses the standard library only. The development tools (ruff, mypy, pytest, coverage,
 hypothesis, mutmut, ShellCheck, actionlint, zizmor) are the `dev` group of `pyproject.toml`,
 pinned in `uv.lock`; the checks run them with `uv run --locked --group dev` from the top
-level of the work tree, and their caches are under `.lake/`.
+level of the work tree, and their caches are under `.lake/`. The inventory
+(`scripts/inventory/`) and `scripts/fork_issue.py` are development tools too: they read
+structured input with libraries of that group (jsonschema, markdown-it-py, tree-sitter)
+rather than with regular expressions, and run as `uv run --locked --group dev python ...`.
 
 The Python of `scripts/`, `difftest/`, `testbed/` and `tests/` is one set of packages rooted
 at the top level of the repository: modules import each other as `from scripts import
 inventory`, `from difftest import driver` or `from testbed import checks`, never by adding a
 directory to `sys.path` or loading a file with `importlib`. A script that is run as a file
-(`python3 -I scripts/fork_issue.py`) and imports another module of the project starts with
+(`python3 -I difftest/run.py`) and imports another module of the project starts with
 `if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing else does.
 Every command line is `main(argv: list[str] | None = None) -> int` (the hook `guard.py`
 reads only stdin: `main() -> int`), and the tests call it in-process;
@@ -180,8 +183,8 @@ decides to.
 8. `scripts/check_tests.sh`: the tests (`tests/`) in one pytest run under branch coverage;
    every measured file keeps the floor `scripts/check_coverage.py` records for it (raise a
    floor freely, lower it only with the reason in the commit message)
-9. `scripts/inventory.py check`: the findings and the coverage records are consistent (see
-   "Inventory")
+9. `scripts/inventory check`: the findings, the coverage records and the values documents
+   state of campaigns are consistent (see "Inventory")
 10. `scripts/check_public_safety.py --tree` (see "Public safety")
 
 CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
@@ -191,7 +194,9 @@ CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
 
 `findings/` and `coverage/` record what was found and how far the search went; the
 formats are in `findings/README.md` and `coverage/README.md`, and
-`scripts/inventory.py` creates, checks and reports them.
+`scripts/inventory` creates, checks and reports them (here and in the other documents,
+`scripts/inventory <command>` stands for `uv run --locked --group dev python scripts/inventory
+<command>`).
 
 - Every disagreement, failed proof attempt that reveals a difference between `Model` and
   `Spec`, counterexample of an exploration and violation seen in a test run ends up either
@@ -200,7 +205,9 @@ formats are in `findings/README.md` and `coverage/README.md`, and
   corpus files its failures were triaged to.
 - Every differential test, exploration or trace validation whose result a document cites
   is recorded as a campaign (`difftest/run.py --campaign`, then
-  `scripts/inventory.py add-campaign`), run on a committed tree.
+  `scripts/inventory add-campaign`), run on a committed tree. A document that states a
+  campaign's numbers marks them (`<!-- inv {"C-NNNN": {"result.compared": n}} -->`), and the
+  check compares the mark with the record.
 - Before reporting a finding upstream, check whether upstream's development branch still
   has the problem and record it in `upstream_main`.
 - A suspected bug that may be a security problem is not committed before it is disclosed;

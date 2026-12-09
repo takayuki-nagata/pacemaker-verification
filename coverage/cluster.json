@@ -15,7 +15,7 @@
       "kind": "testbed",
       "description": "attrd_updater --wait=cluster from every node while a node leaves the membership passes the external checks (testbed/scenarios/attrd-wait-cluster.json); the other fault scenarios use --wait=no and --wait=local only",
       "upstream": [
-        "daemons/attrd/attrd_sync.c:attrd_do_not_expect_from_peer @ Pacemaker-2.1.11"
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_do_not_expect_from_peer"}
       ],
       "goal": {
         "runs": 5

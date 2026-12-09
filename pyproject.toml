@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The Python of this project (scripts/, difftest/, testbed/) uses the standard library only
+# What the hooks, the differential tests and the test bed run uses the standard library only
 # and runs with python3 -I; nothing here is installed to run it. This file pins the
-# development tools (the dev group, locked in uv.lock) and configures them. Their caches
-# and data go under .lake/, which git ignores.
+# development tools (the dev group, locked in uv.lock), among them the libraries the
+# inventory and scripts/fork_issue.py read structured input with, and configures them.
+# Their caches and data go under .lake/, which git ignores.
 
 [project]
 name = "pcmk-verif"
@@ -16,11 +17,16 @@ dev = [
     "actionlint-py>=1.7.12.25",
     "coverage>=7.18.0",
     "hypothesis>=6.170.28",
+    "jsonschema>=4.26.0",
+    "markdown-it-py>=4.3.0",
     "mutmut>=3.3",
     "mypy>=1.18",
     "pytest>=8.4",
     "ruff>=0.14",
     "shellcheck-py>=0.11.0.1",
+    "tree-sitter>=0.27.0",
+    "tree-sitter-c>=0.24.2",
+    "types-jsonschema>=4.26.0.20261006",
     "zizmor>=1.33.1",
 ]
 
@@ -58,11 +64,12 @@ cache_dir = ".lake/pytest-cache"
 # Branch coverage of the tests (scripts/check_tests.sh); the floors per file are in
 # scripts/check_coverage.py. Not measured: what needs the test bed's container and network
 # namespaces to run (the lab, the fault injection and the run driver of testbed/), which
-# the test bed's own runs exercise.
+# the test bed's own runs exercise; and the inventory's __main__.py, which only calls
+# cli.main (tests/scripts/test_entry_points.py runs it).
 [tool.coverage.run]
 branch = true
 source = ["scripts", "difftest", "testbed"]
-omit = ["testbed/lab.py", "testbed/faults.py", "testbed/run.py"]
+omit = ["testbed/lab.py", "testbed/faults.py", "testbed/run.py", "scripts/inventory/__main__.py"]
 data_file = ".lake/coverage/data"
 
 [tool.coverage.report]

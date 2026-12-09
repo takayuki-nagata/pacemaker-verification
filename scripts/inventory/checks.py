@@ -1,0 +1,345 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The rules that relate the records to each other and to the files they point at.
+
+Each record is first checked against its JSON Schema (schema.py); only records of the
+right shape take part in these rules, which can therefore rely on that shape.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from scripts.inventory import markdown
+from scripts.inventory.records import UNREAD, Finding, Inventory, load, read_text
+from scripts.inventory.refs import Commits, Refs
+from scripts.inventory.schema import problems
+
+FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "rejected", "testbed": "failed"}
+# kind -> (key of the runs that succeeded, key of the runs that failed), for kinds counted in runs
+RUN_KEYS = {"trace": ("accepted", "rejected"), "testbed": ("passed", "failed")}
+# kind -> the directory a triage entry {"corpus": ...} of its campaigns must be in
+CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "difftest/corpus/",
+              "trace": "difftest/corpus/", "testbed": "testbed/corpus/"}
+DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
+
+Target = tuple[str, str, set[str]]  # area, kind, fault model of the area
+
+
+class Checker:
+    def __init__(self, inv: Inventory, refs: Refs) -> None:
+        self.inv, self.refs = inv, refs
+        self.err = inv.err
+        self.valid_areas: set[str] = set()
+        self.private = {f.id: f.private for f in inv.findings}  # every finding file, of any shape
+
+    def valid(self, kind: str, path: Path, value: Any) -> bool:
+        found = problems(kind, value)
+        for p in found:
+            self.err(path, p)
+        return not found
+
+    def lean_name(self, path: Path, name: str, where: str) -> None:
+        known = self.refs.lean_name_known(name)
+        if known is False:
+            self.err(path, f"{where}: Lean declaration {name!r} not found in the library")
+
+    def upstream_refs(self, path: Path, refs: list[dict[str, str]]) -> None:
+        for ref in refs:
+            error = self.refs.upstream_ref_error(ref)
+            if error:
+                self.err(path, error)
+
+    # faults and areas
+
+    def faults(self) -> set[str] | None:
+        """The fault ids; None when faults.json cannot tell them (its own errors say why)."""
+        path = self.inv.root / "coverage" / "faults.json"
+        if self.inv.faults is UNREAD or not self.valid("faults", path, self.inv.faults):
+            return None
+        ids = Counter(f["id"] for f in self.inv.faults["faults"])
+        for fid in sorted(f for f, n in ids.items() if n > 1):
+            self.err(path, f"duplicate fault id {fid}")
+        return set(ids)
+
+    def areas(self, fault_ids: set[str] | None) -> dict[str, Target]:
+        targets: dict[str, Target] = {}
+        for name, (path, data) in self.inv.areas.items():
+            if not self.valid("area", path, data):
+                continue
+            self.valid_areas.add(name)
+            if data["area"] != name:
+                self.err(path, f"'area' must be {name!r}, the file name")
+            fault_model = set(data.get("fault_model", []))
+            for f in sorted(fault_model - fault_ids) if fault_ids is not None else []:
+                self.err(path, f"fault {f!r} is not defined in coverage/faults.json")
+            for t in data["targets"]:
+                tid, kind, goal = t["id"], t["kind"], t["goal"]
+                if not tid.startswith(name + "/"):
+                    self.err(path, f"target id {tid!r} must start with '{name}/'")
+                    continue
+                if tid in targets:
+                    self.err(path, f"duplicate target id {tid}")
+                    continue
+                targets[tid] = (name, kind, fault_model)
+                self.upstream_refs(path, t["upstream"])
+                if kind == "proof":
+                    for n in goal["theorems"]:
+                        self.lean_name(path, n, f"target {tid}")
+                if kind == "explore":
+                    self.bound_faults(path, f"target {tid}: goal", goal, fault_model)
+        return targets
+
+    def bound_faults(self, path: Path, where: str, bounds: dict[str, Any], fault_model: set[str]) -> None:
+        for f in sorted(set(bounds.get("faults", {})) - fault_model):
+            self.err(path, f"{where}: fault {f!r} is not in the area's fault_model")
+
+    # findings
+
+    def findings(self) -> dict[str, Finding]:
+        """The findings of the right shape, by id (the file name); a public and a private
+        finding may not share an id."""
+        out: dict[str, Finding] = {}
+        seen: dict[str, Path] = {}
+        for f in self.inv.findings:
+            if f.id in seen:
+                self.err(f.path, f"duplicate finding id {f.id} (also {self.inv.rel(seen[f.id])})")
+                continue
+            seen[f.id] = f.path
+            if self.valid("finding", f.path, f.meta):
+                if f.meta["id"] != f.id:
+                    self.err(f.path, f"'id' must be {f.id!r}, the file name")
+                out[f.id] = f
+        return out
+
+    def finding(self, f: Finding, findings: dict[str, Finding], triaged_by: dict[str, set[str]]) -> None:
+        m, path = f.meta, f.path
+        self.upstream_refs(path, m["upstream"])
+        for e in m["evidence"]:
+            self.evidence(path, e)
+        if m["fork_issue"] is not None and f.private:
+            self.err(path, "a private finding has no 'fork_issue': the fork is public")
+        status = m["status"]
+        dup = m.get("duplicate_of")
+        if status == "duplicate":
+            if dup not in findings or dup == f.id:
+                self.err(path, "a duplicate needs 'duplicate_of', the id of another finding")
+            elif findings[dup].private and not f.private:
+                self.err(path, f"'duplicate_of' names {dup}, which is private")
+        elif dup is not None:
+            self.err(path, "'duplicate_of' is only for status duplicate")
+        if status == "fixed-upstream" and (m["upstream_main"] or {}).get("result") != "fixed":
+            self.err(path, "status fixed-upstream needs upstream_main.result 'fixed'")
+        types = {e["type"] for e in m["evidence"]}
+        in_impl = "corpus" in types or any(
+            e["type"] == "campaign" and f.id in triaged_by.get(e["id"], set()) for e in m["evidence"])
+        in_model = in_impl or bool(types & {"lean", "campaign"})
+        if status == "reproduced-model" and not in_model:
+            self.err(path, "status reproduced-model needs a Lean declaration or a campaign as evidence")
+        if status == "reproduced-impl" and not in_impl:
+            self.err(path, "status reproduced-impl needs a corpus line, or a campaign that triaged "
+                           "its failures to this finding")
+        if status == "confirmed" and not (in_impl or (m["kind"] == "undefined-behaviour" and "upstream" in types)):
+            self.err(path, "status confirmed needs a reproduction in Pacemaker (corpus line, or a "
+                           "campaign that triaged its failures to this finding) or, for "
+                           "undefined-behaviour, the upstream lines that show it")
+        if not markdown.section_has_text(f.body, "Summary"):
+            self.err(path, "the body needs a non-empty '## Summary' section")
+
+    def evidence(self, path: Path, e: dict[str, Any]) -> None:
+        t, error = e["type"], None
+        if t == "lean":
+            self.lean_name(path, e["name"], "evidence")
+        elif t == "campaign" and e["id"] not in self.inv.campaigns:
+            error = "no such campaign"
+        elif t == "upstream":
+            error = self.refs.upstream_lines_error(e)
+        elif t == "doc" and self.refs.repo_file(e["path"]) is None:
+            error = "no such file in the repository"
+        elif t == "corpus" and not self.refs.corpus_line(e["path"], e["line"]):
+            error = "no such corpus line"
+        if error:
+            self.err(path, f"evidence {json.dumps(e)}: {error}")
+
+    # campaigns
+
+    def campaigns(self, targets: dict[str, Target]) -> None:
+        commits = Commits(self.inv.root)
+        for cid, (path, c) in self.inv.campaigns.items():
+            if not self.valid("campaign", path, c):
+                continue
+            if c["id"] != cid:
+                self.err(path, f"'id' must be {cid!r}, the file name")
+            self.campaign(path, c, targets)
+            error = commits.error(c["commit"])
+            if error:
+                self.err(path, error)
+
+    def campaign(self, path: Path, c: dict[str, Any], targets: dict[str, Target]) -> None:
+        kind, area, params, result = c["kind"], c["area"], c["params"], c["result"]
+        if area not in self.inv.areas:
+            self.err(path, f"no coverage/{area}.json for area {area!r}")
+            return
+        if area not in self.valid_areas:
+            return  # its targets are unknown: the area's own errors say why
+        fault_model: set[str] = set()
+        for t in c["targets"]:
+            if t not in targets or targets[t][0] != area:
+                self.err(path, f"target {t!r} is not a target of area {area}")
+            elif targets[t][1] != kind:
+                self.err(path, f"target {t} is a {targets[t][1]} target, not {kind}")
+            else:
+                fault_model = targets[t][2]
+        if kind == "difftest":
+            self.difftest(path, c["targets"], result)
+        elif kind == "explore":
+            self.bound_faults(path, "params.bounds", params["bounds"], fault_model)
+        else:
+            ok, bad = RUN_KEYS[kind]
+            for f in params["faults"]:
+                if f not in fault_model:
+                    self.err(path, f"params.faults: fault {f!r} is not in the area's fault_model")
+            if result[ok] + result[bad] != params["runs"]:
+                self.err(path, f"result.{ok} + result.{bad} must equal params.runs")
+        triage = c.get("triage", [])
+        for t in triage:
+            fid = t.get("finding")
+            if fid is not None:
+                if fid not in self.private:
+                    self.err(path, f"triage names {fid}, which is not a finding")
+                elif self.private[fid]:
+                    self.err(path, f"triage names {fid}, which is private")
+            elif self.refs.repo_file(t["corpus"], CORPUS_DIR[kind]) is None:
+                self.err(path, f"triage entry {json.dumps(t)}: no such file under {CORPUS_DIR[kind]}")
+        failures = result[FAILURE_KEY[kind]]
+        if failures > 0 and not triage:
+            self.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
+
+    def difftest(self, path: Path, targets: list[str], result: dict[str, Any]) -> None:
+        """The counts add up, and with several targets result.by_target splits them."""
+        if result["compared"] != result["agree"] + result["disagree"]:
+            self.err(path, "result.compared must equal agree + disagree")
+        bt = result.get("by_target")
+        if bt is None:
+            if len(targets) > 1:
+                self.err(path, "result.by_target is required when a difftest has several targets")
+            return
+        if set(bt) != set(targets):
+            self.err(path, "result.by_target must have exactly the campaign's targets as keys")
+            return
+        for t, counts in bt.items():
+            if counts["compared"] != counts["agree"] + counts["disagree"]:
+                self.err(path, f"result.by_target.{t}: compared must equal agree + disagree")
+        for k in DIFFTEST_COUNTS:
+            if sum(counts[k] for counts in bt.values()) != result[k]:
+                self.err(path, f"result.by_target: the {k} counts do not add up to result.{k}")
+
+    # corpus and documents
+
+    def corpus(self) -> None:
+        base = self.inv.root / "difftest" / "corpus"
+        for path in sorted(base.rglob("*.jsonl")) if base.is_dir() else []:
+            text, error = read_text(path)
+            if text is None:
+                self.err(path, error or "unreadable")
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError as e:
+                    self.err(path, f"line {n}: not valid JSON: {e}")
+                    continue
+                shape = problems("corpus_entry", entry)
+                for p in shape:
+                    self.err(path, f"line {n}: {p}")
+                if shape or entry["class"] != "implementation-bug":
+                    continue
+                fid = entry["finding"]
+                if fid not in self.private:
+                    self.err(path, f"line {n}: names {fid}, which is not a finding")
+                elif self.private[fid]:
+                    self.err(path, f"line {n}: names {fid}, which is private")
+
+    def documents(self) -> None:
+        """Every marker in the Markdown files states values that its campaigns record."""
+        for path in markdown_files(self.inv.root):
+            text, error = read_text(path)
+            if text is None:
+                self.err(path, error or "unreadable")
+                continue
+            for line, value in markdown.markers(text):
+                where = f"line {line}: marker"
+                if isinstance(value, json.JSONDecodeError):
+                    self.err(path, f"{where} is not valid JSON: {value}")
+                    continue
+                if not (isinstance(value, dict) and value
+                        and all(isinstance(v, dict) and v for v in value.values())):
+                    self.err(path, f"{where} must map campaign ids to objects of keys and values")
+                    continue
+                for cid, stated in value.items():
+                    if cid not in self.inv.campaigns:
+                        self.err(path, f"{where}: no campaign {cid}")
+                        continue
+                    record = self.inv.campaigns[cid][1]
+                    for key, want in stated.items():
+                        have = lookup(record, key)
+                        if have != want or type(have) is not type(want):
+                            self.err(path, f"{where}: {cid} {key} is {json.dumps(have)}, not {json.dumps(want)}")
+
+
+def lookup(record: Any, dotted: str) -> Any:
+    """The value at a dotted key (`result.compared`), or None when there is none."""
+    value = record
+    for key in dotted.split("."):
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+def markdown_files(root: Path) -> list[Path]:
+    """The Markdown files git tracks (all of them outside upstream/ and .lake/ where git
+    cannot tell)."""
+    try:
+        out = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], cwd=root,
+                             capture_output=True, text=True, check=True).stdout
+        names = [n for n in out.split("\0") if n]
+    except (OSError, subprocess.CalledProcessError):
+        names = [str(p.relative_to(root)) for p in root.rglob("*.md")]
+    skip = ("upstream/", ".lake/")
+    return sorted(root / n for n in names if not n.startswith(skip) and (root / n).is_file())
+
+
+def campaign_triage(inv: Inventory) -> dict[str, set[str]]:
+    """Campaign id -> the findings its triage names (of campaigns of any shape)."""
+    out: dict[str, set[str]] = {}
+    for cid, (_, c) in inv.campaigns.items():
+        triage = c.get("triage") if isinstance(c, dict) else None
+        out[cid] = {t["finding"] for t in triage if isinstance(t, dict) and isinstance(t.get("finding"), str)} \
+            if isinstance(triage, list) else set()
+    return out
+
+
+def check(root: Path, private: Path | None = None,
+          lean_names: Callable[[], set[str]] | None = None) -> Inventory:
+    """Load and check the inventory; the problems are in the result's `errors`."""
+    inv = load(root, private)
+    refs = Refs(root, lean_names)
+    ck = Checker(inv, refs)
+    targets = ck.areas(ck.faults())
+    findings = ck.findings()
+    triaged_by = campaign_triage(inv)
+    for f in findings.values():
+        ck.finding(f, findings, triaged_by)
+    ck.campaigns(targets)
+    ck.corpus()
+    ck.documents()
+    if refs.lean_error:
+        inv.errors.append(f"cannot check the Lean declarations: {refs.lean_error}")
+    return inv

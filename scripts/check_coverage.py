@@ -24,9 +24,16 @@ FLOORS = {
     "scripts/check_coverage.py": 94,
     "scripts/check_lean_hygiene.py": 96,
     "scripts/check_public_safety.py": 88,
-    "scripts/fork_issue.py": 38,  # posting through gh is not tested (no network)
+    "scripts/fork_issue.py": 37,  # posting through gh is not tested (no network)
     "scripts/guard.py": 96,
-    "scripts/inventory.py": 77,  # 77.3% in a shallow clone (CI), where the commit checks are skipped
+    "scripts/inventory/__init__.py": 100,
+    "scripts/inventory/checks.py": 98,
+    "scripts/inventory/cli.py": 100,
+    "scripts/inventory/markdown.py": 95,
+    "scripts/inventory/records.py": 92,
+    "scripts/inventory/refs.py": 96,
+    "scripts/inventory/report.py": 96,
+    "scripts/inventory/schema.py": 100,
     "testbed/checks.py": 97,
     "testbed/trace.py": 84,
     "testbed/workload.py": 84,

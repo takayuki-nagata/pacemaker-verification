@@ -1,8 +1,9 @@
 # Coverage
 
 What the project means to search (scope), and what it has searched (campaigns).
-`python3 -I scripts/inventory.py check` checks these files and
-`python3 -I scripts/inventory.py report` summarizes them.
+`uv run --locked --group dev python scripts/inventory check` checks these files (their shapes against the JSON
+Schema `scripts/inventory/schemas/inventory.schema.json`, then the rules below) and
+`uv run --locked --group dev python scripts/inventory report` summarizes them.
 
 ## Areas: `<area>.json`
 
@@ -11,7 +12,7 @@ What the project means to search (scope), and what it has searched (campaigns).
   "area": "scores",
   "targets": [
     {"id": "scores/add_scores", "kind": "difftest", "description": "...",
-     "upstream": ["lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11"],
+     "upstream": [{"path": "lib/common/scores.c", "function": "pcmk__add_scores"}],
      "goal": {"compared": 100000}}
   ],
   "fault_model": [],
@@ -41,7 +42,8 @@ behaviour hold relative to this fault model; see `docs/METHODOLOGY.md`.
 
 ## Campaigns: `campaigns/C-NNNN.json`
 
-One record per run, numbered by `python3 -I scripts/inventory.py add-campaign FILE`
+One record per run, numbered by `uv run --locked --group dev python scripts/inventory
+add-campaign FILE`
 (`difftest/run.py --campaign FILE` writes such a file for a differential test).
 Common keys: `date`, `kind`,
 `area`, `targets` (of that area and of the same kind), `commit` (full id of the commit that
@@ -76,3 +78,18 @@ The report shows each target as `open`, `reached` (the goal is met and no campai
 target failed) or `failing` (some campaign of the target had failures). Differential-test
 runs with the same seed and count are counted once. A fault counts as explored, traced or
 checked (by the test bed) only through complete, failure-free campaigns.
+
+## Marks in documents
+
+A document that states numbers of a campaign (the README, `docs/`, a finding) marks them
+with an HTML comment next to the prose, which Markdown does not show:
+
+```
+394,149 requests compared <!-- inv {"C-0001": {"result.compared": 394149}} -->
+```
+
+After `inv` comes a JSON object: campaign ids, each with dotted keys of its record and the
+values the prose states. The check reads the Markdown files git tracks (outside
+`upstream/`) with a CommonMark parser, and reports a mark whose campaign does not exist or
+whose values differ from the record. Marks in code, like the one above, are examples and
+are not checked. The prose itself is not read: a number without a mark is not checked.

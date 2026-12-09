@@ -49,7 +49,8 @@ The explorer is a `Model`-layer program under the same rules (total, computable,
 forbidden constructs), but its verdict comes from running compiled code, not from the
 kernel. The trusted base of an explored claim therefore adds the explorer's code, the Lean
 compiler and runtime, the C compiler that builds them, and the record of the run (bounds,
-`complete`, number of states), which `scripts/inventory.py` checks for shape only. A
+`complete`, number of states), which the inventory (`scripts/inventory/`) checks for shape
+only. A
 property that matters is proved where possible.
 
 Which method a property gets depends on its kind:
@@ -158,9 +159,9 @@ Suspected bugs are kept in `findings/` (one file each, with status, evidence and
 upstream's development branch still has the problem). The scope of the search is kept in
 `coverage/<area>.json` (targets with goals, the faults considered, what is out of scope),
 and every run that a claim rests on is a campaign in `coverage/campaigns/` (commit,
-parameters, results, and where each failure was triaged). `python3 -I
-scripts/inventory.py report` shows the findings and, per target and per fault, what has
-been reached.
+parameters, results, and where each failure was triaged). `uv run --locked --group dev
+python scripts/inventory report` shows the findings and, per target and per fault, what
+has been reached.
 
 ## Current claims
 
@@ -190,7 +191,8 @@ forms); the facts beyond the documentation hold for every integer:
 with Pacemaker 2.1.11's libcrmcommon; campaign `C-0001` in `coverage/campaigns/`): with
 `--seed 0 --count 100000`, 394,149 requests compared, all in agreement; 6,803 requests
 outside the modeled subset (integers beyond a C `int`, strings that are not ASCII or
-contain NUL) skipped. The requests cover the
+contain NUL) skipped. <!-- inv {"C-0001": {"params.seed": 0, "params.count": 100000,
+"result.compared": 394149, "result.disagree": 0, "result.skipped": 6803}} --> The requests cover the
 boundaries of every comparison in the code, the inputs of upstream's unit tests, edge cases
 of `strtoll` (white space, signs, trailing text, values beyond `long long`) and random
 requests, with random values for `red`, `yellow` and `green`.
@@ -232,11 +234,12 @@ current checks:
   without regard to case: none had either, so this did not change any of the results below.
 
 - `attrd-basic`: 20 runs with commands from every node and no faults. All passed.
+  <!-- inv {"C-0003": {"params.runs": 20, "result.passed": 20}} -->
 - `attrd-faults`: 5 runs, planned with a delay, a partition, a hang, a crash-reboot and a
-  daemon kill each. 1 passed.
+  daemon kill each. 1 passed. <!-- inv {"C-0004": {"params.runs": 5, "result.passed": 1}} -->
 - `cluster-fencing`: 5 runs with failing fencing, failing resource agents and hangs. 3
-  passed.
-- `attrd-wait-cluster`: 3 runs, all failed on F-0002. One also failed `bad-news` on a CIB
+  passed. <!-- inv {"C-0005": {"params.runs": 5, "result.passed": 3}} -->
+- `attrd-wait-cluster`: 3 runs, all failed on F-0002. <!-- inv {"C-0002": {"params.runs": 3, "result.failed": 3}} --> One also failed `bad-news` on a CIB
   digest mismatch notice, a test bed problem.
 
 The failures were triaged, and every failure in these four campaigns is accounted for:

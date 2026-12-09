@@ -422,4 +422,4 @@ class CampaignTest(unittest.TestCase):
             rec["triage"] = [{"finding": "F-0001"}]
             fx.campaigns["C-0004"] = rec
             self.assertEqual(fx.errors(), [])
-            self.assertIn("cluster/faults", inventory.report(inventory.check(fx.write(), None)))
+            self.assertIn("cluster/faults", inventory.report(fx.check()))

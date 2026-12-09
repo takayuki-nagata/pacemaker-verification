@@ -1,9 +1,10 @@
 # Findings
 
 One file per suspected bug of Pacemaker 2.1.11 (or of its documentation), named
-`F-NNNN.md`. Numbers are never reused. `python3 -I scripts/inventory.py new-finding ...`
-creates one from the template; `python3 -I scripts/inventory.py check` (part of
-`scripts/check_all.sh`) checks every file.
+`F-NNNN.md`. Numbers are never reused. `uv run --locked --group dev python scripts/inventory new-finding ...`
+creates one from the template; `uv run --locked --group dev python scripts/inventory check` (part of
+`scripts/check_all.sh`) checks every file: the shapes against the JSON Schema
+`scripts/inventory/schemas/inventory.schema.json`, then the rules below.
 
 A file starts with a JSON metadata block and continues in Markdown:
 
@@ -15,7 +16,7 @@ A file starts with a JSON metadata block and continues in Markdown:
   "status": "suspected",
   "kind": "undefined-behaviour",
   "subsystem": "scores",
-  "upstream": ["lib/common/scores.c:pcmk__add_scores @ Pacemaker-2.1.11"],
+  "upstream": [{"path": "lib/common/scores.c", "function": "pcmk__add_scores"}],
   "discovered": {"date": "2026-12-04", "how": "model-writing"},
   "evidence": [{"type": "doc", "path": "docs/METHODOLOGY.md"}],
   "upstream_main": null,
@@ -35,8 +36,8 @@ Body sections: `## Summary` (required), `## Evidence`, `## Reproduction`, `## Up
 | `status` | see "Status" below |
 | `kind` | `spec-mismatch`, `undefined-behaviour`, `crash`, `safety`, `liveness`, `documentation` |
 | `discovered.how` | `model-writing`, `proof`, `difftest`, `explore`, `trace`, `testbed`, `review` |
-| `upstream` | references `<path>:<function> @ Pacemaker-2.1.11`; the function must be defined in that file of `upstream/pacemaker` |
-| `evidence` | `{"type": "lean", "name": <declaration>}`, `{"type": "corpus", "path": "difftest/corpus/...", "line": n}`, `{"type": "campaign", "id": "C-NNNN"}`, `{"type": "upstream", "ref": <upstream reference>, "lines": [first, last]}` (lines of the pinned source, including the function's definition), `{"type": "doc", "path": <file in the repository>}` |
+| `upstream` | references `{"path": <file of upstream/pacemaker>, "function": <name>}` to Pacemaker 2.1.11; the function must be defined in that file (a `function_definition` in tree-sitter's syntax tree of the C, not only declared) |
+| `evidence` | `{"type": "lean", "name": <declaration>}`, `{"type": "corpus", "path": "difftest/corpus/...", "line": n}`, `{"type": "campaign", "id": "C-NNNN"}`, `{"type": "upstream", "path": ..., "function": ..., "lines": [first, last], "excerpt": <text>}` (lines of the pinned source that overlap the function's definition; `excerpt` is text of one of those lines, so that the lines are the ones meant), `{"type": "doc", "path": <file in the repository>}` |
 | `upstream_main` | `null`, or `{"checked": date, "commit": <sha>, "result": "reproduces" \| "fixed" \| "unknown"}`: whether the problem is still in upstream's development branch |
 | `report` | `null` or the https URL of the report to upstream, which only the maintainer files, by hand |
 | `fork_issue` | `null` or `https://github.com/takayuki-nagata/pacemaker/issues/<n>`: the issue on the maintainer's fork of Pacemaker that publishes the finding's details (below) |
@@ -60,7 +61,7 @@ A `doc` entry points at our own prose and never establishes a status.
 
 The details of a public finding are published as an issue on the maintainer's fork of
 Pacemaker, `takayuki-nagata/pacemaker`, never on the upstream repository.
-`python3 -I scripts/fork_issue.py F-NNNN` shows the issue; with `--post` it creates it and
+`uv run --locked --group dev python scripts/fork_issue.py F-NNNN` shows the issue; with `--post` it creates it and
 records its URL in `fork_issue`. Only post after the maintainer agrees to publish that
 finding. The script:
 

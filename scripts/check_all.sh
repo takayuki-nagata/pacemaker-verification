@@ -23,6 +23,6 @@ step lake env lean --run scripts/lean/SpecLock.lean --check
 step scripts/check_python.sh
 step scripts/check_shell.sh
 step scripts/check_tests.sh
-step python3 -I scripts/inventory.py check
+step uv run --locked --group dev python scripts/inventory check
 step python3 -I scripts/check_public_safety.py --tree
 echo "check-all: OK"

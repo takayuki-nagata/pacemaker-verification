@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "The shapes of the inventory's records (findings/README.md, coverage/README.md). Rules that relate records to each other or to files are in scripts/inventory/checks.py. The formats other than date are defined in scripts/inventory/schema.py.",
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "texts": {"type": "array", "items": {"type": "string"}},
+    "count": {"type": "integer", "minimum": 0},
+    "positive": {"type": "integer", "minimum": 1},
+    "date": {"type": "string", "format": "date"},
+    "sha": {"type": "string", "format": "git-sha"},
+    "upstream_ref": {
+      "type": "object",
+      "required": ["path", "function"],
+      "additionalProperties": false,
+      "properties": {"path": {"$ref": "#/$defs/text"}, "function": {"$ref": "#/$defs/text"}}
+    },
+    "upstream_refs": {"type": "array", "items": {"$ref": "#/$defs/upstream_ref"}},
+    "bounds": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "faults": {"type": "object", "additionalProperties": {"$ref": "#/$defs/count"}}
+      },
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    },
+
+    "faults": {
+      "type": "object",
+      "required": ["faults", "out_of_scope"],
+      "additionalProperties": false,
+      "properties": {
+        "faults": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "description", "model", "inject"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "format": "name"},
+              "description": {"type": "string"},
+              "model": {"type": "string"},
+              "inject": {"type": "string"}
+            }
+          }
+        },
+        "out_of_scope": {"$ref": "#/$defs/texts"}
+      }
+    },
+
+    "area": {
+      "type": "object",
+      "required": ["area", "targets"],
+      "additionalProperties": false,
+      "properties": {
+        "area": {"type": "string", "format": "name"},
+        "targets": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/target"}},
+        "fault_model": {"$ref": "#/$defs/texts"},
+        "out_of_scope": {"$ref": "#/$defs/texts"}
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["id", "kind", "description", "upstream", "goal"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "kind": {"enum": ["difftest", "explore", "trace", "testbed", "proof"]},
+        "description": {"$ref": "#/$defs/text"},
+        "upstream": {"$ref": "#/$defs/upstream_refs"},
+        "goal": {"type": "object"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "difftest"}}},
+         "then": {"properties": {"goal": {
+           "required": ["compared"], "additionalProperties": false,
+           "properties": {"compared": {"$ref": "#/$defs/positive"}}}}}},
+        {"if": {"properties": {"kind": {"enum": ["trace", "testbed"]}}},
+         "then": {"properties": {"goal": {
+           "required": ["runs"], "additionalProperties": false,
+           "properties": {"runs": {"$ref": "#/$defs/positive"}}}}}},
+        {"if": {"properties": {"kind": {"const": "proof"}}},
+         "then": {"properties": {"goal": {
+           "required": ["theorems"], "additionalProperties": false,
+           "properties": {"theorems": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}}}}}},
+        {"if": {"properties": {"kind": {"const": "explore"}}},
+         "then": {"properties": {"goal": {"$ref": "#/$defs/bounds"}}}}
+      ]
+    },
+
+    "finding": {
+      "type": "object",
+      "required": ["id", "title", "status", "kind", "subsystem", "upstream", "discovered", "evidence",
+                   "upstream_main", "report", "fork_issue"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "format": "finding-id"},
+        "title": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["suspected", "reproduced-model", "reproduced-impl", "confirmed",
+                            "not-a-bug", "intended", "duplicate", "fixed-upstream"]},
+        "kind": {"enum": ["spec-mismatch", "undefined-behaviour", "crash", "safety", "liveness",
+                          "documentation"]},
+        "subsystem": {"$ref": "#/$defs/text"},
+        "upstream": {"$ref": "#/$defs/upstream_refs"},
+        "discovered": {
+          "type": "object",
+          "required": ["date", "how"],
+          "additionalProperties": false,
+          "properties": {
+            "date": {"$ref": "#/$defs/date"},
+            "how": {"enum": ["model-writing", "proof", "difftest", "explore", "trace", "testbed", "review"]}
+          }
+        },
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "upstream_main": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object",
+             "required": ["checked", "commit", "result"],
+             "additionalProperties": false,
+             "properties": {
+               "checked": {"$ref": "#/$defs/date"},
+               "commit": {"$ref": "#/$defs/sha"},
+               "result": {"enum": ["reproduces", "fixed", "unknown"]}
+             }}
+          ]
+        },
+        "report": {"oneOf": [{"type": "null"}, {"type": "string", "format": "https-url"}]},
+        "fork_issue": {"oneOf": [{"type": "null"}, {"type": "string", "format": "fork-issue"}]},
+        "duplicate_of": {"type": "string", "format": "finding-id"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {"type": {"enum": ["lean", "corpus", "campaign", "upstream", "doc"]}},
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "lean"}}},
+         "then": {"required": ["name"], "additionalProperties": false,
+                  "properties": {"type": true, "name": {"$ref": "#/$defs/text"}}}},
+        {"if": {"properties": {"type": {"const": "campaign"}}},
+         "then": {"required": ["id"], "additionalProperties": false,
+                  "properties": {"type": true, "id": {"type": "string", "format": "campaign-id"}}}},
+        {"if": {"properties": {"type": {"const": "doc"}}},
+         "then": {"required": ["path"], "additionalProperties": false,
+                  "properties": {"type": true, "path": {"$ref": "#/$defs/text"}}}},
+        {"if": {"properties": {"type": {"const": "corpus"}}},
+         "then": {"required": ["path", "line"], "additionalProperties": false,
+                  "properties": {"type": true, "path": {"$ref": "#/$defs/text"},
+                                 "line": {"$ref": "#/$defs/positive"}}}},
+        {"if": {"properties": {"type": {"const": "upstream"}}},
+         "then": {"required": ["path", "function", "lines", "excerpt"], "additionalProperties": false,
+                  "properties": {"type": true, "path": {"$ref": "#/$defs/text"},
+                                 "function": {"$ref": "#/$defs/text"},
+                                 "lines": {"type": "array", "minItems": 2, "maxItems": 2,
+                                           "items": {"$ref": "#/$defs/positive"}},
+                                 "excerpt": {"type": "string", "format": "one-line"}}}}
+      ]
+    },
+
+    "campaign": {
+      "type": "object",
+      "required": ["id", "date", "kind", "area", "targets", "commit", "pacemaker", "params", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "format": "campaign-id"},
+        "date": {"$ref": "#/$defs/date"},
+        "kind": {"enum": ["difftest", "explore", "trace", "testbed"]},
+        "area": {"type": "string"},
+        "targets": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "commit": {"$ref": "#/$defs/sha"},
+        "pacemaker": {"const": "2.1.11"},
+        "image": {"type": "string"},
+        "params": {"type": "object"},
+        "result": {"type": "object"},
+        "triage": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {"type": "object", "required": ["finding"], "additionalProperties": false,
+               "properties": {"finding": {"type": "string", "format": "finding-id"}}},
+              {"type": "object", "required": ["corpus"], "additionalProperties": false,
+               "properties": {"corpus": {"$ref": "#/$defs/text"}}}
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "difftest"}}},
+         "then": {"properties": {
+           "params": {"required": ["seed", "count"],
+                      "properties": {"seed": {"type": "integer"}, "count": {"$ref": "#/$defs/positive"}}},
+           "result": {"$ref": "#/$defs/difftest_counts",
+                      "properties": {"by_target": {"type": "object",
+                                                   "additionalProperties": {"$ref": "#/$defs/difftest_counts", "unevaluatedProperties": false}}}}}}},
+        {"if": {"properties": {"kind": {"const": "explore"}}},
+         "then": {"properties": {
+           "params": {"required": ["model", "properties", "bounds"],
+                      "properties": {"model": {"$ref": "#/$defs/text"},
+                                     "properties": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+                                     "bounds": {"$ref": "#/$defs/bounds"}}},
+           "result": {"required": ["states", "complete", "violations"],
+                      "properties": {"states": {"$ref": "#/$defs/count"}, "complete": {"type": "boolean"},
+                                     "violations": {"$ref": "#/$defs/count"}}}}}},
+        {"if": {"properties": {"kind": {"enum": ["trace", "testbed"]}}},
+         "then": {"properties": {
+           "params": {"required": ["scenario", "faults", "workload", "runs"],
+                      "properties": {"scenario": {"$ref": "#/$defs/text"}, "faults": {"$ref": "#/$defs/texts"},
+                                     "workload": {"$ref": "#/$defs/texts"}, "runs": {"$ref": "#/$defs/positive"}}}}}},
+        {"if": {"properties": {"kind": {"const": "trace"}}},
+         "then": {"properties": {
+           "result": {"required": ["events", "accepted", "rejected"],
+                      "properties": {"events": {"$ref": "#/$defs/count"}, "accepted": {"$ref": "#/$defs/count"},
+                                     "rejected": {"$ref": "#/$defs/count"}}}}}},
+        {"if": {"properties": {"kind": {"const": "testbed"}}},
+         "then": {"properties": {
+           "result": {"required": ["events", "passed", "failed"],
+                      "properties": {"events": {"$ref": "#/$defs/count"}, "passed": {"$ref": "#/$defs/count"},
+                                     "failed": {"$ref": "#/$defs/count"}}}}}}
+      ]
+    },
+    "difftest_counts": {
+      "type": "object",
+      "required": ["compared", "agree", "disagree", "skipped"],
+      "properties": {
+        "compared": {"$ref": "#/$defs/count"}, "agree": {"$ref": "#/$defs/count"},
+        "disagree": {"$ref": "#/$defs/count"}, "skipped": {"$ref": "#/$defs/count"}
+      }
+    },
+
+    "corpus_entry": {
+      "type": "object",
+      "required": ["class"],
+      "properties": {"class": {"enum": ["model-bug", "implementation-bug", "intended"]}},
+      "if": {"properties": {"class": {"const": "implementation-bug"}}},
+      "then": {"required": ["finding"], "properties": {"finding": {"type": "string", "format": "finding-id"}}}
+    }
+  }
+}
