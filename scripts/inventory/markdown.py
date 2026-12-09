@@ -60,6 +60,14 @@ def section_has_text(text: str, heading: str, level: int = 2) -> bool:
     return False
 
 
+def plain_text(text: str) -> Iterator[str]:
+    """The text outside code: the prose, and raw HTML as it is written (GitHub renders it,
+    so it may hold prose too)."""
+    for _, t in _tokens(text):
+        if t.type == "text" or t.type in HTML:
+            yield t.content
+
+
 def _comments(html: str) -> Iterator[tuple[int, str]]:
     """(lines before it, text) of every HTML comment in a piece of HTML."""
     end = 0

@@ -61,14 +61,17 @@ A `doc` entry points at our own prose and never establishes a status.
 
 The details of a public finding are published as an issue on the maintainer's fork of
 Pacemaker, `takayuki-nagata/pacemaker`, never on the upstream repository.
-`uv run --locked --group dev python scripts/fork_issue.py F-NNNN` shows the issue; with `--post` it creates it and
-records its URL in `fork_issue`. Only post after the maintainer agrees to publish that
-finding. The script:
+`uv run --locked --group dev python scripts/fork_issue.py F-NNNN` shows the issue; with
+`--post` it creates it and records its URL in `fork_issue` (rewriting the metadata block as
+JSON). Only post after the maintainer agrees to publish that finding. The script:
 
 - checks through GitHub's API that the target is that fork;
-- refuses private findings;
+- refuses while the inventory check reports any problem;
+- refuses private findings, and findings that already have a `fork_issue`;
 - refuses text that would reach upstream: references to upstream issues or pull requests,
-  which add a cross-reference there, and `@` mentions.
+  which add a cross-reference there, and `@` mentions outside code spans and blocks (which
+  it tells apart with a Markdown parser; raw HTML counts as outside, even `<code>` and
+  comments, where GitHub would not notify: reword or use a Markdown code span).
 
 The file in `findings/` stays the record; when it changes, update the issue by hand.
 
