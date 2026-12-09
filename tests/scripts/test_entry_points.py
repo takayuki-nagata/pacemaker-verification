@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 ENTRY_POINTS = [
     "scripts/check_public_safety.py",
+    "scripts/check_mutants.py",
     "scripts/fork_issue.py",
     "scripts/inventory",  # a package with __main__.py
     "difftest/run.py",
