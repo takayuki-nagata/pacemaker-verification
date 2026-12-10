@@ -51,12 +51,15 @@ PATH = f"{PREFIX}/sbin:{PREFIX}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 # file's name (__FILE__, a bare name in this build) is a substring of this list
 # (crm_log_filter_source in lib/common/logging.c), in every process of a node. So the list
 # names only the attribute manager's files that trace something (not attrd_elections.c,
-# attrd_nodes.c, pacemaker-attrd.c), and not attrd_alerts.c (alerts, outside the model):
-# library files whose names are substrings of these (lib/common/cib.c, messages.c and
-# utils.c, lib/cluster/corosync.c, lib/pengine/utils.c) trace too, a few dozen call sites;
-# alerts.c and nodes.c do not.
+# attrd_nodes.c, pacemaker-attrd.c), and not attrd_alerts.c (alerts, outside the model) nor
+# attrd_utils.c: through utils.c, the latter would make lib/pengine/utils.c and
+# lib/common/utils.c trace in every daemon (about 70% of the trace lines of a run, mostly
+# the scheduler's), for two lines of its own (the pattern of a failure clearing, whose
+# matches attrd_corosync.c traces, and the minimum protocol version, constant here).
+# Library files whose names are substrings of the list trace too (lib/common/cib.c and
+# messages.c, lib/cluster/corosync.c: about fifteen call sites); alerts.c and nodes.c do not.
 TRACE_FILES = ("attrd_attributes.c,attrd_cib.c,attrd_corosync.c,attrd_ipc.c,attrd_messages.c,"
-               "attrd_sync.c,attrd_utils.c")
+               "attrd_sync.c")
 
 # The sanitizers write one file per process under the node's /var/log/sanitizer; leak
 # detection needs ptrace and is off.

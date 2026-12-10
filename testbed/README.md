@@ -200,12 +200,13 @@ protocol events (attrd's messages, for example) is left to the consumers of the 
 
 The attribute manager logs at debug level (`PCMK_debug`), and at trace level for the source
 files that `TRACE_FILES` in `testbed/lab.py` names: all of its files with trace call sites,
-except the one for alerts. Its dampening timers, the waitlist of `--wait` and its timeout,
-updates that change nothing, and the replies it sends appear only at trace level.
-Pacemaker matches the file names as substrings, so a few library files trace too, in every
-process of a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/common/utils.c`,
-`lib/cluster/corosync.c`, `lib/pengine/utils.c`). The main loop's timer functions are
-not traced, because they serve every daemon. A timer's expiry shows in `attrd_cib.c`.
+except the one for alerts and `attrd_utils.c` (its name would match the much busier
+`utils.c` of the libraries). Its dampening timers, the waitlist of `--wait` and its timeout,
+updates that change nothing, and the replies it sends appear only at trace level. Pacemaker
+matches the file names as substrings, so a few library files trace too, in every process of
+a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/cluster/corosync.c`). The main
+loop's timer functions are not traced, because they serve every daemon. A timer's expiry
+shows in `attrd_cib.c`.
 
 ## Layout
 
