@@ -45,6 +45,18 @@ CTL_MOUNT = Path("/testbed-ctl")
 FENCE_AGENT = PREFIX / "sbin" / "fence_testbed"
 OCF_AGENT = Path("/usr/lib/ocf/resource.d/testbed/Probe")
 PATH = f"{PREFIX}/sbin:{PREFIX}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# Trace-level logging of the attribute manager, for trace validation: dampening timers,
+# --wait's waitlist and its timeout, updates that change nothing are logged at trace level
+# only, which PCMK_debug does not reach. Pacemaker enables a call site when its source
+# file's name (__FILE__, a bare name in this build) is a substring of this list
+# (crm_log_filter_source in lib/common/logging.c), in every process of a node. So the list
+# names only the attribute manager's files that trace something (not attrd_elections.c,
+# attrd_nodes.c, pacemaker-attrd.c), and not attrd_alerts.c (alerts, outside the model):
+# library files whose names are substrings of these (lib/common/cib.c, messages.c and
+# utils.c, lib/cluster/corosync.c, lib/pengine/utils.c) trace too, a few dozen call sites;
+# alerts.c and nodes.c do not.
+TRACE_FILES = ("attrd_attributes.c,attrd_cib.c,attrd_corosync.c,attrd_ipc.c,attrd_messages.c,"
+               "attrd_sync.c,attrd_utils.c")
 
 # The sanitizers write one file per process under the node's /var/log/sanitizer; leak
 # detection needs ptrace and is off.
@@ -246,6 +258,7 @@ class Lab:
             "PCMK_logfile": "/var/log/pacemaker/pacemaker.log",
             "PCMK_logfacility": "none",
             "PCMK_debug": "pacemaker-attrd",
+            "PCMK_trace_files": TRACE_FILES,
             "PCMK_blackbox": "no",
             "TESTBED_NODE": n.name,
             "TESTBED_DISK": str(n.disk),

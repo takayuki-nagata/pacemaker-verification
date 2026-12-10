@@ -3,20 +3,31 @@
 
 During a run the driver appends its own events (commands, faults, fencing, power) to
 `driver.jsonl` (Recorder). Afterwards `collect` merges them with the ledger of the Probe
-agent and the log lines of every node into `events.jsonl`, ordered by time. Every event is
-one JSON object with
+agent and the log lines of every node into `events.jsonl`. Every event is one JSON object
+with
 
     t     wall-clock time in nanoseconds since the epoch (all nodes share the kernel's clock)
     src   "driver", "ledger" or "<node>/<program>"
+    seq   the position of the event in the file it comes from (driver.jsonl, the ledger, a
+          node's pacemaker.log or corosync.log)
     type  the kind of event (see testbed/README.md)
 
 and fields of its type. Log lines are kept whole (`msg`) with the parsed header; reducing
 them to protocol events is left to the consumers of the trace.
+
+The order: events.jsonl is sorted by time, then by the file an event comes from, then by
+`seq`. Within one file, `seq` is the order in which things were written, a total order (a
+node's daemons share one pacemaker.log, and `t` need not grow with `seq` there: use `seq`
+for the order of one file). Between files it is only as good as the clocks:
+log lines carry milliseconds, the driver and the ledger nanoseconds, so events of different
+files within the same millisecond are not ordered by anything they did, and their order in
+events.jsonl means nothing.
 """
 
 from __future__ import annotations
 
 import calendar
+import datetime
 import json
 import re
 import threading
@@ -30,10 +41,15 @@ PCMK_LINE = re.compile(
     r"\s*\[(?P<pid>\d+)\] \((?P<func>[^)@\s]*)(?:@(?P<loc>[^)]*))?\)\s+(?:(?P<tag>\S+)\s+)?"
     r"(?P<sev>trace|debug|info|notice|warning|error|crit|alert|emerg):\s?(?P<msg>.*)"
 )
-# corosync with `timestamp: hires`: "<Mon dd HH:MM:SS.mmm> <sev> [<subsys>] <msg>"
+# corosync 3 with `timestamp: hires`, to its log file:
+# "<Mon dd HH:MM:SS.mmm> [<pid>] <node> corosync <sev> [<subsys>] <msg>" (sev and subsys
+# padded with blanks); "[<pid>] <node> corosync " is missing in some versions' output
 COROSYNC_LINE = re.compile(
-    r"(?P<ts>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d(?:\.\d+)?) (?P<sev>\w+)\s+\[(?P<subsys>[^\]]+)\]\s?(?P<msg>.*)"
+    r"(?P<ts>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d(?:\.\d+)?) (?:\[(?P<pid>\d+)\] (?P<host>\S+) corosync )?"
+    r"(?P<sev>\w+)\s+\[(?P<subsys>[^\]]+)\]\s?(?P<msg>.*)"
 )
+# a log line older than this before the run's start is of the next year (the logs carry none)
+YEAR_SLACK_NS = 30 * 24 * 3600 * 1_000_000_000
 MONTHS = {m: i for i, m in enumerate(
     ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 
@@ -51,7 +67,7 @@ def parse_pacemaker_line(line: str, year: int) -> dict[str, Any] | None:
     m = PCMK_LINE.match(line)
     if not m:
         return None
-    ev = {"t": log_time(m["ts"], year), "prog": m["prog"], "pid": int(m["pid"]),
+    ev = {"t": log_time(m["ts"], year), "prog": m["prog"], "host": m["host"], "pid": int(m["pid"]),
           "func": m["func"], "sev": m["sev"], "msg": m["msg"]}
     if m["loc"]:
         ev["loc"] = m["loc"]
@@ -62,8 +78,11 @@ def parse_corosync_line(line: str, year: int) -> dict[str, Any] | None:
     m = COROSYNC_LINE.match(line)
     if not m:
         return None
-    return {"t": log_time(m["ts"], year), "prog": "corosync", "sev": m["sev"].lower(),
-            "subsys": m["subsys"].strip(), "msg": m["msg"]}
+    ev = {"t": log_time(m["ts"], year), "prog": "corosync", "sev": m["sev"].lower(),
+          "subsys": m["subsys"].strip(), "msg": m["msg"]}
+    if m["pid"]:
+        ev.update(host=m["host"], pid=int(m["pid"]))
+    return ev
 
 
 class Recorder:
@@ -100,34 +119,44 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return out
 
 
-def node_log_events(node: str, disk: Path, year: int) -> list[dict[str, Any]]:
-    """The log lines of a node's Pacemaker and corosync as events (unparsed lines kept raw)."""
-    events = []
+def node_log_events(node: str, disk: Path, started: datetime.datetime) -> list[list[dict[str, Any]]]:
+    """The log lines of a node's Pacemaker and corosync as events, one list per file. A line
+    that does not parse is a continuation: it is kept raw, with the time and the program of
+    the line before (at the start of a file: time 0, the program the file is named after)."""
+    files = []
+    floor = int(started.timestamp()) * 1_000_000_000 - YEAR_SLACK_NS
     for rel, parse in (("var-log/pacemaker/pacemaker.log", parse_pacemaker_line),
                        ("var-log/corosync/corosync.log", parse_corosync_line)):
         p = disk / rel
         if not p.exists():
             continue
-        last_t = 0
-        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-            ev = parse(line, year)
-            if ev is None:  # a continuation: keep it, at the time of the line before
-                ev = {"t": last_t, "prog": rel.split("/")[1], "raw": line}
-            last_t = ev["t"]
+        events: list[dict[str, Any]] = []
+        files.append(events)
+        last_t, last_prog = 0, rel.split("/")[1]
+        for seq, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines()):
+            ev = parse(line, started.year)
+            # the logs are made during the run, so a line is never of the year before
+            if ev is not None and ev["t"] < floor:  # the run went past the new year
+                ev = parse(line, started.year + 1)
+            if ev is None:
+                ev = {"t": last_t, "prog": last_prog, "raw": line}
+            last_t, last_prog = ev["t"], ev["prog"]
             prog = ev.pop("prog")
-            events.append({"src": f"{node}/{prog}", "type": "log", **ev})
-    return events
+            events.append({"src": f"{node}/{prog}", "type": "log", "seq": seq, **ev})
+    return files
 
 
-def collect(run_dir: Path, nodes: list[str], year: int) -> list[dict[str, Any]]:
-    """Merges the driver's events, the ledger and the nodes' logs into events.jsonl."""
-    events = read_jsonl(run_dir / "driver.jsonl")
-    for ev in read_jsonl(run_dir / "ctl" / "ledger.jsonl"):
-        ev = dict(ev)
-        events.append({"src": "ledger", "type": "ledger", **ev})
+def collect(run_dir: Path, nodes: list[str], started: datetime.datetime) -> list[dict[str, Any]]:
+    """Merges the driver's events, the ledger and the nodes' logs into events.jsonl, in the
+    order of the module's docstring. `started` (UTC) is when the run started: it gives the
+    year the log lines leave out."""
+    files = [[{**ev, "seq": seq} for seq, ev in enumerate(read_jsonl(run_dir / "driver.jsonl"))],
+             [{"src": "ledger", "type": "ledger", **ev, "seq": seq}
+              for seq, ev in enumerate(read_jsonl(run_dir / "ctl" / "ledger.jsonl"))]]
     for n in nodes:
-        events.extend(node_log_events(n, run_dir / n, year))
-    events.sort(key=lambda e: e.get("t", 0))
+        files.extend(node_log_events(n, run_dir / n, started))
+    keyed = [((ev.get("t", 0), i, ev["seq"]), ev) for i, evs in enumerate(files) for ev in evs]
+    events = [ev for _, ev in sorted(keyed, key=lambda k: k[0])]
     with (run_dir / "events.jsonl").open("w", encoding="utf-8") as f:
         for ev in events:
             f.write(json.dumps(ev, sort_keys=True) + "\n")

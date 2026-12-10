@@ -161,11 +161,28 @@ run by hand and not recorded as campaigns:
 
 ## The trace (`events.jsonl`)
 
-There is one JSON object per line, ordered by `t`:
+There is one JSON object per line:
 
 - **`t`:** nanoseconds since the epoch. All nodes share the kernel's clock.
 - **`src`:** one of `driver`, `ledger` or `<node>/<program>`.
+- **`seq`:** the position of the event in the file it comes from (`driver.jsonl`, the
+  ledger, a node's `pacemaker.log` or `corosync.log`).
 - **`type`:** the kind of event, from the list below.
+
+The lines are sorted by `t`, then by the file they come from, then `seq`. What the order
+means:
+
+- Within one file, `seq` is the order in which things were written: a total order. Lines
+  of one file in the same millisecond keep it. But a node's daemons all write to one
+  `pacemaker.log`, and a line's `t` need not grow with `seq`: for the order of one file,
+  use `seq`.
+- Between files, the order is only as good as the clocks. Log lines carry milliseconds,
+  the driver and the ledger nanoseconds. Events of different files within the same
+  millisecond are not ordered by anything they did, and their order here means nothing.
+- The logs leave out the year: it is the year the run started, or the next one for lines
+  more than 30 days before the start.
+- A line of `driver.jsonl` that is not JSON is kept as `{"type": "unparsed", "raw": ...}`,
+  without `t` or `src`, at the start.
 
 | `type` | From | Fields |
 |---|---|---|
@@ -176,10 +193,19 @@ There is one JSON object per line, ordered by `t`:
 | `power` | driver | `node`, `state` (`on`/`off`), `reason` |
 | `snapshot-cib`, `activity-start`, `activity-end`, `stopped` | driver | |
 | `ledger` | Probe | `node`, `rsc`, `op` (`start`/`stop`), `phase` (`begin`/`end`), `rc` |
-| `log` | Pacemaker's and corosync's logs | `prog`, `pid`, `func`, `loc` (when tracing), `sev`, `msg`; or `raw` for a continuation line |
+| `log` | Pacemaker's and corosync's logs | `host`, `pid`, `sev`, `msg`; from Pacemaker also `func` and `loc` (when tracing), from corosync `subsys`; or only `raw` for a continuation line, with the time and program of the line before |
 
 Driver events also carry `mono`, the driver's monotonic clock. Turning log lines into
 protocol events (attrd's messages, for example) is left to the consumers of the trace.
+
+The attribute manager logs at debug level (`PCMK_debug`), and at trace level for the source
+files that `TRACE_FILES` in `testbed/lab.py` names: all of its files with trace call sites,
+except the one for alerts. Its dampening timers, the waitlist of `--wait` and its timeout,
+updates that change nothing, and the replies it sends appear only at trace level.
+Pacemaker matches the file names as substrings, so a few library files trace too, in every
+process of a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/common/utils.c`,
+`lib/cluster/corosync.c`, `lib/pengine/utils.c`). The main loop's timer functions are
+not traced, because they serve every daemon. A timer's expiry shows in `attrd_cib.c`.
 
 ## Layout
 

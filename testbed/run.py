@@ -254,7 +254,7 @@ def one_run(s: dict[str, Any], seed: int, out: Path, resume: bool = False,
     events: list[dict[str, Any]] = []
     try:
         if nodes:  # the trace of whatever the run did, error or not
-            events = trace.collect(run_dir, nodes, started.year)
+            events = trace.collect(run_dir, nodes, started)
             summary["events"] = len(events)
     except OSError as e:
         summary.update(error=summary.get("error") or f"collecting the trace: {e}", passed=False)

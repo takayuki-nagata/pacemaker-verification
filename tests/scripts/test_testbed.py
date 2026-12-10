@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime
 import io
 import itertools
 import json
@@ -123,10 +124,72 @@ class TraceTest(unittest.TestCase):
         self.assertEqual((ev["func"], ev["sev"], ev["msg"]), ("main", "warning", "hello"))
         self.assertNotIn("loc", ev)
 
+    # lines of a test-bed run's corosync.log (corosync 3.1.7)
+    COROSYNC = ("Dec 04 16:07:27.148 [14] node1 corosync notice  [TOTEM ] A new membership (1.5) was formed. "
+                "Members joined: 1")
+
     def test_corosync_line(self) -> None:
+        ev = trace.parse_corosync_line(self.COROSYNC, 2026)
+        assert ev is not None
+        self.assertEqual((ev["sev"], ev["subsys"], ev["host"], ev["pid"]), ("notice", "TOTEM", "node1", 14))
+        self.assertEqual(ev["msg"], "A new membership (1.5) was formed. Members joined: 1")
+        self.assertEqual(ev["t"], 1796400447148000000)
+        ev = trace.parse_corosync_line("Dec 04 16:07:27.138 [14] node1 corosync warning [WD    ] Watchdog not "
+                                       "enabled by configuration", 2026)
+        assert ev is not None
+        self.assertEqual((ev["sev"], ev["subsys"]), ("warning", "WD"))
+        # without the process and the node, as other versions write it
         ev = trace.parse_corosync_line("Dec 05 09:15:02.250 notice  [TOTEM ] A new membership", 2026)
         assert ev is not None
         self.assertEqual((ev["sev"], ev["subsys"], ev["msg"]), ("notice", "TOTEM", "A new membership"))
+        self.assertNotIn("host", ev)
+
+    def test_continuations_keep_the_program_and_the_order(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            logdir = run / "node2" / "var-log" / "pacemaker"
+            logdir.mkdir(parents=True)
+            same_ms = self.PCMK.replace("[4711]", "[4712]").replace("v1 -> v2", "v2 -> v3")
+            (logdir / "pacemaker.log").write_text(f"  orphan\n{self.PCMK}\n  continued\n{same_ms}\n")
+            cdir = run / "node1" / "var-log" / "corosync"
+            cdir.mkdir(parents=True)
+            line = self.COROSYNC.replace("Dec 04 16:07:27.148", "Dec 05 09:15:02.123")
+            (cdir / "corosync.log").write_text(line + "\n")
+            started = datetime.datetime(2026, 12, 5, 9, 0, tzinfo=datetime.UTC)
+            events = trace.collect(run, ["node1", "node2"], started)
+            self.assertEqual([(e["src"], e["seq"], e["t"] > 0) for e in events],
+                             [("node2/pacemaker", 0, False), ("node1/corosync", 0, True),
+                              ("node2/pacemaker-attrd", 1, True), ("node2/pacemaker-attrd", 2, True),
+                              ("node2/pacemaker-attrd", 3, True)])
+            self.assertEqual(events[3]["raw"], "  continued")
+            self.assertEqual(events[3]["t"], events[2]["t"])
+            self.assertEqual(events[4]["pid"], 4712)
+
+    def test_one_file_keeps_its_order_within_a_millisecond(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            logdir = run / "node1" / "var-log" / "pacemaker"
+            logdir.mkdir(parents=True)
+            based = self.PCMK.replace("pacemaker-attrd    ", "pacemaker-based    ")
+            (logdir / "pacemaker.log").write_text(f"{based}\n{self.PCMK}\n")
+            (run / "driver.jsonl").write_text("not json\n")
+            events = trace.collect(run, ["node1"], datetime.datetime(2026, 12, 5, tzinfo=datetime.UTC))
+            self.assertEqual([(e.get("src"), e["seq"]) for e in events],
+                             [(None, 0), ("node1/pacemaker-based", 0), ("node1/pacemaker-attrd", 1)])
+            self.assertEqual(events[0], {"type": "unparsed", "raw": "not json", "seq": 0})
+
+    def test_the_year_of_a_log_line(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            logdir = run / "node1" / "var-log" / "pacemaker"
+            logdir.mkdir(parents=True)
+            line = self.PCMK.replace("Dec 05 09:15:02.123", "{}")
+            (logdir / "pacemaker.log").write_text(
+                line.format("Dec 31 23:59:59.900") + "\n" + line.format("Jan  1 00:00:00.100") + "\n")
+            started = datetime.datetime(2026, 12, 31, 23, 50, tzinfo=datetime.UTC)
+            events = trace.collect(run, ["node1"], started)
+            self.assertEqual([e["t"] for e in events],
+                             [trace.log_time("Dec 31 23:59:59.900", 2026), trace.log_time("Jan 1 00:00:00.100", 2027)])
 
     def test_collect_orders_and_keeps_continuations(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -140,7 +203,7 @@ class TraceTest(unittest.TestCase):
             logdir = run / "node2" / "var-log" / "pacemaker"
             logdir.mkdir(parents=True)
             (logdir / "pacemaker.log").write_text(self.PCMK + "\n  continued\n")
-            events = trace.collect(run, ["node1", "node2"], 2026)
+            events = trace.collect(run, ["node1", "node2"], datetime.datetime(2026, 12, 5, tzinfo=datetime.UTC))
             self.assertEqual([e["type"] for e in events], ["ledger", "log", "log", "fault"])
             self.assertEqual(events[2]["raw"], "  continued")
             self.assertEqual(len((run / "events.jsonl").read_text().splitlines()), 4)
