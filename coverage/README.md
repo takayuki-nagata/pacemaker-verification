@@ -75,9 +75,17 @@ findings must be in the tree, not private. Only a complete exploration (`complet
 supports an *explored* claim.
 
 The report shows each target as `open`, `reached` (the goal is met and no campaign of the
-target failed) or `failing` (some campaign of the target had failures). Differential-test
-runs with the same seed and count are counted once. A fault counts as explored, traced or
-checked (by the test bed) only through complete, failure-free campaigns.
+target counts as failed) or `failing` (some campaign of the target had failures that count;
+for the test bed, see below). Differential-test runs with the same seed and count are
+counted once. A fault counts as explored, traced or checked (by the test bed) only through
+complete, failure-free campaigns.
+
+A `testbed` campaign whose triage names only records of `testbed/corpus/`, and no finding,
+failed through errors of the test bed itself, not of Pacemaker: its failures are shown
+next to the target but do not make it `failing`, and its runs still count. The verdict is
+per campaign, so a campaign whose triage names a finding makes its targets `failing` even
+if some of its failures went to the corpus. Records are never rewritten: a campaign run
+after the test bed was fixed is a new campaign.
 
 ## Marks in documents
 

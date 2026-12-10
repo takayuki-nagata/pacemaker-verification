@@ -177,7 +177,8 @@ protocol events (attrd's messages, for example) is left to the consumers of the 
   (the scenario, the seed, the commit and why), named by campaign triage. Each record has a
   fixture in `tests/fixtures/testbed/` (`corpus-<name>.json`, naming the record in its
   `corpus` field) with a small run the checks must now pass; adding a record without one
-  fails the unit tests.
+  fails the unit tests. A campaign whose failures are all triaged here, with no finding,
+  does not make its target failing in the inventory's report (coverage/README.md).
 
 The checks themselves are tested without a container: `tests/scripts/test_testbed.py` per
 check, and `tests/scripts/test_testbed_fixtures.py` on whole runs in

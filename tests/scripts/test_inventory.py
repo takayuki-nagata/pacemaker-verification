@@ -629,6 +629,48 @@ class InventoryTest(unittest.TestCase):
         self.assertRegex(text, r"cluster/faults\s+testbed\s+failing\s+runs 3/3, failed 1")
         self.assertRegex(text, r"partition\s+none\n")
 
+    def test_testbed_failures_triaged_to_the_corpus_only_do_not_fail_the_target(self) -> None:
+        root = self.fx.write()
+        (root / "testbed/corpus").mkdir(parents=True)
+        (root / "testbed/corpus/r1.json").write_text("{}\n")
+        old = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        old["result"] = {"events": 900, "passed": 1, "failed": 2}
+        old["triage"] = [{"corpus": "testbed/corpus/r1.json"}]
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 3/3, failed 2 "
+                               r"\(2 triaged to the test bed's corpus only\); campaigns: C-0004\n")
+        self.assertRegex(text, r"partition\s+none\n")  # a fault still needs a failure-free campaign
+        old["params"]["runs"], old["result"]["passed"] = 2, 0
+        self.assertRegex(inventory.report(self.fx.check()), r"cluster/faults\s+testbed\s+open\s+runs 2/3")
+        new = self.fx.campaigns["C-0005"] = dict(copy.deepcopy(TESTBED), id="C-0005")
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 5/3, failed 2 \(2 triaged")
+        self.assertRegex(text, r"partition\s+checked\n")
+        # a finding among the triage makes the whole campaign count
+        old["triage"].append({"finding": "F-0001"})
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+failing\s+runs 5/3, failed 2; campaigns")
+        # without failures, a corpus-only triage changes nothing: reached, and the fault checked
+        new["triage"] = [{"corpus": "testbed/corpus/r1.json"}]
+        old["triage"] = [{"corpus": "testbed/corpus/r1.json"}]
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 5/3, failed 2 \(2 triaged")
+        self.assertRegex(text, r"partition\s+checked\n")
+        # beside a corpus-only campaign, the failures of one triaged to a finding still count
+        self.fx.campaigns["C-0006"] = dict(copy.deepcopy(old), id="C-0006", triage=[{"finding": "F-0001"}])
+        self.assertRegex(inventory.report(self.fx.check()),
+                         r"cluster/faults\s+testbed\s+failing\s+runs 7/3, failed 4 \(2 triaged")
+
+    def test_corpus_only_triage_counts_only_for_the_test_bed(self) -> None:
+        self.fx.campaigns["C-0003"]["result"].update(accepted=0, rejected=self.fx.campaigns["C-0003"]["params"]["runs"])
+        self.fx.campaigns["C-0003"]["triage"] = [{"corpus": "difftest/corpus/scores/a.jsonl"}]
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"trace\s+failing")
+        self.assertNotIn("corpus only", text)
+
     def test_testbed_counts_must_add_up(self) -> None:
         c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
         c["result"]["passed"] = 2

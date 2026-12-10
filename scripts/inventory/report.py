@@ -23,6 +23,13 @@ def bounds_reach(have: dict[str, Any], goal: dict[str, Any]) -> bool:
     return True
 
 
+def testbed_own(c: dict[str, Any]) -> bool:
+    """Whether a campaign's triage names only corpus records, no finding: then its failures
+    were errors of the test bed itself (testbed/corpus/), not of Pacemaker. (A campaign
+    with failures has a triage: the check requires it.)"""
+    return all("corpus" in t for t in c.get("triage", []))
+
+
 def report(inv: Inventory) -> str:
     out: list[str] = []
     by_status: dict[str, int] = {}
@@ -59,8 +66,13 @@ def report(inv: Inventory) -> str:
                 bad = RUN_KEYS[kind][1]
                 total = sum(c["params"]["runs"] for c in cs)
                 fails = sum(c["result"][bad] for c in cs)
-                state = "failing" if fails else "reached" if total >= goal["runs"] else "open"
+                # failures of a test-bed campaign triaged only to its corpus were the test
+                # bed's own errors: they are shown, but do not make the target fail
+                own = sum(c["result"][bad] for c in cs if kind == "testbed" and testbed_own(c))
+                state = "failing" if fails - own else "reached" if total >= goal["runs"] else "open"
                 line = f"runs {total}/{goal['runs']}, {bad} {fails}"
+                if own:
+                    line += f" ({own} triaged to the test bed's corpus only)"
             elif kind == "explore":
                 done = [c for c in cs if c["result"]["complete"] and bounds_reach(c["params"]["bounds"], goal)]
                 fails = sum(c["result"]["violations"] for c in cs)
