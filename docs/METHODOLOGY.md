@@ -209,11 +209,13 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 
 ### The cluster on the test bed (`testbed/`)
 
-**Checked** (campaigns `C-0002` to `C-0005` in `coverage/campaigns/`, image
-`f62c6583f451`). No model is involved: these runs are judged only by the external checks,
-as they were at the campaigns' commits. The checks have changed since, and the campaigns
-have not been run again, so their results could differ in either direction under the
-current checks:
+**Checked** (campaigns `C-0002` to `C-0007` in `coverage/campaigns/`). No model is
+involved: these runs are judged only by the external checks, as they were at the campaigns'
+commits.
+
+The first campaigns, `C-0002` to `C-0005` (image `f62c6583f451`), were made with earlier
+checks. The checks have changed since, and those campaigns have not been run again, so
+their results could differ in either direction under the current checks:
 
 - they failed two kinds of lines that are designed reactions of Pacemaker, and have been
   relaxed for them (`testbed/corpus/`);
@@ -233,6 +235,8 @@ current checks:
   of every run of these campaigns were searched for that line and for election loops,
   without regard to case: none had either, so this did not change any of the results below.
 
+The first campaigns had these results under the earlier checks:
+
 - `attrd-basic`: 20 runs with commands from every node and no faults. All passed.
   <!-- inv {"C-0003": {"params.runs": 20, "result.passed": 20}} -->
 - `attrd-faults`: 5 runs, planned with a delay, a partition, a hang, a crash-reboot and a
@@ -242,7 +246,21 @@ current checks:
 - `attrd-wait-cluster`: 3 runs, all failed on F-0002. <!-- inv {"C-0002": {"params.runs": 3, "result.failed": 3}} --> One also failed `bad-news` on a CIB
   digest mismatch notice, a test bed problem.
 
-The failures were triaged, and every failure in these four campaigns is accounted for:
+The later campaigns, `C-0006` and `C-0007` (commit `16b2bd0`, image `b4559eedd19a`), ran
+two of these scenarios, `attrd-faults` and `cluster-fencing`, with the checks and the trace
+of that commit (`testbed/README.md`). `attrd-basic` and `attrd-wait-cluster` have not been
+run again.
+
+- `attrd-faults`: 20 runs. 14 passed.
+  <!-- inv {"C-0006": {"params.runs": 20, "result.passed": 14, "result.failed": 6}} -->
+  Each of the 6 failures failed only `attrd-converge`, with the end state F-0003
+  describes. In each, one or two of a node's own reboot-lifetime attributes (8 in all) were
+  empty on that node and had the same value on the two others, and that node had logged
+  that its unset value takes priority over that value.
+- `cluster-fencing`: 20 runs. All passed.
+  <!-- inv {"C-0007": {"params.runs": 20, "result.passed": 20}} -->
+
+The failures were triaged, and every failure in these six campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -254,8 +272,14 @@ The failures were triaged, and every failure in these four campaigns is accounte
     attribute value is built with an element name its peers ignore. A stale value
     therefore stays on the other nodes and in the CIB.
 
-`cluster/attrd-workload` has reached its goal of 20 runs without failures.
-`cluster/faults` and `cluster/fencing` have failed runs and fewer runs than their goal.
+`cluster/attrd-workload` has reached its goal of 20 runs without failures, in a campaign
+made under the earlier checks (`C-0003`).
+`cluster/fencing` has reached its goal: its only failures, in `C-0005`, were problems of
+the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003.
+`cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, under the earlier checks).
+Through `C-0007`, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
+without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
+because every campaign that used them (`C-0004`, `C-0006`) failed on F-0003.
 
 ## What is not covered
 

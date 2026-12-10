@@ -1,0 +1,54 @@
+{
+  "id": "C-0007",
+  "date": "2026-12-10",
+  "kind": "testbed",
+  "area": "cluster",
+  "commit": "16b2bd0f3f14816ba0b6c4e5db8ec57257853f90",
+  "pacemaker": "2.1.11",
+  "targets": [
+    "cluster/fencing"
+  ],
+  "params": {
+    "scenario": "cluster-fencing",
+    "faults": [
+      "agent-failure",
+      "fence-failure",
+      "hang"
+    ],
+    "workload": [
+      "attrd-query",
+      "attrd-update",
+      "ban",
+      "standby"
+    ],
+    "runs": 20,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 852530,
+    "passed": 20,
+    "failed": 0
+  },
+  "image": "b4559eedd19a"
+}

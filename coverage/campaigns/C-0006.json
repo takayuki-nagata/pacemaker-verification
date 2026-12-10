@@ -1,0 +1,64 @@
+{
+  "id": "C-0006",
+  "date": "2026-12-10",
+  "kind": "testbed",
+  "area": "cluster",
+  "commit": "16b2bd0f3f14816ba0b6c4e5db8ec57257853f90",
+  "pacemaker": "2.1.11",
+  "targets": [
+    "cluster/faults"
+  ],
+  "params": {
+    "scenario": "attrd-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 20,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 1076882,
+    "passed": 14,
+    "failed": 6
+  },
+  "image": "b4559eedd19a",
+  "triage": [
+    {
+      "finding": "F-0003"
+    }
+  ]
+}
