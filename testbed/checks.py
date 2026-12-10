@@ -139,7 +139,10 @@ def _closes(ev: dict[str, Any], node: str) -> bool:
 def cascades(events: list[dict[str, Any]]) -> list[Window]:
     """The windows after each injected daemon-crash. A window opens CASCADE_EARLY_NS before
     the recorded kill and closes CASCADE_NS later, or CASCADE_EARLY_NS before the next driver
-    event that `_closes` it, if sooner."""
+    event that `_closes` it, if sooner; but it lasts at least until that event or until
+    CASCADE_EARLY_NS after the kill, whichever comes first: what follows the kill closely,
+    before the event, is taken as the kill's doing. (So the end never moves back as the
+    closing event comes later.)"""
     driver = sorted((ev for ev in events if ev.get("src") == "driver"), key=lambda ev: ev["t"])
     windows = []
     for i, ev in enumerate(driver):
@@ -150,7 +153,8 @@ def cascades(events: list[dict[str, Any]]) -> list[Window]:
             if later["t"] - CASCADE_EARLY_NS > end:
                 break
             if _closes(later, ev["node"]):
-                end = min(end, later["t"] - CASCADE_EARLY_NS)
+                floor = min(later["t"], ev["t"] + CASCADE_EARLY_NS)
+                end = min(end, max(later["t"] - CASCADE_EARLY_NS, floor))
                 break
         windows.append(Window(ev["node"], ev["daemon"], ev["t"] - CASCADE_EARLY_NS, end))
     return windows

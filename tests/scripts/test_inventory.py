@@ -676,6 +676,16 @@ class InventoryTest(unittest.TestCase):
         c["result"]["passed"] = 2
         self.assertProblem("result.passed + result.failed must equal params.runs")
 
+    def test_testbed_errors_are_among_the_failed_runs(self) -> None:
+        c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        c["result"] = {"events": 900, "passed": 2, "failed": 1, "errors": 1}
+        c["triage"] = [{"finding": "F-0001"}]
+        self.assertEqual(self.fx.errors(), [])
+        c["result"]["errors"] = 2
+        self.assertProblem("result.errors (runs that could not be carried out) must be among result.failed")
+        c["result"]["errors"] = -1
+        self.assertProblem("result.errors: -1 is less than the minimum of 0")
+
     def test_testbed_result_keys(self) -> None:
         c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
         c["result"] = {"events": 900, "accepted": 3, "rejected": 0}

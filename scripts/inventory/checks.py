@@ -205,6 +205,8 @@ class Checker:
                     self.err(path, f"params.faults: fault {f!r} is not in the area's fault_model")
             if result[ok] + result[bad] != params["runs"]:
                 self.err(path, f"result.{ok} + result.{bad} must equal params.runs")
+            if result.get("errors", 0) > result[bad]:
+                self.err(path, f"result.errors (runs that could not be carried out) must be among result.{bad}")
         triage = c.get("triage", [])
         for t in triage:
             fid = t.get("finding")

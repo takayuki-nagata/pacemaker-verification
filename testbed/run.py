@@ -3,7 +3,7 @@
 """Run the multi-node test bed: a Pacemaker cluster in namespaces of this container.
 
     python3 -I testbed/run.py up [--nodes N] [--out DIR] [--hold SECONDS]
-    python3 -I testbed/run.py run SCENARIO [--seed N] [--runs K] [--out DIR]
+    python3 -I testbed/run.py run SCENARIO [--seed N] [--runs K] [--out DIR] [--resume]
                                   [--campaign FILE [--commit SHA] [--image TAG]]
 
 Needs root with CAP_SYS_ADMIN, CAP_NET_ADMIN and CAP_NET_RAW, unmasked /proc and /sys,
@@ -15,11 +15,16 @@ testbed/README.md.
 issues the planned client commands and faults, heals every fault, waits until the cluster
 settles, takes a snapshot, stops the cluster and checks the run (testbed/checks.py). The
 files of a run are in DIR/<scenario>-<seed>/ (summary.json, plan.json, events.jsonl, the
-nodes' disks and logs). `--campaign FILE` writes a `testbed` campaign record of the runs
+nodes' disks and logs). A run that cannot be carried out (the cluster does not start or
+settle, a command of the test bed fails) is recorded as failed with its `error`, and the
+next seed runs. `--resume` takes the summary of a run that has one instead of running it
+again (one stamped with another commit or image is an error; a run without a summary,
+cut short, is made again). `--campaign FILE` writes a `testbed` campaign record of the runs
 (coverage/README.md) for scripts/inventory add-campaign; it records a committed tree.
 
 Exit status: 0 when every run passed (for a self-test scenario: when the checks it expects
-to fail failed in every run), 1 otherwise, 2 on a usage or setup error.
+to fail failed in every run), 1 otherwise, 2 on a usage error or when some run could not be
+carried out.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import shutil
 import sys
 import threading
 import time
@@ -108,7 +114,9 @@ def wait_settled(lab: Lab, timeout: float, rounds: int = 2) -> bool:
     return False
 
 
-def configure(lab: Lab) -> None:
+def configure(lab: Lab, properties: dict[str, str] | None = None) -> None:
+    """Sets the cluster properties (PROPERTIES, overridden by `properties`) and creates the
+    resources."""
     n = lab.nodes[0]
 
     def run_ok(argv: list[str], what: str) -> None:
@@ -119,7 +127,7 @@ def configure(lab: Lab) -> None:
         if p.returncode:
             raise LabError(f"{what}: {p.stderr.strip()}")
 
-    for name, value in PROPERTIES.items():
+    for name, value in {**PROPERTIES, **(properties or {})}.items():
         run_ok(["crm_attribute", "-t", "crm_config", "-n", name, "-v", value], f"setting {name}")
     hosts = " ".join(m.name for m in lab.nodes)
     for xml in RESOURCES:
@@ -151,6 +159,8 @@ def take_snapshot(lab: Lab, attrs: list[str]) -> dict[str, Any]:
                     s["attrs"][a] = [["?", f"exit {p.returncode}"]]
         except TimeoutExpired:
             s["error"] = "timeout while taking the snapshot"
+        except LabError as e:  # the node went down meanwhile
+            s["error"] = f"while taking the snapshot: {e}"
     return snap
 
 
@@ -206,37 +216,90 @@ def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any]) 
     return injected
 
 
-def one_run(s: dict[str, Any], seed: int, out: Path) -> dict[str, Any]:
+def one_run(s: dict[str, Any], seed: int, out: Path, resume: bool = False,
+            stamp: dict[str, str] | None = None) -> dict[str, Any]:
+    """Makes one run and returns its summary, also written to summary.json. A run that cannot
+    be carried out (LabError, OSError, a timeout of the test bed) fails with its `error`.
+
+    `stamp` (the commit and the image, where known) is written into the summary. With
+    `resume`, a run that has a summary is taken from it, if its stamp is the same (a
+    resumed series records one tree), and a run that was interrupted before it had one is
+    made again."""
     run_dir = out / f"{s['name']}-{seed}"
+    stamp = stamp or {}
+    if resume and (run_dir / "summary.json").exists():
+        summary: dict[str, Any] = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+        for k in ("commit", "image"):
+            if summary.get(k) != stamp.get(k):
+                raise LabError(f"{run_dir.name} was run with {k} {summary.get(k)}, not {stamp.get(k)}")
+        log(f"{run_dir.name}: resumed ({'PASS' if summary['passed'] else 'FAIL'})")
+        return summary
+    if resume and run_dir.exists():
+        log(f"{run_dir.name}: interrupted before; running it again")
+        shutil.rmtree(run_dir)
     if run_dir.exists():
-        raise LabError(f"{run_dir} exists; remove it or choose another --out")
+        raise LabError(f"{run_dir} exists; remove it, choose another --out, or --resume")
     run_dir.mkdir(parents=True)
+    started = datetime.datetime.now(datetime.UTC)
+    summary = {"scenario": s["name"], "seed": seed, "target": s.get("target"),
+               "started": started.isoformat(), **stamp}
+    snap: dict[str, Any] = {}
+    quiesced = False
+    try:
+        snap, quiesced = carry_out(s, seed, run_dir, summary)
+    except (LabError, OSError, TimeoutExpired) as e:
+        summary.update(error=str(e) or type(e).__name__, passed=False)
+        log(f"{run_dir.name}: ERROR: {summary['error']}")
+    nodes: list[str] = summary.get("nodes", [])
+    events: list[dict[str, Any]] = []
+    try:
+        if nodes:  # the trace of whatever the run did, error or not
+            events = trace.collect(run_dir, nodes, started.year)
+            summary["events"] = len(events)
+    except OSError as e:
+        summary.update(error=summary.get("error") or f"collecting the trace: {e}", passed=False)
+    if "error" not in summary:
+        results = checks.run_all(run_dir, nodes, events, snap, quiesced)
+        expect = set(s.get("expect_failure", []))
+        failed = sorted(k for k, r in results.items() if not r["ok"])
+        summary.update(checks=results, failed_checks=failed,
+                       passed=expect <= set(failed) if expect else not failed)
+        log(f"{run_dir.name}: {'PASS' if summary['passed'] else 'FAIL'}"
+            f" (failed checks: {', '.join(failed) or 'none'}; {len(events)} events)")
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+    return summary
+
+
+def carry_out(s: dict[str, Any], seed: int, run_dir: Path,
+              summary: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Boots the cluster, runs the plan, heals, settles and takes the snapshot; returns the
+    snapshot and whether the cluster settled. Adds to `summary` as it goes: `nodes` as soon
+    as the lab exists, so that a run that ends in an error still has its trace collected."""
     plan = workload.plan(s, seed)
     lab = Lab(run_dir, nodes=len(plan["nodes"]), env=s.get("env", {}))
-    lab.setup()
-    (lab.ctl / "nodes").write_text("\n".join(plan["nodes"]) + "\n")
     rec = trace.Recorder(run_dir / "driver.jsonl")
-    netem = netem_works(lab)
-    skipped = []
-    if not netem:
-        skipped = [f for f in plan["faults"] if f["id"] == "delay"]
-        plan["faults"] = [f for f in plan["faults"] if f["id"] != "delay"]
-    (run_dir / "plan.json").write_text(json.dumps({**plan, "skipped": skipped}, indent=1) + "\n")
-    fence = FenceService(lab, rec)
-    fence.start()
-    inj = Injector(lab, rec, fence, netem)
-    started = datetime.datetime.now(datetime.UTC)
-    summary: dict[str, Any] = {"scenario": s["name"], "seed": seed, "target": s.get("target"),
-                     "started": started.isoformat(), "netem": netem,
-                     "skipped_faults": [f["id"] for f in skipped]}
+    fence = None
     try:
+        lab.setup()
+        summary["nodes"] = [n.name for n in lab.nodes]
+        (lab.ctl / "nodes").write_text("\n".join(plan["nodes"]) + "\n")
+        netem = netem_works(lab)
+        skipped = []
+        if not netem:
+            skipped = [f for f in plan["faults"] if f["id"] == "delay"]
+            plan["faults"] = [f for f in plan["faults"] if f["id"] != "delay"]
+        (run_dir / "plan.json").write_text(json.dumps({**plan, "skipped": skipped}, indent=1) + "\n")
+        summary.update(netem=netem, skipped_faults=[f["id"] for f in skipped])
+        fence = FenceService(lab, rec)
+        fence.start()
+        inj = Injector(lab, rec, fence, netem)
         log(f"{run_dir.name}: booting {len(lab.nodes)} nodes")
         for n in lab.nodes:
             lab.boot(n)
             rec.event("driver", "power", node=n.name, state="on", reason="start")
         if not wait_settled(lab, 240):
             raise LabError("the cluster did not settle after start")
-        configure(lab)
+        configure(lab, s.get("properties"))
         if not wait_settled(lab, 120):
             raise LabError("the cluster did not settle after configuration")
         inj.snapshot()
@@ -248,26 +311,22 @@ def one_run(s: dict[str, Any], seed: int, out: Path) -> dict[str, Any]:
         inj.heal_all()
         quiesced = wait_settled(lab, float(s.get("quiesce_timeout", 180)))
         time.sleep(6)  # the longest dampening delay of the workload
+        # the cluster may have moved meanwhile: it must still be settled for the snapshot
+        quiesced = quiesced and wait_settled(lab, 60)
         attrs = sorted(set(s.get("attributes", ["a1", "a2", "a3"]))
                        | {f"r-{a}" for a in s.get("attributes", ["a1", "a2", "a3"])})
         snap = take_snapshot(lab, attrs)
         (run_dir / "snapshot.json").write_text(json.dumps(snap, indent=1) + "\n")
         summary["faults"] = sorted({f["id"] for f in injected})
     finally:
-        fence.close()
-        lab.teardown()
-        rec.event("driver", "stopped")
-        rec.close()
-    events = trace.collect(run_dir, [n.name for n in lab.nodes], started.year)
-    results = checks.run_all(run_dir, [n.name for n in lab.nodes], events, snap, quiesced)
-    expect = set(s.get("expect_failure", []))
-    failed = sorted(k for k, r in results.items() if not r["ok"])
-    summary.update(events=len(events), checks=results, failed_checks=failed,
-                   passed=expect <= set(failed) if expect else not failed)
-    (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    log(f"{run_dir.name}: {'PASS' if summary['passed'] else 'FAIL'}"
-        f" (failed checks: {', '.join(failed) or 'none'}; {len(events)} events)")
-    return summary
+        try:
+            if fence is not None:
+                fence.close()
+            lab.teardown()
+        finally:
+            rec.event("driver", "stopped")
+            rec.close()
+    return snap, quiesced
 
 
 def campaign(s: dict[str, Any], summaries: list[dict[str, Any]], commit: str, image: str | None) -> dict[str, Any]:
@@ -291,6 +350,9 @@ def campaign(s: dict[str, Any], summaries: list[dict[str, Any]], commit: str, im
             "failed": sum(1 for r in summaries if not r["passed"]),
         },
     }
+    errors = sum(1 for r in summaries if "error" in r)
+    if errors:  # runs that could not be carried out, among the failed ones
+        record["result"]["errors"] = errors
     if image:
         record["image"] = image
     return record
@@ -310,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--runs", type=int, default=1)
     r.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    r.add_argument("--resume", action="store_true",
+                   help="take the summary of a run that has one instead of running it again")
     r.add_argument("--campaign", type=Path, help="write a testbed campaign record here")
     r.add_argument("--commit", help="commit that runs, where git cannot tell (with --campaign)")
     r.add_argument("--image", help="oracle image tag to record (with --campaign)")
@@ -332,18 +396,21 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"testbed: --campaign: {e}", file=sys.stderr)
             return 2
+    stamp = {k: v for k, v in (("commit", commit), ("image", args.image)) if v}
     summaries = []
     for seed in range(args.seed, args.seed + args.runs):
         try:
-            summaries.append(one_run(s, seed, args.out))
-        except (LabError, OSError, TimeoutExpired) as e:
-            print(f"testbed: run {seed}: setup error: {e}", file=sys.stderr)
+            summaries.append(one_run(s, seed, args.out, args.resume, stamp))
+        except (LabError, OSError) as e:  # the run's directory or its summary: stop the series
+            print(f"testbed: run {seed}: {e}", file=sys.stderr)
             return 2
     passed = sum(1 for x in summaries if x["passed"])
-    log(f"{s['name']}: {passed}/{len(summaries)} runs passed")
+    errors = [x["seed"] for x in summaries if "error" in x]
+    log(f"{s['name']}: {passed}/{len(summaries)} runs passed"
+        + (f"; seeds {errors} could not be carried out" if errors else ""))
     if args.campaign:
         args.campaign.write_text(json.dumps(campaign(s, summaries, commit, args.image), indent=2) + "\n")
-    return 0 if passed == len(summaries) else 1
+    return 2 if errors else 0 if passed == len(summaries) else 1
 
 
 OVERFLOW_C = """#include <stdlib.h>

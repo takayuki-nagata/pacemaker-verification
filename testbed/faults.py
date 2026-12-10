@@ -60,25 +60,41 @@ class FenceService:
     `lock` guards the nodes' power: `off`, and every boot and kill of a node, here and in
     the Injector, so that a fencing reboot and the heal of a crash-reboot do not both boot
     the same node.
+
+    The threads that answer requests and the timers of reboots are kept, so that `close`
+    can end them: a late answer is dropped, a pending reboot cancelled, and `close` waits
+    for the requests being answered (up to its timeout).
     """
+
+    LATE_BY = 20.0
 
     def __init__(self, lab: Lab, rec: Recorder, reboot_after: float = 5.0):
         self.lab, self.rec = lab, rec
         self.mode = "pass"
-        self.late_by = 20.0
+        self.late_by = self.LATE_BY
         self.reboot_after = reboot_after
         self.off: set[str] = set()
         self.dir = lab.ctl / "fence"
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.lock = threading.Lock()
+        self.workers: list[threading.Thread] = []
+        self.timers: list[threading.Timer] = []
 
     def start(self) -> None:
         self.thread.start()
 
-    def close(self) -> None:
+    def close(self, timeout: float = 60.0) -> None:
+        """Stops the service; waits up to `timeout` seconds for requests being answered (a
+        power-off may take that long)."""
         self.stop.set()
-        self.thread.join(timeout=5)
+        if self.thread.is_alive():
+            self.thread.join(timeout=5)
+        for t in self.timers:
+            t.cancel()
+        deadline = time.monotonic() + timeout
+        for w in self.workers:
+            w.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def _loop(self) -> None:
         seen: set[str] = set()
@@ -87,10 +103,14 @@ class FenceService:
                 if req.name in seen:
                     continue
                 seen.add(req.name)
-                threading.Thread(target=self._handle, args=(req,), daemon=True).start()
+                w = threading.Thread(target=self._handle, args=(req,), daemon=True)
+                self.workers.append(w)
+                w.start()
             time.sleep(0.1)
 
     def _handle(self, req: Path) -> None:
+        if self.stop.is_set():
+            return
         r = json.loads(req.read_text())
         mode = self.mode
         self.rec.event("driver", "fence-req", id=r["id"], action=r["action"], target=r["target"],
@@ -108,10 +128,13 @@ class FenceService:
                                error=str(e))
                 self._answer(r, 1)
                 return
-            if mode == "late":
-                time.sleep(self.late_by)
+            if mode == "late" and self.stop.wait(self.late_by):
+                return  # the run is over: answer nothing
             if r["action"] == "reboot":
-                threading.Timer(self.reboot_after, self._power_on, args=(r["target"],)).start()
+                timer = threading.Timer(self.reboot_after, self._power_on, args=(r["target"],))
+                timer.daemon = True
+                self.timers.append(timer)
+                timer.start()
         self._answer(r, rc)
 
     def _answer(self, r: dict[str, Any], rc: int) -> None:
@@ -183,7 +206,7 @@ class Injector:
 
     def heal_all(self) -> None:
         """Ends every fault: network rules, freezes, fence and agent modes, nodes that are off."""
-        self.fence.mode = "pass"
+        self.fence.mode, self.fence.late_by = "pass", FenceService.LATE_BY
         for n in self.lab.nodes:
             self.lab.thaw(n)
             in_net(n.netns, ["nft", "delete", "table", "inet", "testbed"], check=False)
@@ -269,18 +292,24 @@ class Injector:
         self.lab.exec(n, ["pkill", "-KILL", "-f", f"libexec/pacemaker/{f['daemon']}( |$)"], timeout=10)
 
     def _fence_failure(self, f: dict[str, Any], heal: bool) -> None:
+        """Sets the fence service's mode for the window. A fencing request needs a node to
+        fence: the fault freezes one for the window ("@<rsc>": the node where that resource
+        runs when the fault starts, recorded in the fault). The node is found first, so that
+        a failure to find it changes nothing."""
         mode = f["mode"]
         if mode not in FENCE_MODES:
             raise LabError(f"unknown fence mode {mode}")
-        self.fence.mode = "pass" if heal else mode
-        if f.get("late_by"):
-            self.fence.late_by = f["late_by"]
-        # A fencing request needs a node to fence: freeze one for the window ("@<rsc>": the
-        # node where that resource runs when the fault starts).
+        n = None
         if f.get("node"):
             if f["node"].startswith("@") and not heal:
                 f["node"] = self.locate(f["node"][1:])
             n = self.lab.node(f["node"])
+        if heal:
+            self.fence.mode, self.fence.late_by = "pass", FenceService.LATE_BY
+        else:
+            self.fence.mode = mode
+            self.fence.late_by = f.get("late_by", FenceService.LATE_BY)
+        if n is not None:
             if heal:
                 self.lab.thaw(n)
             else:

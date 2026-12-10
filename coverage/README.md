@@ -55,12 +55,14 @@ ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `re
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
 | `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
-| `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed` | `failed` |
+| `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed`, optional `errors` | `failed` |
 
 A `difftest` result splits its counts by target in `by_target` (target -> the four
 counts), as `difftest/run.py` does; it is required when the campaign has several targets,
 so that each target is credited with its own counts. For a `trace`, `accepted + rejected`
-equals `runs`; for a `testbed`, `passed + failed` does.
+equals `runs`; for a `testbed`, `passed + failed` does. A test-bed run that could not be
+carried out (the cluster did not start or settle, a command of the test bed failed) is
+failed, and also counted in `errors`.
 
 A `trace` campaign records runs that a model judged: a run is accepted when the model has
 the recorded trace among its behaviours. A `testbed` campaign records runs of the test bed

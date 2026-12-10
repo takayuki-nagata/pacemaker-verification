@@ -3,7 +3,8 @@
 
 A scenario (testbed/scenarios/<name>.json) says how long the activity lasts, which client
 operations each node issues and how often, which faults are injected and how, and which
-inventory target its runs count for. `plan(scenario, seed, nodes)` turns it into a
+inventory target its runs count for; `properties` overrides cluster properties the driver
+sets (testbed/run.py PROPERTIES, for example stonith-enabled). `plan(scenario, seed, nodes)` turns it into a
 schedule of commands and faults, deterministic for a seed; running the schedule is not
 deterministic (the cluster's timing is not).
 
@@ -22,7 +23,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
     "name", "description", "target", "nodes", "duration", "think", "ops", "attributes",
-    "waits", "faults", "quiesce_timeout", "env", "expect_failure",
+    "waits", "faults", "quiesce_timeout", "env", "expect_failure", "properties",
 }
 OPS = (
     "attrd-update", "attrd-update-both", "attrd-update-delay", "attrd-delete", "attrd-query",
@@ -60,6 +61,9 @@ def check(s: dict[str, Any], name: str) -> None:
     for f in s.get("faults", []):
         if not isinstance(f, dict) or "id" not in f:
             raise ScenarioError(f"scenario {name}: a fault needs an 'id'")
+    props = s.get("properties", {})
+    if not isinstance(props, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in props.items()):
+        raise ScenarioError(f"scenario {name}: 'properties' must map cluster property names to strings")
 
 
 def nodes_of(n: int) -> list[str]:

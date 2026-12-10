@@ -7,14 +7,19 @@ Run with the other tests (see AGENTS.md, "Checks").
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import itertools
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from subprocess import TimeoutExpired
+from types import SimpleNamespace
 from typing import Any, NoReturn, cast
+from unittest import mock
 
 from testbed import checks, faults, lab, trace, workload
 from testbed import run as tbrun
@@ -49,6 +54,12 @@ class ScenarioTest(unittest.TestCase):
     def test_unknown_key_is_refused(self) -> None:
         with self.assertRaises(workload.ScenarioError):
             workload.check({"name": "x", "duration": 1, "bogus": 1}, "x")
+
+    def test_properties_map_names_to_strings(self) -> None:
+        workload.check({"name": "x", "duration": 1, "properties": {"stonith-enabled": "false"}}, "x")
+        for bad in ({"stonith-enabled": False}, ["stonith-enabled"], {"stonith-enabled": None}):
+            with self.subTest(properties=bad), self.assertRaises(workload.ScenarioError):
+                workload.check({"name": "x", "duration": 1, "properties": bad}, "x")
 
     def test_plan_is_deterministic(self) -> None:
         s = workload.load("attrd-faults")
@@ -245,6 +256,11 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(window(ev(30, "heal-all")), [("node2", 9 * s, 29 * s)])
         self.assertEqual(window(ev(30, "power", node="node3", state="off")),
                          [("node2", 9 * s, 29 * s)])
+        # an event right after the kill: the window lasts until it, or 1 s after the kill
+        power = ev(30, "power", node="node3", state="off")
+        for after, end in ((0.5, 10.5), (1.0, 11.0), (1.5, 11.0), (2.0, 11.0), (2.5, 11.5)):
+            with self.subTest(after=after):
+                self.assertEqual(window(dict(power, t=int((10 + after) * s))), [("node2", 9 * s, int(end * s))])
         # the end of the kill itself, and a kill on another node, leave it open
         self.assertEqual(window(ev(18, "heal", "daemon-crash", node="node2"),
                                 ev(19, "fault", "daemon-crash", node="node1", daemon="pacemaker-attrd"))[0],
@@ -358,6 +374,21 @@ class FakeLab:
         raise TimeoutExpired(argv, timeout)
 
 
+class AnsweringLab(FakeLab):
+    """Answers every command with success and records it; a node may be made unreachable."""
+
+    def __init__(self, ctl: Path) -> None:
+        super().__init__(ctl)
+        self.argvs: list[list[str]] = []
+        self.down: set[str] = set()
+
+    def exec(self, n: FakeNode, argv: list[str], timeout: float = 60) -> Any:  # noqa: ARG002
+        if n.name in self.down:
+            raise lab.LabError(f"{n.name} is not running")
+        self.argvs.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
 class FakeRecorder:
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
@@ -399,6 +430,140 @@ class DriverTest(unittest.TestCase):
     def test_configure_reports_a_timeout_as_a_setup_error(self) -> None:
         with self.assertRaises(lab.LabError):
             tbrun.configure(cast(lab.Lab, self.lab))
+
+    def test_configure_overrides_properties(self) -> None:
+        fl = AnsweringLab(self.lab.ctl)
+        tbrun.configure(cast(lab.Lab, fl), {"stonith-enabled": "false"})
+        props = {a[4]: a[6] for a in fl.argvs if a[:3] == ["crm_attribute", "-t", "crm_config"]}
+        self.assertEqual(props, {**tbrun.PROPERTIES, "stonith-enabled": "false"})
+        self.assertEqual(tbrun.PROPERTIES["stonith-enabled"], "true")
+
+    def test_snapshot_keeps_a_node_that_went_down(self) -> None:
+        fl = AnsweringLab(self.lab.ctl)
+        for n in fl.nodes:
+            n.running = True
+        fl.down = {"node2"}
+        snap = tbrun.take_snapshot(cast(lab.Lab, fl), ["a1"])
+        self.assertIn("node2 is not running", snap["node2"]["error"])
+        self.assertNotIn("error", snap["node1"])
+
+    def request(self, action: str = "reboot") -> Path:
+        (self.lab.ctl / "fence").mkdir(exist_ok=True)
+        req = self.lab.ctl / "fence" / "r1.req"
+        req.write_text(json.dumps({"id": "r1", "action": action, "target": "node2", "from": "node1"}))
+        return req
+
+    def test_a_late_answer_is_dropped_when_the_service_closes(self) -> None:
+        self.fence.mode, self.fence.late_by = "late", 3600.0
+        req = self.request()
+        worker = threading.Thread(target=self.fence._handle, args=(req,))
+        self.fence.workers.append(worker)
+        worker.start()
+        while worker.is_alive() and not any(e["type"] == "power" for e in self.rec.events):
+            worker.join(timeout=0.01)  # until it has powered the node off and waits
+        self.assertTrue(worker.is_alive())
+        self.fence.close()
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn("fence-resp", [e["type"] for e in self.rec.events])
+        self.assertFalse((self.lab.ctl / "fence" / "r1.resp").exists())
+        self.assertEqual(self.fence.timers, [])
+
+    def test_a_closed_service_answers_nothing(self) -> None:
+        req = self.request()
+        self.fence.close()
+        self.fence._handle(req)
+        self.assertEqual(self.rec.events, [])
+        self.assertEqual(self.lab.calls, [])
+
+    def test_close_cancels_a_pending_reboot(self) -> None:
+        self.fence.reboot_after = 3600.0
+        self.fence._handle(self.request())
+        self.assertEqual(len(self.fence.timers), 1)
+        self.fence.close()
+        self.fence.timers[0].join(timeout=5)
+        self.assertFalse(self.fence.timers[0].is_alive())
+        self.assertEqual(self.lab.calls, [("kill", "node2")])
+
+    def test_fence_failure_changes_nothing_when_its_node_is_unknown(self) -> None:
+        inj = faults.Injector(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec), self.fence, netem=False)
+        fault = {"id": "fence-failure", "mode": "late", "late_by": 5, "node": "@p1"}
+        with self.assertRaises(lab.LabError):  # no node runs: nobody can tell where p1 is
+            inj.inject(fault)
+        self.assertEqual((self.fence.mode, self.fence.late_by, fault["node"]), ("pass", 20.0, "@p1"))
+
+    def test_fence_failure_heal_restores_the_defaults(self) -> None:
+        inj = faults.Injector(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec), self.fence, netem=False)
+        fault = {"id": "fence-failure", "mode": "late", "late_by": 5}
+        inj.inject(fault)
+        self.assertEqual((self.fence.mode, self.fence.late_by), ("late", 5))
+        inj.heal(fault)
+        self.assertEqual((self.fence.mode, self.fence.late_by), ("pass", faults.FenceService.LATE_BY))
+
+
+class RunsTest(unittest.TestCase):
+    """`run` without a container: carry_out stands in for the cluster."""
+
+    def setUp(self) -> None:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.out = Path(d.name)
+        self.calls: list[int] = []
+
+    def carry_out(self, _s: dict[str, Any], seed: int, run_dir: Path,
+                  summary: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        self.calls.append(seed)
+        summary["nodes"] = ["node1"]
+        (run_dir / "driver.jsonl").write_text(json.dumps({"t": 1, "src": "driver", "type": "stopped"}) + "\n")
+        if seed == 1:
+            raise lab.LabError("the cluster did not settle after start")
+        summary["faults"] = []
+        return {}, True
+
+    def main(self, *args: str) -> int:
+        with mock.patch.object(tbrun, "carry_out", self.carry_out), \
+                mock.patch.object(checks, "run_all", lambda *_: {"c": {"ok": True}}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return tbrun.main(["run", "attrd-basic", "--runs", "3", "--out", str(self.out), *args])
+
+    def summary(self, seed: int) -> dict[str, Any]:
+        out: dict[str, Any] = json.loads((self.out / f"attrd-basic-{seed}" / "summary.json").read_text())
+        return out
+
+    def test_a_run_that_cannot_be_carried_out_fails_and_the_others_go_on(self) -> None:
+        self.assertEqual(self.main(), 2)
+        self.assertEqual(self.calls, [0, 1, 2])
+        self.assertEqual([self.summary(i)["passed"] for i in range(3)], [True, False, True])
+        self.assertEqual(self.summary(1)["error"], "the cluster did not settle after start")
+        self.assertEqual(self.summary(1)["events"], 1)  # its trace is kept
+        self.assertNotIn("checks", self.summary(1))
+        self.assertNotIn("error", self.summary(0))
+
+    def test_resume_takes_the_recorded_runs(self) -> None:
+        self.main("--seed", "0")
+        self.calls.clear()
+        (self.out / "attrd-basic-2" / "summary.json").unlink()  # cut short before its summary
+        self.assertEqual(self.main("--resume", "--seed", "1"), 2)  # seed 1 keeps its error
+        self.assertEqual(self.calls, [2, 3])
+        self.assertTrue(self.summary(2)["passed"])
+        self.assertEqual(self.main(), 2)  # without --resume, a run's directory is not reused
+        self.assertEqual(self.calls, [2, 3])
+
+    def test_resume_refuses_runs_of_another_image(self) -> None:
+        self.assertEqual(self.main("--image", "a"), 2)
+        self.assertEqual(self.summary(0)["image"], "a")
+        self.calls.clear()
+        self.assertEqual(self.main("--resume", "--image", "b"), 2)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.main("--resume", "--image", "a"), 2)  # only seed 1's error remains
+        self.assertEqual(self.calls, [])
+
+    def test_campaign_counts_errors_among_the_failed_runs(self) -> None:
+        s = workload.load("attrd-basic")
+        rec = tbrun.campaign(s, [{"seed": 0, "passed": True}, {"seed": 1, "passed": False, "error": "x"},
+                                 {"seed": 2, "passed": False}], "0" * 40, None)
+        self.assertEqual(rec["result"], {"events": 0, "passed": 1, "failed": 2, "errors": 1})
+        rec = tbrun.campaign(s, [{"seed": 0, "passed": True}], "0" * 40, None)
+        self.assertNotIn("errors", rec["result"])
 
 
 class CampaignTest(unittest.TestCase):

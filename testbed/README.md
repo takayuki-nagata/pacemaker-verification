@@ -32,9 +32,21 @@ podman run --rm --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add NET_RAW \
   - `events.jsonl` is the trace.
   - `snapshot.json` is the final state.
   - `node<i>/` is the node's disk with its logs.
+- A run that cannot be carried out (the cluster does not start or settle, a command of the
+  test bed fails) is recorded as failed, with its `error` in `summary.json` and the trace
+  of what it did, and the next seed runs. The exit status is then 2.
+- `--resume` finishes an interrupted series. A run that has a `summary.json` is taken from
+  it, a run that could not be carried out included (to try that seed again, remove its
+  directory). A run directory without one, cut short, is made again. The summary records
+  the commit and the image (where `--campaign` and `--image` give them), and a run recorded
+  with others is an error, so that a campaign records one tree. Without `--resume`, an
+  existing run directory is an error.
 - `--campaign FILE --image TAG` also writes a campaign record of the runs, for
   `scripts/inventory add-campaign`. As for the differential tests, a campaign records a
-  committed, clean tree.
+  committed, clean tree. Runs that could not be carried out count as failed, and also in
+  `errors`.
+- A run keeps several megabytes of logs and trace: on a host whose disk is shared, remove
+  the runs of a series once its campaign is recorded.
 
 The faults that cannot be injected on a host are skipped and named in the run's summary
 (`skipped_faults`). Only the faults actually injected are listed in the campaign. In
@@ -77,6 +89,9 @@ Pacemaker is configured with:
 - fencing enabled, through one `fence_testbed` device;
 - two primitives `p1` and `p2`;
 - a clone `c1` of `Probe`.
+
+A scenario may override the cluster properties the driver sets (`PROPERTIES` in
+`testbed/run.py`, for example `stonith-enabled`) with its `properties`.
 
 ## Faults
 
@@ -122,6 +137,10 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   the next of these: a fault, or the end of a fault, on that node or one that changes the
   membership (partition, hang, crash-reboot, fence-failure) on any node; the end of all
   faults; any node powered off or on. What follows them may be their doing, not the kill's.
+  But the window always lasts until that event or until 1 s after the kill, whichever
+  comes first: what follows the kill closely, before the event, is taken as the kill's
+  doing. Any power event ends it, even of another node, because it changes the
+  membership.
 - **`single-dc`, `cib-agree`, `attrd-converge`:** after the cluster settles, every node:
   - sees every node online and the same DC;
   - has the same CIB;

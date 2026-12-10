@@ -216,7 +216,7 @@
          "then": {"properties": {
            "result": {"required": ["events", "passed", "failed"],
                       "properties": {"events": {"$ref": "#/$defs/count"}, "passed": {"$ref": "#/$defs/count"},
-                                     "failed": {"$ref": "#/$defs/count"}}}}}}
+                                     "failed": {"$ref": "#/$defs/count"}, "errors": {"$ref": "#/$defs/count"}}}}}}
       ]
     },
     "difftest_counts": {
