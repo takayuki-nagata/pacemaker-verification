@@ -134,6 +134,22 @@ after the activity: every fault is healed, the cluster settles, and the snapshot
 checks follow. As for the other scenarios, the snapshot and `attrd-converge` cover only
 the scenario's `attributes` and their `r-` forms.
 
+`attrd-rejoin-restart` and `attrd-rejoin-fenced` are such scenarios, written to reproduce
+`findings/F-0003.md`. In each, the other nodes hold a reboot-lifetime value for node1 that
+node1 does not have, and node1 rejoins after a restart:
+- in the first, node1 is killed and booted again by the heal, with fencing disabled;
+- in the second, node1 hangs; it is killed as soon as the fencing request arrives, the
+  fencing is confirmed only 30 s later (`fence-failure` in mode `late`), and node1 boots
+  again 5 s after the confirmation, so it stays down until the value is in place. The fault
+  is healed only after node1 is back online, so that the request is surely answered late
+  and node1 is not thawed before it is fenced.
+
+Both count for `cluster/attrd-rejoin`. On Pacemaker 2.1.11 their runs are expected to fail
+`attrd-converge`. They still depend on one thing the steps cannot set: node1's restarted
+attribute manager must lose the writer election, which compares the daemons' CPU time.
+If node1 logs "Recorded local node as attribute writer", the run did not take the path of
+F-0003.
+
 ## Checks
 
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.

@@ -1,0 +1,18 @@
+{
+  "name": "attrd-rejoin-fenced",
+  "description": "A node's peers hold a reboot-lifetime value for it that it does not have: node1 hangs, is killed when the fencing request arrives, the fencing is confirmed only 30 s later, node2 sets r-a1 for node1 once the others see node1 offline, and node1 reboots after the confirmation",
+  "target": "cluster/attrd-rejoin",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"fault": {"id": "fence-failure", "mode": "late", "late_by": 30, "node": "node1"}},
+    {"wait": "node-offline", "node": "node1", "timeout": 60},
+    {"command": ["crm_attribute", "-N", "node1", "-n", "r-a1", "-l", "reboot", "-v", "v1"], "node": "node2"},
+    {"wait": "attribute", "node": "node2", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"wait": "attribute", "node": "node3", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"wait": "node-online", "node": "node1", "timeout": 180},
+    {"heal": "fence-failure"},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}

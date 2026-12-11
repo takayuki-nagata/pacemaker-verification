@@ -22,6 +22,20 @@
       }
     },
     {
+      "id": "cluster/attrd-rejoin",
+      "kind": "testbed",
+      "description": "A node rejoins after a restart while its peers hold a reboot-lifetime value for it that it does not have, and the values agree again (testbed/scenarios/attrd-rejoin-restart.json: killed and booted, fencing disabled; testbed/scenarios/attrd-rejoin-fenced.json: hung and fenced, the fencing confirmed late)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync_response"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "update_attr_on_host"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_broadcast_value"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_update"}
+      ],
+      "goal": {
+        "runs": 5
+      }
+    },
+    {
       "id": "cluster/faults",
       "kind": "testbed",
       "description": "Concurrent attribute commands under partitions, hangs, crash-reboots, daemon crashes and delays pass the external checks (testbed/scenarios/attrd-faults.json)",

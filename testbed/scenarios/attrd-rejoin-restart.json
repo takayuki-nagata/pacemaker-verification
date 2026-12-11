@@ -1,0 +1,19 @@
+{
+  "name": "attrd-rejoin-restart",
+  "description": "A node's peers hold a reboot-lifetime value for it that it does not have: node1 is killed, node2 sets r-a1 for node1 once the others see node1 offline, then node1 boots again (fencing disabled)",
+  "target": "cluster/attrd-rejoin",
+  "nodes": 3,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"fault": {"id": "crash-reboot", "node": "node1", "disk": "keep"}},
+    {"wait": "node-offline", "node": "node1", "timeout": 60},
+    {"command": ["crm_attribute", "-N", "node1", "-n", "r-a1", "-l", "reboot", "-v", "v1"], "node": "node2"},
+    {"wait": "attribute", "node": "node2", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"wait": "attribute", "node": "node3", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"heal": "crash-reboot"},
+    {"wait": "node-online", "node": "node1", "timeout": 120},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}
