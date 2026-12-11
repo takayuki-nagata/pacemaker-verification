@@ -344,7 +344,7 @@ upstream: daemons/attrd/attrd_corosync.c:attrd_cpg_dispatch @ Pacemaker-2.1.11 (
 and `attrd_peer_change_cb` (membership) -/
 def deliver (d : Delivery) : M Unit :=
   match d with
-  | .msg src m => peerMessage src m
+  | .msg src m _ => peerMessage src m
   | d => peerChange d
 
 /-- A client's update of `attr` for `host` to `value` (`none` deletes), waiting for

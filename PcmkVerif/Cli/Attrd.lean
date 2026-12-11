@@ -45,7 +45,8 @@ def msgJson : Msg → Json
     Json.mkObj [("task", Json.str "confirm"), ("callid", toJson callid), ("writer", toJson writer)]
 
 def deliveryJson : Delivery → Json
-  | .msg src m => Json.mkObj [("from", toJson src), ("message", msgJson m)]
+  | .msg src m direct => Json.mkObj ([("from", toJson src), ("message", msgJson m)] ++
+      if direct then [("direct", toJson true)] else [])
   | .joined p => Json.mkObj [("joined", toJson p)]
   | .lost p => Json.mkObj [("lost", toJson p)]
   | .procGone p => Json.mkObj [("process_gone", toJson p)]
@@ -66,8 +67,10 @@ def actionJson : Action → Json
   | .daemonCrash n => Json.mkObj [("event", "daemon-crash"), ("node", toJson n)]
 
 instance : ToJson Event where
-  toJson e := (actionJson e.action).mergeObj (Json.mkObj [("answers", Json.arr (e.acks.map
-    fun (r, ok) => Json.mkObj [("request", toJson r), ("ok", toJson ok)]).toArray)])
+  toJson e := (actionJson e.action).mergeObj (Json.mkObj ([("answers", Json.arr (e.acks.map
+    fun (r, ok) => Json.mkObj [("request", toJson r), ("ok", toJson ok)]).toArray)] ++
+    if e.dropped.isEmpty then [] else [("dropped", Json.arr (e.dropped.map
+      fun (n, k) => Json.mkObj [("node", toJson n), ("messages", toJson k)]).toArray)]))
 
 def electionName : Election → String
   | .none => "none" | .inProgress => "in-progress" | .lost => "lost" | .won => "won"
@@ -92,7 +95,8 @@ instance : ToJson State where
     ("parts", toJson s.parts), ("views", toJson s.views),
     ("requests", Json.arr (s.requests.map fun r => Json.mkObj [("id", toJson r.id),
       ("node", toJson r.origin), ("attr", toJson r.attr), ("host", toJson r.host),
-      ("value", toJson r.value), ("wait", syncJson r.wait)]).toArray),
+      ("value", toJson r.value), ("wait", syncJson r.wait),
+      ("stable", toJson r.stable)]).toArray),
     ("undefined_behaviour", toJson s.ub)]
 
 /-- The faults the model knows, with their setters in the bounds. -/

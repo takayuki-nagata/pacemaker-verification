@@ -120,13 +120,14 @@ inductive Msg where
   | confirm (callid : Nat) (writer : Bool)
   deriving BEq, Hashable, Repr
 
-/-- What corosync delivers to a node's attribute manager, in order: a message from a node,
-or a change of a peer's membership (`crm_status_nstate`: it became a member or was lost)
-or of its process (`crm_status_processes`: its attribute manager went away).
+/-- What corosync delivers to a node's attribute manager, in order: a message from a node
+(`direct` when it was sent to this node only, as CPG sends a message to one node: a
+multicast in the total order that only that node delivers), or a change of a peer's
+membership (`crm_status_nstate`: it became a member or was lost) or of its process (`crm_status_processes`: its attribute manager went away).
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 -/
 inductive Delivery where
-  | msg (src : NodeId) (m : Msg)
+  | msg (src : NodeId) (m : Msg) (direct : Bool)
   | joined (peer : NodeId)
   | lost (peer : NodeId)
   | procGone (peer : NodeId)

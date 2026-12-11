@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
--- Tests of PcmkVerif.Model.Explore on small systems whose answers are known by hand, run by
+-- Tests of PcmkVerif.Model.Explore on small systems whose answers are known by hand, and of
+-- the attrd model's delivery at a split, run by
 -- tests/scripts/test_explore_lean.py with `lake env lean`: every `#guard` must hold.
 import PcmkVerif.Model.Explore
+import PcmkVerif.Model.Attrd
 
 open PcmkVerif.Model.Explore
 
@@ -113,3 +115,41 @@ def everyStep : Property Nat String :=
   { name := "steps", applies := fun _ => false, stepApplies := fun _ _ _ => true }
 
 #guard (explore counter [everyStep] 3 100).applicable == [("steps", 10)]
+
+-- The attrd model: at a partition, a node may miss the latest broadcast of the node it parts
+-- from, but only one it has not processed.
+section Attrd
+open PcmkVerif.Model.Attrd
+
+def attrdBounds : Bounds := { nodes := 2, clientOps := 1, partition := 1 }
+
+/-- The state after node 0 sets attribute 1 for itself, waiting for nothing. -/
+def afterUpdate : Option State :=
+  ((next attrdBounds (initial attrdBounds)).find? fun (e, _) => match e.action with
+    | .update 0 1 0 (some _) none => true | _ => false).map (·.2)
+
+def partitionDrops (s : State) : List (List (NodeId × Nat) × Nat) :=
+  ((next attrdBounds s).filter fun (e, _) => match e.action with
+    | .partition .. => true | _ => false).map fun (e, t) => (e.dropped, (t.node 1).inbox.length)
+
+#guard (afterUpdate.map fun s => (s.node 1).inbox.length) == some 1
+#guard (afterUpdate.map partitionDrops) == some [([], 2), ([(1, 1)], 1)]
+#guard dropLast (· == .lost 1) 2 [.lost 1, .lost 2, .lost 1, .lost 3, .lost 1] ==
+  [.lost 1, .lost 2, .lost 3]
+
+-- Only broadcasts after the last pending change of membership and the last pending message
+-- sent to this node only may be missed.
+def bcast (src : NodeId) : Delivery := .msg src (.confirm src false) false
+def direct (src : NodeId) : Delivery := .msg src (.confirm src false) true
+#guard droppable [2] [bcast 2, bcast 1, bcast 2] == 2
+#guard droppable [2] [bcast 2, .lost 1, bcast 2] == 1
+#guard droppable [2] [bcast 2, .joined 2] == 0
+#guard droppable [2] [bcast 2, direct 2, bcast 2] == 1
+#guard droppable [2] [bcast 2, direct 1, bcast 2] == 2
+
+-- Node 2 has sent node 1 a direct message after its broadcast: no cut separates them.
+def pending : State :=
+  { nodes := [{ inbox := [bcast 2] }, { inbox := [bcast 2, direct 2] }, {}],
+    parts := [[0, 1, 2]], views := [], budget := {} }
+#guard (pending.cuts [0, 1] [2]).length == 1
+end Attrd

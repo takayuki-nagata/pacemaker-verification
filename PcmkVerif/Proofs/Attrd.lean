@@ -20,7 +20,7 @@ was.
 namespace PcmkVerif.Proofs.Attrd
 
 open PcmkVerif.Model.Attrd
-open PcmkVerif.Spec.Attrd (Agreement Reflects WaitLocal WaitCluster)
+open PcmkVerif.Spec.Attrd (Agreement Reflects WaitLocal WaitCluster WaitClusterStable)
 
 /-- A request as the specification sees it. -/
 def spec (r : Request) : Spec.Attrd.Request NodeId AttrId Val :=
@@ -91,6 +91,27 @@ theorem waitB_cluster_sound (e : Event) (t : State) (hb : waitB .cluster e t = t
     List.all_eq_true] at this
   intro n hn
   exact reflectsB_sound t r _ (this n hn)
+
+/-- A successful check of the weaker guarantee of `--wait=cluster` at a step means
+`Spec.Attrd.WaitClusterStable` after the step, among the running nodes of the client's
+node's part, with the stable nodes the model keeps (`Request.stable`), for every request of a
+client that the step answered with success. -/
+theorem waitStableB_sound (e : Event) (t : State) (hb : waitStableB e t = true)
+    (id : Nat) (hack : (id, true) ∈ e.acks) (r : Request)
+    (hr : t.requests.find? (·.id = id) = some r) (hw : r.wait = some .cluster) :
+    WaitClusterStable (t.observe ((t.partOf r.origin).filter t.running)) t.specRequests
+      (spec r) (· ∈ r.stable) := by
+  unfold waitStableB at hb
+  have := (List.all_eq_true.mp hb) (id, true) hack
+  intro hh n hn hs
+  have hne : (some SyncPoint.cluster != some SyncPoint.cluster) = false := rfl
+  have hhost : r.stable.contains r.host = true := List.elem_iff.mpr hh
+  have hn' : r.stable.contains n = true := List.elem_iff.mpr hs
+  simp only [hr, hw, Bool.not_true, Bool.false_or, hne, hhost, Bool.false_eq_true, ite_false,
+    List.all_eq_true] at this
+  have := this n hn
+  simp only [hn', Bool.not_true, Bool.false_or] at this
+  exact reflectsB_sound t r _ this
 
 /-- Finding F-0003: the update that `attrd_broadcast_value` sends, with its value in a child
 named `attrd_add_value_xml`, changes nothing on the node that receives it, whatever its

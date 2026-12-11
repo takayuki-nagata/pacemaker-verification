@@ -20,6 +20,14 @@ in the sender's part. A membership change is appended to the inboxes in the same
 that it is ordered with the messages. Delay is the interleaving itself: a node processes
 its inbox whenever it takes a step.
 
+When the membership splits (`partition`, `hang`, `crash`), the nodes that stay together may
+miss the last broadcasts that the nodes they part from sent before the split, as long as none
+of them has processed those messages, and none follows a pending change of membership or a
+pending message sent to one of them only: for each group, any number of the latest such
+broadcasts, up to the number all its nodes may miss (`droppable`), is dropped from the inbox
+of every node of the group alike (`Event.dropped`). Each group still delivers a prefix of one
+common sequence (`Spec.Attrd.DeliveryAgreed`).
+
 **Election.** The election of the writer (`lib/cluster/election.c`, whose votes compare
 the nodes' CPU time) is not modelled message by message. A node that has an election in
 progress may win when no other node of its part has won (`win`), and loses when one has
@@ -59,6 +67,10 @@ structure Request where
   host : NodeId
   value : Option Val
   wait : Option SyncPoint
+  /-- For `--wait=cluster`, the nodes stable since the request
+  (`Spec.Attrd.WaitClusterStable`): members of the part of `origin` whose attribute manager
+  ran throughout without restarting, kept up to date while the client waits. -/
+  stable : List NodeId := []
   deriving BEq, Hashable, Repr
 
 /-- The bounds of an exploration: the number of nodes and of attributes that clients set,
@@ -115,6 +127,9 @@ upstream: none (the events of the transition system) -/
 structure Event where
   action : Action
   acks : List (Nat × Bool)
+  /-- For a split of the membership: the nodes that missed the latest messages of the
+  nodes they parted from, and how many. -/
+  dropped : List (NodeId × Nat) := []
   deriving Repr
 
 /-- The node with index `n`.
@@ -161,8 +176,8 @@ def State.emit (s : State) (n : NodeId) (out : Out) : State :=
   let s := { s with ub := s.ub || out.ub }
   out.sends.foldl (init := s) fun s (dest, m) =>
     match dest with
-    | none => s.enqueue part (.msg n m)
-    | some p => if part.contains p then s.enqueue [p] (.msg n m) else s
+    | none => s.enqueue part (.msg n m false)
+    | some p => if part.contains p then s.enqueue [p] (.msg n m true) else s
 
 /-- The attribute manager of node `n` stops and its process starts again (pacemakerd
 respawns it): the other nodes of its part are told that its process is gone, and the new
@@ -170,6 +185,8 @@ process, with nothing but the notices of the members it sees, starts.
 
 upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 -/
 def State.respawn (s : State) (n : NodeId) : State :=
+  let s : State :=
+    { s with requests := s.requests.map fun (r : Request) => { r with stable := r.stable.erase n } }
   let s := s.enqueue ((s.partOf n).erase n) (.procGone n)
   let s := s.setNode n { status := .running }
   let s := ((s.views.getD n []).erase n).foldl (fun s m => s.enqueue [n] (.joined m)) s
@@ -227,10 +244,52 @@ def splits (part : List NodeId) : List (List NodeId) :=
   | [] => []
   | _ :: rest => (subsets rest).filter (!·.isEmpty)
 
+/-- Drop the last `j` deliveries of `inbox` that satisfy `p`.
+
+upstream: none (corosync's delivery at a membership change) -/
+def dropLast (p : Delivery → Bool) (j : Nat) (inbox : List Delivery) : List Delivery :=
+  (inbox.reverse.foldl (fun (acc, j) d => if j > 0 && p d then (acc, j - 1) else (d :: acc, j))
+    ([], j)).1
+
+/-- The broadcasts from the nodes `src` that `inbox` may miss at a membership change: those
+after the last pending change of membership (corosync delivers every message of a membership
+before its change) and after the last pending message from `src` sent to this node only
+(which would follow them in the total order and is kept).
+
+upstream: none (corosync's delivery at a membership change) -/
+def droppable (src : List NodeId) (inbox : List Delivery) : Nat :=
+  inbox.foldl (fun k d => match d with
+    | .msg p _ false => if src.contains p then k + 1 else k
+    | .msg p _ true => if src.contains p then 0 else k
+    | _ => 0) 0
+
+/-- The ways the nodes of `group` may miss the latest broadcasts from the nodes `src` they
+part from: for each `j` up to the number that every node of the group may miss
+(`droppable`), the state with the last `j` of them dropped from every inbox of the group, and
+the record of what was dropped. Broadcasts reach every node of a part in the same order and
+each node processes its inbox in order, so the last `j` are the same messages in every inbox
+of the group.
+
+upstream: none (corosync's delivery at a membership change) -/
+def State.cuts (s : State) (group src : List NodeId) : List (State × List (NodeId × Nat)) :=
+  let isFrom : Delivery → Bool := fun
+    | .msg p _ false => src.contains p
+    | _ => false
+  let k := (group.map fun n => droppable src (s.node n).inbox).min?.getD 0
+  (List.range (k + 1)).map fun j =>
+    (group.foldl (fun s n => s.setNode n { s.node n with inbox := dropLast isFrom j (s.node n).inbox }) s,
+     if j = 0 then [] else group.map (·, j))
+
+/-- `s.cuts` for two groups that part from each other.
+
+upstream: none (corosync's delivery at a membership change) -/
+def State.cuts2 (s : State) (g h : List NodeId) : List (State × List (NodeId × Nat)) :=
+  (s.cuts g h).flatMap fun (s, d) => (s.cuts h g).map fun (s, d') => (s, d ++ d')
+
 /-- Every event enabled in `s`, with the state it leads to.
 
 upstream: none (the transition relation of the model) -/
-def next (bounds : Bounds) (s : State) : List (Event × State) :=
+def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
   let ids := nodeIds bounds.nodes
   let step (a : Action) (r : State × List (Nat × Bool)) : Event × State :=
     ({ action := a, acks := r.2 }, r.1)
@@ -250,7 +309,9 @@ def next (bounds : Bounds) (s : State) : List (Event × State) :=
     ids.filter s.running |>.flatMap fun n =>
       (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
         [some id, none].flatMap fun v => [none, some .local, some .cluster].map fun w =>
-          let r : Request := { id, origin := n, attr := a + 1, host := h, value := v, wait := w }
+          let stable := if w = some .cluster then (s.partOf n).filter s.running else []
+          let r : Request := { id, origin := n, attr := a + 1, host := h, value := v, wait := w,
+                               stable }
           let b := { s.budget with clientOps := s.budget.clientOps - 1 }
           let s' := { s with requests := s.requests ++ [r], budget := b }
           step (.update n (a + 1) h v w) (s'.run n (clientUpdate id (a + 1) h v w))
@@ -281,33 +342,38 @@ def next (bounds : Bounds) (s : State) : List (Event × State) :=
     let s := { s with parts := normParts (s.parts.map fun p => if p == part then rest else p) }
     let s := rest.foldl (fun s m => s.setView m ((s.views.getD m []).erase n)) s
     s.enqueue rest (.lost n)
+  let split (a : Action) (r : List (State × List (NodeId × Nat))) : List (Event × State) :=
+    r.map fun (t, d) => ({ action := a, acks := [], dropped := d }, t)
   let crashes := if s.budget.crashReboot = 0 then [] else
-    ids.filter (fun n => (s.node n).status != .down) |>.map fun n =>
-      let s := leave s n
-      let s := s.setNode n { status := .down }
-      plain (.crash n) { (s.setView n []) with
-        budget := { s.budget with crashReboot := s.budget.crashReboot - 1 } }
+    ids.filter (fun n => (s.node n).status != .down) |>.flatMap fun n =>
+      split (.crash n) <| (s.cuts ((s.partOf n).erase n) [n]).map fun (s, d) =>
+        let s := leave s n
+        let s := s.setNode n { status := .down }
+        ({ (s.setView n []) with
+          budget := { s.budget with crashReboot := s.budget.crashReboot - 1 } }, d)
   let boots := ids.filter (fun n => (s.node n).status = .down) |>.map fun n =>
     let s := { (s.setView n [n]) with parts := normParts (s.parts ++ [[n]]) }
     step (.boot n) (s.run n start)
   let hangs := if s.budget.hang = 0 then [] else
-    ids.filter s.running |>.map fun n =>
-      let s := leave s n
-      plain (.hang n) { (s.setNode n { s.node n with status := .hung }) with
-        budget := { s.budget with hang := s.budget.hang - 1 } }
+    ids.filter s.running |>.flatMap fun n =>
+      split (.hang n) <| (s.cuts2 ((s.partOf n).erase n) [n]).map fun (s, d) =>
+        let s := leave s n
+        ({ (s.setNode n { s.node n with status := .hung }) with
+          budget := { s.budget with hang := s.budget.hang - 1 } }, d)
   let resumes := ids.filter (fun n => (s.node n).status = .hung) |>.map fun n =>
     let s := (s.views.getD n []).erase n |>.foldl (fun s m => s.enqueue [n] (.lost m)) s
     let s := { (s.setView n [n]) with parts := normParts (s.parts ++ [[n]]) }
     plain (.resume n) (s.setNode n { s.node n with status := .running })
   let partitions := if s.budget.partition = 0 then [] else
-    s.parts.flatMap fun part => (splits part).map fun g =>
+    s.parts.flatMap fun part => (splits part).flatMap fun g =>
       let h := part.filter (!g.contains ·)
+      split (.partition part g) <| (s.cuts2 g h).map fun (s, d) =>
       let s := { s with parts := normParts ((s.parts.erase part) ++ [g, h]),
                         budget := { s.budget with partition := s.budget.partition - 1 } }
       let s := g.foldl (fun s m => s.setView m ((s.views.getD m []).filter (!h.contains ·))) s
       let s := h.foldl (fun s m => s.setView m ((s.views.getD m []).filter (!g.contains ·))) s
       let s := h.foldl (fun s m => s.enqueue g (.lost m)) s
-      plain (.partition part g) (g.foldl (fun s m => s.enqueue h (.lost m)) s)
+      (g.foldl (fun s m => s.enqueue h (.lost m)) s, d)
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then
       let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [(a ++ b).mergeSort]) }
@@ -322,6 +388,23 @@ def next (bounds : Bounds) (s : State) : List (Event × State) :=
       plain (.daemonCrash n) (s.respawn n)
   delivers ++ updates ++ timeouts ++ elections ++ crashes ++ boots ++ hangs ++ resumes ++
     partitions ++ merges ++ daemonCrashes
+
+/-- Keep the stable nodes of every request whose client still waits: those that are still
+running members of the part of the client's node. (A respawn removes its node itself.)
+
+upstream: none (the ghost state of `Spec.Attrd.WaitClusterStable`) -/
+def State.keepStable (s : State) : State :=
+  { s with requests := s.requests.map fun r =>
+      if (s.node r.origin).waitlist.any (·.request == r.id) then
+        { r with stable := r.stable.filter fun m => (s.partOf r.origin).contains m && s.running m }
+      else r }
+
+/-- Every event enabled in `s`, with the state it leads to, the stable nodes of waiting
+requests kept up to date.
+
+upstream: none (the transition relation of the model) -/
+def next (bounds : Bounds) (s : State) : List (Event × State) :=
+  (nextRaw bounds s).map fun (e, t) => (e, t.keepStable)
 
 /-- The transition system of a cluster within `bounds`.
 
@@ -399,6 +482,20 @@ def waitB (sp : SyncPoint) (e : Event) (t : State) : Bool :=
             reflectsB t r (t.query n r.attr r.host)
     | none => true
 
+/-- Whether the successful answers to `--wait=cluster` clients in `e` keep the weaker
+guarantee: if the request's host was stable, a query on every running node of the client's
+node's part that was stable reflects the request (`Spec.Attrd.WaitClusterStable`).
+
+upstream: none (the decision of a property of the specification) -/
+def waitStableB (e : Event) (t : State) : Bool :=
+  e.acks.all fun (id, ok) =>
+    match t.requests.find? (·.id = id) with
+    | some r =>
+      if !ok || r.wait != some .cluster || !r.stable.contains r.host then true
+      else ((t.partOf r.origin).filter t.running).all fun n =>
+        !r.stable.contains n || reflectsB t r (t.query n r.attr r.host)
+    | none => true
+
 /-- Whether the step `e` answers with success a client that waits for `sp`.
 
 upstream: none (where the properties of `--wait` apply) -/
@@ -414,6 +511,8 @@ def properties : List (Explore.Property State Event) :=
    { name := "wait-local", step := fun _ e t => waitB .local e t,
      applies := fun _ => false, stepApplies := fun _ e t => answersWaiting .local e t },
    { name := "wait-cluster", step := fun _ e t => waitB .cluster e t,
+     applies := fun _ => false, stepApplies := fun _ e t => answersWaiting .cluster e t },
+   { name := "wait-cluster-stable", step := fun _ e t => waitStableB e t,
      applies := fun _ => false, stepApplies := fun _ e t => answersWaiting .cluster e t },
    { name := "no-undefined-behaviour", state := fun s => !s.ub }]
 

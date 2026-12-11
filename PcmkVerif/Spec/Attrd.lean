@@ -95,10 +95,16 @@ attribute manager ran throughout without restarting.
 
 This leaves out what a change of membership during the wait may do: a node that joins sees
 the value only when the writer synchronizes it, a respawned attribute manager starts empty,
-and the values of a node that leaves are removed (documented: transient attributes are
-cleared when a node leaves the cluster). `WaitCluster` still states the documentation's
+and the values of a node that leaves are removed ("Transient node attributes are erased when
+the node leaves the cluster", *Pacemaker Administration*, "Upgrading"; the attribute
+manager removes its private attributes too). `WaitCluster` still states the documentation's
 words; a run that violates it and satisfies this statement shows how far the documented
-guarantee reaches under such changes. -/
+guarantee reaches under such changes.
+
+`stable` is a parameter: the statement means what it says only with the set of stable nodes
+that a model keeps, which is then part of what a claim about it trusts. For a value of a
+node that is not a cluster node (a Pacemaker Remote node), `stable r.host` is false and the
+statement says nothing. -/
 def WaitClusterStable {Node Attr Value : Type} (s : Snapshot Node Attr Value)
     (requests : List (Request Node Attr Value)) (r : Request Node Attr Value)
     (stable : Node → Prop) : Prop :=
