@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import PcmkVerif.Spec.Basic
 import PcmkVerif.Spec.Score
+import PcmkVerif.Spec.Attrd
 import PcmkVerif.Model.Basic
 import PcmkVerif.Model.Score
 import PcmkVerif.Model.Explore
