@@ -28,7 +28,7 @@ A target is something to establish, by one method (`kind`), with a goal:
 | `explore` | bounds, for example `{"nodes": 3, "depth": 12, "client_ops": 2, "faults": {"partition": 1, "hang": 1}}` | a complete exploration reached every bound |
 | `trace` | `{"runs": n}` | the campaigns of the target validated at least `n` runs |
 | `testbed` | `{"runs": n}` | the campaigns of the target made at least `n` runs of the test bed |
-| `proof` | `{"theorems": [<Lean names>]}` | the theorems exist (the Lean checks establish them) |
+| `proof` | `{"theorems": [<Lean names>]}` | each name is a `theorem` of the library, not another kind of declaration (the Lean checks establish them) |
 
 `fault_model` lists the faults (from `faults.json`) that the area's models and test runs
 consider; explorations and test runs of the area may use only those. `out_of_scope` says

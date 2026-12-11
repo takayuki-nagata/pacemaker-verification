@@ -82,7 +82,7 @@ def new_finding(root: Path, private: Path | None, args: argparse.Namespace) -> P
 
 
 def add_campaign(root: Path, private: Path | None, source: Path,
-                 lean_names: Callable[[], set[str]] | None = None) -> tuple[Path | None, list[str]]:
+                 lean_names: Callable[[], dict[str, str]] | None = None) -> tuple[Path | None, list[str]]:
     """Number the campaign in `source`, store it, and keep it only if the inventory is then
     consistent."""
     text, error = read_text(source)

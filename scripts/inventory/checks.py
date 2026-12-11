@@ -43,10 +43,12 @@ class Checker:
             self.err(path, p)
         return not found
 
-    def lean_name(self, path: Path, name: str, where: str) -> None:
-        known = self.refs.lean_name_known(name)
-        if known is False:
+    def lean_name(self, path: Path, name: str, where: str, theorem: bool = False) -> None:
+        kind = self.refs.lean_kind(name)
+        if kind == "":
             self.err(path, f"{where}: Lean declaration {name!r} not found in the library")
+        elif theorem and kind not in (None, "theorem"):
+            self.err(path, f"{where}: Lean declaration {name!r} is a {kind}, not a theorem")
 
     def upstream_refs(self, path: Path, refs: list[dict[str, str]]) -> None:
         for ref in refs:
@@ -89,7 +91,7 @@ class Checker:
                 self.upstream_refs(path, t["upstream"])
                 if kind == "proof":
                     for n in goal["theorems"]:
-                        self.lean_name(path, n, f"target {tid}")
+                        self.lean_name(path, n, f"target {tid}", theorem=True)
                 if kind == "explore":
                     self.bound_faults(path, f"target {tid}: goal", goal, fault_model)
         return targets
@@ -367,7 +369,7 @@ def campaign_triage(inv: Inventory) -> dict[str, set[str]]:
 
 
 def check(root: Path, private: Path | None = None,
-          lean_names: Callable[[], set[str]] | None = None) -> Inventory:
+          lean_names: Callable[[], dict[str, str]] | None = None) -> Inventory:
     """Load and check the inventory; the problems are in the result's `errors`."""
     inv = load(root, private)
     refs = Refs(root, lean_names)

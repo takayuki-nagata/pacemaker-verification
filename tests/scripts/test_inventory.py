@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 ADD = {"path": "lib/common/scores.c", "function": "pcmk__add_scores"}
-LEAN_NAMES = {"PcmkVerif.Proofs.add_comm"}
+LEAN_NAMES = {"PcmkVerif.Proofs.add_comm": "theorem", "PcmkVerif.Model.add": "def"}
 
 # lines 1-6: the definition of pcmk__add_scores; 7: a declaration only; 8: a comment
 SCORES_C = """int
@@ -254,16 +254,20 @@ class InventoryTest(unittest.TestCase):
                 self.assertProblem(f"Lean declaration {name!r} not found")
 
     def test_lean_names_that_cannot_be_listed(self) -> None:
-        def fail() -> set[str]:
+        def fail() -> dict[str, str]:
             raise LookupError("no lake")
         errors = inventory.check(self.fx.write(), None, fail).errors
         self.assertEqual(errors, ["cannot check the Lean declarations: no lake"])
 
     def test_lean_names_come_from_check_env(self) -> None:
-        done = subprocess.CompletedProcess(refs.LEAN_NAMES, 0, "A.b\nC\n", "")
+        done = subprocess.CompletedProcess(refs.LEAN_NAMES, 0, "theorem A.b\ndef C\n", "")
         with mock.patch("subprocess.run", return_value=done) as run:
-            self.assertEqual(refs.lean_names_of(ROOT), {"A.b", "C"})
+            self.assertEqual(refs.lean_names_of(ROOT), {"A.b": "theorem", "C": "def"})
         self.assertEqual(run.call_args.kwargs["cwd"], ROOT)
+        bare = subprocess.CompletedProcess(refs.LEAN_NAMES, 0, "theorem A.b\nC\n", "")
+        with mock.patch("subprocess.run", return_value=bare), \
+                self.assertRaisesRegex(LookupError, "printed 'C', not `<kind> <name>`"):
+            refs.lean_names_of(ROOT)
         failed = subprocess.CompletedProcess(refs.LEAN_NAMES, 1, "", "unknown module")
         with mock.patch("subprocess.run", return_value=failed), \
                 self.assertRaisesRegex(LookupError, "unknown module"):
@@ -521,6 +525,12 @@ class InventoryTest(unittest.TestCase):
     def test_proof_goal_names_theorems(self) -> None:
         self.fx.areas["scores"]["targets"][1]["goal"]["theorems"] = ["PcmkVerif.Proofs.missing"]
         self.assertProblem("Lean declaration 'PcmkVerif.Proofs.missing' not found")
+        self.fx.areas["scores"]["targets"][1]["goal"]["theorems"] = ["PcmkVerif.Model.add"]
+        self.assertProblem("target scores/proof: Lean declaration 'PcmkVerif.Model.add' is a def, not a theorem")
+
+    def test_evidence_may_name_any_declaration(self) -> None:
+        self.fx.findings["F-0001"]["evidence"][0]["name"] = "PcmkVerif.Model.add"
+        self.assertEqual(self.fx.errors(), [])
 
     # campaigns
 

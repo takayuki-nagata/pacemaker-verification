@@ -22,15 +22,22 @@ UPSTREAM = Path("upstream") / "pacemaker"
 LEAN_NAMES = ["lake", "env", "lean", "--run", "scripts/lean/CheckEnv.lean", "--names"]
 
 
-def lean_names_of(root: Path) -> set[str]:
-    """The declarations written in the library, from CheckEnv.lean (after `lake build`)."""
+def lean_names_of(root: Path) -> dict[str, str]:
+    """The declarations written in the library and their kinds (`theorem`, `def`, ...), from
+    CheckEnv.lean (after `lake build`)."""
     try:
         out = subprocess.run(LEAN_NAMES, cwd=root, capture_output=True, text=True)
     except OSError as e:
         raise LookupError(f"cannot run lake: {e}") from e
     if out.returncode != 0:
         raise LookupError(f"CheckEnv.lean --names failed: {out.stderr.strip()}")
-    return set(out.stdout.split())
+    names: dict[str, str] = {}
+    for line in out.stdout.splitlines():
+        kind, _, name = line.partition(" ")
+        if not name:
+            raise LookupError(f"CheckEnv.lean --names printed {line!r}, not `<kind> <name>`")
+        names[name] = kind
+    return names
 
 
 @cache
@@ -63,21 +70,22 @@ def c_functions(source: bytes) -> dict[str, list[tuple[int, int]]]:
 
 
 class Refs:
-    def __init__(self, root: Path, lean_names: Callable[[], set[str]] | None = None) -> None:
+    def __init__(self, root: Path, lean_names: Callable[[], dict[str, str]] | None = None) -> None:
         self.root = root
         self._lean_names = lean_names or (lambda: lean_names_of(root))
-        self._lean: set[str] | None = None
+        self._lean: dict[str, str] | None = None
         self.lean_error: str | None = None
         self._files: dict[str, tuple[list[str], dict[str, list[tuple[int, int]]]] | None] = {}
 
-    def lean_name_known(self, name: str) -> bool | None:
-        """Whether the library declares `name`; None when the names cannot be listed."""
+    def lean_kind(self, name: str) -> str | None:
+        """The kind of the library's declaration `name` (`theorem`, `def`, ...), "" when the
+        library has no such declaration, None when the names cannot be listed."""
         if self._lean is None and self.lean_error is None:
             try:
                 self._lean = self._lean_names()
             except LookupError as e:
                 self.lean_error = str(e)
-        return None if self._lean is None else name in self._lean
+        return None if self._lean is None else self._lean.get(name, "")
 
     def _upstream(self, rel: str) -> tuple[list[str], dict[str, list[tuple[int, int]]]] | None:
         if rel not in self._files:

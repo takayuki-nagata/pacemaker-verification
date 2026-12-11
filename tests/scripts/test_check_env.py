@@ -81,8 +81,15 @@ class CheckEnv(unittest.TestCase):
     def test_names(self) -> None:
         result = check_env("--names")
         self.assertEqual(result.returncode, 0, result.stderr)
-        names = result.stdout.split()
+        listed = dict(line.split(" ", 1)[::-1] for line in result.stdout.splitlines())
+        names = list(listed)
         self.assertEqual(names, sorted(names))
+        self.assertEqual(len(names), len(result.stdout.splitlines()))
+        # the kind of each declaration (a partial definition is an opaque constant)
+        for name, kind in [("Model.goodPath", "def"), ("Model.GoodType", "inductive"),
+                           ("Proofs.fine", "theorem"), ("Cli.loop", "opaque"),
+                           ("Model.fixtureAxiom", "axiom")]:
+            self.assertEqual(listed[f"{FIXTURE}.{name}"], kind, name)
         for name in ["Model.goodPath", "Model.GoodType", "Model.noDoc", "Model.hidden", "Cli.loop",
                      "Proofs.fine"]:
             self.assertIn(f"{FIXTURE}.{name}", names)
