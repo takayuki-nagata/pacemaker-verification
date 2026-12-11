@@ -13,6 +13,7 @@ import datetime
 import io
 import itertools
 import json
+import random
 import tempfile
 import threading
 import unittest
@@ -36,7 +37,7 @@ class ScenarioTest(unittest.TestCase):
         known = faults.fault_ids()
         for name in SCENARIOS:
             s = workload.load(name)
-            for f in s.get("faults", []):
+            for f in s.get("faults", []) + [st["fault"] for st in s.get("steps", []) if "fault" in st]:
                 self.assertIn(f["id"], known, name)
 
     def test_targets_exist_in_coverage(self) -> None:
@@ -49,7 +50,7 @@ class ScenarioTest(unittest.TestCase):
             data = json.loads((ROOT / "coverage" / f"{area}.json").read_text())
             kinds = {t["id"]: t["kind"] for t in data["targets"]}
             self.assertEqual(kinds.get(s["target"]), "testbed", name)
-            for f in s.get("faults", []):
+            for f in s.get("faults", []) + [st["fault"] for st in s.get("steps", []) if "fault" in st]:
                 self.assertIn(f["id"], data["fault_model"], name)
 
     def test_unknown_key_is_refused(self) -> None:
@@ -61,6 +62,69 @@ class ScenarioTest(unittest.TestCase):
         for bad in ({"stonith-enabled": False}, ["stonith-enabled"], {"stonith-enabled": None}):
             with self.subTest(properties=bad), self.assertRaises(workload.ScenarioError):
                 workload.check({"name": "x", "duration": 1, "properties": bad}, "x")
+
+    STEPS: list[dict[str, Any]] = [
+        {"fault": {"id": "crash-reboot", "node": "node1", "disk": "keep"}},
+        {"wait": "node-offline", "node": "node1", "timeout": 60},
+        {"command": ["crm_attribute", "-N", "node1", "-n", "r-a1", "-l", "reboot", "-v", "v1"],
+         "node": "node2"},
+        {"wait": "attribute", "node": "node3", "name": "r-a1", "host": "node1", "value": "v1",
+         "timeout": 30},
+        {"heal": "crash-reboot"},
+        {"wait": "settled", "timeout": 120},
+    ]
+
+    def steps_scenario(self, steps: list[dict[str, Any]] | None = None, **kw: Any) -> dict[str, Any]:
+        return {"name": "x", "steps": copy.deepcopy(self.STEPS if steps is None else steps), **kw}
+
+    def test_steps_are_checked(self) -> None:
+        workload.check(self.steps_scenario(), "x")
+        workload.check(self.steps_scenario([{"fault": {"id": "fence-failure", "mode": "lie", "node": "@p1"}}]), "x")
+        self.assertEqual(set(workload.FAULT_FIELDS), faults.fault_ids())
+        for fid, fields in workload.FAULT_FIELDS.items():  # what fault_instance fills in suffices
+            f = workload.fault_instance({"id": fid}, random.Random(0), ["node1", "node2", "node3"], 10)
+            self.assertLessEqual(fields, set(f), fid)
+        cmd = self.STEPS[2]
+        hang = {"id": "hang", "node": "node1"}
+        bad: dict[str, Any] = {
+            "with ops": self.steps_scenario(ops={"attrd-update": 1}),
+            "with faults": self.steps_scenario(faults=[{"id": "hang"}]),
+            "empty": self.steps_scenario([]),
+            "not an object": self.steps_scenario(["wait"]),  # type: ignore[list-item]
+            "two kinds": self.steps_scenario([{**cmd, "heal": "hang"}]),
+            "no kind": self.steps_scenario([{"node": "node1"}]),
+            "unknown key": self.steps_scenario([{**cmd, "at": 1}]),
+            "unknown node": self.steps_scenario([{**cmd, "node": "node4"}]),
+            "empty command": self.steps_scenario([{**cmd, "command": []}]),
+            "rc not an integer": self.steps_scenario([{**cmd, "rc": "0"}]),
+            "fault without id": self.steps_scenario([{"fault": {"node": "node1"}}]),
+            "unknown fault": self.steps_scenario([{"fault": {"id": "meteor", "node": "node1"}}]),
+            "fault without its fields": self.steps_scenario([{"fault": {"id": "daemon-crash", "node": "node1"}}]),
+            "fault on an unknown node": self.steps_scenario([{"fault": {"id": "hang", "node": "n9"}}]),
+            "@ for another fault": self.steps_scenario([{"fault": {"id": "hang", "node": "@p1"}}]),
+            "fault twice": self.steps_scenario([{"fault": hang}, {"fault": hang}]),
+            "heal without fault": self.steps_scenario([{"heal": "hang"}]),
+            "heal twice": self.steps_scenario([{"fault": hang}, {"heal": "hang"}, {"heal": "hang"}]),
+            "unknown wait": self.steps_scenario([{"wait": "forever", "timeout": 1}]),
+            "wait without node": self.steps_scenario([{"wait": "node-online", "timeout": 1}]),
+            "wait without timeout": self.steps_scenario([{"wait": "settled"}]),
+            "zero timeout": self.steps_scenario([{"wait": "settled", "timeout": 0}]),
+            "boolean timeout": self.steps_scenario([{"wait": "settled", "timeout": True}]),
+            "attribute of an unknown host": self.steps_scenario([{**self.STEPS[3], "host": "n9"}]),
+            "attribute value not a string": self.steps_scenario([{**self.STEPS[3], "value": 1}]),
+        }
+        for why, s in bad.items():
+            with self.subTest(why), self.assertRaises(workload.ScenarioError):
+                workload.check(s, "x")
+
+    def test_plan_of_steps(self) -> None:
+        s = self.steps_scenario()
+        p = workload.plan(s, 3)
+        self.assertEqual((p["steps"], p["ops"], p["faults"]), (self.STEPS, [], []))
+        self.assertEqual(p, workload.plan(s, 3))
+        p["steps"][0]["fault"]["node"] = "node2"  # a run's changes to its plan stay there
+        self.assertEqual(s["steps"][0]["fault"]["node"], "node1")
+        self.assertEqual(workload.workload_names(s), ["crm_attribute"])
 
     def test_plan_is_deterministic(self) -> None:
         s = workload.load("attrd-faults")
@@ -78,7 +142,6 @@ class ScenarioTest(unittest.TestCase):
             self.assertTrue(all(o["at"] < s["duration"] for o in p["ops"]))
 
     def test_commands(self) -> None:
-        import random
         rng = random.Random(1)
         nodes = ["node1", "node2", "node3"]
         for op in workload.OPS:
@@ -561,6 +624,158 @@ class DriverTest(unittest.TestCase):
         self.assertEqual((self.fence.mode, self.fence.late_by), ("late", 5))
         inj.heal(fault)
         self.assertEqual((self.fence.mode, self.fence.late_by), ("pass", faults.FenceService.LATE_BY))
+
+
+class StepNode(FakeNode):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.running, self.is_frozen = True, False
+
+    def frozen(self) -> bool:
+        return self.is_frozen
+
+
+class StepLab(FakeLab):
+    """A lab whose cluster the steps change: what each node sees online, the attribute values
+    of each node's attribute manager, and the exit status of the other commands."""
+
+    def __init__(self, ctl: Path) -> None:
+        super().__init__(ctl)
+        self.nodes = [StepNode(f"node{i}") for i in (1, 2, 3)]
+        self.online = {n.name: {"node1", "node2", "node3"} for n in self.nodes}
+        self.attrs: dict[str, dict[tuple[str, str], str]] = {n.name: {} for n in self.nodes}
+        self.rc = 0
+        self.argvs: list[tuple[str, list[str]]] = []
+
+    def node(self, name: str) -> StepNode:
+        return cast(StepNode, super().node(name))
+
+    def exec(self, n: FakeNode, argv: list[str], timeout: float = 60) -> Any:  # noqa: ARG002
+        self.argvs.append((n.name, argv))
+        if argv[0] == "attrd_updater":
+            name, host = argv[argv.index("-n") + 1], argv[argv.index("-N") + 1]
+            value = self.attrs[n.name].get((name, host))
+            xml = f'<pacemaker-result><attribute name="{name}" host="{host}" value="{value}"/></pacemaker-result>'
+            return SimpleNamespace(returncode=0, stdout=xml if value is not None else "<x/>", stderr="")
+        return SimpleNamespace(returncode=self.rc, stdout="out", stderr="")
+
+
+class FakeInjector:
+    def __init__(self, rec: FakeRecorder) -> None:
+        self.rec = rec
+        self.done: list[tuple[str, dict[str, Any]]] = []
+
+    def inject(self, f: dict[str, Any]) -> None:
+        if str(f.get("node", "")).startswith("@"):  # as Injector resolves "@<rsc>"
+            f["node"] = "node3"
+        self.done.append(("inject", f))
+        self.rec.event("driver", "fault", **f)
+
+    def heal(self, f: dict[str, Any]) -> None:
+        self.done.append(("heal", f))
+        self.rec.event("driver", "heal", **f)
+
+
+class StepsTest(unittest.TestCase):
+    """run_steps with fakes of the lab and the injector."""
+
+    def setUp(self) -> None:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.lab, self.rec = StepLab(Path(d.name)), FakeRecorder()
+        self.inj = FakeInjector(self.rec)
+        self.settled: list[float] = []
+        for name, value in (("cluster_view", self.view), ("wait_settled", self.wait_settled),
+                            ("STEP_POLL", 0.0)):
+            patcher = mock.patch.object(tbrun, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def view(self, _lab: Any, n: StepNode) -> tuple[str, set[str]] | None:
+        return ("node2", self.lab.online[n.name]) if not n.is_frozen else None
+
+    def wait_settled(self, _lab: Any, timeout: float, rounds: int = 2) -> bool:  # noqa: ARG002
+        self.settled.append(timeout)
+        return True
+
+    def run_steps(self, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return tbrun.run_steps(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec),
+                               cast(faults.Injector, self.inj), copy.deepcopy(steps))
+
+    def test_steps_run_in_order(self) -> None:
+        for n in ("node2", "node3"):
+            self.lab.online[n] = {"node2", "node3"}
+            self.lab.attrs[n][("r-a1", "node1")] = "v1"
+        injected = self.run_steps(ScenarioTest.STEPS)
+        fault = ScenarioTest.STEPS[0]["fault"]
+        self.assertEqual(injected, [fault])
+        self.assertEqual(self.inj.done, [("inject", fault), ("heal", fault)])
+        self.assertEqual(self.settled, [120])
+        self.assertIn(("node2", ScenarioTest.STEPS[2]["command"]), self.lab.argvs)
+        self.assertIn(("node3", ["attrd_updater", "-n", "r-a1", "-Q", "-N", "node1", "--output-as=xml"]),
+                      self.lab.argvs)
+        types = [(e["type"], e.get("step")) for e in self.rec.events]
+        self.assertEqual(types[:3], [("step-start", 0), ("fault", None), ("step-end", 0)])
+        ops = [e for e in self.rec.events if e["type"] in ("op-start", "op-end")]
+        self.assertEqual([(e["type"], e["op_id"], e["node"]) for e in ops],
+                         [("op-start", 2, "node2"), ("op-end", 2, "node2")])
+        self.assertEqual(ops[0]["argv"], ScenarioTest.STEPS[2]["command"])
+        self.assertEqual(types[-1], ("step-end", 5))
+
+    def test_node_offline_waits_for_every_running_unfrozen_node(self) -> None:
+        offline = {"wait": "node-offline", "node": "node1", "timeout": 0.05}
+        self.lab.online["node2"] = {"node2", "node3"}
+        with self.assertRaisesRegex(lab.LabError, "step 0: wait node-offline"):
+            self.run_steps([offline])  # node3 still sees node1
+        self.lab.node("node3").is_frozen = True
+        self.run_steps([offline])  # a frozen node cannot tell
+        self.lab.node("node2").running = False
+        with self.assertRaises(lab.LabError):
+            self.run_steps([offline])  # nobody left to tell
+
+    def test_node_online_needs_every_node(self) -> None:
+        online = {"wait": "node-online", "node": "node1", "timeout": 0.05}
+        self.run_steps([online])
+        self.lab.online["node1"] = {"node1"}
+        self.run_steps([online])
+        self.lab.online["node3"] = {"node2", "node3"}
+        with self.assertRaisesRegex(lab.LabError, "wait node-online"):
+            self.run_steps([online])
+
+    def test_attribute_needs_the_value(self) -> None:
+        wait = {**ScenarioTest.STEPS[3], "timeout": 0.05}
+        with self.assertRaisesRegex(lab.LabError, "wait attribute"):
+            self.run_steps([wait])
+        self.lab.attrs["node3"][("r-a1", "node1")] = "v2"
+        with self.assertRaises(lab.LabError):
+            self.run_steps([wait])
+        self.lab.attrs["node3"][("r-a1", "node1")] = "v1"
+        self.run_steps([wait])
+
+    def test_a_command_with_another_status_ends_the_run(self) -> None:
+        self.lab.rc = 1
+        with self.assertRaisesRegex(lab.LabError, "step 0: crm_attribute .* exited with 1, not 0"):
+            self.run_steps([ScenarioTest.STEPS[2]])
+        self.run_steps([{**ScenarioTest.STEPS[2], "rc": 1}])
+
+    def test_settled_that_times_out_ends_the_run(self) -> None:
+        with mock.patch.object(tbrun, "wait_settled", lambda *_: False), \
+                self.assertRaisesRegex(lab.LabError, "did not settle within 9 s"):
+            self.run_steps([{"wait": "settled", "timeout": 9}])
+
+    def test_the_resolved_fault_is_healed_and_the_step_kept(self) -> None:
+        steps: list[dict[str, Any]] = [{"fault": {"id": "fence-failure", "mode": "hang", "node": "@p1"}},
+                                       {"heal": "fence-failure"}]
+        tbrun.run_steps(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec),
+                        cast(faults.Injector, self.inj), steps)
+        self.assertEqual(steps[0]["fault"]["node"], "@p1")
+        self.assertEqual(self.inj.done[1], ("heal", {"id": "fence-failure", "mode": "hang", "node": "node3"}))
+
+    def test_execute_runs_the_steps_of_a_plan(self) -> None:
+        injected = tbrun.execute(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec),
+                                 cast(faults.Injector, self.inj),
+                                 {"steps": [{"fault": {"id": "hang", "node": "node1"}}], "ops": [], "faults": []})
+        self.assertEqual(injected, [{"id": "hang", "node": "node1"}])
 
 
 class RunsTest(unittest.TestCase):

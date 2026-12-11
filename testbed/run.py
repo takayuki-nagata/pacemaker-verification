@@ -12,7 +12,8 @@ testbed/README.md.
 
 `up` starts a cluster, configures it, waits until it settles, checks it and stops it.
 `run` makes K runs of a scenario with seeds N, N+1, ...: each run starts a fresh cluster,
-issues the planned client commands and faults, heals every fault, waits until the cluster
+issues the planned client commands and faults (or carries out the scenario's steps, in
+order; a step that fails is an error of the run), heals every fault, waits until the cluster
 settles, takes a snapshot, stops the cluster and checks the run (testbed/checks.py). The
 files of a run are in DIR/<scenario>-<seed>/ (summary.json, plan.json, events.jsonl, the
 nodes' disks and logs). A run that cannot be carried out (the cluster does not start or
@@ -135,6 +136,18 @@ def configure(lab: Lab, properties: dict[str, str] | None = None) -> None:
                 xml.format(hosts=hosts)], "creating a resource")
 
 
+def query_attr(lab: Lab, n: Node, name: str, host: str | None = None) -> list[list[str | None]]:
+    """[host, value] pairs of attribute `name` as node n's attribute manager gives them (of
+    every host, or of `host`); [["?", "exit <status>"]] when its answer cannot be read."""
+    where = ["-N", host] if host else ["-A"]
+    p = lab.exec(n, ["attrd_updater", "-n", name, "-Q", *where, "--output-as=xml"], timeout=30)
+    try:
+        root = ET.fromstring(p.stdout)
+    except ET.ParseError:
+        return [["?", f"exit {p.returncode}"]]
+    return sorted([e.get("host"), e.get("value")] for e in root.iter("attribute"))
+
+
 def take_snapshot(lab: Lab, attrs: list[str]) -> dict[str, Any]:
     snap: dict[str, Any] = {}
     for n in lab.nodes:
@@ -151,12 +164,7 @@ def take_snapshot(lab: Lab, attrs: list[str]) -> dict[str, Any]:
             s["crm_mon"] = lab.exec(n, ["crm_mon", "-1", "--output-as=xml"], timeout=30).stdout
             s["cib"] = lab.exec(n, ["cibadmin", "-Q", "-l"], timeout=30).stdout
             for a in attrs:
-                p = lab.exec(n, ["attrd_updater", "-n", a, "-Q", "-A", "--output-as=xml"], timeout=30)
-                try:
-                    root = ET.fromstring(p.stdout)
-                    s["attrs"][a] = sorted([e.get("host"), e.get("value")] for e in root.iter("attribute"))
-                except ET.ParseError:
-                    s["attrs"][a] = [["?", f"exit {p.returncode}"]]
+                s["attrs"][a] = query_attr(lab, n, a)
         except TimeoutExpired:
             s["error"] = "timeout while taking the snapshot"
         except LabError as e:  # the node went down meanwhile
@@ -166,25 +174,91 @@ def take_snapshot(lab: Lab, attrs: list[str]) -> dict[str, Any]:
 
 # ---- one run ----
 
+def issue(lab: Lab, rec: trace.Recorder, i: int, node: str, op: str, argv: list[str]) -> int | None:
+    """Runs one client command, recorded as op-start and op-end; returns its exit status, or
+    None when it timed out or could not run."""
+    n = lab.node(node)
+    rec.event("driver", "op-start", op_id=i, node=n.name, op=op, argv=argv)
+    try:
+        p = lab.exec(n, argv, timeout=OP_TIMEOUT)
+    except TimeoutExpired:
+        rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, timeout=True)
+        return None
+    except LabError as e:
+        rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, error=str(e))
+        return None
+    rec.event("driver", "op-end", op_id=i, node=n.name, rc=p.returncode,
+              stdout=p.stdout[-2000:], stderr=p.stderr[-2000:])
+    return int(p.returncode)
+
+
 def client(lab: Lab, rec: trace.Recorder, ops: list[tuple[int, dict[str, Any]]], start: float) -> None:
     for i, op in ops:
         delay = start + op["at"] - time.monotonic()
         if delay > 0:
             time.sleep(delay)
-        n = lab.node(op["node"])
-        rec.event("driver", "op-start", op_id=i, node=n.name, op=op["op"], argv=op["argv"])
+        issue(lab, rec, i, op["node"], op["op"], op["argv"])
+
+
+STEP_POLL = 2.0
+
+
+def step_condition(lab: Lab, step: dict[str, Any]) -> bool:
+    """Whether the condition a wait step waits for holds now (testbed/workload.py)."""
+    what = step["wait"]
+    if what == "attribute":
         try:
-            p = lab.exec(n, op["argv"], timeout=OP_TIMEOUT)
-            rec.event("driver", "op-end", op_id=i, node=n.name, rc=p.returncode,
-                      stdout=p.stdout[-2000:], stderr=p.stderr[-2000:])
-        except TimeoutExpired:
-            rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, timeout=True)
-        except LabError as e:
-            rec.event("driver", "op-end", op_id=i, node=n.name, rc=None, error=str(e))
+            got = query_attr(lab, lab.node(step["node"]), step["name"], step["host"])
+        except (TimeoutExpired, LabError):
+            return False
+        return got == [[step["host"], step["value"]]]
+    x = step["node"]
+    if what == "node-offline":
+        seers = [n for n in lab.nodes if n.name != x and n.running and not n.frozen()]
+        views = [cluster_view(lab, n) for n in seers]
+        return bool(seers) and all(v is not None and x not in v[1] for v in views)
+    views = [cluster_view(lab, n) for n in lab.nodes]  # node-online
+    return all(v is not None and x in v[1] for v in views)
+
+
+def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Carries out a scenario's steps in order (testbed/workload.py); returns the faults that
+    were injected. A command with another exit status than the step's, or a wait that times
+    out, raises LabError: the run cannot reproduce what the steps set up."""
+    injected: list[dict[str, Any]] = []
+    in_effect: dict[str, dict[str, Any]] = {}
+    for i, step in enumerate(steps):
+        rec.event("driver", "step-start", step=i, **step)
+        if "command" in step:
+            rc = issue(lab, rec, i, step["node"], "step", step["command"])
+            if rc != step.get("rc", 0):
+                raise LabError(f"step {i}: {' '.join(step['command'])} on {step['node']} "
+                               f"exited with {rc}, not {step.get('rc', 0)}")
+        elif "fault" in step:
+            f = dict(step["fault"])
+            inj.inject(f)
+            injected.append(f)
+            in_effect[f["id"]] = f
+        elif "heal" in step:
+            inj.heal(in_effect.pop(step["heal"]))
+        elif step["wait"] == "settled":
+            if not wait_settled(lab, float(step["timeout"])):
+                raise LabError(f"step {i}: the cluster did not settle within {step['timeout']} s")
+        else:
+            deadline = time.monotonic() + float(step["timeout"])
+            while not step_condition(lab, step):
+                if time.monotonic() >= deadline:
+                    raise LabError(f"step {i}: wait {step['wait']} did not hold within {step['timeout']} s")
+                time.sleep(STEP_POLL)
+        rec.event("driver", "step-end", step=i)
+    return injected
 
 
 def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any]) -> list[dict[str, Any]]:
-    """Issues the plan's commands and faults; returns the faults that were injected."""
+    """Issues the plan's commands and faults, or carries out its steps; returns the faults
+    that were injected."""
+    if plan.get("steps"):
+        return run_steps(lab, rec, inj, plan["steps"])
     start = time.monotonic()
     by_node: dict[str, list[tuple[int, dict[str, Any]]]] = {}
     for i, op in enumerate(plan["ops"]):
@@ -303,8 +377,11 @@ def carry_out(s: dict[str, Any], seed: int, run_dir: Path,
         if not wait_settled(lab, 120):
             raise LabError("the cluster did not settle after configuration")
         inj.snapshot()
-        log(f"{run_dir.name}: {len(plan['ops'])} commands, {len(plan['faults'])} faults "
-            f"over {plan['duration']} s")
+        if plan.get("steps"):
+            log(f"{run_dir.name}: {len(plan['steps'])} steps")
+        else:
+            log(f"{run_dir.name}: {len(plan['ops'])} commands, {len(plan['faults'])} faults "
+                f"over {plan['duration']} s")
         rec.event("driver", "activity-start")
         injected = execute(lab, rec, inj, plan)
         rec.event("driver", "activity-end")

@@ -37,7 +37,7 @@ FLOORS = {
     "scripts/inventory/schema.py": 100,
     "testbed/checks.py": 97,
     "testbed/trace.py": 87,
-    "testbed/workload.py": 85,
+    "testbed/workload.py": 91,
 }
 
 

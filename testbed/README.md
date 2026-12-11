@@ -108,6 +108,32 @@ A scenario may override the cluster properties the driver sets (`PROPERTIES` in
 Faults are placed in disjoint windows of a run. After the activity every fault is healed,
 nodes that are off are booted, and the driver waits until the cluster settles.
 
+## Steps
+
+A scenario can give `steps` instead of `ops` and `faults`. The driver then carries out a
+fixed sequence, one step after another, so that a reproduction depends on timing only where
+the steps leave it to the cluster (for example, with fencing enabled, the fence service
+boots a fenced node again 5 s after the fencing, whatever the steps do).
+The forms are in `workload.py`:
+
+- `command`: runs a command on a node. An exit status other than the step's `rc` (0 by
+  default) is an error of the run.
+- `fault`: injects a fault, written as the planned faults are.
+- `heal`: heals the fault with that id.
+- `wait`, which may wait for:
+  - `node-offline`: every other running node that is not frozen sees the node offline;
+  - `node-online`: every node sees the node online;
+  - `settled`: as after the activity;
+  - `attribute`: a node's attribute manager gives a value of an attribute for a host.
+
+  A wait that does not hold within its `timeout` is an error of the run.
+
+Commands, faults and heals are recorded as for the other scenarios, and each step is
+recorded between `step-start` and `step-end` events. After the last step, the run goes on as
+after the activity: every fault is healed, the cluster settles, and the snapshot and the
+checks follow. As for the other scenarios, the snapshot and `attrd-converge` cover only
+the scenario's `attributes` and their `r-` forms.
+
 ## Checks
 
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.
@@ -188,6 +214,7 @@ means:
 |---|---|---|
 | `op-start`, `op-end` | driver | `op_id`, `node`, `op`, `argv`; at the end `rc` (null on `timeout` or `error`), `stdout`, `stderr` |
 | `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...) |
+| `step-start`, `step-end` | driver | `step` (its index); at the start, the step's own keys. A command step is also recorded as `op-start` and `op-end`, with `op` `step` and `op_id` the step's index |
 | `fault-error` | driver | an injection or heal that failed (`what`, `fault`, `error`), or a power-off or power-on of the fence service that failed (`id` `fence-power-off` or `fence-power-on`, `node`, `error`) |
 | `fence-req`, `fence-resp` | driver | `id`, `action`, `target`, `requester`, `mode`; `rc` |
 | `power` | driver | `node`, `state` (`on`/`off`), `reason` |

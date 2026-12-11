@@ -10,6 +10,25 @@ deterministic (the cluster's timing is not).
 
 Faults are placed in disjoint windows of the activity, so that each heals before the next
 starts; client commands run concurrently, one client per node, at the planned times.
+
+A scenario with `steps` instead of `ops` and `faults` is a fixed sequence, carried out one
+step after the other (testbed/run.py run_steps), for a reproduction that should not depend
+on timing. A step is one of:
+
+    {"command": [argv...], "node": N, "rc": 0}  run a command on node N; another exit
+                                                 status ends the run with an error
+    {"fault": {"id": ..., ...}}                  inject a fault, given as fault_instance
+                                                 makes them (without "at" and "duration";
+                                                 FAULT_FIELDS are required)
+    {"heal": ID}                                 heal the fault with that id
+    {"wait": "node-offline", "node": N, "timeout": s}
+    {"wait": "node-online", "node": N, "timeout": s}
+    {"wait": "settled", "timeout": s}
+    {"wait": "attribute", "node": N, "name": A, "host": H, "value": V, "timeout": s}
+
+node-offline: every other running, unfrozen node sees N offline; node-online: every node
+sees N online; settled: as after the activity; attribute: the attribute manager of N gives
+A[H] = V. A wait that times out ends the run with an error.
 """
 
 from __future__ import annotations
@@ -18,18 +37,35 @@ import json
 import random
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
     "name", "description", "target", "nodes", "duration", "think", "ops", "attributes",
-    "waits", "faults", "quiesce_timeout", "env", "expect_failure", "properties",
+    "waits", "faults", "quiesce_timeout", "env", "expect_failure", "properties", "steps",
 }
 OPS = (
     "attrd-update", "attrd-update-both", "attrd-update-delay", "attrd-delete", "attrd-query",
     "attrd-update-other", "crm-attribute-reboot", "standby", "ban",
 )
 WAITS = ("no", "local", "cluster")
+# The fields Injector (testbed/faults.py) reads of each fault, which fault_instance fills in
+# for planned faults and a fault step must give
+FAULT_FIELDS = {
+    "delay": {"node", "ms"},
+    "partition": {"groups"},
+    "hang": {"node"},
+    "crash-reboot": {"node"},
+    "daemon-crash": {"node", "daemon"},
+    "fence-failure": {"mode"},
+    "agent-failure": {"rsc", "nodes", "rules"},
+}
+STEP_WAITS = {
+    "node-offline": {"node"},
+    "node-online": {"node"},
+    "settled": set(),
+    "attribute": {"node", "name", "host", "value"},
+}
 PRIMITIVES = ("p1", "p2")
 
 
@@ -64,6 +100,79 @@ def check(s: dict[str, Any], name: str) -> None:
     props = s.get("properties", {})
     if not isinstance(props, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in props.items()):
         raise ScenarioError(f"scenario {name}: 'properties' must map cluster property names to strings")
+    if "steps" in s:
+        check_steps(s, name)
+
+
+def check_steps(s: dict[str, Any], name: str) -> None:
+    """Refuses steps a run could not carry out as written (see the module's docstring)."""
+    if s.get("ops") or s.get("faults"):
+        raise ScenarioError(f"scenario {name}: 'steps' excludes 'ops' and 'faults'")
+    steps = s["steps"]
+    if not isinstance(steps, list) or not steps:
+        raise ScenarioError(f"scenario {name}: 'steps' must be a non-empty list")
+    nodes = set(nodes_of(s.get("nodes", 3)))
+    in_effect: set[str] = set()
+
+    def bad(i: int, why: str) -> NoReturn:
+        raise ScenarioError(f"scenario {name}: step {i}: {why}")
+
+    def node(i: int, value: Any) -> None:
+        if value not in nodes:
+            bad(i, f"unknown node {value!r}")
+
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            bad(i, "a step must be an object")
+        kinds = {"command", "fault", "heal", "wait"} & set(step)
+        if len(kinds) != 1:
+            bad(i, "a step needs exactly one of command, fault, heal, wait")
+        kind = kinds.pop()
+        if kind == "command":
+            allowed = {"command", "node", "rc"}
+            argv = step["command"]
+            if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+                bad(i, "'command' must be a non-empty list of strings")
+            node(i, step.get("node"))
+            if not isinstance(step.get("rc", 0), int):
+                bad(i, "'rc' must be an integer")
+        elif kind == "fault":
+            allowed = {"fault"}
+            f = step["fault"]
+            if not isinstance(f, dict) or f.get("id") not in FAULT_FIELDS:
+                bad(i, f"'fault' must be an object with an 'id' of {sorted(FAULT_FIELDS)}")
+            missing = FAULT_FIELDS[f["id"]] - set(f)
+            if missing:
+                bad(i, f"fault {f['id']} needs {sorted(missing)}")
+            if "node" in f and not (f["id"] == "fence-failure" and str(f["node"]).startswith("@")):
+                node(i, f["node"])  # fence-failure may name the node of a resource, "@<rsc>"
+            if f["id"] in in_effect:
+                bad(i, f"fault {f['id']} is already in effect")
+            in_effect.add(f["id"])
+        elif kind == "heal":
+            allowed = {"heal"}
+            if step["heal"] not in in_effect:
+                bad(i, f"no fault {step['heal']!r} in effect to heal")
+            in_effect.discard(step["heal"])
+        else:
+            what = step["wait"]
+            if what not in STEP_WAITS:
+                bad(i, f"unknown wait {what!r}")
+            allowed = {"wait", "timeout"} | STEP_WAITS[what]
+            missing = STEP_WAITS[what] - set(step)
+            if missing:
+                bad(i, f"wait {what} needs {sorted(missing)}")
+            node(i, step.get("node", next(iter(nodes))))
+            if what == "attribute":
+                node(i, step["host"])
+                if not isinstance(step["name"], str) or not isinstance(step["value"], str):
+                    bad(i, "'name' and 'value' must be strings")
+            t = step.get("timeout")
+            if isinstance(t, bool) or not isinstance(t, int | float) or t <= 0:
+                bad(i, "'timeout' must be a positive number of seconds")
+        extra = set(step) - allowed
+        if extra:
+            bad(i, f"unknown keys {sorted(extra)}")
 
 
 def nodes_of(n: int) -> list[str]:
@@ -140,6 +249,9 @@ def plan(s: dict[str, Any], seed: int) -> dict[str, Any]:
     """The schedule of a run: {"ops": [...], "faults": [...]}, times in seconds from the start."""
     rng = random.Random(f"{s['name']}:{seed}")
     nodes = nodes_of(s.get("nodes", 3))
+    if "steps" in s:
+        return {"scenario": s["name"], "seed": seed, "nodes": nodes, "duration": 0.0,
+                "ops": [], "faults": [], "steps": json.loads(json.dumps(s["steps"]))}
     duration = float(s["duration"])
     think_lo, think_hi = s.get("think", [0.5, 3.0])
     attrs = s.get("attributes", ["a1", "a2", "a3"])
@@ -175,4 +287,7 @@ def plan(s: dict[str, Any], seed: int) -> dict[str, Any]:
 
 
 def workload_names(s: dict[str, Any]) -> list[str]:
+    """The operations a scenario issues: for steps, the programs its commands run."""
+    if "steps" in s:
+        return sorted({st["command"][0] for st in s["steps"] if "command" in st})
     return sorted(op for op, w in s.get("ops", {}).items() if w > 0)
