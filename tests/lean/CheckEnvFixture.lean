@@ -4,6 +4,8 @@
 import CheckEnvFixture.Spec.ImportsModel
 import CheckEnvFixture.Model.Basic
 import CheckEnvFixture.Model.Bad
+import CheckEnvFixture.Model.Parent
+import CheckEnvFixture.Model.Group
 import CheckEnvFixture.Proofs.ImportsCli
 import CheckEnvFixture.Extra
 -- BAD: the library root imports Cli.

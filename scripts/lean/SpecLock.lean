@@ -16,7 +16,9 @@ by the maintainer before it is committed.
 
 It loads the environment extensions, which runs the `initialize` code of the library;
 `scripts/check_all.sh` runs it after `CheckEnv.lean`, which refuses such code before running
-it. Run `CheckEnv.lean` first when running this one alone.
+it. Run `CheckEnv.lean` first when running this one alone. It reads `PcmkVerif` alone, not
+the executable's root: `CheckEnv.lean` requires every module outside `PcmkVerif.Cli` to be
+imported by `PcmkVerif`, so no Spec module is left out.
 -/
 
 open Lean Meta

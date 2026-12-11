@@ -39,6 +39,8 @@ EXPECTED = [
     (f"{FIXTURE}.Model.partOfName", "does not contain the identifier pcmk__add"),
     (f"{FIXTURE}.Model.Forged.ctorIdx._impl", "is unsafe"),
     (f"{FIXTURE}.Model.Forged.ctorIdx", "is @[implemented_by"),
+    (f"{FIXTURE}.Model.Parent", "has submodules, so it may only import"),
+    (f"{FIXTURE}.Spec.OnlyCli", f"imported only through {FIXTURE}.Cli"),
 ]
 
 
@@ -71,7 +73,8 @@ class CheckEnv(unittest.TestCase):
                     f"missing {subject}: {reason}\n{result.stderr}",
                 )
         # Nothing else: not the correct declarations, the derived instances, the generated
-        # ctorIdx, nor the partial definition in Cli.
+        # ctorIdx, the partial definition in Cli, nor Model.Group, which has submodules and
+        # only imports.
         self.assertEqual(len(problems), len(EXPECTED), result.stderr)
         self.assertIn(f"FAILED ({len(EXPECTED)} problems)", result.stderr)
 

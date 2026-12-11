@@ -169,13 +169,16 @@ decides to.
 
 1. `lake build` and `lake exe pcmk-model --version`
 2. `scripts/run_leanchecker.sh`: the toolchain's `leanchecker` re-checks the compiled
-   declarations of every module under `PcmkVerif/`
+   declarations of every module under `PcmkVerif/`, one module at a time (a module with
+   submodules, such as the root, is skipped: it may only import)
 3. `scripts/check_upstream.sh`: the submodule is at the tag's commit and unchanged
 4. `lake env lean --run scripts/lean/CheckEnv.lean`: in the compiled environment, the
    library imports only itself and the toolchain and has no `initialize` code, every
    declaration depends only on the standard axioms, the layers import in the allowed
    direction, nothing is `unsafe`, `@[extern]` or `@[implemented_by]`, `partial` only in
-   `Cli`, and every `Model` declaration has its `upstream:` line ("Traceability")
+   `Cli`, every `Model` declaration has its `upstream:` line ("Traceability"), a module
+   with submodules declares nothing, and every module outside `Cli` is imported by the
+   library root `PcmkVerif` (which is all `SpecLock.lean` reads)
 5. `lake env lean --run scripts/lean/SpecLock.lean --check`: `spec.lock` matches `Spec`
 6. `scripts/check_python.sh`: ruff and mypy (strict, the tests included)
 7. `scripts/check_shell.sh`: ShellCheck over the shell scripts, actionlint and zizmor over

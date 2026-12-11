@@ -2,6 +2,7 @@
 -- A fixture of tests/scripts/test_check_env.py: scripts/lean/CheckEnv.lean must report the
 -- violations marked BAD here and nothing else. Not part of the library PcmkVerif.
 import CheckEnvFixture.Model.Basic
+import CheckEnvFixture.Spec.OnlyCli
 
 namespace CheckEnvFixture.Cli
 
