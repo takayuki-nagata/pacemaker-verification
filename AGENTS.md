@@ -69,8 +69,9 @@ difftest/           the differential-test driver (Python): request generators pe
                     run.py feeding the same requests to pcmk-model and to a harness, and
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
-explore/corpus/     counterexamples of explorations that were errors of the model (the
-                    explorer is PcmkVerif/Model/Explore.lean; no model is explored yet)
+explore/            explorations (Python): run.py runs `pcmk-model explore` on a model (the
+                    explorer is PcmkVerif/Model/Explore.lean) and records the campaign, and
+                    corpus/ holds counterexamples that were errors of the model
 trace/corpus/       traces rejected through errors of the model (trace validation is still
                     to come)
 docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
@@ -98,12 +99,13 @@ level of the work tree, and their caches are under `.lake/`. The inventory
 structured input with libraries of that group (jsonschema, markdown-it-py, tree-sitter)
 rather than with regular expressions, and run as `uv run --locked --group dev python ...`.
 
-The Python of `scripts/`, `difftest/`, `testbed/` and `tests/` is one set of packages rooted
-at the top level of the repository: modules import each other as `from scripts import
-inventory`, `from difftest import driver` or `from testbed import checks`, never by adding a
-directory to `sys.path` or loading a file with `importlib`. A script that is run as a file
-(`python3 -I difftest/run.py`) and imports another module of the project starts with
-`if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing else does.
+The Python of `scripts/`, `difftest/`, `explore/`, `testbed/` and `tests/` is one set of
+packages rooted at the top level of the repository: modules import each other as `from
+scripts import inventory`, `from difftest import driver` or `from testbed import checks`,
+never by adding a directory to `sys.path` or loading a file with `importlib`. A script that
+is run as a file (`python3 -I difftest/run.py`) and imports another module of the project
+starts with `if __package__ in (None, ""): sys.path.insert(0, <the top level>)`, and nothing
+else does.
 Every command line is `main(argv: list[str] | None = None) -> int` (the hook `guard.py`
 reads only stdin: `main() -> int`), and the tests call it in-process;
 only `tests/scripts/test_entry_points.py` runs the scripts as files (and
@@ -223,8 +225,8 @@ formats are in `findings/README.md` and `coverage/README.md`, and
   corpus (when the model was wrong). A campaign with failures lists the findings and
   corpus files its failures were triaged to.
 - Every differential test, exploration or trace validation whose result a document cites
-  is recorded as a campaign (`difftest/run.py --campaign`, then
-  `scripts/inventory add-campaign`), run on a committed tree. A document that states a
+  is recorded as a campaign (`difftest/run.py --campaign` or `explore/run.py --campaign`,
+  then `scripts/inventory add-campaign`), run on a committed tree. A document that states a
   campaign's numbers marks them (`<!-- inv {"C-NNNN": {"result.compared": n}} -->`), and the
   check compares the mark with the record.
 - Before reporting a finding upstream, check whether upstream's development branch still

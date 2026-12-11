@@ -52,7 +52,7 @@ ignore = [
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["scripts", "difftest", "testbed", "tests"]
+files = ["scripts", "difftest", "explore", "testbed", "tests"]
 cache_dir = ".lake/mypy-cache"
 exclude = ["^upstream/", "^\\.lake/", "^mutants/"]
 
@@ -68,7 +68,7 @@ cache_dir = ".lake/pytest-cache"
 # cli.main (tests/scripts/test_entry_points.py runs it).
 [tool.coverage.run]
 branch = true
-source = ["scripts", "difftest", "testbed"]
+source = ["scripts", "difftest", "explore", "testbed"]
 omit = ["testbed/lab.py", "testbed/faults.py", "testbed/run.py", "scripts/inventory/__main__.py"]
 data_file = ".lake/coverage/data"
 

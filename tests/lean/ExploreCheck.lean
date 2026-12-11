@@ -102,3 +102,14 @@ def twice : System Nat String where
 
 #guard (explore twice [] 2 1).states == 1
 #guard (explore twice [] 2 1).complete
+
+-- The states and steps to which a property applies are counted: by default every state and
+-- no step.
+#guard (explore counter [{ name := "all" }] 3 100).applicable == [("all", 5)]
+#guard (explore counter [{ name := "even", applies := (· % 2 == 0) }] 3 100).applicable ==
+  [("even", 3)]
+-- 5 states, each with 2 steps, all expanded within depth 3 (the frontier at depth 3 is empty).
+def everyStep : Property Nat String :=
+  { name := "steps", applies := fun _ => false, stepApplies := fun _ _ _ => true }
+
+#guard (explore counter [everyStep] 3 100).applicable == [("steps", 10)]

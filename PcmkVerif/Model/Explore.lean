@@ -29,11 +29,18 @@ structure System (S E : Type) where
 reachable state that is not the last of the depth (`step`, given the state before, the
 event and the state after). Each part holds by default, so a property may have only one.
 
+The exploration counts the states (`applies`, by default all) and the steps (`stepApplies`,
+by default none) to which a property applies, so that one without violations is seen not to
+hold only vacuously: a property that only says something of some states (for example,
+settled ones) names them, and a property of steps names the steps it is about.
+
 upstream: none (the explorer is ours) -/
 structure Property (S E : Type) where
   name : String
   state : S → Bool := fun _ => true
   step : S → E → S → Bool := fun _ _ _ => true
+  applies : S → Bool := fun _ => true
+  stepApplies : S → E → S → Bool := fun _ _ _ => false
 
 /-- The shortest run found that violates a property: it starts in `start`, an initial
 state, takes the `events` in order and ends in `last`. For a violated step property, the
@@ -55,7 +62,9 @@ structure Counterexample (S E : Type) where
   last layer satisfies the step properties, so the result holds for every depth;
 * `violations`: violating states plus violating steps, counted once per property for each
   state and for each entry of `next` (an entry that `next` lists twice counts twice);
-* `counterexamples`: for each violated property, one shortest run that violates it.
+* `counterexamples`: for each violated property, one shortest run that violates it;
+* `applicable`: for each property, the number of states and steps checked to which it
+  applies (`Property.applies`, `Property.stepApplies`).
 
 upstream: none (the explorer is ours) -/
 structure Result (S E : Type) where
@@ -64,6 +73,7 @@ structure Result (S E : Type) where
   exhausted : Bool
   violations : Nat
   counterexamples : List (Counterexample S E)
+  applicable : List (String × Nat)
 
 /-- Walk the parent links from `s` back to an initial state, at most `fuel` links. Returns
 the initial state reached and the events from it to `s`.
@@ -85,6 +95,7 @@ structure Search (S E : Type) [BEq S] [Hashable S] where
   violations : Nat := 0
   found : List (Counterexample S E) := []
   truncated : Bool := false
+  applicable : List (String × Nat) := []
 
 /-- Record a violation of the property `name` by the run that reaches `s` and then takes
 `tail` to `last`; the first one found for a property is kept, which breadth-first order
@@ -99,12 +110,23 @@ def Search.violate {S E : Type} [BEq S] [Hashable S] (st : Search S E) (name : S
     let (start, events) := pathTo st.parent st.parent.size s []
     { st with found := st.found ++ [{ property := name, start, events := events ++ tail, last }] }
 
+/-- Count one more state or step to which the property `name` applies.
+
+upstream: none (the explorer is ours) -/
+def Search.count {S E : Type} [BEq S] [Hashable S] (st : Search S E) (name : String) :
+    Search S E :=
+  { st with applicable := match st.applicable.lookup name with
+    | some n => st.applicable.map fun (k, v) => if k == name then (k, n + 1) else (k, v)
+    | none => st.applicable ++ [(name, 1)] }
+
 /-- Check the state properties of `s`, which the search has just recorded.
 
 upstream: none (the explorer is ours) -/
 def Search.checkState {S E : Type} [BEq S] [Hashable S] (props : List (Property S E))
     (st : Search S E) (s : S) : Search S E :=
-  props.foldl (fun st p => if p.state s then st else st.violate p.name s [] s) st
+  props.foldl (init := st) fun st p =>
+    let st := if p.applies s then st.count p.name else st
+    if p.state s then st else st.violate p.name s [] s
 
 /-- Record `s` as newly seen, reached from `from?`, unless the limit on states is reached.
 Returns the new search and whether `s` was added.
@@ -129,6 +151,7 @@ def Search.layer {S E : Type} [BEq S] [Hashable S] (sys : System S E)
     for (e, t) in sys.next s do
       if st.truncated then break
       for p in props do
+        if p.stepApplies s e t then st := st.count p.name
         unless p.step s e t do st := st.violate p.name s [e] t
       let (st', added) := Search.add props maxStates st t (some (s, e))
       st := st'
@@ -167,6 +190,7 @@ def explore {S E : Type} [BEq S] [Hashable S] (sys : System S E) (props : List (
     frontier.all fun s => (sys.next s).all fun (e, t) =>
       st.parent.contains t && props.all fun p => p.step s e t
   { states := st.parent.size, complete := !st.truncated, exhausted,
-    violations := st.violations, counterexamples := st.found }
+    violations := st.violations, counterexamples := st.found,
+    applicable := props.map fun p => (p.name, (st.applicable.lookup p.name).getD 0) }
 
 end PcmkVerif.Model.Explore

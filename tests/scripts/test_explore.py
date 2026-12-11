@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of explore/run.py, with a stand-in for pcmk-model that prints a fixed result, and
+one exploration by the built pcmk-model."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from explore import run
+
+ROOT = Path(__file__).resolve().parents[2]
+
+RESULT: dict[str, Any] = {
+    "model": "toy",
+    "bounds": {"depth": 3},
+    "properties": ["p", "q"],
+    "max_states": 100,
+    "states": 5,
+    "complete": True,
+    "exhausted": True,
+    "violations": 1,
+    "counterexamples": [{"property": "q", "start": 0, "events": ["a", "b"], "last": 2}],
+    "applicable": {"p": 5, "q": 3},
+}
+
+
+class Explore(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def fake(self, result: dict[str, Any] | None, status: int = 0) -> Path:
+        """A stand-in for pcmk-model that records its arguments and prints `result`."""
+        exe = self.dir / "pcmk-model"
+        out = json.dumps(result) if result is not None else ""
+        exe.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$@" > "{self.dir}/args"\n'
+            f"cat <<'EOF'\n{out}\nEOF\n"
+            f'echo "usage problem" >&2\nexit {status}\n',
+            encoding="utf-8",
+        )
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        return exe
+
+    def main(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = run.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_summary_out_and_status(self) -> None:
+        exe = self.fake(RESULT)
+        rc, out, _ = self.main("toy", "--bounds", '{"depth": 3}', "--properties", "p,q",
+                               "--max-states", "100", "--out", str(self.dir / "o"),
+                               "--pcmk-model", str(exe))
+        self.assertEqual(rc, 1)  # a violation
+        self.assertIn("5 states, complete=True, exhausted=True, violations=1", out)
+        self.assertIn("p: holds, applies to 5", out)
+        self.assertIn("q: violated (2 steps), applies to 3", out)
+        args = (self.dir / "args").read_text().split("\n")
+        self.assertEqual(args[:9], ["explore", "--model", "toy", "--bounds", '{"depth": 3}',
+                                    "--properties", "p,q", "--max-states", "100"])
+        self.assertEqual(json.loads((self.dir / "o" / "result.json").read_text()), RESULT)
+        self.assertEqual(json.loads((self.dir / "o" / "q.json").read_text()),
+                         RESULT["counterexamples"][0])
+        self.assertFalse((self.dir / "o" / "p.json").exists())
+
+    def test_clean_and_incomplete(self) -> None:
+        clean = {**RESULT, "violations": 0, "counterexamples": []}
+        self.assertEqual(self.main("toy", "--bounds", "{}", "--pcmk-model", str(self.fake(clean)))[0], 0)
+        incomplete = {**clean, "complete": False, "exhausted": False}
+        self.assertEqual(
+            self.main("toy", "--bounds", "{}", "--pcmk-model", str(self.fake(incomplete)))[0], 1)
+
+    def test_errors(self) -> None:
+        rc, _, err = self.main("toy", "--bounds", "{}", "--pcmk-model", str(self.fake(None, 2)))
+        self.assertEqual(rc, 2)
+        self.assertIn("usage problem", err)
+        rc, _, err = self.main("toy", "--bounds", "{}", "--pcmk-model", str(self.dir / "none"))
+        self.assertEqual(rc, 2)
+        self.assertIn("not found", err)
+        rc, _, err = self.main("toy", "--bounds", "{}", "--campaign", str(self.dir / "c.json"))
+        self.assertEqual(rc, 2)
+        self.assertIn("needs --area and at least one --target", err)
+
+    def test_campaign(self) -> None:
+        exe = self.fake(RESULT)
+        path = self.dir / "c.json"
+        with mock.patch.object(run, "campaign_commit", return_value="a" * 40):
+            rc, _, _ = self.main("toy", "--bounds", '{"depth": 3}', "--campaign", str(path),
+                                 "--area", "toys", "--target", "toys/q", "--target", "toys/p",
+                                 "--image", "tag", "--pcmk-model", str(exe))
+        self.assertEqual(rc, 1)
+        record = json.loads(path.read_text())
+        self.assertEqual(record["kind"], "explore")
+        self.assertEqual(record["targets"], ["toys/p", "toys/q"])
+        self.assertEqual(record["commit"], "a" * 40)
+        self.assertEqual(record["image"], "tag")
+        self.assertEqual(record["params"], {"model": "toy", "properties": ["p", "q"],
+                                            "bounds": {"depth": 3}, "max_states": 100})
+        self.assertEqual(record["result"], {"states": 5, "complete": True, "exhausted": True,
+                                            "violations": 1, "applicable": {"p": 5, "q": 3}})
+        with mock.patch.object(run, "campaign_commit", side_effect=ValueError("dirty")):
+            rc, _, err = self.main("toy", "--bounds", "{}", "--campaign", str(path), "--area", "a",
+                                   "--target", "a/t", "--pcmk-model", str(exe))
+        self.assertEqual(rc, 2)
+        self.assertIn("--campaign: dirty", err)
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_attrd(self) -> None:
+        """The built model: a small exploration that is complete and exhausted."""
+        rc, out, _ = self.main("attrd", "--bounds", '{"nodes": 2, "client_ops": 1, "depth": 6}')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("complete=True, exhausted=True, violations=0", out)
+        self.assertIn("agreement: holds", out)

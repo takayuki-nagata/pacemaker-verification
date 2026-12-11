@@ -21,6 +21,7 @@ FLOORS = {
     "difftest/driver.py": 95,
     "difftest/run.py": 22,  # the command line around subprocesses; driver.py is the logic
     "difftest/scores.py": 96,
+    "explore/run.py": 95,
     "scripts/check_coverage.py": 94,
     "scripts/check_lean_hygiene.py": 96,
     "scripts/check_mutants.py": 96,

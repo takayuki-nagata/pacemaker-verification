@@ -12,7 +12,8 @@ explores the model `M` within the bounds (a JSON object, as in an `explore` camp
 
     {"model": M, "bounds": ..., "properties": [...], "max_states": N,
      "states": n, "complete": bool, "exhausted": bool, "violations": n,
-     "counterexamples": [{"property": P, "start": S, "events": [E...], "last": S}]}
+     "counterexamples": [{"property": P, "start": S, "events": [E...], "last": S}],
+     "applicable": {P: n}}
 
 `--properties` selects some of the model's properties (all by default; each once, and
 at least one). The exit status is
@@ -30,11 +31,9 @@ structure Model where
   /-- The names of the properties the model offers. -/
   properties : List String
   /-- Run the exploration with the bounds, the selected properties and the limit on states,
-  and return its result as JSON (the keys after `max_states` above). -/
+  and return its result as JSON (the keys after `max_states` above, and `bounds` with the
+  bounds it applied, defaults included, which replace those given in the output). -/
   run : Json → List String → Nat → Except String Json
-
-/-- The models that `explore` knows. -/
-def models : List (String × Model) := []
 
 /-- The result of an exploration as JSON. -/
 def resultJson {S E : Type} [ToJson S] [ToJson E] (r : Result S E) : Json :=
@@ -43,7 +42,8 @@ def resultJson {S E : Type} [ToJson S] [ToJson E] (r : Result S E) : Json :=
     ("exhausted", toJson r.exhausted), ("violations", toJson r.violations),
     ("counterexamples", Json.arr (r.counterexamples.map fun c => Json.mkObj [
       ("property", toJson c.property), ("start", toJson c.start),
-      ("events", toJson c.events), ("last", toJson c.last)]).toArray)]
+      ("events", toJson c.events), ("last", toJson c.last)]).toArray),
+    ("applicable", Json.mkObj (r.applicable.map fun (k, n) => (k, toJson n)))]
 
 /-- A natural number in the bounds, or `default` when absent. -/
 def boundNat (bounds : Json) (key : String) (default : Nat) : Except String Nat :=
@@ -79,8 +79,9 @@ def parseOptions : Options → List String → Except String Options
 def usage : String :=
   "usage: pcmk-model explore --model M --bounds JSON [--properties P,Q] [--max-states N]"
 
-/-- Run `explore` with its arguments; returns the output or a usage error. -/
-def runArgs (args : List String) : Except String Json := do
+/-- Run `explore` with its arguments, among the `models` it knows; returns the output or a
+usage error. -/
+def runArgs (models : List (String × Model)) (args : List String) : Except String Json := do
   let o ← parseOptions {} args
   let some name := o.model | throw "--model is required"
   let some text := o.bounds | throw "--bounds is required"
@@ -97,13 +98,15 @@ def runArgs (args : List String) : Except String Json := do
   if let some p := props.find? (· ∉ m.properties) then
     throw s!"unknown property {p} of {name} (known: {", ".intercalate m.properties})"
   let out ← m.run bounds props o.maxStates
-  let head := Json.mkObj [("model", toJson name), ("bounds", bounds),
+  -- The bounds the model applied, defaults included, when it says; else those given.
+  let used := (out.getObjVal? "bounds").toOption.getD bounds
+  let head := Json.mkObj [("model", toJson name), ("bounds", used),
     ("properties", toJson props), ("max_states", toJson o.maxStates)]
   pure (head.mergeObj out)
 
-/-- The `explore` subcommand. -/
-def main (args : List String) : IO UInt32 := do
-  match runArgs args with
+/-- The `explore` subcommand, with the models it knows. -/
+def main (models : List (String × Model)) (args : List String) : IO UInt32 := do
+  match runArgs models args with
   | .ok j => IO.println j.compress; return 0
   | .error e => IO.eprintln s!"pcmk-model explore: {e}\n{usage}"; return 2
 

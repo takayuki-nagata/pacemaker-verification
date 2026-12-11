@@ -1,0 +1,189 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Basic
+
+/-!
+# The attribute manager: data
+
+The data of `pacemaker-attrd` (`daemons/attrd/`) that the model keeps, and the messages
+between the nodes. Names, attribute names and values are numbers here:
+
+* a node is its index (`NodeId`), which is also its name;
+* attribute 0 is `#attrd-protocol`, the others are attributes that clients set;
+* a value that a client sets is the number of its request (from 1), so that every request
+  sets a value of its own; `#attrd-protocol` always has the value `protocolVersion`.
+
+The CIB, dampening, regular expressions, value expansion (`++`), private attributes,
+utilization sets, Pacemaker Remote nodes and the operations other than updates are not
+modelled.
+-/
+
+namespace PcmkVerif.Model.Attrd
+
+/-- A cluster node, by index; its index is also its name.
+
+upstream: none (nodes are named by numbers in the model) -/
+abbrev NodeId := Nat
+
+/-- An attribute name, by number; 0 is `#attrd-protocol`.
+
+upstream: none (attribute names are numbered in the model) -/
+abbrev AttrId := Nat
+
+/-- An attribute value: the number of the request that set it, or `protocolVersion`.
+
+upstream: none (values are numbered in the model) -/
+abbrev Val := Nat
+
+/-- The attribute by which each attribute manager announces its protocol version.
+
+upstream: include/crm/crm.h:CRM_ATTR_PROTOCOL @ Pacemaker-2.1.11 -/
+def protocolAttr : AttrId := 0
+
+/-- The protocol version (`"6"` upstream; the model only needs one value that every node
+announces, and that supports confirmations and multiple operations).
+
+upstream: daemons/attrd/pacemaker-attrd.h:ATTRD_PROTOCOL_VERSION @ Pacemaker-2.1.11 -/
+def protocolVersion : Val := 0
+
+/-- The value an attribute manager holds for one attribute and node: `current` (`none` is
+`NULL`) and the flag `attrd_value_from_peer`.
+
+upstream: daemons/attrd/pacemaker-attrd.h:attribute_value_s @ Pacemaker-2.1.11 -/
+structure Value where
+  current : Option Val
+  fromPeer : Bool
+  deriving BEq, Hashable, Repr
+
+/-- The values one attribute manager holds, for attribute `attr` and node `host`, kept
+sorted by `(attr, host)` with one entry per pair (the hash tables `attributes` and their
+`values`).
+
+upstream: daemons/attrd/pacemaker-attrd.h:attribute_value_s @ Pacemaker-2.1.11 -/
+structure Entry where
+  attr : AttrId
+  host : NodeId
+  value : Value
+  deriving BEq, Hashable, Repr
+
+/-- A sync point a client waits for (`--wait=local` or `--wait=cluster`).
+
+upstream: daemons/attrd/pacemaker-attrd.h:attrd_sync_point @ Pacemaker-2.1.11 -/
+inductive SyncPoint where
+  | local
+  | cluster
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The state of the election of the writer, as `election_state(writer)` reports it.
+
+upstream: include/crm/cluster/election_internal.h:election_result @ Pacemaker-2.1.11 -/
+inductive Election where
+  | none
+  | inProgress
+  | lost
+  | won
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- One value in a message: the XML element of `attrd_add_value_xml` (or of a client's
+request), with the attribute, the node and the value (`none`: no value attribute).
+
+upstream: daemons/attrd/attrd_attributes.c:attrd_add_value_xml @ Pacemaker-2.1.11 -/
+structure ValueXml where
+  attr : AttrId
+  host : NodeId
+  value : Option Val
+  deriving BEq, Hashable, Repr
+
+/-- The body of an update: the request itself carries the value (`single`), or it has
+child elements, each with its element name and its value (`children`). The peer applies
+only children named `op` (`attrd_peer_update`); `attrd_broadcast_value` sends one child
+named `attrd_add_value_xml`.
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update @ Pacemaker-2.1.11 -/
+inductive Body where
+  | single (v : ValueXml)
+  | children (cs : List (String × ValueXml))
+  deriving BEq, Hashable, Repr
+
+/-- A message between attribute managers, sent with `attrd_send_message`. Every message
+carries `writer`, whether its sender's election state was `won` (`attrd_xml_add_writer`).
+
+* `update`: task `update`, with the call ID (only a request with a sync point has one), the
+  sync point and whether the sender asks for a confirmation (`PCMK__XA_CONFIRM`);
+* `syncResponse`: task `sync-response` with the values as children;
+* `confirm`: task `confirm` for a call ID.
+
+upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
+inductive Msg where
+  | update (body : Body) (callid : Option Nat) (sync : Option SyncPoint) (confirm : Bool)
+      (writer : Bool)
+  | syncResponse (values : List ValueXml) (writer : Bool)
+  | confirm (callid : Nat) (writer : Bool)
+  deriving BEq, Hashable, Repr
+
+/-- What corosync delivers to a node's attribute manager, in order: a message from a node,
+or a change of a peer's membership (`crm_status_nstate`: it became a member or was lost)
+or of its process (`crm_status_processes`: its attribute manager went away).
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 -/
+inductive Delivery where
+  | msg (src : NodeId) (m : Msg)
+  | joined (peer : NodeId)
+  | lost (peer : NodeId)
+  | procGone (peer : NodeId)
+  deriving BEq, Hashable, Repr
+
+/-- A client waiting for a sync point: the waitlist of `attrd_sync.c`, keyed by `key`. The
+client is the one that sent request `request` (the model's number of the request; upstream,
+`client_id`).
+
+upstream: daemons/attrd/attrd_sync.c:waitlist_node @ Pacemaker-2.1.11 -/
+structure Waiting where
+  key : Nat
+  syncPoint : SyncPoint
+  request : Nat
+  deriving BEq, Hashable, Repr
+
+/-- An update that waits for confirmations from the `respondents` (the table
+`expected_confirmations`, keyed by the call ID). When none is left, the client of
+`request` that waits for the cluster sync point is acknowledged.
+
+upstream: daemons/attrd/attrd_sync.c:confirmation_action @ Pacemaker-2.1.11 -/
+structure Expected where
+  callid : Nat
+  respondents : List NodeId
+  request : Nat
+  deriving BEq, Hashable, Repr
+
+/-- Whether a node runs, is frozen (it takes no step and is not a member, but keeps its
+state), or is down.
+
+upstream: none (the fault model of docs/METHODOLOGY.md) -/
+inductive Status where
+  | running
+  | hung
+  | down
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The state of one node's attribute manager, and what corosync has delivered to it but
+it has not processed yet (`inbox`).
+
+* `values`: the attribute values (sorted, see `Entry`);
+* `writer`: `peer_writer`; `election`: the state of the election;
+* `protocolPeers`: the nodes in `peer_protocol_vers` (sorted);
+* `waitKey`: `waitlist_client`, the last key given to a waiting client;
+* `waitlist`, `expected`: the tables of `attrd_sync.c`.
+
+upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 (the daemon's globals) -/
+structure Node where
+  status : Status := .running
+  values : List Entry := []
+  writer : Option NodeId := none
+  election : Election := .none
+  protocolPeers : List NodeId := []
+  waitKey : Nat := 0
+  waitlist : List Waiting := []
+  expected : List Expected := []
+  inbox : List Delivery := []
+  deriving BEq, Hashable, Repr
+
+end PcmkVerif.Model.Attrd
