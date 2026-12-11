@@ -1,0 +1,39 @@
+{
+  "id": "C-0008",
+  "date": "2026-12-11",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-rejoin"
+  ],
+  "commit": "b448aaeb01badd062335af4058a914ee41d659dc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-rejoin-restart",
+    "faults": [
+      "crash-reboot"
+    ],
+    "workload": [
+      "crm_attribute"
+    ],
+    "runs": 5,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "result": {
+    "events": 32024,
+    "passed": 0,
+    "failed": 5
+  },
+  "image": "b4559eedd19a",
+  "triage": [
+    {
+      "finding": "F-0003"
+    }
+  ]
+}

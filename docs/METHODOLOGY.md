@@ -209,7 +209,7 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 
 ### The cluster on the test bed (`testbed/`)
 
-**Checked** (campaigns `C-0002` to `C-0007` in `coverage/campaigns/`). No model is
+**Checked** (campaigns `C-0002` to `C-0009` in `coverage/campaigns/`). No model is
 involved: these runs are judged only by the external checks, as they were at the campaigns'
 commits.
 
@@ -260,7 +260,19 @@ run again.
 - `cluster-fencing`: 20 runs. All passed.
   <!-- inv {"C-0007": {"params.runs": 20, "result.passed": 20}} -->
 
-The failures were triaged, and every failure in these six campaigns is accounted for:
+Two campaigns, `C-0008` and `C-0009` (commit `b448aae`, image `b4559eedd19a`), ran the
+scenarios that reproduce F-0003 by fixed steps rather than by chance (`testbed/README.md`,
+"Steps"): the other nodes come to hold a reboot-lifetime value for node1 that node1 does
+not have, and node1 rejoins after a restart.
+
+- `attrd-rejoin-restart` (node1 killed and booted again, fencing disabled): 5 runs, all
+  failed. <!-- inv {"C-0008": {"params.runs": 5, "result.failed": 5}} -->
+- `attrd-rejoin-fenced` (node1 hung and fenced, the fencing confirmed late): 5 runs, all
+  failed. <!-- inv {"C-0009": {"params.runs": 5, "result.failed": 5}} -->
+
+Each of these runs failed only `attrd-converge`, with the end state F-0003 describes.
+
+The failures were triaged, and every failure in these eight campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -277,9 +289,11 @@ made under the earlier checks (`C-0003`).
 `cluster/fencing` has reached its goal: its only failures, in `C-0005`, were problems of
 the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003.
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, under the earlier checks).
-Through `C-0007`, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
+`cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`).
+Through `C-0009`, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
 without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
-because every campaign that used them (`C-0004`, `C-0006`) failed on F-0003.
+because every campaign that used them (`C-0004`, `C-0006`, and for `crash-reboot` also
+`C-0008`) failed on F-0003.
 
 ## What is not covered
 
