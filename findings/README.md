@@ -63,17 +63,22 @@ The details of a public finding are published as an issue on the maintainer's fo
 Pacemaker, `takayuki-nagata/pacemaker`, never on the upstream repository.
 `uv run --locked --group dev python scripts/fork_issue.py F-NNNN` shows the issue; with
 `--post` it creates it and records its URL in `fork_issue` (rewriting the metadata block as
-JSON). Only post after the maintainer agrees to publish that finding. The script:
+JSON). Only post after the maintainer agrees to publish that finding. For a finding that has
+a `fork_issue`, the same command reads the issue and shows how it differs from the finding;
+`--update` edits the issue's title and body to match and reads it back. The script:
 
-- checks through GitHub's API that the target is that fork;
+- checks through GitHub's API, before posting or updating, that the target is that fork;
 - refuses while the inventory check reports any problem;
-- refuses private findings, and findings that already have a `fork_issue`;
+- refuses private findings, `--post` for findings that already have a `fork_issue`, and
+  `--update` for findings that have none;
+- refuses an issue that GitHub serves from another URL than the recorded one (transferred);
 - refuses text that would reach upstream: references to upstream issues or pull requests,
   which add a cross-reference there, and `@` mentions outside code spans and blocks (which
   it tells apart with a Markdown parser; raw HTML counts as outside, even `<code>` and
   comments, where GitHub would not notify: reword or use a Markdown code span).
 
-The file in `findings/` stays the record; when it changes, update the issue by hand.
+The file in `findings/` stays the record. When it changes, show the difference to the
+maintainer, and run `--update` only after they agree to publish it.
 
 A suspected bug that may be a security problem (for example one that defeats fencing) is
 not committed until it has been disclosed to upstream: keep it in the same format in the

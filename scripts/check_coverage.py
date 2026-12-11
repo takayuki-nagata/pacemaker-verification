@@ -25,7 +25,7 @@ FLOORS = {
     "scripts/check_lean_hygiene.py": 96,
     "scripts/check_mutants.py": 96,
     "scripts/check_public_safety.py": 88,
-    "scripts/fork_issue.py": 92,  # running gh itself is not tested (no network)
+    "scripts/fork_issue.py": 94,  # running gh itself is not tested (no network)
     "scripts/guard.py": 96,
     "scripts/inventory/__init__.py": 100,
     "scripts/inventory/checks.py": 98,

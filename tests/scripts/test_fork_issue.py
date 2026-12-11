@@ -23,18 +23,33 @@ FORK = {"full_name": inventory.FORK_REPO, "fork": True, "has_issues": True,
 
 
 class FakeGh:
-    """Answers `gh api repos/...` with a repository and `gh issue create` with a URL."""
+    """Answers `gh api repos/...` with a repository, `gh issue create` with a URL, and
+    `gh issue view`/`edit` with one stored issue (an edit is ignored if `stuck`)."""
 
     def __init__(self, repo: dict[str, Any] | None = None, url: str = URL) -> None:
         self.repo, self.url = repo or FORK, url
         self.calls: list[tuple[str, ...]] = []
+        self.issue = {"title": "old title", "body": "old body", "state": "OPEN"}
+        self.stuck = False
 
     def __call__(self, *args: str, stdin: str | None = None) -> str:
         self.calls.append(args)
         if args[0] == "api":
             return json.dumps(self.repo)
+        if args[:2] == ("issue", "view"):
+            assert args[2:] == ("7", "--repo", inventory.FORK_REPO, "--json", "title,body,state,url")
+            return json.dumps({"url": self.url, **self.issue})
+        if args[:2] == ("issue", "edit"):
+            assert args[2:] == ("7", "--repo", inventory.FORK_REPO, "--title", args[6],
+                                "--body-file", "-") and stdin
+            if not self.stuck:
+                self.issue = dict(self.issue, title=args[6], body=stdin)
+            return URL + "\n"
         assert args[:2] == ("issue", "create") and stdin
         return f"Creating issue\n{self.url}\n"
+
+    def edits(self) -> int:
+        return sum(c[:2] == ("issue", "edit") for c in self.calls)
 
 
 class LeaksTest(unittest.TestCase):
@@ -92,6 +107,9 @@ class MainTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_main(self, *args: str) -> tuple[int | str | None, str]:
+        return self.run_main_err(*args)[:2]
+
+    def run_main_err(self, *args: str) -> tuple[int | str | None, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(refs, "lean_names_of", return_value=LEAN_NAMES), \
                 mock.patch.object(fork_issue, "_gh", self.gh), redirect_stdout(out), redirect_stderr(err):
@@ -100,7 +118,17 @@ class MainTest(unittest.TestCase):
                     ["--root", str(self.fx.root), "--private", str(self.fx.private), *args])
             except SystemExit as e:
                 code = e.code
-        return code, out.getvalue()
+        return code, out.getvalue(), err.getvalue()
+
+    def with_issue(self, *, current: bool = True) -> None:
+        """Give F-0001 the fork issue #7; with `current`, the fake gh holds its current text."""
+        self.fx.findings["F-0001"]["fork_issue"] = URL
+        self.fx.write()
+        if current:
+            with mock.patch.object(refs, "lean_names_of", return_value=LEAN_NAMES):
+                inv = inventory.check(self.fx.root, self.fx.private)
+            title, body = fork_issue.issue_text(next(f for f in inv.findings if f.id == "F-0001"))
+            self.gh.issue = {"title": title, "body": body, "state": "OPEN"}
 
     def test_show(self) -> None:
         code, out = self.run_main("F-0001")
@@ -121,8 +149,8 @@ class MainTest(unittest.TestCase):
         self.assertEqual(list(meta), list(before[0]))  # the key stays in its place
         self.assertEqual([c[:2] for c in self.gh.calls], [("api", f"repos/{inventory.FORK_REPO}"),
                                                           ("issue", "create")])
-        code, _ = self.run_main("F-0001")
-        self.assertIn(f"already has {URL}", str(code))
+        code, _ = self.run_main("F-0001", "--post")
+        self.assertIn(f"already has {URL}; use --update", str(code))
 
     def test_post_keeps_non_ascii_text(self) -> None:
         self.fx.findings["F-0001"]["title"] = "naïve — score"
@@ -130,6 +158,75 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.run_main("F-0001", "--post")[0], 0)
         text = (self.fx.root / "findings/F-0001.md").read_text(encoding="utf-8")
         self.assertIn('"title": "naïve — score"', text)
+
+    def test_show_an_existing_issue(self) -> None:
+        self.with_issue()
+        live = dict(self.gh.issue)
+        self.gh.issue = dict(live, body=live["body"].rstrip("\n").replace("\n", "\r\n"))
+        self.assertEqual(self.run_main("F-0001"), (0, f"fork-issue: issue #7 is up to date ({URL})\n"))
+        self.gh.issue = dict(live, title="old title", state="CLOSED")
+        code, out, err = self.run_main_err("F-0001")
+        self.assertEqual(code, 0)
+        self.assertIn("fork-issue: issue #7 is closed\n", out)
+        self.assertIn("--- issue #7 (title)\n+++ findings/F-0001.md (title)\n", out)
+        self.assertIn("-old title\n+[F-0001] overflow", out)
+        self.assertNotIn("(body)", out)
+        self.assertIn("run again with --update", err)
+        self.assertEqual(self.gh.edits(), 0)
+        self.assertNotIn(("api", f"repos/{inventory.FORK_REPO}"), self.gh.calls)  # only read
+
+    def test_update(self) -> None:
+        self.with_issue()
+        wanted = dict(self.gh.issue)
+        self.gh.issue = dict(wanted, body="old body")
+        self.assertEqual(self.run_main("F-0001", "--update"), (0, f"fork-issue: updated {URL}\n"))
+        self.assertEqual(self.gh.issue, wanted)
+        self.assertEqual([c[:2] for c in self.gh.calls],
+                         [("api", f"repos/{inventory.FORK_REPO}"), ("issue", "view"),
+                          ("issue", "edit"), ("issue", "view")])
+        self.gh.calls.clear()
+        self.assertEqual(self.run_main("F-0001", "--update"),
+                         (0, f"fork-issue: issue #7 is up to date ({URL})\n"))
+        self.assertEqual(self.gh.edits(), 0)
+        self.gh.issue, self.gh.stuck = dict(wanted, body="old body"), True
+        code, _ = self.run_main("F-0001", "--update")
+        self.assertIn("issue #7 still differs after the update", str(code))
+        # a separator that str.splitlines() would take for a line break is still a difference
+        self.gh.issue, self.gh.stuck = dict(wanted, body=wanted["body"].replace("\n", "\u2028", 1)), False
+        self.assertIn("--- issue #7 (body)", self.run_main("F-0001")[1])
+
+    def test_transferred_issue(self) -> None:
+        self.with_issue()
+        self.gh.url = "https://github.com/someone/else/issues/3"
+        for args in (("F-0001",), ("F-0001", "--update")):
+            with self.subTest(args=args):
+                code, _ = self.run_main(*args)
+                self.assertIn(f"GitHub serves {URL} as {self.gh.url}", str(code))
+                self.assertEqual(self.gh.edits(), 0)
+
+    def test_update_refusals(self) -> None:
+        code, _ = self.run_main("F-0001", "--update")
+        self.assertIn("F-0001 has no fork_issue; use --post", str(code))
+        cases: list[tuple[str, dict[str, Any], Any, str]] = [
+            ("mention", {"title": "thanks @someone"}, None, "an @mention: @someone"),
+            ("upstream", {"title": "see ClusterLabs/pacemaker#1"}, None, "a reference to an upstream"),
+            ("not a fork", {}, dict(FORK, fork=False), "is not a fork of"),
+            ("other repo", {}, dict(FORK, full_name="someone/pacemaker"), "resolved to"),
+            ("no issues", {}, dict(FORK, has_issues=False), "issues are disabled"),
+            ("check", {"status": "no-such-status"}, None, "the inventory check fails"),
+        ]
+        for name, change, repo, problem in cases:
+            with self.subTest(case=name):
+                self.gh = FakeGh(repo)
+                self.fx.findings["F-0001"] = dict(self.fx.findings["F-0001"], **change)
+                self.with_issue(current=False)
+                code, _ = self.run_main("F-0001", "--update")
+                self.assertIn(problem, str(code))
+                self.assertEqual(self.gh.edits(), 0)
+                self.fx.findings["F-0001"]["title"] = "overflow"
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            fork_issue.main(["F-0001", "--post", "--update"])
+        self.assertEqual(cm.exception.code, 2)
 
     def test_refusals(self) -> None:
         cases: list[tuple[str, Any, str]] = [
