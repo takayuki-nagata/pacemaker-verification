@@ -39,11 +39,11 @@ mechanically, and the review covers the rest.
 
 ### The formal layer and the claims
 
-`PcmkVerif/Spec`, `Model`, `Proofs` and `Cli`, `spec.lock`, and what states or records
-the claims: `docs/METHODOLOGY.md`, the README files (`testbed/README.md` lists the
-external checks behind checked claims), `findings/`, `coverage/`, and the corpora
-`difftest/corpus/` and `testbed/corpus/`. The project's claims rest on these; review them
-as thoroughly as the question allows.
+`PcmkVerif/Spec`, `Model`, `Proofs` and `Cli`, `spec.lock`, and what states or records the
+claims: `docs/METHODOLOGY.md`, the README files (`testbed/README.md` lists the external
+checks behind checked claims), `findings/`, `coverage/`, and the corpora `difftest/corpus/`,
+`testbed/corpus/`, `explore/corpus/` and `trace/corpus/`. The project's claims rest on
+these; review them as thoroughly as the question allows.
 
 - `Spec` follows Pacemaker's documentation (*Pacemaker Explained*), not the C code. Ask
   whether each statement is what the documentation says, and whether a reading that goes

@@ -230,10 +230,24 @@
 
     "corpus_entry": {
       "type": "object",
-      "required": ["class"],
-      "properties": {"class": {"enum": ["model-bug", "implementation-bug", "intended"]}},
+      "required": ["request", "class", "note"],
+      "properties": {
+        "request": {"type": "object", "required": ["op"], "properties": {"op": {"$ref": "#/$defs/text"}}},
+        "class": {"enum": ["model-bug", "implementation-bug", "intended"]},
+        "note": {"$ref": "#/$defs/text"}
+      },
       "if": {"properties": {"class": {"const": "implementation-bug"}}},
       "then": {"required": ["finding"], "properties": {"finding": {"type": "string", "format": "finding-id"}}}
+    },
+
+    "model_corpus": {
+      "type": "object",
+      "required": ["class", "note", "campaign"],
+      "properties": {
+        "class": {"const": "model-bug"},
+        "note": {"$ref": "#/$defs/text"},
+        "campaign": {"type": "string", "format": "campaign-id"}
+      }
     }
   }
 }

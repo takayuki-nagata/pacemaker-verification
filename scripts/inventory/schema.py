@@ -2,8 +2,9 @@
 """The shapes of the records, checked with JSON Schema (schemas/inventory.schema.json).
 
 `problems(kind, value)` lists, for any JSON value, how it differs from the definition
-`kind` of the schema (`finding`, `area`, `faults`, `campaign` or `corpus_entry`); it never
-raises. The formats the schema uses besides `date` are defined here, on plain strings.
+`kind` of the schema (`finding`, `area`, `faults`, `campaign`, `corpus_entry` or
+`model_corpus`); it never raises. The formats the schema uses besides `date` are defined
+here, on plain strings.
 """
 
 from __future__ import annotations

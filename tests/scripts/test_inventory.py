@@ -108,6 +108,10 @@ CLUSTER: dict[str, Any] = {
     ],
 }
 
+# a record of trace/corpus/ (of explore/corpus/ with an explore campaign)
+MODEL_BUG: dict[str, Any] = {"class": "model-bug", "note": "the model missed a retransmission",
+                             "campaign": "C-0003", "trace": "runs/seed-1.jsonl"}
+
 # not in the fixture by default (the numbering tests expect three campaigns)
 TESTBED: dict[str, Any] = {
     "id": "C-0004", "date": "2026-12-05", "kind": "testbed", "area": "cluster",
@@ -132,8 +136,10 @@ class Fixture:
                                                  "cluster": copy.deepcopy(CLUSTER)}
         self.campaigns: dict[str, dict[str, Any]] = {c["id"]: copy.deepcopy(c) for c in (DIFFTEST, EXPLORE, TRACE)}
         self.corpus: list[dict[str, Any]] = [
-            {"request": {"op": "x"}, "class": "implementation-bug", "finding": "F-0001"}
+            {"request": {"op": "x"}, "class": "implementation-bug", "finding": "F-0001", "note": "differs"}
         ]
+        # path -> record of explore/corpus/ or trace/corpus/
+        self.model_corpus: dict[str, Any] = {}
         self.faults: dict[str, Any] = json.loads((ROOT / "coverage" / "faults.json").read_text(encoding="utf-8"))
         self.docs: dict[str, str] = {}
 
@@ -154,6 +160,9 @@ class Fixture:
             (r / "coverage" / f"{name}.json").write_text(json.dumps(data))
         for cid, data in self.campaigns.items():
             (r / "coverage/campaigns" / f"{cid}.json").write_text(json.dumps(data))
+        for rel, record in self.model_corpus.items():
+            (r / rel).parent.mkdir(parents=True, exist_ok=True)
+            (r / rel).write_text(record if isinstance(record, str) else json.dumps(record))
         for rel, text in self.docs.items():
             (r / rel).parent.mkdir(parents=True, exist_ok=True)
             (r / rel).write_text(text)
@@ -389,6 +398,10 @@ class InventoryTest(unittest.TestCase):
             lambda fx: fx.campaigns["C-0001"].update(triage=[{"finding": []}]),
             lambda fx: fx.corpus[0].update(finding=[]),
             lambda fx: fx.corpus.append([]),  # type: ignore[arg-type]
+            lambda fx: fx.corpus[0].update(request=[]),
+            lambda fx: fx.model_corpus.update({"trace/corpus/a.json": []}),
+            lambda fx: fx.model_corpus.update({"trace/corpus/a.json": {"class": "model-bug", "note": "n",
+                                                                       "campaign": []}}),
             lambda fx: fx.areas["scores"]["targets"][1]["goal"].update(theorems=[[1]]),
             lambda fx: fx.areas["scores"]["targets"][0].update(kind=[]),
             lambda fx: fx.faults.update(out_of_scope=5),
@@ -639,7 +652,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.fx.errors(), [])
         text = inventory.report(self.fx.check())
         self.assertRegex(text, r"cluster/faults\s+testbed\s+reached\s+runs 3/3, failed 2 "
-                               r"\(2 triaged to the test bed's corpus only\); campaigns: C-0004\n")
+                               r"\(2 triaged to the corpus only\); campaigns: C-0004\n")
         self.assertRegex(text, r"partition\s+none\n")  # a fault still needs a failure-free campaign
         old["params"]["runs"], old["result"]["passed"] = 2, 0
         self.assertRegex(inventory.report(self.fx.check()), r"cluster/faults\s+testbed\s+open\s+runs 2/3")
@@ -663,13 +676,61 @@ class InventoryTest(unittest.TestCase):
         self.assertRegex(inventory.report(self.fx.check()),
                          r"cluster/faults\s+testbed\s+failing\s+runs 7/3, failed 4 \(2 triaged")
 
-    def test_corpus_only_triage_counts_only_for_the_test_bed(self) -> None:
-        self.fx.campaigns["C-0003"]["result"].update(accepted=0, rejected=self.fx.campaigns["C-0003"]["params"]["runs"])
-        self.fx.campaigns["C-0003"]["triage"] = [{"corpus": "difftest/corpus/scores/a.jsonl"}]
+    def test_corpus_only_triage_does_not_count_for_a_difftest(self) -> None:
+        self.fx.campaigns["C-0001"]["triage"] = [{"corpus": "difftest/corpus/scores/a.jsonl"}]
         self.assertEqual(self.fx.errors(), [])
         text = inventory.report(self.fx.check())
-        self.assertRegex(text, r"trace\s+failing")
+        self.assertRegex(text, r"scores/add\s+difftest\s+failing")
         self.assertNotIn("corpus only", text)
+
+    def test_trace_failures_triaged_to_the_corpus_only_do_not_fail_the_target(self) -> None:
+        self.fx.model_corpus["trace/corpus/r1.json"] = MODEL_BUG
+        c = self.fx.campaigns["C-0003"]
+        c["params"]["runs"] = 5
+        c["result"].update(accepted=4, rejected=1)
+        c["triage"] = [{"corpus": "trace/corpus/r1.json"}]
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"attrd/trace\s+trace\s+reached\s+runs 5/5, rejected 1 \(1 triaged to the corpus only\)")
+        self.assertRegex(text, r"hang\s+none\n")  # a fault still needs a failure-free campaign
+        c["triage"].append({"finding": "F-0001"})
+        self.assertRegex(inventory.report(self.fx.check()), r"attrd/trace\s+trace\s+failing\s+runs 5/5, rejected 1;")
+
+    def test_explore_violations_triaged_to_the_corpus_only_do_not_fail_the_target(self) -> None:
+        self.fx.model_corpus["explore/corpus/x.json"] = dict(MODEL_BUG, campaign="C-0002")
+        c = self.fx.campaigns["C-0002"]
+        c["result"]["violations"] = 2
+        c["triage"] = [{"corpus": "explore/corpus/x.json"}]
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"attrd/explore\s+explore\s+reached\s+goal .*, "
+                               r"violations 2 \(2 triaged to the corpus only\)")
+        self.assertRegex(text, r"partition\s+none\n")
+        c["triage"].append({"finding": "F-0001"})
+        self.assertRegex(inventory.report(self.fx.check()), r"attrd/explore\s+explore\s+failing")
+
+    def test_model_corpus_directories(self) -> None:
+        self.fx.model_corpus["trace/corpus/r1.json"] = MODEL_BUG
+        c = self.fx.campaigns["C-0003"]
+        c["result"].update(accepted=1, rejected=1)
+        c["triage"] = [{"corpus": "trace/corpus/r1.json"}]
+        self.assertEqual(self.fx.errors(), [])
+        c["triage"] = [{"corpus": "difftest/corpus/scores/a.jsonl"}]
+        self.assertProblem("no such file under trace/corpus/")
+        self.fx.campaigns["C-0002"]["result"]["violations"] = 1
+        self.fx.campaigns["C-0002"]["triage"] = [{"corpus": "trace/corpus/r1.json"}]
+        self.assertProblem("no such file under explore/corpus/")
+
+    def test_model_corpus_triage_names_records_of_the_campaign(self) -> None:
+        self.fx.model_corpus["trace/corpus/r1.json"] = MODEL_BUG
+        self.fx.model_corpus["trace/corpus/README.md"] = "notes"
+        self.fx.model_corpus["trace/corpus/bad.json"] = "{"
+        c = self.fx.campaigns["C-0005"] = dict(copy.deepcopy(TRACE), id="C-0005")
+        c["result"].update(accepted=1, rejected=1)
+        for rel in ("trace/corpus/r1.json", "trace/corpus/README.md", "trace/corpus/bad.json"):
+            with self.subTest(rel=rel):
+                c["triage"] = [{"corpus": rel}]
+                self.assertProblem(f"triage entry {{\"corpus\": \"{rel}\"}}: not a record that names C-0005")
 
     def test_testbed_counts_must_add_up(self) -> None:
         c = self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
@@ -736,6 +797,31 @@ class InventoryTest(unittest.TestCase):
     def test_corpus_class(self) -> None:
         self.fx.corpus[0]["class"] = "bug"
         self.assertProblem("line 1: class: 'bug' is not one of")
+
+    def test_corpus_line_needs_a_request_and_a_note(self) -> None:
+        del self.fx.corpus[0]["request"]
+        self.assertProblem("line 1: (record): 'request' is a required property")
+        self.fx.corpus[0]["request"] = {"input": 1}
+        self.assertProblem("line 1: request: 'op' is a required property")
+        self.fx.corpus[0]["request"] = {"op": "x"}
+        del self.fx.corpus[0]["note"]
+        self.assertProblem("line 1: (record): 'note' is a required property")
+
+    def test_model_corpus_record(self) -> None:
+        self.fx.model_corpus["trace/corpus/README.md"] = "{"  # only the records (*.json) are read
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = MODEL_BUG
+        self.fx.model_corpus["explore/corpus/x.json"] = dict(MODEL_BUG, campaign="C-0002")
+        self.assertEqual(self.fx.errors(), [])
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = dict(MODEL_BUG, campaign="C-0002")
+        self.assertProblem("r1.json: names C-0002, which is not a trace campaign")
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = dict(MODEL_BUG, campaign="C-0042")
+        self.assertProblem("r1.json: names C-0042, which is not a campaign")
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = dict(MODEL_BUG, **{"class": "implementation-bug"})
+        self.assertProblem("r1.json: class: 'model-bug' was expected")
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = {"class": "model-bug", "campaign": "C-0003"}
+        self.assertProblem("r1.json: (record): 'note' is a required property")
+        self.fx.model_corpus["trace/corpus/sub/r1.json"] = "{"
+        self.assertProblem("r1.json: not valid JSON")
 
     def test_corpus_lines_that_are_not_json(self) -> None:
         root = self.fx.write()

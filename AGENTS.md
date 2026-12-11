@@ -68,6 +68,10 @@ difftest/           the differential-test driver (Python): request generators pe
                     run.py feeding the same requests to pcmk-model and to a harness, and
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
+explore/corpus/     counterexamples of explorations that were errors of the model (the
+                    explorer is still to come)
+trace/corpus/       traces rejected through errors of the model (trace validation is still
+                    to come)
 docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
                     REVIEWING.md (what a review of a change looks for)
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")

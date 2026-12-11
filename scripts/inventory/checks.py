@@ -23,8 +23,8 @@ FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "reject
 # kind -> (key of the runs that succeeded, key of the runs that failed), for kinds counted in runs
 RUN_KEYS = {"trace": ("accepted", "rejected"), "testbed": ("passed", "failed")}
 # kind -> the directory a triage entry {"corpus": ...} of its campaigns must be in
-CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "difftest/corpus/",
-              "trace": "difftest/corpus/", "testbed": "testbed/corpus/"}
+CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "explore/corpus/",
+              "trace": "trace/corpus/", "testbed": "testbed/corpus/"}
 DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
 
 Target = tuple[str, str, set[str]]  # area, kind, fault model of the area
@@ -215,8 +215,10 @@ class Checker:
                     self.err(path, f"triage names {fid}, which is not a finding")
                 elif self.private[fid]:
                     self.err(path, f"triage names {fid}, which is private")
-            elif self.refs.repo_file(t["corpus"], CORPUS_DIR[kind]) is None:
+            elif (file := self.refs.repo_file(t["corpus"], CORPUS_DIR[kind])) is None:
                 self.err(path, f"triage entry {json.dumps(t)}: no such file under {CORPUS_DIR[kind]}")
+            elif kind in ("explore", "trace") and record_campaign(file) != c["id"]:
+                self.err(path, f"triage entry {json.dumps(t)}: not a record that names {c['id']}")
         failures = result[FAILURE_KEY[kind]]
         if failures > 0 and not triage:
             self.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
@@ -268,6 +270,29 @@ class Checker:
                 elif self.private[fid]:
                     self.err(path, f"line {n}: names {fid}, which is private")
 
+    def model_corpus(self) -> None:
+        """The records of explore/corpus/ and trace/corpus/: one JSON file each, naming the
+        campaign of that kind whose failure it records."""
+        for kind in ("explore", "trace"):
+            base = self.inv.root / CORPUS_DIR[kind]
+            for path in sorted(base.rglob("*.json")) if base.is_dir() else []:
+                text, error = read_text(path)
+                if text is None:
+                    self.err(path, error or "unreadable")
+                    continue
+                try:
+                    entry = json.loads(text)
+                except json.JSONDecodeError as e:
+                    self.err(path, f"not valid JSON: {e}")
+                    continue
+                if not self.valid("model_corpus", path, entry):
+                    continue
+                cid = entry["campaign"]
+                if cid not in self.inv.campaigns:
+                    self.err(path, f"names {cid}, which is not a campaign")
+                elif not isinstance(c := self.inv.campaigns[cid][1], dict) or c.get("kind") != kind:
+                    self.err(path, f"names {cid}, which is not a {kind} campaign")
+
     def documents(self) -> None:
         """Every marker in the Markdown files states values that its campaigns record."""
         for path in markdown_files(self.inv.root):
@@ -293,6 +318,19 @@ class Checker:
                         have = lookup(record, key)
                         if have != want or type(have) is not type(want):
                             self.err(path, f"{where}: {cid} {key} is {json.dumps(have)}, not {json.dumps(want)}")
+
+
+def record_campaign(path: Path) -> Any:
+    """The campaign a record of explore/corpus/ or trace/corpus/ names, or None (its own
+    problems are reported by Checker.model_corpus)."""
+    text, _ = read_text(path)
+    if text is None or path.suffix != ".json":
+        return None
+    try:
+        entry = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return entry.get("campaign") if isinstance(entry, dict) else None
 
 
 def lookup(record: Any, dotted: str) -> Any:
@@ -341,6 +379,7 @@ def check(root: Path, private: Path | None = None,
         ck.finding(f, findings, triaged_by)
     ck.campaigns(targets)
     ck.corpus()
+    ck.model_corpus()
     ck.documents()
     if refs.lean_error:
         inv.errors.append(f"cannot check the Lean declarations: {refs.lean_error}")

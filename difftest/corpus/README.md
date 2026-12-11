@@ -1,7 +1,8 @@
 # Regression corpus
 
 Inputs on which `pcmk-model` and Pacemaker once disagreed, one directory per subsystem
-(`scores/`, ...). Each `*.jsonl` file holds one object per line:
+(`scores/`, ...). Each `*.jsonl` file holds one object per line, with `request`, `class`
+and `note` required:
 
 ```json
 {"request": {"op": "...", "input": {...}}, "class": "model-bug", "note": "what was wrong"}
