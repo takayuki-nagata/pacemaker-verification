@@ -55,7 +55,8 @@ spec.lock           pretty-printed statements of every Spec declaration
 scripts/            checks and setup (see "Checks")
 scripts/lean/       Lean meta-programs: CheckEnv.lean, SpecLock.lean
 tests/scripts/      unit tests of the Python checks, the difftest driver and the test bed
-tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests
+tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests, and
+                    ExploreCheck.lean, the explorer's tests on small systems
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score
@@ -69,7 +70,7 @@ difftest/           the differential-test driver (Python): request generators pe
                     corpus/ of inputs that once disagreed, each tagged as a model bug, an
                     implementation bug or an intended difference
 explore/corpus/     counterexamples of explorations that were errors of the model (the
-                    explorer is still to come)
+                    explorer is PcmkVerif/Model/Explore.lean; no model is explored yet)
 trace/corpus/       traces rejected through errors of the model (trace validation is still
                     to come)
 docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
@@ -140,7 +141,7 @@ Locally, podman runs on the host (`flatpak-spawn --host podman` from a toolbox).
 | `Spec` | Types and propositions saying what Pacemaker should do, written from the documentation (*Pacemaker Explained*), not from the C code | Imports neither `Model`, `Proofs` nor `Cli`. Every declaration is recorded in `spec.lock`. Changes need the maintainer's approval |
 | `Model` | Computable functions that follow the C implementation | May import `Spec`. No `partial`; every definition is total and computable |
 | `Proofs` | `theorem`s relating `Model` to `Spec` | Only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`) |
-| `Cli` | `pcmk-model`: reads `{"op": ..., "input": ...}` per line, answers `{"ok": ...}`, `{"unsupported": ...}` or `{"error": ...}` | Nothing imports it. `partial` is allowed here (I/O loops) |
+| `Cli` | `pcmk-model`: reads `{"op": ..., "input": ...}` per line, answers `{"ok": ...}`, `{"unsupported": ...}` or `{"error": ...}`; `pcmk-model explore` explores a model within bounds | Nothing imports it. `partial` is allowed here (I/O loops) |
 
 When the model and the specification disagree, do not bend either to match the other
 without recording why: the disagreement is a finding about Pacemaker or about our reading of

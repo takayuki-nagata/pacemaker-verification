@@ -3,5 +3,6 @@ import PcmkVerif.Spec.Basic
 import PcmkVerif.Spec.Score
 import PcmkVerif.Model.Basic
 import PcmkVerif.Model.Score
+import PcmkVerif.Model.Explore
 import PcmkVerif.Proofs.Basic
 import PcmkVerif.Proofs.Score
