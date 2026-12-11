@@ -26,7 +26,10 @@ root `PcmkVerif.Cli.Main`), and checks, for the modules named `R` or `R.*`:
    for every inductive type `X` (`X.ctorIdx`, implemented by the unsafe `X.ctorIdx._impl`,
    neither of them written in the source);
 5. no recursive `partial` definition outside `R.Cli` (a `partial def` that does not call
-   itself is an ordinary definition, which the proofs can reason about, and passes);
+   itself is an ordinary definition, which the proofs can reason about, and passes; so do
+   structural and well-founded recursion, although Lean compiles them, too, through an
+   `X._unsafe_rec` marked partial), and no `partial_fixpoint` either: the kernel accepts it
+   as a fixed point, but its compiled code need not terminate;
 6. every declaration written in `R.Model.*` (instances and the definitions inside them,
    such as those `deriving` generates, excepted) has an `upstream:` line in its docstring,
    and each such line is `<path>:<name> @ <tag>`, where `<tag>` is the value of
@@ -89,6 +92,32 @@ def isGeneratedCtorIdx (n : Name) : MetaM Bool := do
   let .str x "ctorIdx" := n | return false
   let some (.inductInfo _) := (← getEnv).find? x | return false
   return (← findDeclarationRanges? n).isNone
+
+/-- Whether the ordinary definition `n` was made by `partial_fixpoint`: a least fixed point
+(`Lean.Order.fix`), which the kernel accepts without termination, so that the compiled code
+may run forever. It is known by the extension of `partial_fixpoint`, or by its value, which
+uses `Lean.Order.fix` itself or through the `….mutual` definition of a mutual block. -/
+def isPartialFixpoint (env : Environment) (n : Name) : Bool :=
+  let usesFix (c : Name) : Bool :=
+    match env.find? c with
+    | some ci => ci.value?.any (·.getUsedConstants.contains ``Lean.Order.fix)
+    | none => false
+  (Elab.PartialFixpoint.eqnInfoExt.find? env n).isSome || usesFix n ||
+    match env.find? n with
+    | some ci => ci.value?.any fun v =>
+        v.getUsedConstants.any fun c => c.isStr && c.getString! == "mutual" && usesFix c
+    | none => false
+
+/-- Whether `n` is a `partial` definition, or one that need not terminate. Lean compiles
+every recursive definition through `X._unsafe_rec`, marked partial. For structural and
+well-founded recursion, which terminate, `X` itself is an ordinary definition; for a
+`partial def` it is an opaque constant, and for `partial_fixpoint` an ordinary definition
+by `Lean.Order.fix` (see `isPartialFixpoint`). -/
+def isPartialDef (env : Environment) (n : Name) (ci : ConstantInfo) : Bool :=
+  match Compiler.isUnsafeRecName? n with
+  | some base =>
+    !(env.find? base matches some (.defnInfo _)) || isPartialFixpoint env base
+  | none => ci.isPartial
 
 /-- Whether `n` is the unsafe `X.ctorIdx._impl` that implements a generated `X.ctorIdx`. -/
 def isGeneratedCtorIdxImpl (n : Name) : MetaM Bool := do
@@ -224,7 +253,7 @@ def main (argv : List String) : IO UInt32 := do
         if let some impl := Compiler.getImplementedBy? (← getEnv) n then
           unless impl == n.str "_impl" && (← (isGeneratedCtorIdx n).run') do
             bad := bad.push s!"{shown}: is @[implemented_by {impl}]"
-        if layer != "Cli" && (ci.isPartial || (Compiler.isUnsafeRecName? n).isSome) then
+        if layer != "Cli" && isPartialDef (← getEnv) n ci then
           bad := bad.push s!"{shown}: partial definitions are allowed only in {root}.Cli"
         if layer == "Model" && isUser then
           let env ← getEnv

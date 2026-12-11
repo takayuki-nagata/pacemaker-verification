@@ -41,6 +41,52 @@ def unknownForm : Nat := 0
 upstream: none (fixture) -/
 partial def spin (n : Nat) : Nat := spin n
 
+/-- BAD: partial, through a helper in `where`.
+
+upstream: none (fixture) -/
+partial def spinWhere (n : Nat) : Nat := go n
+where
+  /-- The helper.
+
+  upstream: none (fixture) -/
+  go (k : Nat) : Nat := go k
+
+mutual
+/-- BAD: mutually partial.
+
+upstream: none (fixture) -/
+partial def ping (n : Nat) : Nat := pong n
+/-- BAD: mutually partial.
+
+upstream: none (fixture) -/
+partial def pong (n : Nat) : Nat := ping n
+end
+
+/-- BAD: an ordinary definition by `partial_fixpoint`, which need not terminate when run.
+
+upstream: none (fixture) -/
+def fixLoop (n : Nat) : Nat := fixLoop (n + 1)
+partial_fixpoint
+
+/-- BAD: a private `partial_fixpoint`.
+
+upstream: none (fixture) -/
+private def fixPrivate (n : Nat) : Nat := fixPrivate (n + 1)
+partial_fixpoint
+
+mutual
+/-- BAD: mutual `partial_fixpoint`.
+
+upstream: none (fixture) -/
+def fixA (n : Nat) : Nat := fixB (n + 1)
+partial_fixpoint
+/-- BAD: mutual `partial_fixpoint`.
+
+upstream: none (fixture) -/
+def fixB (n : Nat) : Nat := fixA n
+partial_fixpoint
+end
+
 /-- BAD: unsafe.
 
 upstream: none (fixture) -/
