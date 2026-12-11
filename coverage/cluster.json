@@ -22,6 +22,18 @@
       }
     },
     {
+      "id": "cluster/attrd-wait-local",
+      "kind": "testbed",
+      "description": "attrd_updater --wait=local from every node at short intervals, without faults, passes the external checks, wait-local among them (testbed/scenarios/attrd-wait-local.json)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_add_client_to_waitlist"},
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_ack_waitlist_clients"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/attrd-rejoin",
       "kind": "testbed",
       "description": "A node rejoins after a restart while its peers hold a reboot-lifetime value for it that it does not have, and the values agree again (testbed/scenarios/attrd-rejoin-restart.json: killed and booted, fencing disabled; testbed/scenarios/attrd-rejoin-fenced.json: hung and fenced, the fencing confirmed late)",
@@ -64,7 +76,7 @@
     "agent-failure"
   ],
   "out_of_scope": [
-    "what a successful command guarantees (for example attrd_updater --wait=cluster): that is a property of the specification, checked by trace validation against a model",
+    "what a successful command guarantees (for example attrd_updater --wait=cluster): that is a property of the specification, checked by trace validation against a model; the one exception is the order that the wait-local check reads in the attribute manager's log",
     "clock skew, faults of corosync, asymmetric partitions as a fault (only as stress)",
     "Pacemaker Remote nodes, bundles, promotable clones and the scheduler's placement decisions beyond the exclusive activity of a primitive"
   ]

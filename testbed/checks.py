@@ -19,6 +19,12 @@ snapshot the driver took after every fault had healed and the cluster had settle
     single-dc       at the end every node sees every node online and the same DC
     cib-agree       at the end every node has the same CIB (version and content)
     attrd-converge  at the end every node gives the same value of every attribute used
+    wait-local      a client of attrd_updater --wait=local is answered only while its node
+                    applies an update of its own, never one that came from another node:
+                    upstream answers the waiting client whose key equals the call ID of the
+                    update being applied, without checking which node sent it (finding
+                    F-0004). Read from the attribute manager's log, in the
+                    order of each node's file
     exclusive       no primitive was active on two nodes at once: a start counts from when
                     it begins until a stop ends successfully or the node is powered off,
                     which the test bed does for real when it fences
@@ -217,6 +223,41 @@ def bad_news(events: list[dict[str, Any]]) -> tuple[bool, list[str], int, int]:
     return not found, found[:50], errors, resyncs
 
 
+APPLIED = re.compile(r"^Setting \S+\[\S+\].* \| from (\S+) with |^\S+\[\S+\] from (\S+) is unchanged")
+PROCESSED = re.compile(r"^Processed \S+ request from ")
+LOCAL_ACK = re.compile(r"^Alerting client (\S+) for reached local sync point")
+
+
+def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Clients waiting for the local sync point answered while their node applied an update
+    from another node. The attribute manager logs each value it applies (`Setting ...` or,
+    at trace level, `... is unchanged`, with the node the update came from), then answers the
+    waiting client, then `Processed <operation> request`; a client answered after values that
+    all came from other nodes, since the last request processed, was answered by another
+    node's update. An answer after no applied value (an update of the delay only) is not
+    judged. A new process of the attribute manager starts afresh."""
+    by_node: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd") and "msg" in ev:
+            by_node.setdefault(ev["src"].split("/")[0], []).append(ev)
+    found = []
+    for node, evs in sorted(by_node.items()):
+        senders: list[str] = []
+        pid = None
+        for ev in sorted(evs, key=lambda e: e.get("seq", 0)):
+            msg = ev["msg"]
+            if ev.get("pid") != pid:  # a new process: what the old one applied is gone
+                pid, senders = ev.get("pid"), []
+            if (m := APPLIED.search(msg)):
+                senders.append(m.group(1) or m.group(2))
+            elif PROCESSED.search(msg):
+                senders = []
+            elif (m := LOCAL_ACK.search(msg)) and senders and node not in senders:
+                found.append(f"{node}: client {m.group(1)} answered while applying an update "
+                             f"from {', '.join(sorted(set(senders)))}")
+    return not found, found[:50]
+
+
 def _xml(text: str) -> ET.Element | None:
     try:
         return ET.fromstring(text)
@@ -311,6 +352,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
                      ("attrd-converge", attrd_converge)):
         ok, d = fn(nodes, snapshot)
         results[name] = {"ok": ok, "details": d}
+    ok, d = wait_local(events)
+    results["wait-local"] = {"ok": ok, "details": d}
     ok, d = exclusive(events)
     results["exclusive"] = {"ok": ok, "details": d}
     results["quiesce"] = {"ok": quiesced, "details": [] if quiesced else ["did not settle"]}

@@ -187,6 +187,15 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   - sees every node online and the same DC;
   - has the same CIB;
   - gives the same values of the attributes the workload used.
+- **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
+  applies an update of its own. The attribute manager logs each value it applies with the
+  node the update came from, then answers the waiting client, then `Processed <operation>
+  request`; an answer after values that all came from other nodes fails (finding F-0004:
+  upstream answers the waiting client whose key equals the call ID of the update being
+  applied, without checking which node sent it). It needs the attribute manager's
+  trace-level log only for values that did not change. What it cannot see: an answer after
+  no applied value (a peer's update of the delay only) is not judged, and neither is one
+  within a request that also carries the node's own value.
 - **`exclusive`:** no primitive was active on two nodes at the same time.
   - Activity comes from the ledger. It runs from the beginning of a start until a stop
     ends successfully or the node is powered off.

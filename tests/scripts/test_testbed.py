@@ -396,6 +396,43 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(checks.bad_news([kill, part, lost])[0])
         self.assertTrue(checks.bad_news([kill, dict(lost, t=int(9.5 * s))])[0])
 
+    def test_wait_local(self) -> None:
+        def log(node: str, seq: int, msg: str) -> dict[str, Any]:
+            return {"t": seq, "seq": seq, "src": f"{node}/pacemaker-attrd", "type": "log",
+                    "sev": "notice", "msg": msg}
+        ack = "Alerting client c1 for reached local sync point"
+        unchanged_peer = "a1[node2] from node1 is unchanged (v1)"
+        unchanged_own = "a1[node2] from node2 is unchanged (v1)"
+        done = "Processed update request from peer node1: complete"
+        # An unchanged value from a peer, then the answer: the peer's update answered it.
+        ok, d = checks.wait_local([log("node2", 1, unchanged_peer), log("node2", 2, ack)])
+        self.assertFalse(ok)
+        self.assertEqual(d, ["node2: client c1 answered while applying an update from node1"])
+        # Its own value among them, or none since the last request, or another node's log.
+        self.assertTrue(checks.wait_local([log("node2", 1, unchanged_peer),
+                                           log("node2", 2, unchanged_own),
+                                           log("node2", 3, ack)])[0])
+        self.assertTrue(checks.wait_local([log("node2", 1, unchanged_peer), log("node2", 2, done),
+                                           log("node2", 3, ack)])[0])
+        # A respawned attribute manager starts afresh.
+        self.assertTrue(checks.wait_local([log("node2", 1, unchanged_peer),
+                                           dict(log("node2", 2, ack), pid=7)])[0])
+        # Any operation ends the request: a peer's update-both, then an update of the delay
+        # only that answers the client.
+        both = "Processed update-both request from peer node1: complete"
+        self.assertTrue(checks.wait_local([log("node2", 1, unchanged_peer), log("node2", 2, both),
+                                           log("node2", 3, ack)])[0])
+        self.assertTrue(checks.wait_local([log("node2", 1, unchanged_peer),
+                                           log("node3", 2, ack)])[0])
+        # The order of the node's file (seq), not the order of the list.
+        self.assertTrue(checks.wait_local([log("node2", 2, unchanged_peer),
+                                           log("node2", 1, ack)])[0])
+        # A cluster sync point and other programs are not judged.
+        self.assertTrue(checks.wait_local([
+            log("node2", 1, unchanged_peer),
+            log("node2", 2, "Alerting client c1 for reached cluster sync point"),
+            dict(log("node2", 3, ack), src="node2/pacemaker-controld")])[0])
+
     def test_bad_news_after_an_injected_kill(self) -> None:
         kill = {"t": 0, "src": "driver", "type": "fault", "id": "daemon-crash", "node": "node3",
                 "daemon": "pacemaker-based"}

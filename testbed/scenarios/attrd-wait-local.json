@@ -1,0 +1,12 @@
+{
+  "name": "attrd-wait-local",
+  "description": "attrd_updater --wait=local from every node at short intervals, no faults: a node's waiting client must be answered only once the node holds its own update",
+  "target": "cluster/attrd-wait-local",
+  "nodes": 3,
+  "duration": 60,
+  "think": [0.05, 0.2],
+  "ops": {"attrd-update": 1},
+  "waits": ["local"],
+  "attributes": ["a1", "a2", "a3"],
+  "quiesce_timeout": 120
+}
