@@ -86,6 +86,24 @@ def WaitCluster {Node Attr Value : Type} (s : Snapshot Node Attr Value)
     (requests : List (Request Node Attr Value)) (r : Request Node Attr Value) : Prop :=
   ∀ n ∈ s.members, WaitLocal s requests r n
 
+/-- What `--wait=cluster` guarantees when the membership holds still, a weaker reading of
+`WaitCluster`: a query on each member that was *stable* returns the requested value or that
+of a later request, provided the node `r` sets the value for was stable too. A node is
+stable (`stable n`) when, from the moment the request reached the attribute manager until
+the command returned, it was a member of the part of the node the command ran on, and its
+attribute manager ran throughout without restarting.
+
+This leaves out what a change of membership during the wait may do: a node that joins sees
+the value only when the writer synchronizes it, a respawned attribute manager starts empty,
+and the values of a node that leaves are removed (documented: transient attributes are
+cleared when a node leaves the cluster). `WaitCluster` still states the documentation's
+words; a run that violates it and satisfies this statement shows how far the documented
+guarantee reaches under such changes. -/
+def WaitClusterStable {Node Attr Value : Type} (s : Snapshot Node Attr Value)
+    (requests : List (Request Node Attr Value)) (r : Request Node Attr Value)
+    (stable : Node → Prop) : Prop :=
+  stable r.host → ∀ n ∈ s.members, stable n → WaitLocal s requests r n
+
 /-- The assumption about corosync's delivery within one membership: the messages each
 member has delivered in that membership (`delivered n`, in the order of delivery) are a
 prefix of one common sequence. It states only the agreed order; what corosync guarantees
