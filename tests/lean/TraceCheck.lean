@@ -202,6 +202,31 @@ def tr3 : Trace := traceOf b3 run3
 -- The crash may not be consumed long after node 0 saw the peer leave.
 #guard verdict (withSeq tr3 2 fun os => os.map fun o => { o with t := 1000 }) == ("rejected", false)
 
+-- The driver began the crash 10 ms before node 1's last step: it may have taken effect any time
+-- within its span, and not after.
+def crashFrom (t span : Nat) : Trace := withSeq tr3 2 fun _ => [{ t, span, obs := .daemonCrash 1 }]
+#guard (tr3.seqs.getD 2 []).map (·.t) == [200]
+#guard (tr3.seqs.getD 1 []).any (·.t == 190)
+#guard verdict (crashFrom 180 20) == ("accepted", true)
+#guard verdict (crashFrom 180 0) == ("rejected", false)
+-- Node 0 sees the peer leave at 210 ms: the crash cannot have taken effect only later.
+#guard verdict (crashFrom 230 20) == ("rejected", false)
+
+-- Faults that change nothing are consumed without a transition: while node 1's manager is down
+-- (it starts again at 240 ms), a kill of the node, a hang and its end; and a merge when the
+-- managers are in one part.
+def withFault (t : Nat) (o : Obs (Option String)) : Trace :=
+  withSeq tr3 2 fun os => os ++ [{ t, obs := o }]
+#guard (tr3.seqs.getD 1 []).all fun o => o.t ≤ 190 || 240 ≤ o.t
+#guard verdict (withFault 215 (.crash 1)) == ("accepted", true)
+#guard verdict (withFault 215 (.hang 1)) == ("accepted", true)
+#guard verdict (withFault 215 (.resume 1)) == ("accepted", true)
+#guard verdict (withFault 215 .merge) == ("accepted", true)
+-- But not while it runs: the crash would be one more step, and nothing resumes.
+#guard verdict (withFault 265 (.crash 1)) == ("rejected", false)
+#guard verdict (withFault 265 (.resume 1)) == ("rejected", false)
+#guard verdict (withFault 215 (.resume 0)) == ("rejected", false)
+
 /-- One node: two requests of its client, the first waiting for the local sync point (and
 answered when the node processes it), the second deleting the value. -/
 def b4 : Bounds := { nodes := 1, clientOps := 2 }

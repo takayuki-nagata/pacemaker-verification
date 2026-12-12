@@ -35,6 +35,13 @@ shutdown) is not modelled.
     Sending / Broadcasting attrd protocol version   protocol-to (attrd_messages.c:attrd_send_protocol)
     Update attribute A delay to / to remove delay   delay     (attrd_attributes.c)
     Query arrived from C, then the reply's lines    query     (attrd_ipc.c, attrd_messages.c)
+    Shutting down attribute manager                 daemon-crash, in the driver's sequence
+        (pacemaker-attrd.c:main): the manager stops by itself when it loses the CIB manager or
+        when pacemakerd stops it, and leaves its process group as its process ends
+
+and from corosync's log, also in the driver's sequence:
+
+    A new membership (RING) was formed. Members joined: ...    merge
 
 The line of a query does not name the attribute or the host asked for: they come from the
 driver, from the command `attrd_updater -n A -Q (-A | -N H)` it was running on that node
@@ -57,12 +64,23 @@ them). Value `(unset)`, `unset` and `(null)` mean no value (a client's value `un
 `(unset)` makes the run unsupported). A refused update-delay of an attribute the node does
 not know is taken to be for the node itself (the workload gives no `-N` with `-Y`). The
 driver's faults are timed when the driver began to inject or heal them (`begun`, or for
-runs recorded without it the start of the step that injected them): a kill or a thaw takes
-effect before the driver records the event. They are: a crash and
+runs recorded without it the start of the step that injected them), with the `span` in ms until
+it recorded the event: they take effect in between. Where a fault takes a node out of the
+membership, the span reaches to when corosync on the other nodes noticed, as until then they go
+on exchanging messages; a hang or a partition whose loss corosync did not notice before its heal,
+or soon after, is left out (for the model, it only delays messages). Where an attribute manager
+ends alone, killed or by itself, the span reaches to when the first peer logged that it left. (The
+span covers what the rest of the cluster did before it noticed; that the node itself logs nothing
+once it is dead or frozen is not checked.) They are: a crash and
 reboot or a fencing power-off is `crash`, a kill of pacemaker-attrd `daemon-crash` (of
 another daemon, nothing), a hang (or the freeze of the node a fence failure is to fence) and
-its heal `hang` and `resume` (none when the node was powered off meanwhile), a partition and
-its heal `partition` and `merge`, with the driver's groups as they are (an asymmetric
+its heal `hang` and `resume` (none when the node was powered off meanwhile), and a partition
+`partition`, with the driver's groups as they are. Nodes merge not when the driver heals a fault
+but when corosync forms a membership in which a node joins others: each such membership is one
+`merge`, from the first node's line about it to the last one's, whatever it ends (a partition, a
+hang, a reboot). A fault or a merge may change nothing for the attribute managers (a fenced node
+may be off already, a booting one runs no manager yet): the validator consumes those without a
+step where it can, and otherwise rejects the trace (`PcmkVerif.Model.Attrd.Trace`). (An asymmetric
 partition, a removal of a node, clearing failures, regular expressions and requests of
 several operations are not modelled: the run is unsupported, with the reason).
 
@@ -76,11 +94,12 @@ from __future__ import annotations
 
 import argparse
 import html
+import itertools
 import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -122,6 +141,16 @@ REGEX = re.compile(r"^Setting (\S+) to (.*)$")
 SYNC_TO = re.compile(r"^Syncing values to (.+)$")
 DELAY = re.compile(r"^Update attribute (\S+) (?:delay to (\d+)ms |to remove delay$)")
 QUERY = re.compile(r"^Query arrived from ")
+# The first lines of a manager.
+START = re.compile(r"^(Changed active directory to |Starting Pacemaker node attribute manager\b)")
+EXIT = re.compile(r"^Exiting pacemaker-attrd\b")
+SHUTDOWN = re.compile(r"^Shutting down attribute manager$")
+MEMBERSHIP = re.compile(r"^A new membership \((\S+)\) was formed\. Members"
+                        r"(?: joined:((?: \d+)+))?(?: left:((?: \d+)+))?")
+# The faults that can take a node out of the membership, besides a power-off.
+PARTING = ("crash-reboot", "hang", "partition", "fence-failure")
+# How long (ms) after the end of an attribute manager a peer's line about it still tells when.
+NOTICE = 1000
 REPLY_ATTR = re.compile(r"^Reply\s+<build_query_reply\b(.*?)/?>$")
 REPLY_NODE = re.compile(r"^Reply\s+<node\b(.*?)/>$")
 XML_ATTR = re.compile(r'(\w+)="([^"]*)"')
@@ -433,13 +462,21 @@ class Reducer:
             return {"t": t, "kind": "presumed", "peer": self.node(m[1])}
         return None
 
-    def driver_sequence(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def driver_sequence(self, events: list[dict[str, Any]], run: Run) -> list[dict[str, Any]]:
+        """The faults among the driver's `events`."""
+        rings = run.rings
         out: list[dict[str, Any]] = []
         hung: set[str] = set()
+        names = set(self.nodes)
+
+        def fault(t: int, until: int | None = None, **obs: Any) -> None:
+            """Add a fault that took effect between `t` and the driver's event `ev`, or
+            `until` (ms) if that is later."""
+            out.append(spanned(t, max(ev["t"] // 1_000_000, until or 0), **obs))
 
         def crash(t: int, node: str) -> None:
             hung.discard(node)
-            out.append({"t": t, "kind": "crash", "node": self.node(node)})
+            fault(t, loss(rings, t, None, {node}, names - {node}), kind="crash", node=self.node(node))
 
         step_start: dict[str, Any] | None = None
         for ev in events:
@@ -459,32 +496,144 @@ class Reducer:
                 if fid == "crash-reboot" and not heal:
                     crash(t, ev["node"])
                 elif fid == "daemon-crash" and not heal and ev.get("daemon") == "pacemaker-attrd":
-                    out.append({"t": t, "kind": "daemon-crash", "node": self.node(ev["node"])})
+                    fault(t, run.end(ev["node"], t, ev["t"] // 1_000_000), kind="daemon-crash",
+                          node=self.node(ev["node"]))
                 elif fid == "hang" or (fid == "fence-failure" and ev.get("node")):
                     # a fence failure freezes the node it is to fence for its window
                     node = ev["node"]
                     if not heal:
+                        left = loss(rings, t, run.healed(ev), {node}, names - {node})
+                        if left is None:
+                            continue  # not noticed (a delay), or the node was apart already
                         hung.add(node)
-                        out.append({"t": t, "kind": "hang", "node": self.node(node)})
+                        fault(t, left, kind="hang", node=self.node(node))
                     elif node in hung:  # not if it was powered off meanwhile
                         hung.discard(node)
-                        out.append({"t": t, "kind": "resume", "node": self.node(node)})
-                elif fid == "partition":
+                        fault(t, kind="resume", node=self.node(node))
+                elif fid == "partition" and not heal:
                     if ev.get("asymmetric"):
                         raise UnsupportedError("an asymmetric partition")
-                    if heal:
-                        out.append({"t": t, "kind": "merge"})
-                    else:
-                        groups = sorted(sorted(self.node(n) for n in g) for g in ev["groups"])
-                        out.append({"t": t, "kind": "partition", "groups": groups})
-        # a fault is timed when it began, and may be recorded after a later event
-        out.sort(key=lambda o: o["t"])
+                    groups = sorted(sorted(self.node(n) for n in g) for g in ev["groups"])
+                    left = max((x for g in ev["groups"]
+                                if (x := loss(rings, t, run.healed(ev), names - set(g), set(g)))
+                                is not None), default=None)
+                    if left is not None:  # else not noticed: a delay
+                        fault(t, left, kind="partition", groups=groups)
         return out
+
+    def stops(self, me: str, lines: list[dict[str, Any]], run: Run) -> list[dict[str, Any]]:
+        """When the attribute manager of node `me` stopped by itself, for the driver's sequence: it
+        leaves its process group as its process ends, after its last line."""
+        out = []
+        for i, ev in enumerate(lines):
+            if SHUTDOWN.match(ev["msg"]):
+                # Without the line of its exit, the manager's last line is the one before the next
+                # manager's, which the PID alone does not tell: after a reboot it may be the same.
+                pid = ev["pid"]
+                own = list(itertools.takewhile(
+                    lambda x, pid=pid: x["pid"] == pid and not START.match(x["msg"]),  # type: ignore[misc]
+                    lines[i:]))
+                end = next((x for x in own if EXIT.match(x["msg"])), own[-1])
+                t, last = ev["t"] // 1_000_000, end["t"] // 1_000_000
+                out.append(spanned(t, run.end(me, t, last), kind="daemon-crash", node=self.node(me)))
+        return out
+
+
+def spanned(t: int, until: int, **obs: Any) -> dict[str, Any]:
+    """An observation of the driver's sequence that took effect between `t` and `until` (ms)."""
+    return {"t": t, **obs, **({"span": until - t} if until > t else {})}
+
+
+class Run:
+    """What tells when the faults of a run took effect. It is read from the whole run: a fault near
+    the end of the trace may be noticed, or healed, only after it."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.rings = memberships(events)
+        nodes = {ev["node"] for ev in events if ev.get("type") == "power"}
+        # How long (ms) after the heal of a fault corosync may still notice a loss it was about to
+        # agree on: its consensus timeout, 1.2 times the token timeout, which is the 3000 ms of
+        # testbed/lab.py and 650 ms for each node beyond two; and some time to log it.
+        self.consensus = (3000 + 650 * max(0, len(nodes) - 2)) * 6 // 5 + 100
+        self.driver = [ev for ev in events if ev.get("src") == "driver"]
+        # when (ms) a manager logged that a peer's had left, and the peer
+        self.leaves = sorted((ev["t"] // 1_000_000, m[1]) for ev in events
+                             if str(ev.get("src")).endswith("/pacemaker-attrd")
+                             and (m := PEER.match(ev.get("msg", ""))) and m[2] != "now")
+
+    def healed(self, fault: dict[str, Any]) -> int | None:
+        """Until when (ms) corosync may notice a loss that the driver's event `fault` caused: some
+        time after its heal, but not after the next fault that can cause one; None if it was never healed."""
+        later = [ev for ev in self.driver if ev["t"] > fault["t"]]
+        heal = next((ev["t"] for ev in later if ev["type"] == "heal-all" or (
+            ev["type"] == "heal" and all(ev.get(k) == fault.get(k) for k in ("id", "node", "groups")))),
+            None)
+        if heal is None:
+            return None
+        after: list[int] = [ev.get("begun", ev["t"]) // 1_000_000 for ev in later if ev["t"] > heal and (
+            (ev["type"] == "fault" and ev.get("id") in PARTING)
+            or (ev["type"] == "power" and ev.get("state") == "off"))]
+        return min([int(heal) // 1_000_000 + self.consensus, *after])
+
+    def end(self, node: str, t: int, last: int) -> int:
+        """When (ms) the attribute manager of `node`, which began to end at `t` and did not end before
+        `last`, had left its process group: when the first peer said so, or `last` if none did."""
+        return next((x for x, peer in self.leaves if peer == node and t <= x <= last + NOTICE), last)
+
+
+class Ring(NamedTuple):
+    """What one node's corosync logged about a new membership: when (ms), the node, the
+    membership, and the nodes that joined and left it."""
+
+    t: int
+    node: str
+    ring: str
+    joined: set[str]
+    left: set[str]
+
+
+def memberships(events: list[dict[str, Any]]) -> list[Ring]:
+    """The memberships corosync formed, as every node logged them, by time."""
+    out = []
+    for ev in events:
+        node, _, prog = str(ev.get("src")).partition("/")
+        if prog == "corosync" and (m := MEMBERSHIP.match(ev.get("msg", ""))):
+            # the test bed's node<i> has the node ID i
+            joined, left = ({f"node{i}" for i in (x or "").split()} for x in (m[2], m[3]))
+            out.append(Ring(ev["t"] // 1_000_000, node, m[1], joined, left))
+    return sorted(out, key=lambda x: x.t)
+
+
+def loss(rings: list[Ring], t: int, until: int | None, gone: set[str], rest: set[str]) -> int | None:
+    """When (ms) the last of the nodes `rest` that did so noticed that the nodes `gone` had left
+    the membership, after a fault that parted them at `t`; None if they came back, the time `until`
+    passed, or the log ended, before any did."""
+    seen: dict[str, int] = {}
+    for x in rings:
+        if until is not None and x.t > until:
+            break
+        if x.t < t or x.node not in rest or x.node in seen:
+            continue
+        if x.left & gone:
+            seen[x.node] = x.t
+        elif x.joined & gone or not x.joined | x.left:
+            break  # `gone` joined again, or a membership formed anew without a change
+    return max(seen.values(), default=None)
+
+
+def merges(rings: list[Ring]) -> list[dict[str, Any]]:
+    """The memberships in which some node joined others, for the driver's sequence."""
+    out = []
+    for ring in sorted({x.ring for x in rings if x.joined - {x.node}}):
+        times = [x.t for x in rings if x.ring == ring]
+        out.append(spanned(min(times), max(times), kind="merge"))
+    return out
 
 
 def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     """The trace of a run's events (events.jsonl)."""
     driver = [ev for ev in events if ev.get("src") == "driver"]
+    run = Run(events)
     cut = next((ev["t"] for ev in driver if ev.get("type") == "activity-end"),
                next((ev["t"] for ev in driver if ev.get("type") == "heal-all"), None))
     if cut is not None:
@@ -496,13 +645,17 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
         raise UnsupportedError("no nodes")
     r = Reducer(nodes)
     r.driver_commands(driver)
-    seqs = []
+    seqs: list[list[dict[str, Any]]] = []
+    faults: list[dict[str, Any]] = []
     for n in nodes:
         lines = [ev for ev in events
                  if ev.get("type") == "log" and ev.get("src") == f"{n}/pacemaker-attrd" and "msg" in ev]
         lines.sort(key=lambda ev: ev["seq"])
         seqs.append(r.node_sequence(n, lines))
-    seqs.append(r.driver_sequence(driver))
+        faults += r.stops(n, lines, run)
+    faults += r.driver_sequence(driver, run) + merges(memberships(events))
+    # a fault is timed when it began, and may be recorded after a later event
+    seqs.append(sorted(faults, key=lambda o: (o["t"], o["kind"])))
     others = sorted(r.attrs - {PROTOCOL_ATTR})
     number = {PROTOCOL_ATTR: 0} | {a: i + 1 for i, a in enumerate(others)}
     for seq in seqs:

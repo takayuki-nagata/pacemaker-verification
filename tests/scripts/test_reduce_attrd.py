@@ -35,6 +35,13 @@ class Events:
                             "msg": msg, "t": t * MS, "pid": pid, "seq": seq, "sev": sev})
         return self
 
+    def ring(self, t: int, ring: str, change: str, *hosts: str) -> Events:
+        """corosync on each of `hosts` forms the membership `ring`, 1 ms after one another."""
+        for i, h in enumerate(hosts):
+            self.events.append({"type": "log", "src": f"{h}/corosync", "host": h, "t": (t + i) * MS,
+                                "msg": f"A new membership ({ring}) was formed. Members{change}"})
+        return self
+
     def driver(self, type: str, t: int, **fields: Any) -> Events:
         self.events.append({"src": "driver", "type": type, "t": t * MS, **fields})
         return self
@@ -352,44 +359,111 @@ class Lines(unittest.TestCase):
 
 
 class Driver(unittest.TestCase):
+    def faults(self, ev: Events) -> list[dict[str, Any]]:
+        """The driver's sequence, the last."""
+        seq: list[dict[str, Any]] = reduce(ev.events)["sequences"][-1]
+        return seq
+
     def test_faults(self) -> None:
         ev = Events().nodes("node1", "node2", "node3")
         ev.driver("fault", 1, id="crash-reboot", node="node1")
         ev.driver("heal", 2, id="crash-reboot", node="node1")
         ev.driver("fault", 3, id="daemon-crash", node="node2", daemon="pacemaker-attrd")
         ev.driver("fault", 4, id="daemon-crash", node="node2", daemon="pacemaker-based")
-        ev.driver("fault", 5, id="hang", node="node3")
-        ev.driver("heal", 6, id="hang", node="node3")
-        ev.driver("fault", 7, id="fence-failure", node="node2", mode="late")
-        ev.driver("power", 8, node="node2", state="off", reason="fencing")
-        ev.driver("power", 9, node="node2", state="on", reason="fencing reboot")
-        ev.driver("heal", 10, id="fence-failure", node="node2", mode="late")
-        ev.driver("fault", 11, id="fence-failure", mode="fail")
-        ev.driver("fault", 12, id="partition", groups=[["node3"], ["node2", "node1"]])
-        ev.driver("heal", 13, id="partition", groups=[["node3"], ["node2", "node1"]])
-        ev.driver("fault", 14, id="delay", node="node1", ms=50)
-        ev.driver("heal-all", 15)
-        ev.driver("fault", 16, id="crash-reboot", node="node1")
-        ev.log("node1", "Lost attribute writer node2", 17)
-        trace = reduce(ev.events)
-        self.assertEqual(obs(trace, 0), [])
-        self.assertEqual(obs(trace, 3), [
-            {"kind": "crash", "node": 0},
-            {"kind": "daemon-crash", "node": 1},
-            {"kind": "hang", "node": 2},
-            {"kind": "resume", "node": 2},
-            {"kind": "hang", "node": 1},
-            {"kind": "crash", "node": 1},
-            {"kind": "partition", "groups": [[0, 1], [2]]},
-            {"kind": "merge"},
+        ev.driver("fault", 10, id="hang", node="node3")
+        ev.ring(18, "1.a", " left: 3", "node1", "node2")
+        ev.driver("heal", 20, id="hang", node="node3")
+        ev.ring(21, "1.b", " joined: 3", "node1", "node2")
+        ev.ring(23, "1.b", " joined: 1 2", "node3")
+        ev.driver("fault", 30, id="fence-failure", node="node2", mode="late")
+        ev.ring(38, "1.c", " left: 2", "node1", "node3")
+        ev.driver("power", 40, node="node2", state="off", reason="fencing")
+        ev.driver("power", 41, node="node2", state="on", reason="fencing reboot")
+        ev.ring(45, "1.d", " joined: 2", "node1")
+        ev.driver("heal", 46, id="fence-failure", node="node2", mode="late")
+        ev.driver("fault", 47, id="fence-failure", mode="fail")
+        ev.driver("fault", 50, id="partition", groups=[["node3"], ["node2", "node1"]])
+        ev.ring(57, "1.e", " left: 3", "node1", "node2")
+        ev.ring(59, "3.e", " left: 1 2", "node3")
+        ev.driver("heal", 60, id="partition", groups=[["node3"], ["node2", "node1"]])
+        ev.ring(65, "1.f", " joined: 3", "node1")
+        ev.driver("fault", 70, id="delay", node="node1", ms=50)
+        ev.driver("heal-all", 75)
+        ev.driver("fault", 80, id="crash-reboot", node="node1")
+        ev.ring(81, "1.10", " joined: 3", "node1")
+        ev.log("node1", "Lost attribute writer node2", 82)
+        self.assertEqual(reduce(ev.events)["sequences"][0], [])
+        self.assertEqual(self.faults(ev), [
+            {"t": 1, "kind": "crash", "node": 0},
+            {"t": 3, "kind": "daemon-crash", "node": 1},
+            {"t": 10, "kind": "hang", "node": 2, "span": 9},
+            {"t": 20, "kind": "resume", "node": 2},
+            {"t": 21, "kind": "merge", "span": 2},
+            {"t": 30, "kind": "hang", "node": 1, "span": 9},
+            {"t": 40, "kind": "crash", "node": 1},
+            {"t": 45, "kind": "merge"},
+            {"t": 50, "kind": "partition", "groups": [[0, 1], [2]], "span": 9},
+            {"t": 65, "kind": "merge"},
         ])
-        self.assertEqual([o["t"] for o in trace["sequences"][3]], [1, 3, 5, 6, 7, 8, 12, 13])
+
+    def test_unnoticed(self) -> None:
+        """A hang or a partition that ends before corosync notices it only delays messages."""
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="hang", node="node2")
+        ev.driver("heal", 15, id="hang", node="node2")
+        ev.ring(16, "1.a", "", "node1", "node2")  # formed anew, without a change
+        ev.driver("fault", 20, id="partition", groups=[["node1"], ["node2"]])
+        ev.driver("heal", 25, id="partition", groups=[["node1"], ["node2"]])
+        self.assertEqual(self.faults(ev), [])
+        # a later loss of the node does not belong to them, though nothing is logged in between
+        ev.driver("fault", 30, id="crash-reboot", node="node2")
+        ev.ring(38, "1.c", " left: 2", "node1")
+        self.assertEqual(self.faults(ev), [{"t": 30, "kind": "crash", "node": 1, "span": 8}])
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="hang", node="node2")
+        ev.driver("heal", 15, id="hang", node="node2")
+        ev.ring(15 + 3700 + 1,  # 1.2 times the token timeout, and 100 ms
+                 "1.a", " left: 2", "node1")
+        self.assertEqual(self.faults(ev), [])
+
+    def test_noticed_after_the_heal(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="hang", node="node2")
+        ev.driver("heal", 15, id="hang", node="node2")
+        ev.ring(17, "1.a", " left: 2", "node1")
+        self.assertEqual(self.faults(ev), [{"t": 10, "kind": "hang", "node": 1, "span": 7},
+                                          {"t": 15, "kind": "resume", "node": 1}])
+
+    def test_next_fault(self) -> None:
+        """After the heal, a loss belongs to the next fault, if that can cause one."""
+        for fid, kinds in (("delay", ["hang", "resume"]), ("crash-reboot", ["crash"])):
+            ev = Events().nodes("node1", "node2")
+            ev.driver("fault", 10, id="hang", node="node2")
+            ev.driver("heal", 5000, id="hang", node="node2")
+            ev.driver("fault", 5100, id=fid, node="node2")
+            ev.ring(6000, "1.a", " left: 2", "node1")
+            self.assertEqual([o["kind"] for o in self.faults(ev)], kinds)
+
+    def test_off_already(self) -> None:
+        """A fenced node that had crashed before: its return is not a loss."""
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="crash-reboot", node="node2")
+        ev.ring(18, "1.a", " left: 2", "node1")
+        ev.driver("power", 19, node="node2", state="off", reason="fencing")
+        ev.ring(25, "1.b", " joined: 2", "node1")
+        ev.ring(40, "1.c", " left: 2", "node1")
+        self.assertEqual(self.faults(ev), [
+            {"t": 10, "kind": "crash", "node": 1, "span": 8},
+            {"t": 19, "kind": "crash", "node": 1},
+            {"t": 25, "kind": "merge"}])
 
     def test_fault_times(self) -> None:
-        """A fault is timed when the driver began it: `begun`, else its step's start."""
+        """A fault is timed from when the driver began it (`begun`, else its step's start) to
+        when it recorded it."""
         ev = Events().nodes("node1", "node2")
         ev.driver("fault", 10, id="daemon-crash", node="node1", daemon="pacemaker-attrd", begun=8 * MS)
         ev.driver("step-start", 20, step=1, fault={"id": "hang", "node": "node2"})
+        ev.ring(24, "1.a", " left: 2", "node1")
         ev.driver("fault", 25, id="hang", node="node2")
         ev.driver("step-end", 26, step=1)
         ev.driver("step-start", 30, step=2, wait="settled")
@@ -399,10 +473,58 @@ class Driver(unittest.TestCase):
         # recorded after a power-off that came while it was being injected
         ev.driver("power", 60, node="node2", state="off", reason="fencing")
         ev.driver("fault", 61, id="partition", groups=[["node1"], ["node2"]], begun=59 * MS)
-        trace = reduce(ev.events)
-        self.assertEqual([(o["kind"], o["t"]) for o in trace["sequences"][2]],
-                         [("daemon-crash", 8), ("hang", 20), ("resume", 40), ("crash", 50),
-                          ("partition", 59), ("crash", 60)])
+        ev.ring(67, "1.b", " left: 2", "node1")
+        self.assertEqual([(o["kind"], o["t"], o.get("span", 0)) for o in self.faults(ev)],
+                         [("daemon-crash", 8, 2), ("hang", 20, 5), ("resume", 40, 5), ("crash", 50, 0),
+                          ("partition", 59, 8), ("crash", 60, 7)])
+
+    def test_stops(self) -> None:
+        """A manager that stops by itself leaves as its process ends, after its last line: when a
+        peer first says so. The next manager may have the same PID."""
+        ev = Events().nodes("node1", "node2", "node3")
+        ev.log("node2", "Lost connection to the CIB manager, shutting down", 4)
+        ev.log("node2", "Shutting down attribute manager", 5)
+        ev.log("node2", "Exiting pacemaker-attrd | with status 0", 9)
+        ev.log("node2", "Changed active directory to /", 4999)
+        ev.log("node2", "Starting Pacemaker node attribute manager", 5000)
+        ev.log("node2", "Connecting", 5001)
+        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 4}])
+        ev.log("node1", "Node node3[3] is no longer a peer", 10)
+        ev.log("node1", "Node node2[2] is no longer a peer", 15)
+        ev.log("node3", "Node node2[2] is no longer a peer", 16)
+        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 10}])
+
+    def test_stops_without_exit(self) -> None:
+        """Without the line of its exit, a manager's last line is the one before the next
+        manager's: before a new PID, or before the start."""
+        for pid in (10, 11):
+            ev = Events().nodes("node1")
+            ev.log("node1", "Shutting down attribute manager", 5)
+            ev.log("node1", "Bye", 7)
+            ev.log("node1", "Changed active directory to /", 4999, pid=pid)
+            ev.log("node1", "Starting Pacemaker node attribute manager", 5000, pid=pid)
+            ev.log("node1", "Connecting", 5001, pid=pid)
+            self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2}])
+
+    def test_kill_noticed(self) -> None:
+        """A killed manager has left when a peer says so; a line long after tells nothing."""
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="daemon-crash", node="node2", daemon="pacemaker-attrd")
+        ev.log("node1", "Node node2[2] is no longer a peer", 13)
+        ev.driver("fault", 3000, id="daemon-crash", node="node2", daemon="pacemaker-attrd")
+        ev.log("node1", "Node node2[2] is no longer a peer", 9000)
+        self.assertEqual(self.faults(ev), [
+            {"t": 10, "kind": "daemon-crash", "node": 1, "span": 3},
+            {"t": 3000, "kind": "daemon-crash", "node": 1}])
+
+    def test_loss_after_the_cut(self) -> None:
+        """The trace ends before corosync notices the last fault, and before nodes merge again."""
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="hang", node="node2")
+        ev.driver("activity-end", 15)
+        ev.ring(18, "1.a", " left: 2", "node1")
+        ev.ring(30, "1.b", " joined: 2", "node1")
+        self.assertEqual(self.faults(ev), [{"t": 10, "kind": "hang", "node": 1, "span": 8}])
 
     def test_cut(self) -> None:
         """The trace ends at the end of the activity, before every fault is healed."""

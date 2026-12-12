@@ -15,7 +15,8 @@ it:
 
 with one sequence per node (node `i` is the `i`-th of the run's nodes, sorted by name) and
 the driver's last. Attribute 0 is `#attrd-protocol`, and attributes `1..a` the others.
-Each observation is an object with its time `t` in milliseconds and its `kind`:
+Each observation is an object with its time `t` in milliseconds, optionally the `span` of
+milliseconds after `t` within which it happened (for the driver's faults), and its `kind`:
 
     set (attr, host, old, new)       same (attr, host, value)    kept (attr, host, mine, theirs)
     processed (task, peer)           peer (node, joined)
@@ -176,7 +177,10 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
 def parseObs (j : Json) : Except String Timed := do
   let t ← field j "t"
   let kind : String ← field j "kind"
-  pure { t, obs := ← parseKind j kind }
+  let span : Nat ← match j.getObjVal? "span" with
+    | .ok _ => field j "span"
+    | .error _ => pure 0
+  pure { t, span, obs := ← parseKind j kind }
 
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do
@@ -218,7 +222,9 @@ def kindJson : Kind → Json
 def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json
   | _, _, [] => []
   | s, c, .skip i :: w => match (v.skip c s)[i]? with
-    | some c' => Json.mkObj [("event", "query")] :: events v s c' w
+    | some c' =>
+      let what := if c'.pos.getLast? == c.pos.getLast? then "query" else "idle-fault"
+      Json.mkObj [("event", what)] :: events v s c' w
     | none => []
   | s, c, .step k i :: w => match (v.gen s k)[i]? with
     | some (e, t) => match v.step c s e t with

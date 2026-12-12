@@ -8,7 +8,9 @@ import PcmkVerif.Model.Attrd.Cluster
 What a run of the test bed shows of the attribute managers, as the model can say it: for
 every node, the sequence of its attribute manager's log lines that the model follows (one
 `Obs` each, in the node's order), and one more sequence of the faults the driver injected.
-Each observation carries the time it was logged, in milliseconds.
+Each observation carries the time it was logged, in milliseconds; a fault carries the span of
+time in which it took effect (`Timed.span`): the driver needs a moment to inject it, and the
+nodes that stay together go on exchanging messages until corosync notices the loss.
 
 A transition of the model makes the observations of `project`: the notes its handler logged
 (`Note`), the delivery it processed (`Processed <task> request from peer`, or a peer that
@@ -23,7 +25,8 @@ sequences they belong to (except that a run of values, which Pacemaker logs in t
 a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences
 it keeps the order of the times at which the steps began, that is, of the first observation of
 each: a step may be taken only when no sequence still has an observation logged more than a
-millisecond before that (`Config.inOrder`), as times are cut to milliseconds. The later
+millisecond before that (`Config.inOrder`), as times are cut to milliseconds, or a fault that
+had taken effect by then. The later
 observations of a step are not compared: a handler may take several milliseconds, while other
 nodes take steps of their own. The steps of a run, ordered by when they began, are a run, as
 what a step receives was sent by a step that began before it. (This takes the first line of a
@@ -38,7 +41,9 @@ Pacemaker compares values), and the monitor compares values through that table. 
 looser than Pacemaker for the answers to queries: an unchanged value keeps the case it was
 first set with, which the monitor does not check. It learns
 which request of the trace is which request of the model when it consumes a client's
-request.
+request. A fault of the trace that changes nothing in the model's state is consumed without a
+transition (`Config.idleFaults`): the kill of a node whose attribute manager is already down,
+say, or parts of corosync's membership merging when the running attribute managers are in one.
 
 What the reducer of the test bed's traces must bridge, and what makes a trace rejected
 rather than accepted wrongly:
@@ -46,7 +51,10 @@ rather than accepted wrongly:
 * a partition's groups are those of the attribute managers' process group that split, and
   one merge of the model stands for each `merge`: the reducer passes the driver's groups of
   corosync nodes on as they are, so a partition while a node's manager is down or a node is
-  already apart is rejected, as is a heal that joins three parts at once;
+  already apart is rejected, as is a new membership that joins three parts at once, or one
+  that joins a node without a manager to one of two parts (the model would merge the two);
+* the span of a crash or a hang is also that of the faulty node: a step of that node within it
+  would be accepted, though the node was dead or frozen;
 * a step with undefined behaviour (`Out.ub`) logs what came before that, and sends nothing,
   though Pacemaker may have sent what came before it: traces where a peer received that are
   rejected;
@@ -128,11 +136,14 @@ inductive Obs (V : Type) where
   | query (attr : AttrId) (host : Option NodeId) (values : List (NodeId × V))
   deriving BEq, Hashable, Repr
 
-/-- An observation with the time it was logged, in milliseconds.
+/-- An observation with the time it was logged, in milliseconds. What it shows happened
+between `t` and `t + span`: `span` is 0 for a line of a log, and for a fault reaches from when
+the driver began to inject it to when it had taken effect.
 
 upstream: none (the observations trace validation compares) -/
 structure Timed where
   t : Nat
+  span : Nat := 0
   obs : Obs (Option String)
   deriving BEq, Hashable, Repr
 
@@ -305,12 +316,12 @@ def Config.head (tr : Trace) (c : Config) (j : Nat) : Option Timed :=
   (tr.seqs.getD j [])[c.pos.getD j 0]?
 
 /-- Whether a step that began at `t`, or a query at `t`, may be consumed now: no sequence
-still has an observation logged more than a millisecond before.
+still has an observation that happened (`Timed.span`) more than a millisecond before.
 
 upstream: none (the monitor of trace validation) -/
 def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
   (List.range tr.seqs.length).all fun j => match c.head tr j with
-    | some o => t ≤ o.t + 1
+    | some o => t ≤ o.t + o.span + 1
     | none => true
 
 /-- Whether an observation may be logged out of the model's order within a run of values
@@ -415,6 +426,22 @@ def Config.queries (tr : Trace) (c : Config) (s : State) : List Config :=
         c.inOrder tr o.t
     then some { c with pos := c.pos.modify n (· + 1) } else none
 
+/-- The driver's next observation, consumed without a transition, if it is a fault that changes
+nothing in the state: a crash or a hang of a node whose attribute manager is down, or its
+resuming (the manager starts in a later step, `boot`), and a merge when the running attribute
+managers are in one part (corosync's nodes merge, whether they run one or not).
+
+upstream: none (the monitor of trace validation) -/
+def Config.idleFaults (tr : Trace) (c : Config) (s : State) : List Config :=
+  match c.head tr tr.nodes with
+  | some o =>
+    let idle := match o.obs with
+      | .crash n | .daemonCrash n | .hang n | .resume n => (s.node n).status = .down
+      | .merge => s.parts.length ≤ 1
+      | _ => false
+    if idle && c.inOrder tr o.t then [{ c with pos := c.pos.modify tr.nodes (· + 1) }] else []
+  | none => []
+
 /-- The client request that the next observation of node `n` shows, as a kind of event the
 bounds allow.
 
@@ -465,7 +492,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
       clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
     (kindsWith clients b s).filter (c.worth tr)
   step c s e _ := c.consume tr (project tr.nodes s e)
-  skip c s := c.queries tr s
+  skip c s := c.queries tr s ++ c.idleFaults tr s
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
   progress c := c.pos.foldl (· + ·) 0
 
