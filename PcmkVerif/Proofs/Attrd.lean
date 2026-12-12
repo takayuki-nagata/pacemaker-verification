@@ -157,16 +157,16 @@ theorem flush_reaches (b : Bounds) : ∀ (fuel : Nat) (s : State), Reaches b s (
       exact .step e (List.mem_of_find?_eq_some hf) (flush_reaches b fuel t)
     · exact .refl s
 
-/-- Follow a run from `s`: at each step, the first event of `next` whose action passes the
-step's test, after which corosync orders what was sent (`flush`, as many messages as one
+/-- Follow a run from `s`: at each step, the first event of `next` that passes the step's
+test, after which corosync orders what was sent (`flush`, as many messages as one
 step sends in the runs below). -/
-def follow (b : Bounds) (s : State) : List (Action → Bool) → Option State
+def follow (b : Bounds) (s : State) : List (Event → Bool) → Option State
   | [] => some s
-  | p :: ps => match (next b s).find? (fun (e, _) => p e.action) with
+  | p :: ps => match (next b s).find? (fun (e, _) => p e) with
     | some (_, t) => follow b (flush b 8 t) ps
     | none => none
 
-theorem follow_reaches (b : Bounds) (ps : List (Action → Bool)) :
+theorem follow_reaches (b : Bounds) (ps : List (Event → Bool)) :
     ∀ (s u : State), follow b s ps = some u → Reaches b s u := by
   induction ps with
   | nil => intro s u h; cases h; exact .refl s
@@ -189,20 +189,23 @@ def disagrees (s : Option State) : Bool :=
 
 /-- The steps of the run of F-0007, with 2 nodes, 2 client requests and one crash of an
 attribute manager: node 0 sets attribute 1 for itself to 1 and both nodes apply it; node 1's
-attribute manager crashes, joins node 0's part again, connects and starts; node 0 removes node 1's
-values, learns that node 1 joined and sends it every value; node 1 learns of node 0 and
-applies its own protocol messages, which start an election, and loses to node 0; node 0
-processes node 1's protocol messages and its no-vote; a client of node `m` sets the value to
-2; node 0 wins; and both nodes process everything that is left. -/
-def overwriteSteps (m : NodeId) : List (Action → Bool) :=
-  let update (n v : NodeId) : Action → Bool
+attribute manager crashes, joins node 0's part again, connects and starts; node 0 removes
+node 1's values, learns that node 1 joined and sends it every value; node 1 learns of node 0
+and applies its own protocol messages, which start an election; node 0 processes node 1's
+protocol messages and its vote, which it beats, and votes itself; node 1 applies node 0's
+values, counts its own vote, loses to node 0's and says so; a client of node `m` sets the
+value to 2; node 0 processes its own vote, the values node 1 sent back and node 1's no-vote,
+and wins; and both nodes process everything that is left. -/
+def overwriteSteps (m : NodeId) : List (Event → Bool) :=
+  let update (n v : NodeId) : Event → Bool := fun e => match e.action with
     | .update n' 1 0 (some v') none => n' == n && v' == v | _ => false
-  let deliver (n : NodeId) : Action → Bool | .deliver n' _ => n' == n | _ => false
-  [update 0 1, deliver 0, deliver 1, (· matches .daemonCrash 1), (· matches .boot 1 [0]),
-   (· matches .connect 1), (· matches .start 1), deliver 0, deliver 0, deliver 1, deliver 1,
-   deliver 1, (· matches .lose 1 0),
-   deliver 0, deliver 0, deliver 0, update m 2, (· matches .win 0),
-   deliver 0, deliver 0, deliver 1, deliver 0, deliver 1, deliver 1, deliver 1]
+  let deliver (n : NodeId) (choice := false) : Event → Bool := fun e => match e.action with
+    | .deliver n' _ => n' == n && e.choice == choice | _ => false
+  [update 0 1, deliver 0, deliver 1, (·.action matches .daemonCrash 1),
+   (·.action matches .boot 1 [0]), (·.action matches .connect 1), (·.action matches .start 1),
+   deliver 0, deliver 0, deliver 1, deliver 1, deliver 1,
+   deliver 0, deliver 0, deliver 0, deliver 1, deliver 1, deliver 1 true, update m 2,
+   deliver 0, deliver 0, deliver 0, deliver 0, deliver 0, deliver 1, deliver 1, deliver 1]
 
 /-- The bounds of the run of F-0007. -/
 def overwriteBounds : Bounds := { nodes := 2, clientOps := 2, daemonCrash := 1 }

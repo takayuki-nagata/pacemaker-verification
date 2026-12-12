@@ -8,8 +8,7 @@ import PcmkVerif.Spec.Attrd
 
 The global state of a cluster of attribute managers and its events, as a transition system
 for `PcmkVerif.Model.Explore`. One event is one step of one node (processing its next
-delivery, a client's request, a timer) or of the environment (a fault, the end of an
-election).
+delivery, a client's request, a timer) or of the environment (a fault).
 
 **Delivery.** corosync is assumed to agree on the membership and to deliver the messages
 within one membership in one order (`Spec.Attrd.DeliveryAgreed`). The model realizes this by
@@ -31,33 +30,15 @@ broadcasts, up to the number all its nodes may miss (`droppable`), is dropped fr
 of every node of the group alike (`Event.dropped`). Each group still delivers a prefix of one
 common sequence (`Spec.Attrd.DeliveryAgreed`).
 
-**Election.** The election of the writer (`lib/cluster/election.c`, whose votes compare
-the nodes' CPU time) is not modelled message by message. A node that has an election in
-progress may win when no other node of its part has won (`win`). A node that has not lost
-may lose to any other node of its part that has won or has an election in progress
-(`lose`), as `election_count_vote` makes a node that counts a vote it loses to lost, in any
-state: upstream, the loser presumes that the node whose vote beat it is the writer
-(`attrd_handle_election_op`), which need not be the node that wins in the end. The other
-node counts the loser's no-vote once (no second `lose` to it while the first no-vote is
-pending). A node that has won and counts the vote of a loser that voted, which it beats, votes again
-(`election_count_vote` answers `election_start`, and the writer is forgotten): its election
-is in progress again, and it must win again. A node that has lost, or never voted, may start
-voting again while another node of its part has an election in progress (`revote`), as when
-it counts a vote it beats: it forgets the writer (`Unsetting writer`); left out is the same
-on a stale vote of a node that no longer votes. A node that has won may also win again while
-another node of its part has an election in progress, which over-approximates a new round
-that the writer wins. A node wins only once it has processed the answers of the nodes that lost to it: a node that loses
-sends the winner a message (`noVote`, as `election_count_vote` answers a vote it loses to),
-and the winner may win once no such message is pending, in its inbox or in a loser's
-outbox, whatever follows it there. The no-vote waits in the loser's outbox behind what the
-loser sent before. Its synchronization is thus ordered after what came before those answers, as in
-corosync's order, and may overwrite on the others what came after. Left out: a win that
-completes on a loss of a peer reported outside corosync's order of messages, and the
-election's timeout (120 s). A win that no loss preceded needs no such message, though in C
-every win follows a vote the winner counts: this lets a node that is alone win earlier
-(with no peer to disagree with), and in a part of several nodes the last win of an election
-always follows the losses of the others. A node that wins sends every value to every node
-(`attrd_election_cb`).
+**Election.** The messages of the election of the writer (`lib/cluster/election.c`) are
+messages like the others (`Msg.vote`, `Msg.noVote`), and a node counts them as it processes
+them (`handleElectionOp`). Which of two candidates beats the other is a choice of the step
+that counts the vote (`Event.choice`, see `Ctx`), so the model has the runs of every
+comparison, and more. An election in which a vote stays away ends with its timeout (120 s):
+in the model (`electionTimeout`), only when the running nodes have nothing left to process
+or to order and no node is starting, which assumes that they need less time than that. Left
+out: a timeout just after a message was sent that is still under way (the states this leads
+to are mostly those of taking the timeout first, but a trace of such a run is rejected).
 
 **Membership.** What the attribute manager sees as membership is its process group: a
 peer is lost when its attribute manager leaves the group, whether its node failed or only
@@ -158,9 +139,7 @@ inductive Action where
       (wait : Option SyncPoint)
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
-  | win (node : NodeId)
-  | lose (node : NodeId) (to : NodeId)
-  | revote (node : NodeId)
+  | electionTimeout (node : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId)
   | connect (node : NodeId)
@@ -181,8 +160,9 @@ structure Event where
   /-- For a split of the membership: the nodes that missed the latest messages of the
   nodes they parted from, and how many. -/
   dropped : List (NodeId × Nat) := []
-  /-- For the delivery of an update-delay request: whether the delay changed (see `Ctx`). -/
-  delayChanged : Bool := false
+  /-- For the delivery of an update-delay request, whether the delay changed; of another
+  node's vote, whether the node lost to it (see `Ctx`). -/
+  choice : Bool := false
   /-- What the step logged (`Note`), on the node that took it. -/
   notes : List Note := []
   deriving Repr
@@ -280,9 +260,9 @@ answers or sends anything: what the handler did is discarded, the behaviour reco
 the daemon stopped, to start again later (`boot`).
 
 upstream: none (one step of one node) -/
-def State.run (s : State) (n : NodeId) (h : M Unit) (delayChanged := false) :
+def State.run (s : State) (n : NodeId) (h : M Unit) (choice := false) :
     State × List (Nat × Bool) × List Note :=
-  let (node, out) := runOn n (s.node n) h delayChanged
+  let (node, out) := runOn n (s.node n) h choice
   if out.ub then ({ s with ub := true }.stop n, [], [])
   else ((s.setNode n node).emit n out, out.acks, out.notes)
 
@@ -301,7 +281,7 @@ def initial (bounds : Bounds) : State :=
   let values := ids.map fun h => ({ attr := protocolAttr, host := h, value := protocol } : Entry)
   let node (n : NodeId) : Node :=
     { values, attrs := [protocolAttr], writer := some 0,
-      election := if n = 0 then .won else .lost,
+      election := if n = 0 then .won else .lost, round := if n = 0 then 1 else 0, peers := ids,
       protocolPeers := ids }
   { nodes := ids.map node, parts := if ids.isEmpty then [] else [ids],
     views := ids.map fun _ => ids, budget := bounds }
@@ -379,7 +359,7 @@ def State.cuts2 (s : State) (g h : List NodeId) : List (State × List (NodeId ×
   (s.cuts g h).flatMap fun (s, d) => (s.cuts h g).map fun (s, d') => (s, d ++ d')
 
 /-- A kind of event, with the choices that `next` enumerates fixed except the drops at a split
-and the outcome of an update-delay delivery: the transitions of one kind (`gen`) are computed
+and the choice of a delivery: the transitions of one kind (`gen`) are computed
 apart, so that trace validation computes only those its observations allow.
 
 upstream: none (the events of the transition system) -/
@@ -390,9 +370,7 @@ inductive Kind where
       (wait : Option SyncPoint)
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
-  | win (node : NodeId)
-  | lose (node : NodeId) (to : NodeId)
-  | revote (node : NodeId)
+  | electionTimeout (node : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId)
   | connect (node : NodeId)
@@ -431,28 +409,10 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let orders := ids.filter (fun n => !(s.node n).outbox.isEmpty &&
     (s.node n).status != .down && (s.node n).status != .hung) |>.map .order
   let timeouts := running.flatMap fun n => (s.node n).expected.map fun e => Kind.timeout n e.callid
-  let elections := running.flatMap fun n =>
-    let node := s.node n
-    let part := s.partOf n
-    let others := part.filter fun m => m != n && (s.node m).election = .won
-    let inProgress := part.any fun m => (s.node m).election = .inProgress
-    -- a no-vote to n not yet processed: in n's inbox, or in the outbox of a node of its part
-    let noVotePending := node.inbox.any (fun
-      | .msg _ .noVote _ => true
-      | _ => false) ||
-      part.any fun m => (s.node m).outbox.any (· == (some n, .noVote))
-    (if others.isEmpty && !noVotePending &&
-        (node.election = .inProgress || (node.election = .won && inProgress))
-     then [Kind.win n] else []) ++
-    (if node.election = .lost then [] else
-      (part.filter fun w => w != n &&
-          ((s.node w).election = .won || (s.node w).election = .inProgress) &&
-          -- w counts n's no-vote once
-          !(s.node w).inbox.any (· == .msg n .noVote true) &&
-          !node.outbox.any (· == (some w, .noVote))).map (Kind.lose n)) ++
-    (if (node.election = .lost || node.election = .none) &&
-        part.any (fun m => m != n && (s.node m).election = .inProgress)
-     then [Kind.revote n] else [])
+  let idle := (running.all fun n => (s.node n).inbox.isEmpty && (s.node n).outbox.isEmpty) &&
+    s.nodes.all fun n => n.status != .joining && n.status != .connected
+  let elections := if !idle then [] else
+    running.filter (fun n => (s.node n).election = .inProgress) |>.map .electionTimeout
   let crashes := if s.budget.crashReboot = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down) |>.map .crash
   let boots := ids.filter (fun n => (s.node n).status = .down) |>.flatMap fun n =>
@@ -487,13 +447,16 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
     match (s.node n).inbox with
     | d :: rest =>
       let s' := s.setNode n { s.node n with inbox := rest }
-      -- An update-delay request may or may not change the delay the node has (see `Ctx`).
+      -- An update-delay request may or may not change the delay the node has, and the node
+      -- may or may not lose to another node's vote (see `Ctx`).
       let choices := match d with
         | .msg _ (.update (.delay ..) ..) _ => [false, true]
+        | .msg src (.vote _) _ => if src != n && (s.node n).peers.contains src
+            then [false, true] else [false]
         | _ => [false]
       choices.map fun c =>
         let (t, acks, notes) := s'.run n (deliver d) c
-        ({ action := .deliver n d, acks, notes, delayChanged := c }, t)
+        ({ action := .deliver n d, acks, notes, choice := c }, t)
     | [] => []
   | .order n => [({ action := .order n, acks := [] }, s.order n)]
   | .update n a h v w =>
@@ -516,24 +479,9 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
   | .timeout n c =>
     let (t, acks, notes) := s.run n (confirmationTimeout c)
     [({ action := .timeout n c, acks, notes }, t)]
-  | .win n =>
-    let (t, acks, notes) := s.run n electionCb
-    [({ action := .win n, acks, notes }, t)]
-  | .lose n w =>
-    let node := s.node n
-    -- A winner counts `n`'s vote, which it beats: it votes again (election_start, which
-    -- forgets the writer) and, winning, syncs its values again (attrd_election_cb). A node
-    -- still voting counts it. (A node that never voted sends only its no-vote, which w does
-    -- not count.)
-    let s := if (s.node w).election = .won && node.election != .none then
-      s.setNode w { s.node w with election := .inProgress, writer := none } else s
-    -- the no-vote goes through corosync like n's other messages, after them
-    [({ action := .lose n w, acks := [] },
-      s.setNode n { node with election := .lost, writer := some w,
-                              outbox := node.outbox ++ [(some w, .noVote)] })]
-  | .revote n =>
-    [({ action := .revote n, acks := [] },
-      s.setNode n { s.node n with election := .inProgress, writer := none })]
+  | .electionTimeout n =>
+    let (t, acks, notes) := s.run n electionTimeout
+    [({ action := .electionTimeout n, acks, notes }, t)]
   | .crash n =>
     (s.cuts ((s.partOf n).erase n) [n]).map fun (t, d) =>
       let t := t.stop n

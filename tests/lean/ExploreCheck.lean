@@ -244,42 +244,101 @@ def delayed : Node × Out := runOn 0 { waitlist := [{ key := 1, syncPoint := .lo
   (peerUpdate 0 (.delay 1 0) (some 1) (some .local) false)
 #guard delayed.1.values.isEmpty && delayed.1.attrs.isEmpty && delayed.2.acks == [(7, true)]
 
--- Elections: a node may lose to a node that is still voting, and presumes it the writer; a
--- node that lost may vote again while another votes.
-def voting : State :=
-  let s := initial { nodes := 2 }
-  let s := s.setNode 0 { s.node 0 with election := .inProgress }
-  s.setNode 1 { s.node 1 with election := .inProgress, writer := none }
-#guard ((next { nodes := 2 } voting).filterMap fun (e, t) => match e.action with
-  | .lose 1 w => some (w, (t.node 1).writer, (t.node 1).election, (t.node 0).election,
-      (t.node 1).outbox)
-  | _ => none) == [(0, some 0, .lost, .inProgress, [(some 0, .noVote)])]
--- The no-vote waits behind what the loser sent before; until it is processed, the other
--- node does not win, and the loser does not lose to it again.
+-- Elections (lib/cluster/election.c), one message at a time on node 0 of three nodes.
+def member (e : Election) (round : Nat) (voted : Option (List NodeId)) (w : Option NodeId) : Node :=
+  { peers := [0, 1, 2], election := e, round, voted, writer := w, values := [], attrs := [] }
+/-- Node 0 processes a message: its election, round, votes and writer, and what it sends. -/
+def hears (n : Node) (src : NodeId) (m : Msg) (choice := false) :
+    (Election × Nat × Option (List NodeId) × Option NodeId) × List (Option NodeId × Msg) :=
+  let (n, out) := runOn 0 n (peerMessage src m) choice
+  ((n.election, n.round, n.voted, n.writer), out.sends)
+def voter : Node := member .inProgress 4 (some [0]) none
+
+-- It counts its own vote and the no-votes for its round; the last missing one makes it win,
+-- sync its values and forget the votes.
+#guard hears (member .inProgress 4 none none) 0 (.vote 4) == ((.inProgress, 4, some [0], none), [])
+#guard hears voter 1 (.noVote 4) == ((.inProgress, 4, some [0, 1], none), [])
+#guard hears (member .inProgress 4 (some [0, 1]) none) 2 (.noVote 4) ==
+  ((.won, 4, none, some 0), [(none, .syncResponse [] true)])
+-- The same node's vote counts once.
+#guard hears voter 0 (.vote 4) == ((.inProgress, 4, some [0], none), [])
+-- A vote of a former round, one from a node that is no active member, and one that comes
+-- when no election is in progress change nothing.
+#guard hears voter 1 (.noVote 3) == ((.inProgress, 4, some [0], none), [])
+#guard hears { voter with peers := [0, 2] } 1 (.noVote 4) == ((.inProgress, 4, some [0], none), [])
+#guard hears { voter with peers := [0, 2] } 1 (.vote 9) true == ((.inProgress, 4, some [0], none), [])
+#guard hears (member .won 4 none (some 0)) 1 (.noVote 4) == ((.won, 4, none, some 0), [])
+#guard hears (member .lost 4 none (some 2)) 1 (.noVote 4) == ((.lost, 4, none, some 2), [])
+-- What it says of each.
+def notesOf (n : Node) (src : NodeId) (m : Msg) : List Note := (runOn 0 n (peerMessage src m)).2.notes
+#guard notesOf voter 1 (.noVote 3) == [.waiting 2 3]
+#guard notesOf (member .lost 4 none (some 2)) 1 (.noVote 3) == []
+#guard notesOf { voter with peers := [0, 2] } 1 (.noVote 4) == [.counted 1 4 true .foreign, .waiting 1 2]
+#guard notesOf (member .lost 4 none (some 2)) 1 (.noVote 4) == [.counted 1 4 true .ignored]
+#guard notesOf voter 1 (.noVote 4) == [.counted 1 4 true .recorded, .waiting 1 3]
+-- Beating another's vote, in any state, it forgets the writer and votes again; losing to it,
+-- it answers the candidate only, and presumes it the writer, unless it had lost before and
+-- knows one.
+#guard [Election.none, .inProgress, .lost, .won].all fun e =>
+  hears (member e 4 none (some 2)) 1 (.vote 7) == ((.inProgress, 5, none, none), [(none, .vote 5)])
+#guard [Election.none, .inProgress, .won].all fun e =>
+  hears (member e 4 none (some 2)) 1 (.vote 7) true == ((.lost, 4, none, some 1), [(some 1, .noVote 7)])
+#guard hears (member .lost 4 none (some 2)) 1 (.vote 7) true ==
+  ((.lost, 4, none, some 2), [(some 1, .noVote 7)])
+#guard hears (member .lost 4 none none) 1 (.vote 7) true ==
+  ((.lost, 4, none, some 1), [(some 1, .noVote 7)])
+-- A node that has not taken part yet votes on any message of an election it makes nothing of.
+#guard hears { member .none 0 none none with peers := [0] } 1 (.noVote 3) ==
+  ((.inProgress, 1, none, none), [(none, .vote 1)])
+
+/-- Node 0 learns that a peer is lost. -/
+def loses (n : Node) (p : NodeId) : Election × Nat × Option (List NodeId) × Option NodeId :=
+  let n := (runOn 0 n (peerChange (.lost p))).1
+  (n.election, n.round, n.voted, n.writer)
+-- The loss of the only voter missing wins the election; of one that had voted, it does not.
+#guard loses (member .inProgress 4 (some [0, 1]) none) 2 == (.won, 4, none, some 0)
+#guard loses (member .inProgress 4 (some [0, 1]) none) 1 == (.inProgress, 4, some [0], none)
+-- The loss of the writer starts an election; of another, outside an election, nothing.
+#guard loses (member .lost 4 none (some 1)) 1 == (.inProgress, 5, none, none)
+#guard loses (member .lost 4 none (some 1)) 2 == (.lost, 4, none, some 1)
+
+-- Both outcomes of another node's vote are steps of the cluster, and only one of any other
+-- message of an election (of its own vote, a no-vote, or the vote of a node that left).
+def hearing (src : NodeId) (m : Msg) (peers : List NodeId := [0, 1]) : State :=
+  { nodes := [{ peers, election := .inProgress, round := 4, inbox := [.msg src m false] }, {}],
+    parts := [[0, 1]], views := [[0, 1], [0, 1]], budget := {} }
+def outcomes (s : State) : List (Bool × Election) :=
+  (next { nodes := 2 } s).filterMap fun (e, t) =>
+    if e.action matches .deliver 0 _ then some (e.choice, (t.node 0).election) else none
+#guard outcomes (hearing 1 (.vote 7)) == [(false, .inProgress), (true, .lost)]
+#guard outcomes (hearing 1 (.vote 7) [0]) == [(false, .inProgress)]
+#guard outcomes (hearing 0 (.vote 4)) == [(false, .inProgress)]
+#guard outcomes (hearing 1 (.noVote 4)) == [(false, .inProgress)]
+
+-- The no-vote waits behind what the loser sent before it.
 def lostBehind : State :=
-  let ob : List (Option NodeId × Msg) := [(none, .confirm 3 false), (some 0, .noVote)]
-  voting.setNode 1 { voting.node 1 with election := .lost, writer := some 0, outbox := ob }
-#guard (next { nodes := 2 } lostBehind).all fun (e, _) => match e.action with
-  | .win 0 | .lose 1 _ => false | _ => true
-#guard (((lostBehind.order 1).order 1).node 0).inbox.getLast? == some (.msg 1 .noVote true)
-def lostOne : State := voting.setNode 1 { voting.node 1 with election := .lost, writer := some 0 }
-#guard ((next { nodes := 2 } lostOne).filterMap fun (e, t) => match e.action with
-  | .revote 1 => some ((t.node 1).writer, (t.node 1).election) | _ => none) ==
-  [(none, .inProgress)]
--- A node that has won may lose to a new voter, which forgets nothing yet; a winner that
--- counts a vote it beats votes again and forgets the writer.
-def newVoter : State :=
-  let s := initial { nodes := 2 }
-  s.setNode 1 { s.node 1 with election := .inProgress, writer := none }
-#guard ((next { nodes := 2 } newVoter).filterMap fun (e, t) => match e.action with
-  | .lose 0 1 => some ((t.node 0).election, (t.node 0).writer) | _ => none) == [(.lost, some 1)]
-#guard ((next { nodes := 2 } newVoter).filterMap fun (e, t) => match e.action with
-  | .lose 1 0 => some ((t.node 0).election, (t.node 0).writer) | _ => none) ==
-  [(.inProgress, none)]
--- No second loss to the same node while its no-vote is pending.
-def afterLose : Option State := stepTo { nodes := 2 } voting (· matches .lose 1 0)
-#guard (afterLose.bind (stepTo { nodes := 2 } · (· matches .revote 1))).map
-  (fun s => (next { nodes := 2 } s).any fun (e, _) => e.action matches .lose 1 0) == some false
+  { nodes := [{ peers := [0, 1], election := .inProgress, round := 4, voted := some [0] },
+      { outbox := [(none, .confirm 3 false), (some 0, .noVote 4)] }],
+    parts := [[0, 1]], views := [[0, 1], [0, 1]], budget := {} }
+#guard ((lostBehind.order 1).node 0).inbox == [.msg 1 (.confirm 3 false) false]
+#guard (((lostBehind.order 1).order 1).node 0).inbox.getLast? == some (.msg 1 (.noVote 4) true)
+
+-- The election's timeout: only for a node whose election is in progress, and only when no
+-- running node has anything left to process or to order; it wins.
+def timeouts (s : State) : List (NodeId × Election × Option NodeId) :=
+  (next { nodes := 2 } s).filterMap fun (e, t) => match e.action with
+    | .electionTimeout n => some (n, (t.node n).election, (t.node n).writer)
+    | _ => none
+#guard timeouts lostBehind == []
+#guard timeouts (hearing 0 (.vote 4)) == []
+def stuck : State := lostBehind.setNode 1 { election := .lost }
+#guard timeouts stuck == [(0, .won, some 0)]
+-- A frozen node's unprocessed messages do not keep the timer from expiring.
+#guard timeouts (stuck.setNode 1 { status := .hung, inbox := [.lost 0] }) == [(0, .won, some 0)]
+#guard timeouts (initial { nodes := 2 }) == []
+-- It does not expire while a node is starting.
+#guard timeouts (stuck.setNode 1 { status := .joining }) == []
+#guard timeouts (stuck.setNode 1 { status := .connected }) == []
 -- An update-delay request reaching a node that knows the attribute: two outcomes, and only a
 -- changed delay starts an election (no writer known here).
 def delayAt : State :=
@@ -288,18 +347,10 @@ def delayAt : State :=
 #guard ((next { nodes := 1 } delayAt).filterMap fun (e, t) => match e.action with
   | .deliver .. => some (t.node 0).election | _ => none) == [.none, .inProgress]
 #guard ((next { nodes := 1 } delayAt).filterMap fun (e, _) =>
-  if e.action matches .deliver .. then some e.delayChanged else none) == [false, true]
--- A node that never voted loses without making the winner vote again.
-def nonVoter : State :=
-  let s := initial { nodes := 2 }
-  s.setNode 1 { s.node 1 with election := .none, writer := none }
-#guard ((next { nodes := 2 } nonVoter).filterMap fun (e, t) => match e.action with
-  | .lose 1 0 => some ((t.node 0).election, (t.node 1).election) | _ => none) == [(.won, .lost)]
+  if e.action matches .deliver .. then some e.choice else none) == [false, true]
 -- An attribute manager may crash again while it starts.
 #guard (joined.map fun s => (next crashBounds { s with budget := { s.budget with daemonCrash := 1 } }).any
   fun (e, _) => e.action matches .daemonCrash 1) == some true
--- No revote when nobody votes.
-#guard !((next { nodes := 2 } (initial { nodes := 2 })).any fun (e, _) => e.action matches .revote _)
 -- From every node down, the first attribute manager starts alone.
 #guard ((next { nodes := 2 } (initialDown { nodes := 2 })).map fun (e, t) => match e.action with
   | .boot n p => some (n, p, t.parts) | _ => none) == [some (0, [], [[0]]), some (1, [], [[1]])]

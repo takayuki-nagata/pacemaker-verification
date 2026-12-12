@@ -58,8 +58,10 @@ An exploration checks Boolean properties of states and steps. For the attribute 
 `PcmkVerif.Proofs.Attrd` proves that each check, where it succeeds, establishes the
 statement of `PcmkVerif.Spec.Attrd` it stands for; the converse is not proved, so a
 counterexample is read by hand before it is triaged. An explored claim also rests on the
-model's abstractions, which are part of its trusted base: the election of the writer is
-abstract (a node wins or loses rather than exchanging votes), corosync's guarantees hold by
+model's abstractions, which are part of its trusted base: which
+of two candidates beats the other in the election of the writer is a free choice (upstream
+compares the CPU time they have used), an election times out only once the running nodes
+have nothing left to process and no node is starting, corosync's guarantees hold by
 construction (a message waits in its sender's outbox until a step puts it in the total
 order, then reaches every member of the sender's part in one step, and at a split each group
 misses the same last broadcasts), and the parameter `stable` of
@@ -228,11 +230,11 @@ Modeled (`PcmkVerif.Model.Attrd`): the attribute values of pacemaker-attrd on ea
 client updates with `--wait`, the peer messages (updates, synchronization, confirmations),
 the reactions to membership changes (of the attribute manager's process group, so a
 crashed attribute manager is lost to its peers and joins again when it starts), the start of
-an attribute manager, requests that change only an attribute's write delay, and an abstract
-election of the writer, under the faults delay, partition, hang, crash and reboot, and crash
-of an attribute manager (`coverage/attrd.json`). Not modeled: writing to the CIB, the write
-delays themselves (dampening), Pacemaker Remote nodes, and the details of
-`lib/cluster/election.c`.
+an attribute manager, requests that change only an attribute's write delay, and the votes and
+no-votes of the election of the writer, under the faults delay, partition, hang, crash and
+reboot, and crash of an attribute manager (`coverage/attrd.json`). Not modeled: writing to the CIB, the write
+delays themselves (dampening), Pacemaker Remote nodes, and, of `lib/cluster/election.c`, the
+comparison of the nodes' CPU time (either may win) and the detection of election storms.
 
 **Specified** (`PcmkVerif.Spec.Attrd`, from `attrd_updater --help` and *Pacemaker
 Explained*): `Agreement` (once nothing is in flight and no fault is pending, every member
@@ -268,6 +270,10 @@ run):
 - C-0032: 3 nodes, 1 client request, depth 10, one crash and reboot: 1,526,227 states,
   agreement checked in 237 settled ones.
   <!-- inv {"C-0032": {"params.bounds.nodes": 3, "params.bounds.client_ops": 1, "params.bounds.depth": 10, "result.states": 1526227, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 237}} -->
+
+The model has changed since that commit (among other things, it now has the messages of the
+election), and these explorations have not been repeated: they are claims about the model
+of commit `ef9497d`.
 
 These bounds are small: with a fault, few settled states are reached within 12 steps, and
 none of the runs of F-0007, which need 2 client requests and a fault, is within them.

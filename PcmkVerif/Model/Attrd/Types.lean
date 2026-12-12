@@ -74,7 +74,8 @@ inductive SyncPoint where
   | cluster
   deriving BEq, Hashable, Repr, DecidableEq
 
-/-- The state of the election of the writer, as `election_state(writer)` reports it.
+/-- The state of the election of the writer, as `election_state(writer)` reports it
+(`none` is `election_start`: the node has not taken part in an election yet).
 
 upstream: include/crm/cluster/election_internal.h:election_result @ Pacemaker-2.1.11 -/
 inductive Election where
@@ -118,7 +119,11 @@ carries `writer`, whether its sender's election state was `won` (`attrd_xml_add_
 * `update`: task `update`, with the call ID (only a request with a sync point has one), the
   sync point and whether the sender asks for a confirmation (`PCMK__XA_CONFIRM`);
 * `syncResponse`: task `sync-response` with the values as children;
-* `confirm`: task `confirm` for a call ID.
+* `confirm`: task `confirm` for a call ID;
+* `vote`, `noVote`: the messages of the election of the writer (`election_vote`,
+  `send_no_vote` of lib/cluster/election.c), which carry no `writer`: a node's candidacy
+  in its round `round` of the election, and the answer of a node that lost to that vote,
+  sent to the candidate only. The vote's CPU time is not modelled (see `Ctx`).
 
 upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
 inductive Msg where
@@ -126,9 +131,8 @@ inductive Msg where
       (writer : Bool)
   | syncResponse (values : List ValueXml) (writer : Bool)
   | confirm (callid : Nat) (writer : Bool)
-  /-- A node that lost the election tells the winner so (the abstract election: see
-  `Cluster`). -/
-  | noVote
+  | vote (round : Nat)
+  | noVote (round : Nat)
   deriving BEq, Hashable, Repr
 
 /-- What corosync delivers to a node's attribute manager, in order: a message from a node
@@ -194,7 +198,11 @@ it has not processed yet (`inbox`).
 * `values`: the attribute values (sorted, see `Entry`);
 * `attrs`: the attributes the node knows (the table `attributes`, sorted), which outlive
   their values: `attrd_peer_remove` removes only values;
-* `writer`: `peer_writer`; `election`: the state of the election;
+* `peers`: the nodes of the peer cache that are active, itself included (sorted), as the
+  changes of membership it has processed leave them;
+* `writer`: `peer_writer`; `election`: the state of the election; `round`: its counter of
+  the elections it started; `voted`: the nodes whose votes for it it has recorded in the
+  current round (sorted; none when there is no table);
 * `protocolPeers`: the nodes in `peer_protocol_vers` (sorted);
 * `waitKey`: `waitlist_client`, the last key given to a waiting client;
 * `waitlist`, `expected`: the tables of `attrd_sync.c`;
@@ -207,8 +215,11 @@ structure Node where
   status : Status := .running
   values : List Entry := []
   attrs : List AttrId := []
+  peers : List NodeId := []
   writer : Option NodeId := none
   election : Election := .none
+  round : Nat := 0
+  voted : Option (List NodeId) := none
   protocolPeers : List NodeId := []
   waitKey : Nat := 0
   waitlist : List Waiting := []

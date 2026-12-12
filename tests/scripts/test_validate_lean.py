@@ -35,6 +35,7 @@ def one_node(new: str = "5") -> dict[str, Any]:
         {"t": 2, "kind": "processed", "task": "update", "peer": 0},
         {"t": 3, "kind": "set", "attr": 0, "host": 0, "old": None, "new": new},
         {"t": 3, "kind": "election-started"},
+        {"t": 3, "kind": "vote-started", "round": 1},
         {"t": 3, "kind": "processed", "task": "update", "peer": 0},
     ], []]}
 
@@ -58,7 +59,7 @@ class Validate(unittest.TestCase):
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "accepted")
         self.assertTrue(out["replayed"])
-        self.assertEqual((out["observations"], out["consumed"]), (6, 6))
+        self.assertEqual((out["observations"], out["consumed"]), (7, 7))
         self.assertEqual([e["event"] for e in out["events"]],
                          ["boot", "connect", "start", "order", "deliver", "order", "deliver"])
         self.assertEqual(len(out["witness"]), 7)
@@ -99,6 +100,11 @@ class Validate(unittest.TestCase):
             {"kind": "partition", "groups": [[0], [1]]}, {"kind": "merge"},
             {"kind": "query", "attr": 1, "host": None, "values": [[0, "x"], [1, None]]},
             {"kind": "processed", "task": "confirm", "peer": 1},
+            {"kind": "vote-started", "round": 1}, {"kind": "election-timed-out"},
+            {"kind": "waiting", "missing": 1, "members": 2}, {"kind": "presumed", "peer": 1},
+            *({"kind": "counted", "peer": 1, "round": 1, "no_vote": nv, "result": r}
+              for nv, r in [(True, "recorded"), (True, "foreign"), (False, "ignored"),
+                            (False, "pass"), (False, "lost")]),
         ]
         for obs in kinds:
             with self.subTest(kind=obs["kind"]):
@@ -108,7 +114,8 @@ class Validate(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 out = json.loads(result.stdout)
                 self.assertEqual(out["result"], "rejected")
-                self.assertEqual(out["next"][0]["kind"], obs["kind"])
+                # what was read is printed back as it was
+                self.assertEqual(out["next"][0], {"t": 0, **obs})
 
     def test_usage_errors(self) -> None:
         good = one_node()
@@ -129,6 +136,9 @@ class Validate(unittest.TestCase):
              "unknown kind bogus"),
             (dict(good, sequences=[[{"t": 0, "kind": "processed", "task": "x", "peer": 0}], []]),
              ["--model", "attrd"], "unknown task x"),
+            (dict(good, sequences=[[{"t": 0, "kind": "counted", "peer": 0, "round": 1,
+                                     "no_vote": True, "result": "x"}], []]),
+             ["--model", "attrd"], "unknown result x"),
             (dict(good, sequences=[[{"t": 0, "kind": "alert", "request": 1, "wait": "no"}], []]),
              ["--model", "attrd"], "wait must be local or cluster"),
             (dict(good, sequences=[[{"t": 0, "kind": "query", "attr": 0, "host": None,

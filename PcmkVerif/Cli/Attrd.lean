@@ -46,7 +46,8 @@ def msgJson : Msg → Json
       ("values", Json.arr (values.map valueXmlJson).toArray), ("writer", toJson writer)]
   | .confirm callid writer =>
     Json.mkObj [("task", Json.str "confirm"), ("callid", toJson callid), ("writer", toJson writer)]
-  | .noVote => Json.mkObj [("task", Json.str "no-vote")]
+  | .vote r => Json.mkObj [("task", Json.str "vote"), ("round", toJson r)]
+  | .noVote r => Json.mkObj [("task", Json.str "no-vote"), ("round", toJson r)]
 
 def deliveryJson : Delivery → Json
   | .msg src m direct => Json.mkObj ([("from", toJson src), ("message", msgJson m)] ++
@@ -62,9 +63,7 @@ def actionJson : Action → Json
   | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
       ("attr", toJson a), ("host", toJson h), ("wait", syncJson w)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
-  | .win n => Json.mkObj [("event", "win"), ("node", toJson n)]
-  | .lose n w => Json.mkObj [("event", "lose"), ("node", toJson n), ("to", toJson w)]
-  | .revote n => Json.mkObj [("event", "revote"), ("node", toJson n)]
+  | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
   | .connect n => Json.mkObj [("event", "connect"), ("node", toJson n)]
@@ -80,7 +79,7 @@ instance : ToJson Event where
     fun (r, ok) => Json.mkObj [("request", toJson r), ("ok", toJson ok)]).toArray)] ++
     (if e.dropped.isEmpty then [] else [("dropped", Json.arr (e.dropped.map
       fun (n, k) => Json.mkObj [("node", toJson n), ("messages", toJson k)]).toArray)]) ++
-    if e.delayChanged then [("delay_changed", toJson true)] else []))
+    if e.choice then [("choice", toJson true)] else []))
 
 def electionName : Election → String
   | .none => "none" | .inProgress => "in-progress" | .lost => "lost" | .won => "won"
@@ -98,6 +97,7 @@ instance : ToJson State where
         ("from_peer", toJson e.value.fromPeer)]).toArray),
       ("attrs", toJson n.attrs),
       ("writer", toJson n.writer), ("election", Json.str (electionName n.election)),
+      ("round", toJson n.round), ("voted", toJson n.voted), ("peers", toJson n.peers),
       ("protocol_peers", toJson n.protocolPeers),
       ("waitlist", Json.arr (n.waitlist.map fun w => Json.mkObj [("key", toJson w.key),
         ("wait", syncJson (some w.syncPoint)), ("request", toJson w.request)]).toArray),

@@ -116,6 +116,46 @@ class Lines(unittest.TestCase):
         self.assertEqual(obs(trace, 1), [])
         self.assertEqual(obs(trace, 2), [])
 
+    def test_election_messages(self) -> None:
+        """The lines of lib/cluster/election.c and what comes of them (attrd_elections.c)."""
+        ev = Events().nodes("node1", "node2")
+        for i, msg in enumerate([
+            "Started election-attrd round 3",
+            "Processed election-attrd round 3 vote (current round 3) from node1 (Recorded)",
+            "election-attrd still waiting on 1 of 2 votes",
+            "Processed election-attrd round 3 no-vote (current round 3) from node2 (Recorded)",
+            "Processed election-attrd round 2 no-vote (current round 3) from node2 (Superseded)",
+            "Processed election-attrd round 7 vote (current round 3) from node2 "
+            "(Peer is not part of our cluster)",
+            "Not counting election-attrd round 3 no-vote from node2 because no election in progress",
+            "election-attrd round 8 (owner node ID 2) pass: vote from node2 (Uptime)",
+            "Ignoring election-attrd round 9 (owner node ID 2) pass vs node2 because we lost "
+            "less than 2s ago at 12:00:00",
+            "election-attrd round 9 (owner node ID 2) lost: vote from node2 (Host name)",
+            "Election lost, presuming node2 is writer for now",
+            "election-attrd timed out, declaring local node as winner",
+            "election-attrd won by local node",
+            "Unsetting writer (was node2) and starting new election",
+            "Started election-other round 1",
+        ]):
+            ev.log("node1", msg, i)
+
+        def counted(peer: int, n: int, no_vote: bool, result: str) -> dict[str, Any]:
+            return {"kind": "counted", "peer": peer, "round": n, "no_vote": no_vote,
+                    "result": result}
+        self.assertEqual(obs(reduce(ev.events), 0), [
+            {"kind": "vote-started", "round": 3},
+            counted(0, 3, False, "recorded"),
+            {"kind": "waiting", "missing": 1, "members": 2},
+            counted(1, 3, True, "recorded"),
+            counted(1, 7, False, "foreign"),
+            counted(1, 3, True, "ignored"),
+            counted(1, 8, False, "pass"),
+            counted(1, 9, False, "lost"),
+            {"kind": "presumed", "peer": 1},
+            {"kind": "election-timed-out"},
+        ])
+
     def test_clients(self) -> None:
         ev = Events().nodes("node1", "node2")
         ev.log("node1", "Added client c1 to waitlist for local sync point", 1, sev="trace")
@@ -336,10 +376,11 @@ class RealRun(unittest.TestCase):
         self.assertEqual((trace["nodes"], trace["attrs"], trace["protocol"]), (3, 2, "6"))
         self.assertEqual(trace["attributes"], ["#attrd-protocol", "#feature-set", "r-a1"])
         self.assertEqual([len(s) for s in trace["sequences"]][-1], 1)
-        self.assertEqual(sum(len(s) for s in trace["sequences"]), 147)
+        self.assertEqual(sum(len(s) for s in trace["sequences"]), 162)
         kinds = {o["kind"] for s in trace["sequences"] for o in s}
         self.assertTrue({"set", "same", "processed", "peer", "client", "won", "query",
-                         "crash", "sync-to", "protocol-to"} <= kinds)
+                         "crash", "sync-to", "protocol-to", "vote-started", "counted", "waiting",
+                         "presumed"} <= kinds)
 
 
 class Main(unittest.TestCase):

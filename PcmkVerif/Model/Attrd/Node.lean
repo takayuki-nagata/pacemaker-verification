@@ -10,12 +10,28 @@ handler changes the node and records what it sends and which clients it answers 
 
 What the model leaves out of those functions: the CIB (writing, the node XML IDs),
 dampening (but whether a request changed an attribute's delay, see `Ctx`), the shutdown
-attribute, election messages (see `Cluster.lean`), logging, and the checks of malformed XML.
+attribute, the comparison of the nodes' CPU time in an election (see `Ctx`), logging (but
+see `Note`), and the checks of malformed XML.
 Only the update and update-delay operations of clients are modelled, with the host always
 given (`handle_missing_host` fills in the local node otherwise).
 -/
 
 namespace PcmkVerif.Model.Attrd
+
+/-- What a node makes of a vote or a no-vote: it records it (`Recorded`); ignores it, as the
+sender is not an active peer (`Peer is not part of our cluster`) or as it has no election in
+progress (`Not counting`); starts a new round, as it beats the vote (`pass`); or loses to
+it (`lost`). (A vote or no-vote for a former round of its own is ignored without a log line
+at debug level.)
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 -/
+inductive Count where
+  | recorded
+  | foreign
+  | ignored
+  | pass
+  | lost
+  deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a handler logs that trace validation compares with Pacemaker's log: one item per
 log call that the model follows, with the model's values.
@@ -36,11 +52,21 @@ log call that the model follows, with the model's values.
   reached <sync point> sync point`);
 * `timedOut`: confirmations for a request were awaited in vain (`Timed out waiting for
   confirmations for client`);
-* `won`: `Recorded local node as attribute writer`.
+* `won`: `Recorded local node as attribute writer`;
+* of the election (`lib/cluster/election.c`): `voteStarted`, a vote was sent (`Started
+  election-attrd round ...`); `counted`, what came of a vote or a no-vote from a node
+  (`Count`); `waiting`, how many of how many votes are missing (`still waiting on ... of
+  ... votes`); `electionTimedOut`; and `presumed`, `Election lost, presuming ... is writer
+  for now`.
 
 upstream: daemons/attrd/attrd_corosync.c:update_attr_on_host @ Pacemaker-2.1.11 (and the
 other functions named in the handlers that emit them) -/
 inductive Note where
+  | voteStarted (round : Nat)
+  | counted (peer : NodeId) (round : Nat) (noVote : Bool) (result : Count)
+  | waiting (missing members : Nat)
+  | electionTimedOut
+  | presumed (peer : NodeId)
   | set (attr : AttrId) (host : NodeId) (old new : Option Val)
   | same (attr : AttrId) (host : NodeId) (value : Option Val)
   | kept (attr : AttrId) (host : NodeId) (mine theirs : Option Val)
@@ -70,16 +96,21 @@ structure Out where
   notes : List Note := []
   deriving Repr
 
-/-- The handlers work on the node, what they emit, and the node's own name. The model keeps
-no write delays, so whether an update-delay request changes the delay of an attribute the
-node knows is a choice of the step (`delayChanged`).
+/-- The handlers work on the node, what they emit, and the node's own name. What depends on
+something the model leaves out is a choice of the step (`choice`): whether an update-delay
+request changes the delay of an attribute the node knows, as the model keeps no write
+delays; and whether the node loses to another node's vote, which upstream compares the CPU
+time the two have used, and which a node also loses to for some 2 seconds after its last loss
+(`LOSS_DAMPEN`) unless the writer has left since. The outcomes of different comparisons need
+not fit together in the model, nor do they always upstream: the CPU times grow, and a node
+reuses its own for some seconds.
 
 upstream: none (the model's way of threading state through the handlers) -/
 structure Ctx where
   self : NodeId
   node : Node
   out : Out := {}
-  delayChanged : Bool := false
+  choice : Bool := false
 
 /-- The handlers' monad.
 
@@ -133,14 +164,25 @@ upstream: daemons/attrd/attrd_elections.c:attrd_election_won @ Pacemaker-2.1.11 
 def electionWon : M Bool := do
   return (← get).node.election = .won
 
+/-- Start a round of the election: forget the votes recorded and send a vote to every node,
+itself included. (Upstream first checks that the node itself is an active member, which it
+is as soon as the model's node processes anything.)
+
+upstream: lib/cluster/election.c:election_vote @ Pacemaker-2.1.11 -/
+def electionVote : M Unit := do
+  let round := (← get).node.round + 1
+  modify fun c => { c with node.voted := none, node.election := .inProgress, node.round := round }
+  send none (.vote round)
+  note (.voteStarted round)
+
 /-- Start an election unless the writer is known or one is in progress.
 
 upstream: daemons/attrd/attrd_elections.c:attrd_start_election_if_needed @ Pacemaker-2.1.11 -/
 def startElectionIfNeeded : M Unit := do
   let c ← get
   if c.node.writer.isNone && c.node.election != .inProgress then
-    set { c with node.election := .inProgress }
     note .electionStarted
+    electionVote
 
 /-- Write an attribute to the CIB when this node is the writer (not modelled), or else make
 sure that there will be a writer.
@@ -323,7 +365,7 @@ def peerUpdate (peer : NodeId) (body : Body) (callid : Option Nat) (sync : Optio
   | .delay attr _ =>
     -- attrd_populate_attribute: only the write delay changes, if the node knows the
     -- attribute; a change writes it or makes sure there is a writer (attrd_update_dampening)
-    if (← get).delayChanged && (← get).node.attrs.contains attr then
+    if (← get).choice && (← get).node.attrs.contains attr then
       note (.delay attr)
       writeOrElectAttribute
   if sync.isSome then ackWaitlistClients .local callid
@@ -354,8 +396,8 @@ def checkForNewWriter (peer : NodeId) (writer : Bool) : M Bool := do
   if writer then
     let c ← get
     if c.node.election = .won && peer != c.self then
-      set { c with node.election := .inProgress }
       note (.otherWriter peer)
+      electionVote
     else if c.node.writer != some peer then
       set { c with node.writer := some peer }
       note (.newWriter peer)
@@ -387,15 +429,91 @@ upstream: daemons/attrd/attrd_corosync.c:attrd_peer_remove @ Pacemaker-2.1.11 -/
 def peerRemove (host : NodeId) : M Unit :=
   modifyValues (·.filter (·.host != host))
 
+/-- This node won the election: it is the writer, and it sends every value to every node
+(writing them to the CIB is not modelled); then it forgets the votes.
+
+upstream: daemons/attrd/attrd_elections.c:attrd_election_cb @ Pacemaker-2.1.11 (called by
+`election_complete` of lib/cluster/election.c) -/
+def electionCb : M Unit := do
+  modify fun c => { c with node.election := .won }
+  note .won
+  modify fun c => { c with node.writer := some c.self }
+  peerSync none
+  modify fun c => { c with node.voted := none }
+
+/-- Win the election if as many nodes voted for this node as are active.
+
+upstream: lib/cluster/election.c:election_check @ Pacemaker-2.1.11 -/
+def electionCheck : M Unit := do
+  let c ← get
+  let some voted := c.node.voted | return
+  if voted.length ≥ c.node.peers.length then electionCb
+  else note (.waiting (c.node.peers.length - voted.length) c.node.peers.length)
+
+/-- The election's timer expired: the node declares itself the winner.
+
+upstream: lib/cluster/election.c:election_timer_cb @ Pacemaker-2.1.11 -/
+def electionTimeout : M Unit := do
+  note .electionTimedOut
+  electionCb
+
+/-- Count a vote (or, with `noVote`, the answer to one of this node's votes) from `peer`,
+for round `round` of the candidate (`peer`, or this node for a no-vote); returns the state of
+the election, for which a node that beat the vote has `none` (`election_start`).
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 -/
+def countVote (peer : NodeId) (round : Nat) (noVote : Bool) : M Election := do
+  let c ← get
+  let own := noVote || peer = c.self
+  if own && round != c.node.round then return c.node.election -- superseded
+  if !c.node.peers.contains peer then
+    note (.counted peer round noVote .foreign)
+    return c.node.election
+  if own then
+    if c.node.election != .inProgress then
+      note (.counted peer round noVote .ignored)
+      return c.node.election
+    modify fun c => { c with node.voted := some (insertSorted peer (c.node.voted.getD [])) }
+    note (.counted peer round noVote .recorded)
+    return .inProgress
+  if c.choice then
+    note (.counted peer round noVote .lost)
+    modify fun c => { c with node.voted := none, node.election := .lost }
+    send (some peer) (.noVote round)
+    return .lost
+  note (.counted peer round noVote .pass)
+  modify fun c => { c with node.election := .none }
+  return .none
+
+/-- Handle a vote or a no-vote: start a new round after beating a vote (or while the node
+has never taken part in an election); presume that the peer it lost to is the writer; or
+check whether it has won.
+
+upstream: daemons/attrd/attrd_elections.c:attrd_handle_election_op @ Pacemaker-2.1.11 -/
+def handleElectionOp (peer : NodeId) (round : Nat) (noVote : Bool) : M Unit := do
+  let previous := (← get).node.election
+  match ← countVote peer round noVote with
+  | .none =>
+    modify fun c => { c with node.writer := none }
+    electionVote
+  | .lost =>
+    if (← get).node.writer.isNone || previous != .lost then
+      modify fun c => { c with node.writer := some peer }
+      note (.presumed peer)
+  | .inProgress => electionCheck
+  | .won => pure ()
+
 /-- `peer` is no longer a voter: if it was the writer, forget it and start an election
-(the check of an election in progress is part of the abstract election).
+unless one is in progress; else, in an election, check whether only its vote was missing.
 
 upstream: daemons/attrd/attrd_elections.c:attrd_remove_voter @ Pacemaker-2.1.11 -/
 def removeVoter (peer : NodeId) : M Unit := do
+  modify fun c => { c with node.voted := c.node.voted.map (·.erase peer) }
   if (← get).node.writer = some peer then
     modify fun c => { c with node.writer := none }
     note (.lostWriter peer)
     startElectionIfNeeded
+  else if (← get).node.election = .inProgress then electionCheck
 
 /-- What happens when a peer's attribute manager is gone: it is no longer a voter, its
 protocol version is forgotten, and no confirmation is awaited from it.
@@ -407,22 +525,28 @@ def peerGone (peer : NodeId) : M Unit := do
   doNotExpectFromPeer peer
 
 /-- A change of membership: a peer that becomes a member gets every value from the writer
-or else this node's protocol version; a lost peer's values are removed and it is gone
-(upstream, it is gone once as its process leaves and once more as it is lost; the second
-time changes nothing more). Changes about the node itself are ignored, but for the one at
-the start, which `start` stands for.
+or else this node's protocol version; a lost peer is gone as its process leaves, and, as it
+is lost, its values are removed and it is gone once more. So a node whose election waited
+only for the lost peer wins, and sends its values, before it removes the peer's. Changes
+about the node itself are ignored, but for the one at the start, which `connect` stands for.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 -/
 def peerChange (d : Delivery) : M Unit := do
   let self := (← get).self
   match d with
   | .joined p => if p != self then
+      modify fun c => { c with node.peers := insertSorted p c.node.peers }
       if ← electionWon then peerSync (some p) else sendProtocol (some p)
-  | .lost p => if p != self then do peerRemove p; peerGone p
+  | .lost p => if p != self then
+      modify fun c => { c with node.peers := c.node.peers.erase p }
+      peerGone p
+      peerRemove p
+      peerGone p
   | .msg .. => pure ()
 
 /-- Handle a message from `peer` (`attrd_handle_request` with the handlers of updates, sync
-responses and confirmations), then confirm it to the sender if it asked.
+responses and confirmations), then confirm it to the sender if it asked; or a message of the
+election.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_message @ Pacemaker-2.1.11 -/
 def peerMessage (peer : NodeId) (m : Msg) : M Unit := do
@@ -434,7 +558,8 @@ def peerMessage (peer : NodeId) (m : Msg) : M Unit := do
     let peerWon ← checkForNewWriter peer writer
     if peer != (← get).self then peerSyncResponse peer peerWon values
   | .confirm callid _ => handleConfirmation callid peer
-  | .noVote => pure ()
+  | .vote round => handleElectionOp peer round false
+  | .noVote round => handleElectionOp peer round true
 
 /-- Process the next delivery.
 
@@ -495,6 +620,7 @@ upstream: lib/cluster/cpg.c:pcmk__cpg_connect @ Pacemaker-2.1.11 (with
 `attrd_peer_change_cb` on its own node and `attrd_send_protocol`) -/
 def connect : M Unit := do
   let self := (← get).self
+  modify fun c => { c with node.peers := [self] }
   note (.protocolTo (some self))
   send (some self) (.update (.allHosts protocolAttr (some protocolVersion)) none none false
     (← electionWon))
@@ -505,20 +631,11 @@ main loop.
 upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 -/
 def start : M Unit := sendProtocol none
 
-/-- This node won the election: it is the writer, and it sends every value to every node
-(writing them to the CIB is not modelled).
-
-upstream: daemons/attrd/attrd_elections.c:attrd_election_cb @ Pacemaker-2.1.11 -/
-def electionCb : M Unit := do
-  note .won
-  modify fun c => { c with node.election := .won, node.writer := some c.self }
-  peerSync none
-
 /-- Run a handler on node `self`.
 
 upstream: none (the model's way of threading state through the handlers) -/
-def runOn (self : NodeId) (node : Node) (h : M Unit) (delayChanged := false) : Node × Out :=
-  let c := (h.run { self, node, delayChanged }).2
+def runOn (self : NodeId) (node : Node) (h : M Unit) (choice := false) : Node × Out :=
+  let c := (h.run { self, node, choice }).2
   (c.node, c.out)
 
 end PcmkVerif.Model.Attrd

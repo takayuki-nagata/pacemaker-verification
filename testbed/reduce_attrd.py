@@ -24,6 +24,13 @@ shutdown) is not modelled.
     Detected another attribute writer (P)           other-writer
     Lost attribute writer P                         lost-writer
     Starting an election to determine the writer    election-started
+    Started election-attrd round N                  vote-started (lib/cluster/election.c)
+    Processed election-attrd round N OP ... from P (Recorded | Peer is not part of our cluster),
+    Not counting election-attrd round N OP from P,
+    election-attrd round N (...) pass: / lost: OP from P   counted
+    election-attrd still waiting on K of M votes    waiting
+    election-attrd timed out                        election-timed-out
+    Election lost, presuming P is writer            presumed  (attrd_elections.c)
     Syncing values to P | all peers                 sync-to   (attrd_corosync.c:attrd_peer_sync)
     Sending / Broadcasting attrd protocol version   protocol-to (attrd_messages.c:attrd_send_protocol)
     Update attribute A delay to / to remove delay   delay     (attrd_attributes.c)
@@ -91,6 +98,17 @@ NEW_WRITER = re.compile(r"^Recorded new attribute writer: (\S+) \(was ")
 OTHER_WRITER = re.compile(r"^Detected another attribute writer \((\S+)\)")
 LOST_WRITER = re.compile(r"^Lost attribute writer (\S+)$")
 ELECTION = re.compile(r"^Starting an election to determine the writer$")
+VOTE_STARTED = re.compile(r"^Started election-attrd round (\d+)$")
+VOTE_DONE = re.compile(r"^Processed election-attrd round (\d+) (vote|no-vote) "
+                       r"\(current round \d+\) from (\S+) "
+                       r"\((Recorded|Peer is not part of our cluster)\)$")
+VOTE_IGNORED = re.compile(r"^Not counting election-attrd round (\d+) (vote|no-vote) from (\S+) "
+                          r"because no election in progress$")
+VOTE_COMPARED = re.compile(r"^election-attrd round (\d+) \(owner node ID \S+\) (pass|lost): "
+                           r"(vote) from (\S+) ")
+VOTES_MISSING = re.compile(r"^election-attrd still waiting on (\d+) of (\d+) votes$")
+ELECTION_TIMED_OUT = re.compile(r"^election-attrd timed out")
+PRESUMED = re.compile(r"^Election lost, presuming (\S+) is writer for now$")
 REGEX = re.compile(r"^Setting (\S+) to (.*)$")
 SYNC_TO = re.compile(r"^Syncing values to (.+)$")
 DELAY = re.compile(r"^Update attribute (\S+) (?:delay to |to remove delay)")
@@ -302,6 +320,8 @@ class Reducer:
             return {"t": t, "kind": "lost-writer", "peer": self.node(m[1])}
         if ELECTION.match(msg):
             return {"t": t, "kind": "election-started"}
+        if (o := self.election_line(msg, t)) is not None:
+            return o
         if m := SYNC_TO.match(msg):
             peer = None if m[1] == "all peers" else self.node(m[1])
             return {"t": t, "kind": "sync-to", "peer": peer}
@@ -320,6 +340,28 @@ class Reducer:
                     "value": None if v is None else html.unescape(v)}
         if REGEX.match(msg):  # what expand_regexes logs; a value's own line matched SET above
             raise UnsupportedError(f"{me}: an update by regular expression")
+        return None
+
+    def election_line(self, msg: str, t: int) -> dict[str, Any] | None:
+        """The observation of a line of the election (lib/cluster/election.c)."""
+        def counted(peer: str, n: str, op: str, result: str) -> dict[str, Any]:
+            return {"t": t, "kind": "counted", "peer": self.node(peer), "round": int(n),
+                    "no_vote": op == "no-vote", "result": result}
+
+        if m := VOTE_STARTED.match(msg):
+            return {"t": t, "kind": "vote-started", "round": int(m[1])}
+        if m := VOTE_DONE.match(msg):
+            return counted(m[3], m[1], m[2], "recorded" if m[4] == "Recorded" else "foreign")
+        if m := VOTE_IGNORED.match(msg):
+            return counted(m[3], m[1], m[2], "ignored")
+        if m := VOTE_COMPARED.match(msg):
+            return counted(m[4], m[1], m[3], m[2])
+        if m := VOTES_MISSING.match(msg):
+            return {"t": t, "kind": "waiting", "missing": int(m[1]), "members": int(m[2])}
+        if ELECTION_TIMED_OUT.match(msg):
+            return {"t": t, "kind": "election-timed-out"}
+        if m := PRESUMED.match(msg):
+            return {"t": t, "kind": "presumed", "peer": self.node(m[1])}
         return None
 
     def driver_sequence(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:

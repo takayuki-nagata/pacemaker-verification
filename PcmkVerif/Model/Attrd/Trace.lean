@@ -13,9 +13,10 @@ Each observation carries the time it was logged, in milliseconds.
 A transition of the model makes the observations of `project`: the notes its handler logged
 (`Note`), the delivery it processed (`Processed <task> request from peer`, or a peer that
 joined or left the process group), the client request it took, or the fault it is. Some
-transitions make none (losing or voting again in the abstract election, a no-vote, a start
-before connecting): the trace does not constrain them. A query (`Query arrived from`, with
-the reply) is not a transition: it is checked against the values the node holds.
+transitions make none (corosync ordering a message, a node joining the process group, a vote
+or no-vote of a former round, unless it makes the node vote, presume a writer or say how many
+votes are missing): the trace does not constrain them. A query (`Query arrived from`, with the reply) is not a transition:
+it is checked against the values the node holds.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
 sequences they belong to (except that a run of values, which Pacemaker logs in the order of
@@ -60,7 +61,8 @@ inductive Task where
 from a trace) and the numbers of requests (the model's, or those the trace gives).
 
 * `set`, `same`, `kept`, `newWriter`, `otherWriter`, `lostWriter`, `electionStarted`,
-  `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `won`: the notes (`Note`);
+  `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `won`, `voteStarted`, `counted`,
+  `waiting`, `electionTimedOut`, `presumed`: the notes (`Note`);
 * `processed`: the node processed a message with that task from a peer;
 * `peer`: a peer joined (`Node <peer> is now a peer`) or left (`is no longer a peer`);
 * `client`: a client's request, from the driver's command and the line `Broadcasting`:
@@ -86,6 +88,11 @@ inductive Obs (V : Type) where
   | otherWriter (peer : NodeId)
   | lostWriter (peer : NodeId)
   | electionStarted
+  | voteStarted (round : Nat)
+  | counted (peer : NodeId) (round : Nat) (noVote : Bool) (result : Count)
+  | waiting (missing members : Nat)
+  | electionTimedOut
+  | presumed (peer : NodeId)
   | syncTo (peer : Option NodeId)
   | protocolTo (peer : Option NodeId)
   | delay (attr : AttrId)
@@ -146,7 +153,8 @@ def Trace.bounds (tr : Trace) : Bounds :=
     hang := count fun | .hang _ => true | _ => false,
     partition := count fun | .partition _ => true | _ => false }
 
-/-- The task of a message, if processing it is logged (a no-vote is not a request).
+/-- The task of a message, if its processing is logged as that of a request (a vote or a
+no-vote is none: what came of it is a note, `Count`).
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_message @ Pacemaker-2.1.11 -/
 def Msg.task : Msg → Option Task
@@ -154,7 +162,7 @@ def Msg.task : Msg → Option Task
   | .update .. => some .update
   | .syncResponse .. => some .syncResponse
   | .confirm .. => some .confirm
-  | .noVote => none
+  | .vote _ | .noVote _ => none
 
 /-- The observation of a note (`broadcast` makes the `client` observation instead).
 
@@ -167,6 +175,11 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .otherWriter p => some (.otherWriter p)
   | .lostWriter p => some (.lostWriter p)
   | .electionStarted => some .electionStarted
+  | .voteStarted r => some (.voteStarted r)
+  | .counted p r nv x => some (.counted p r nv x)
+  | .waiting k m => some (.waiting k m)
+  | .electionTimedOut => some .electionTimedOut
+  | .presumed p => some (.presumed p)
   | .syncTo p => some (.syncTo p)
   | .protocolTo p => some (.protocolTo p)
   | .delay a => some (.delay a)
@@ -189,8 +202,8 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .deliver n (.lost p) => (n, .peer p false) :: notes n
   | .update n a h v w => (n, .client id a h v w false writer) :: notes n
   | .updateDelay n a h w => (n, .client id a h none w true writer) :: notes n
-  | .timeout n _ | .win n | .connect n | .start n => notes n
-  | .order _ | .lose .. | .revote _ | .boot .. => []
+  | .timeout n _ | .electionTimeout n | .connect n | .start n => notes n
+  | .order _ | .boot .. => []
   | .crash n => [(driver, .crash n)]
   | .daemonCrash n => [(driver, .daemonCrash n)]
   | .hang n => [(driver, .hang n)]
@@ -241,10 +254,16 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .timedOut m, .timedOut r => if c.req m r then some c else none
   | .processed t p, .processed t' p' => if t == t' && p == p' then some c else none
   | .peer p j, .peer p' j' => if p == p' && j == j' then some c else none
-  | .won, .won | .electionStarted, .electionStarted | .merge, .merge => some c
+  | .won, .won | .electionStarted, .electionStarted | .electionTimedOut, .electionTimedOut
+  | .merge, .merge => some c
+  | .voteStarted r, .voteStarted r' => if r == r' then some c else none
+  | .counted p r nv x, .counted p' r' nv' x' =>
+    if p == p' && r == r' && nv == nv' && x == x' then some c else none
+  | .waiting k m, .waiting k' m' => if k == k' && m == m' then some c else none
   | .newWriter p, .newWriter p' | .otherWriter p, .otherWriter p'
   | .lostWriter p, .lostWriter p' | .crash p, .crash p' | .daemonCrash p, .daemonCrash p'
-  | .hang p, .hang p' | .resume p, .resume p' | .delay p, .delay p' =>
+  | .hang p, .hang p' | .resume p, .resume p' | .delay p, .delay p'
+  | .presumed p, .presumed p' =>
     if p == p' then some c else none
   | .syncTo p, .syncTo p' | .protocolTo p, .protocolTo p' => if p == p' then some c else none
   | .partition g, .partition g' => if g == g' then some c else none
@@ -266,7 +285,7 @@ def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
     | none => true
 
 /-- Whether an observation may be logged out of the model's order within a run of values
-(`set`, `same`, `kept`, and `electionStarted`): a transition that handles several values
+(`set`, `same`, `kept`, `electionStarted` and `voteStarted`): a transition that handles several values
 logs them in the order of a hash table (the sender's, for a sync response), which the model
 does not follow, and an election starts at the first value that changed in that order.
 This is looser than C: an election may also match before every value of its run, though C
@@ -274,7 +293,7 @@ logs it after the first value that changed.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.floats {V : Type} : Obs V → Bool
-  | .set .. | .same .. | .kept .. | .electionStarted => true
+  | .set .. | .same .. | .kept .. | .electionStarted | .voteStarted _ => true
   | _ => false
 
 /-- Match `mine` with `theirs` as multisets.
@@ -381,13 +400,13 @@ def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId
     | some v => (c.labels.find? (·.2 == v.toLower)).map fun (x, _) => .update n a h (some x) w
 
 /-- Whether a kind of event, other than a client's request, may consume the next
-observations: a timeout, a win, a connection or start, or a fault only when its sequence's
+observations: a timeout, a connection or start, or a fault only when its sequence's
 next observation is one.
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
-  | .win n => (c.head tr n).any fun o => (o.obs matches .won)
+  | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
   | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)
   | .start n => (c.head tr n).any fun o => o.obs == .protocolTo none
   | .crash n => (c.head tr tr.nodes).any fun o => o.obs == .crash n
@@ -396,7 +415,7 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
   | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
-  | .deliver _ | .order _ | .lose .. | .revote _ | .boot .. | .update .. | .updateDelay .. => true
+  | .deliver _ | .order _ | .boot .. | .update .. | .updateDelay .. => true
 
 /-- The cluster within bounds `b` (`next`), monitored against a trace.
 

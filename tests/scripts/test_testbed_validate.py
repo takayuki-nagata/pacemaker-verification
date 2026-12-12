@@ -141,7 +141,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         verdict = json.loads((d / "validation.json").read_text())
         self.assertEqual((verdict["result"], verdict["consumed"], verdict["observations"]),
-                         ("accepted", 147, 147))
+                         ("accepted", 162, 162))
 
 
 if __name__ == "__main__":

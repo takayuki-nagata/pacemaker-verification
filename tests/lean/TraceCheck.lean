@@ -28,6 +28,11 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .otherWriter p => .otherWriter p
   | .lostWriter p => .lostWriter p
   | .electionStarted => .electionStarted
+  | .voteStarted r => .voteStarted r
+  | .counted p r nv x => .counted p r nv x
+  | .waiting k m => .waiting k m
+  | .electionTimedOut => .electionTimedOut
+  | .presumed p => .presumed p
   | .syncTo p => .syncTo p
   | .protocolTo p => .protocolTo p
   | .delay a => .delay a
@@ -50,17 +55,22 @@ def flush (b : Bounds) : Nat → State → State
       | none => s
     | none => s
 
-/-- Follow a run of the model within `b` from `s`: at each step, the first transition of the
-first enabled kind that satisfies the predicate, after which corosync orders what was sent;
-returns the observations of every step. -/
-def follow (b : Bounds) : State → List (Kind → Bool) → List (List (Nat × Obs (Option Val)))
+/-- Follow a run of the model within `b` from `s`: at each step, the first enabled kind that
+satisfies the predicate and, of its transitions, the one with the index given, after which
+corosync orders what was sent; returns the observations of every step. -/
+def followAt (b : Bounds) : State → List ((Kind → Bool) × Nat) →
+    List (List (Nat × Obs (Option Val)))
   | _, [] => []
-  | s, p :: ps =>
+  | s, (p, i) :: ps =>
     match (kinds b s).find? p with
-    | some k => match (gen b s k).head? with
-      | some (e, t) => project b.nodes s e :: follow b (flush b 8 t.keepStable) ps
+    | some k => match (gen b s k)[i]? with
+      | some (e, t) => project b.nodes s e :: followAt b (flush b 8 t.keepStable) ps
       | none => []
     | none => []
+
+/-- `followAt` with the first transition of every kind. -/
+def follow (b : Bounds) (s : State) (ps : List (Kind → Bool)) :
+    List (List (Nat × Obs (Option Val))) := followAt b s (ps.map (·, 0))
 
 /-- The trace of a run: step `i` is logged at `10 * i` ms. -/
 def traceOf (b : Bounds) (steps : List (List (Nat × Obs (Option Val)))) : Trace :=
@@ -68,16 +78,22 @@ def traceOf (b : Bounds) (steps : List (List (Nat × Obs (Option Val)))) : Trace
   { nodes := b.nodes, attrs := b.attrs, protocol := "5",
     seqs := (List.range (b.nodes + 1)).map fun j => (timed.filter (·.1 == j)).map (·.2) }
 
-/-- Two nodes start one after the other, node 0 wins, and node 1's client sets attribute 1
-on node 0. -/
-def b2 : Bounds := { nodes := 2, clientOps := 1 }
-def steps2 : List (Kind → Bool) :=
+/-- Node 0 starts alone and wins the election with its own vote. -/
+def aloneSteps : List (Kind → Bool) :=
   [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
-   (· matches .deliver 0), (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1),
-   (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1),
-   (· matches .deliver 1), (· matches .deliver 1), (· matches .win 0), (· matches .deliver 0),
-   (· matches .deliver 1), (· matches .update 1 1 0 (some _) none), (· matches .deliver 0),
-   (· matches .deliver 1)]
+   (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 0)]
+/-- Node 1 joins node 0, which answers before node 1's own messages are ordered, and both
+process everything. -/
+def joinSteps : List (Kind → Bool) :=
+  [(· matches .boot 1 [0]), (· matches .deliver 0), (· matches .connect 1), (· matches .start 1),
+   (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1), (· matches .deliver 1),
+   (· matches .deliver 1), (· matches .deliver 0)]
+
+/-- Two nodes start one after the other, node 0 the writer, and node 1's client sets
+attribute 1 on node 0. -/
+def b2 : Bounds := { nodes := 2, clientOps := 1 }
+def steps2 : List (Kind → Bool) := aloneSteps ++ joinSteps ++
+  [(· matches .update 1 1 0 (some _) none), (· matches .deliver 0), (· matches .deliver 1)]
 def run2 : List (List (Nat × Obs (Option Val))) := follow b2 (initialDown b2) steps2
 def tr2 : Trace := traceOf b2 run2
 
@@ -104,10 +120,10 @@ def withSeq (tr : Trace) (j : Nat) (f : List Timed → List Timed) : Trace :=
 #guard verdict (withSeq tr2 1 fun os => os.map fun o => match o.obs with
   | .set 1 0 none (some "v1") => { o with obs := .set 1 0 none (some "v2") }
   | _ => o) == ("rejected", false)
--- A delivery missing from the log: node 0 processed node 1's protocol update (step 9) but
+-- A delivery missing from the log: node 0 processed node 1's protocol update (step 11) but
 -- the line is gone.
 #guard verdict (withSeq tr2 0 fun os => os.filter fun o =>
-  !(o.t == 90 && o.obs == .processed .update 1)) == ("rejected", false)
+  !(o.t == 110 && o.obs == .processed .update 1)) == ("rejected", false)
 /-- Swap the first two neighbours `a`, `b` of a sequence that `p` picks (same time). -/
 def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
   | a :: b :: rest => if p a b && a.t == b.t then b :: a :: rest else a :: swapFirst p (b :: rest)
@@ -121,19 +137,21 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
   (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..))) == ("rejected", false)
 #guard (tr2.seqs.getD 1 []).zip ((tr2.seqs.getD 1 []).drop 1) |>.any fun (a, b) =>
   (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..) && a.t == b.t
--- The log may stop before the run does: the last observation is not needed.
-#guard verdict (withSeq tr2 0 fun os => os.dropLast) == ("accepted", true)
+-- The log may stop before the run does, after a whole step: node 0's last one (two lines) is
+-- not needed.
+#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 2)) == ("accepted", true)
+#guard verdict (withSeq tr2 0 fun os => os.dropLast) == ("rejected", false)
 -- An observation no run makes: node 1 also says it won.
 #guard verdict (withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .won }]) == ("rejected", false)
--- Times out of order: node 1 learns of the writer (step 16) more than a millisecond before
--- node 0 won (step 14, at 140 ms).
-#guard verdict (withSeq tr2 1 fun os => os.map fun o =>
-  if o.t == 160 then { o with t := 135 } else o) == ("rejected", false)
+-- Times out of order: node 0 applies the update (step 18) more than a millisecond before
+-- node 1's client sent it (step 17, at 170 ms).
+#guard verdict (withSeq tr2 0 fun os => os.map fun o =>
+  if o.t == 180 then { o with t := 165 } else o) == ("rejected", false)
 -- Two milliseconds before is too early as well; within a millisecond, the order is open.
-#guard verdict (withSeq tr2 1 fun os => os.map fun o =>
-  if o.t == 160 then { o with t := 138 } else o) == ("rejected", false)
-#guard verdict (withSeq tr2 1 fun os => os.map fun o =>
-  if o.t == 160 then { o with t := 139 } else o) == ("accepted", true)
+#guard verdict (withSeq tr2 0 fun os => os.map fun o =>
+  if o.t == 180 then { o with t := 168 } else o) == ("rejected", false)
+#guard verdict (withSeq tr2 0 fun os => os.map fun o =>
+  if o.t == 180 then { o with t := 169 } else o) == ("accepted", true)
 -- The client's request in the trace must be the model's: another attribute is refused.
 #guard verdict (withSeq tr2 1 fun os => os.map fun o => match o.obs with
   | .client r _ h v w d wr => { o with obs := .client r 2 h v w d wr }
@@ -149,8 +167,8 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
 #guard verdict (withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .query 1 none [] }])
   == ("rejected", false)
 -- Node 0 holds no value of attribute 1 before it processes the update.
-#guard verdict (withSeq tr2 0 fun os => os.dropLast ++
-  [{ t := 185, obs := .query 1 none [] }] ++ os.drop (os.length - 1)) == ("accepted", true)
+#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 2) ++
+  [{ t := 175, obs := .query 1 none [] }] ++ os.drop (os.length - 2)) == ("accepted", true)
 
 -- The limit on configurations makes the result inconclusive.
 #guard (verdict tr2 3).1 == "inconclusive"
@@ -159,18 +177,12 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
 node 0 sees the peer leave, removes its values, and node 1's manager starts again. -/
 def b3 : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1 }
 def run3 : List (List (Nat × Obs (Option Val))) := follow b3 (initialDown b3)
-  [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
-   (· matches .deliver 0), (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1),
-   (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1),
-   (· matches .deliver 1), (· matches .deliver 1), (· matches .win 0), (· matches .deliver 0),
-   (· matches .deliver 1), (· matches .update 1 1 1 (some _) none), (· matches .deliver 0),
-   (· matches .deliver 1), (· matches .daemonCrash 1), (· matches .deliver 0),
-   (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1), (· matches .deliver 0),
-   (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1), (· matches .deliver 1),
-   (· matches .deliver 1)]
+  (aloneSteps ++ joinSteps ++
+   [(· matches .update 1 1 1 (some _) none), (· matches .deliver 0), (· matches .deliver 1),
+    (· matches .daemonCrash 1), (· matches .deliver 0)] ++ joinSteps)
 def tr3 : Trace := traceOf b3 run3
 
-#guard run3.length == 31
+#guard run3.length == 32
 #guard (tr3.seqs.getD 2 []).map (·.obs) == [.daemonCrash 1]
 #guard (tr3.seqs.getD 0 []).any fun o => o.obs == .peer 1 false
 #guard verdict tr3 == ("accepted", true)
@@ -183,10 +195,8 @@ def tr3 : Trace := traceOf b3 run3
 answered when the node processes it), the second deleting the value. -/
 def b4 : Bounds := { nodes := 1, clientOps := 2 }
 def run4 : List (List (Nat × Obs (Option Val))) := follow b4 (initialDown b4)
-  [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
-   (· matches .deliver 0), (· matches .win 0), (· matches .deliver 0),
-   (· matches .update 0 1 0 (some _) (some .local)), (· matches .deliver 0),
-   (· matches .update 0 1 0 none none), (· matches .deliver 0)]
+  (aloneSteps ++ [(· matches .update 0 1 0 (some _) (some .local)), (· matches .deliver 0),
+   (· matches .update 0 1 0 none none), (· matches .deliver 0)])
 def tr4 : Trace := traceOf b4 run4
 
 #guard run4.length == 11
@@ -218,10 +228,8 @@ def tr4 : Trace := traceOf b4 run4
 compares the strings (ignoring case). -/
 def b5 : Bounds := { nodes := 1, clientOps := 2, values := [1] }
 def run5 : List (List (Nat × Obs (Option Val))) := follow b5 (initialDown b5)
-  [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
-   (· matches .deliver 0), (· matches .win 0), (· matches .deliver 0),
-   (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0),
-   (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0)]
+  (aloneSteps ++ [(· matches .update 0 1 0 (some 1) none), (· matches .deliver 0),
+   (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0)])
 def tr5 : Trace := traceOf b5 run5
 
 #guard (tr5.seqs.getD 0 []).any fun o => o.obs == .same 1 0 (some "v1")
@@ -259,3 +267,65 @@ def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
 #guard (tr6.seqs.getD 0 []).any fun o => o.obs matches .client _ 1 0 _ _ true _
 #guard verdict tr6 == ("accepted", true)
 #guard [tr2, tr3, tr4, tr5, tr6].all guideComplete
+
+/-- A contested election: node 1 starts before node 0 answers, so its own protocol message
+makes it vote; node 0, the writer, beats that vote and votes itself; node 1 loses to node 0's
+vote (the second transition of that delivery), and node 0 wins again with its own vote and
+node 1's no-vote (after what node 1 sent before it). -/
+def contest : List ((Kind → Bool) × Nat) :=
+  aloneSteps.map (·, 0) ++
+  ([(· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1), (· matches .deliver 1),
+    (· matches .deliver 1), (· matches .deliver 1), (· matches .deliver 0), (· matches .deliver 0),
+    (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1)] :
+    List (Kind → Bool)).map (·, 0) ++
+  [((· matches .deliver 1), 1), ((· matches .deliver 0), 0), ((· matches .deliver 0), 0),
+   ((· matches .deliver 0), 0)]
+def b7 : Bounds := { nodes := 2, clientOps := 0 }
+def run7 : List (List (Nat × Obs (Option Val))) := followAt b7 (initialDown b7) contest
+def tr7 : Trace := traceOf b7 run7
+
+#guard run7.length == 23
+#guard run7.getLast? == some [(0, .counted 1 2 true .recorded), (0, .won), (0, .syncTo none)]
+#guard verdict tr7 == ("accepted", true)
+/-- Change every observation of sequence `j` that `f` gives another for. -/
+def alter (j : Nat) (f : Obs (Option String) → Option (Obs (Option String))) : Trace :=
+  withSeq tr7 j fun os => os.map fun o => { o with obs := (f o.obs).getD o.obs }
+-- Every part of the election's lines is compared: the result, the round, the sender, whether
+-- it is a no-vote, how many votes are missing of how many, and whom the loser presumes.
+#guard verdict (alter 1 fun | .counted 0 2 false .lost => some (.counted 0 2 false .pass) | _ => none)
+  == ("rejected", false)
+#guard verdict (alter 0 fun | .counted 1 2 true x => some (.counted 1 1 true x) | _ => none)
+  == ("rejected", false)
+#guard verdict (alter 0 fun | .counted 1 2 true x => some (.counted 0 2 true x) | _ => none)
+  == ("rejected", false)
+#guard verdict (alter 0 fun | .counted 1 2 true x => some (.counted 1 2 false x) | _ => none)
+  == ("rejected", false)
+#guard verdict (alter 0 fun | .voteStarted 2 => some (.voteStarted 3) | _ => none)
+  == ("rejected", false)
+#guard verdict (alter 0 fun | .waiting 1 2 => some (.waiting 1 3) | _ => none) == ("rejected", false)
+#guard verdict (alter 0 fun | .waiting 1 2 => some (.waiting 2 2) | _ => none) == ("rejected", false)
+#guard verdict (alter 1 fun | .presumed 0 => some (.presumed 1) | _ => none) == ("rejected", false)
+-- A win needs the loser's no-vote: without the line of its arrival, nothing explains it.
+#guard verdict (withSeq tr7 0 fun os => os.filter (!·.obs matches .counted 1 2 true _))
+  == ("rejected", false)
+-- Nor does the election's timeout, while messages are still to be processed.
+#guard verdict (alter 0 fun | .counted 1 2 true _ => some .electionTimedOut | _ => none)
+  == ("rejected", false)
+
+/-- Node 0 waits for a vote that stays away, and nothing is left to process. -/
+def waitingState : State :=
+  { nodes := [{ peers := [0, 1], election := .inProgress, round := 2, voted := some [0] },
+      { peers := [0, 1], election := .lost, writer := some 0 }],
+    parts := [[0, 1]], views := [[0, 1], [0, 1]], budget := b7 }
+def timeoutTrace (os : List (Obs (Option String))) : Trace :=
+  { nodes := 2, attrs := 1, protocol := "5", seqs := [os.map ({ t := 0, obs := · }), [], []] }
+def timeoutVerdict (os : List (Obs (Option String))) : String × Bool :=
+  let tr := timeoutTrace os
+  match search (validator tr) waitingState tr.start.2 1000 with
+  | .accepted w _ => ("accepted", checkWitness (validator tr) waitingState tr.start.2 w)
+  | .rejected .. => ("rejected", false)
+  | .inconclusive .. => ("inconclusive", false)
+-- The election's timeout makes it the winner; it cannot win without saying so.
+#guard timeoutVerdict [.electionTimedOut, .won, .syncTo none] == ("accepted", true)
+#guard timeoutVerdict [.won, .syncTo none] == ("rejected", false)
+#guard timeoutVerdict [.electionTimedOut, .syncTo none] == ("rejected", false)

@@ -22,6 +22,8 @@ Each observation is an object with its time `t` in milliseconds and its `kind`:
     client (request, attr, host, value, wait, delay, writer)
     alert (request, wait)            timed-out (request)
     won    new-writer (peer)    other-writer (peer)    lost-writer (peer)    election-started
+    vote-started (round)    counted (peer, round, no_vote, result)
+    waiting (missing, members)    election-timed-out    presumed (peer)
     sync-to (peer)    protocol-to (peer)    delay (attr)
     crash (node)    daemon-crash (node)    hang (node)    resume (node)
     partition (groups)    merge
@@ -29,7 +31,8 @@ Each observation is an object with its time `t` in milliseconds and its `kind`:
 
 Values are strings or `null` (no value); `task` is one of `update`, `update-delay`,
 `sync-response` and `confirm`; `wait` is `no`, `local` or `cluster`; `writer` is a boolean,
-or `null` when nothing was broadcast; `peer` of `sync-to` and `protocol-to`, and `host` of
+or `null` when nothing was broadcast; `result` is one of `recorded`, `foreign`, `ignored`,
+`pass` and `lost`; `peer` of `sync-to` and `protocol-to`, and `host` of
 `query`, are `null` for all.
 -/
 
@@ -46,6 +49,15 @@ def parseTask : String → Except String Task
   | "update" => pure .update | "update-delay" => pure .updateDelay
   | "sync-response" => pure .syncResponse | "confirm" => pure .confirm
   | t => throw s!"unknown task {t}"
+
+def countName : Count → String
+  | .recorded => "recorded" | .foreign => "foreign" | .ignored => "ignored"
+  | .pass => "pass" | .lost => "lost"
+
+def parseCount : String → Except String Count
+  | "recorded" => pure .recorded | "foreign" => pure .foreign | "ignored" => pure .ignored
+  | "pass" => pure .pass | "lost" => pure .lost
+  | r => throw s!"unknown result {r}"
 
 def parseWait : String → Except String (Option SyncPoint)
   | "no" => pure none | "local" => pure (some .local) | "cluster" => pure (some .cluster)
@@ -73,6 +85,13 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .otherWriter p => Json.mkObj [("kind", "other-writer"), ("peer", toJson p)]
   | .lostWriter p => Json.mkObj [("kind", "lost-writer"), ("peer", toJson p)]
   | .electionStarted => Json.mkObj [("kind", "election-started")]
+  | .voteStarted r => Json.mkObj [("kind", "vote-started"), ("round", toJson r)]
+  | .counted p r nv x => Json.mkObj [("kind", "counted"), ("peer", toJson p),
+      ("round", toJson r), ("no_vote", toJson nv), ("result", Json.str (countName x))]
+  | .waiting k m => Json.mkObj [("kind", "waiting"), ("missing", toJson k),
+      ("members", toJson m)]
+  | .electionTimedOut => Json.mkObj [("kind", "election-timed-out")]
+  | .presumed p => Json.mkObj [("kind", "presumed"), ("peer", toJson p)]
   | .syncTo p => Json.mkObj [("kind", "sync-to"), ("peer", toJson p)]
   | .protocolTo p => Json.mkObj [("kind", "protocol-to"), ("peer", toJson p)]
   | .delay a => Json.mkObj [("kind", "delay"), ("attr", toJson a)]
@@ -115,6 +134,12 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "other-writer" => return .otherWriter (← n "peer")
     | "lost-writer" => return .lostWriter (← n "peer")
     | "election-started" => return .electionStarted
+    | "vote-started" => return .voteStarted (← n "round")
+    | "counted" => return (.counted (← n "peer") (← n "round") (← field j "no_vote")
+        (← parseCount (← field j "result")))
+    | "waiting" => return .waiting (← n "missing") (← n "members")
+    | "election-timed-out" => return .electionTimedOut
+    | "presumed" => return .presumed (← n "peer")
     | "sync-to" => return .syncTo (← field j "peer")
     | "protocol-to" => return .protocolTo (← field j "peer")
     | "delay" => return .delay (← n "attr")
@@ -161,9 +186,7 @@ def kindJson : Kind → Json
   | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
       ("attr", toJson a), ("host", toJson h), ("wait", Attrd.syncJson w)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
-  | .win n => Json.mkObj [("event", "win"), ("node", toJson n)]
-  | .lose n w => Json.mkObj [("event", "lose"), ("node", toJson n), ("to", toJson w)]
-  | .revote n => Json.mkObj [("event", "revote"), ("node", toJson n)]
+  | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
   | .connect n => Json.mkObj [("event", "connect"), ("node", toJson n)]
