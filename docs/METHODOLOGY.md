@@ -280,6 +280,9 @@ run; a client gives up waiting only where it is said):
 - C-0057: 3 nodes, 2 client requests, depth 12, no fault, one client that gives up
   waiting: 4,833,739 states, agreement checked in 2,737 settled ones.
   <!-- inv {"C-0057": {"params.bounds.nodes": 3, "params.bounds.client_ops": 2, "params.bounds.depth": 12, "params.bounds.give_ups": 1, "result.states": 4833739, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 2737}} -->
+- C-0059: 2 nodes, 2 client requests, depth 14, no fault, one client that gives up waiting:
+  179,093 states, agreement checked in 1,181 settled ones.
+  <!-- inv {"C-0059": {"params.bounds.nodes": 2, "params.bounds.client_ops": 2, "params.bounds.depth": 14, "params.bounds.give_ups": 1, "result.states": 179093, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 1181}} -->
 - C-0043: 2 nodes, 1 client request, depth 16, one partition: 192,891 states, agreement
   checked in 57 settled ones.
   <!-- inv {"C-0043": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 16, "params.bounds.give_ups": 0, "result.states": 192891, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 57}} -->
@@ -310,10 +313,10 @@ within them, and none of the runs of F-0007, which need 2 client requests, a fau
 steps, is within them.
 
 Each of the other properties is violated in some of these bounds (campaigns `C-0042`,
-`C-0044`, `C-0046`, `C-0048`, `C-0050`, `C-0052`, `C-0054`, `C-0056`, `C-0058`). In `C-0052`
-(3 nodes) no `--wait=cluster` request succeeded within the bounds, so it says nothing
-about `wait-cluster` and `wait-cluster-stable`. The shortest counterexample of each violated
-property in each campaign was read and triaged to a finding:
+`C-0044`, `C-0046`, `C-0048`, `C-0050`, `C-0052`, `C-0054`, `C-0056`, `C-0058`,
+`C-0060`). In `C-0052` (3 nodes) no `--wait=cluster` request succeeded within the bounds, so
+it says nothing about `wait-cluster` and `wait-cluster-stable`. The shortest counterexample
+of each violated property in each campaign was read and triaged to a finding:
 
 - `wait-local` (F-0004): a `--wait=local` client is answered by another node's update with
   the same call ID, in 4 steps without faults;
@@ -322,7 +325,10 @@ property in each campaign was read and triaged to a finding:
 - `wait-cluster` (F-0006): a node joins, or an attribute manager is respawned, during the
   wait, in 8 steps with a partition, 9 with a hang and 10 with a crash or a respawn;
 - `wait-cluster-stable` (F-0005): a node does not wait for a member whose protocol version
-  it has not received, in 10, 11 and 12 steps.
+  it has not received, in 10, 11 and 12 steps;
+- `wait-cluster` and `wait-cluster-stable` (F-0008): corosync orders the update of an earlier
+  request from another node after that of the waiting client, in 11 steps without faults
+  (only within the bounds of `C-0060`).
 
 Earlier explorations, at commits `acf1296` (campaigns `C-0011` to `C-0021`) and `ef9497d`
 (`C-0022` to `C-0032`), were of earlier models, without the messages of the election among
