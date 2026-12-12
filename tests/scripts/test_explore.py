@@ -119,7 +119,7 @@ class Explore(unittest.TestCase):
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_attrd(self) -> None:
         """The built model: a small exploration that is complete and exhausted."""
-        rc, out, _ = self.main("attrd", "--bounds", '{"nodes": 2, "client_ops": 1, "depth": 6}')
+        rc, out, _ = self.main("attrd", "--bounds", '{"nodes": 2, "client_ops": 1, "depth": 8}')
         self.assertEqual(rc, 0, out)
         self.assertIn("complete=True, exhausted=True, violations=0", out)
         self.assertIn("agreement: holds", out)

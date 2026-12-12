@@ -39,14 +39,26 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .merge => .merge
   | .query a h vs => .query a h (vs.map fun (h, v) => (h, v.map label))
 
+/-- Let corosync order every message sent (the outbox of the least node first).
+
+The order steps make no observation. -/
+def flush (b : Bounds) : Nat → State → State
+  | 0, s => s
+  | k + 1, s => match (kinds b s).find? (· matches .order _) with
+    | some k' => match (gen b s k').head? with
+      | some (_, t) => flush b k t.keepStable
+      | none => s
+    | none => s
+
 /-- Follow a run of the model within `b` from `s`: at each step, the first transition of the
-first enabled kind that satisfies the predicate; returns the observations of every step. -/
+first enabled kind that satisfies the predicate, after which corosync orders what was sent;
+returns the observations of every step. -/
 def follow (b : Bounds) : State → List (Kind → Bool) → List (List (Nat × Obs (Option Val)))
   | _, [] => []
   | s, p :: ps =>
     match (kinds b s).find? p with
     | some k => match (gen b s k).head? with
-      | some (e, t) => project b.nodes s e :: follow b t.keepStable ps
+      | some (e, t) => project b.nodes s e :: follow b (flush b 8 t.keepStable) ps
       | none => []
     | none => []
 
@@ -64,12 +76,12 @@ def run2 : List (List (Nat × Obs (Option Val))) := follow b2 (initialDown b2)
    (· matches .deliver 0), (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1),
    (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1),
    (· matches .deliver 1), (· matches .deliver 1), (· matches .win 0), (· matches .deliver 0),
-   (· matches .deliver 1), (· matches .update 1 1 0 true none), (· matches .deliver 0),
+   (· matches .deliver 1), (· matches .update 1 1 0 (some _) none), (· matches .deliver 0),
    (· matches .deliver 1)]
 def tr2 : Trace := traceOf b2 run2
 
 #guard run2.length == 20
-#guard tr2.bounds == { nodes := 2, attrs := 1, clientOps := 1 }
+#guard tr2.bounds == { nodes := 2, attrs := 1, clientOps := 1, values := [1] }
 
 /-- The result of validating a trace: the result's name, and for an acceptance whether the
 replay accepts the witness. -/
@@ -95,6 +107,19 @@ def withSeq (tr : Trace) (j : Nat) (f : List Timed → List Timed) : Trace :=
 -- the line is gone.
 #guard verdict (withSeq tr2 0 fun os => os.filter fun o =>
   !(o.t == 90 && o.obs == .processed .update 1)) == ("rejected", false)
+/-- Swap the first two neighbours `a`, `b` of a sequence that `p` picks (same time). -/
+def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
+  | a :: b :: rest => if p a b && a.t == b.t then b :: a :: rest else a :: swapFirst p (b :: rest)
+  | os => os
+-- The order of a value and the request it came with: C logs "Processed" after "Setting".
+#guard (tr2.seqs.getD 1 []).any (fun o => o.obs matches .set 1 0 none (some _))
+#guard verdict (withSeq tr2 1 (swapFirst fun a b =>
+  (a.obs matches .set ..) && (b.obs matches .processed ..))) == ("rejected", false)
+-- Nor may a new writer be logged after the values of its sync response.
+#guard verdict (withSeq tr2 1 (swapFirst fun a b =>
+  (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..))) == ("rejected", false)
+#guard (tr2.seqs.getD 1 []).zip ((tr2.seqs.getD 1 []).drop 1) |>.any fun (a, b) =>
+  (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..) && a.t == b.t
 -- The log may stop before the run does: the last observation is not needed.
 #guard verdict (withSeq tr2 0 fun os => os.dropLast) == ("accepted", true)
 -- An observation no run makes: node 1 also says it won.
@@ -137,7 +162,7 @@ def run3 : List (List (Nat × Obs (Option Val))) := follow b3 (initialDown b3)
    (· matches .deliver 0), (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1),
    (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1),
    (· matches .deliver 1), (· matches .deliver 1), (· matches .win 0), (· matches .deliver 0),
-   (· matches .deliver 1), (· matches .update 1 1 1 true none), (· matches .deliver 0),
+   (· matches .deliver 1), (· matches .update 1 1 1 (some _) none), (· matches .deliver 0),
    (· matches .deliver 1), (· matches .daemonCrash 1), (· matches .deliver 0),
    (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1), (· matches .deliver 0),
    (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1), (· matches .deliver 1),
@@ -159,8 +184,8 @@ def b4 : Bounds := { nodes := 1, clientOps := 2 }
 def run4 : List (List (Nat × Obs (Option Val))) := follow b4 (initialDown b4)
   [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
    (· matches .deliver 0), (· matches .win 0), (· matches .deliver 0),
-   (· matches .update 0 1 0 true (some .local)), (· matches .deliver 0),
-   (· matches .update 0 1 0 false none), (· matches .deliver 0)]
+   (· matches .update 0 1 0 (some _) (some .local)), (· matches .deliver 0),
+   (· matches .update 0 1 0 none none), (· matches .deliver 0)]
 def tr4 : Trace := traceOf b4 run4
 
 #guard run4.length == 11
@@ -187,3 +212,23 @@ def tr4 : Trace := traceOf b4 run4
 -- A reply lists the nodes in any order.
 #guard verdict (withSeq tr2 1 fun os => os ++
   [{ t := 1000, obs := .query 0 none [(1, some "5"), (0, some "5")] }]) == ("accepted", true)
+
+/-- Two requests set the same string: the second leaves the value unchanged, as Pacemaker
+compares the strings (ignoring case). -/
+def b5 : Bounds := { nodes := 1, clientOps := 2, values := [1] }
+def run5 : List (List (Nat × Obs (Option Val))) := follow b5 (initialDown b5)
+  [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
+   (· matches .deliver 0), (· matches .win 0), (· matches .deliver 0),
+   (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0),
+   (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0)]
+def tr5 : Trace := traceOf b5 run5
+
+#guard (tr5.seqs.getD 0 []).any fun o => o.obs == .same 1 0 (some "v1")
+#guard verdict tr5 == ("accepted", true)
+#guard verdict (withSeq tr5 0 fun os => os.map fun o => match o.obs with
+  | .client 102 a h _ w d wr => { o with obs := .client 102 a h (some "V1") w d wr }
+  | _ => o) == ("accepted", true)
+-- Another string would have changed the value.
+#guard verdict (withSeq tr5 0 fun os => os.map fun o => match o.obs with
+  | .client 102 a h _ w d wr => { o with obs := .client 102 a h (some "v9") w d wr }
+  | _ => o) == ("rejected", false)

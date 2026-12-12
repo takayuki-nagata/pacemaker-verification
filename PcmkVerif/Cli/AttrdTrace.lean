@@ -30,8 +30,7 @@ Each observation is an object with its time `t` in milliseconds and its `kind`:
 Values are strings or `null` (no value); `task` is one of `update`, `update-delay`,
 `sync-response` and `confirm`; `wait` is `no`, `local` or `cluster`; `writer` is a boolean,
 or `null` when nothing was broadcast; `peer` of `sync-to` and `protocol-to`, and `host` of
-`query`, are `null` for all. The values of the client requests must differ when case is
-ignored, and from the protocol version.
+`query`, are `null` for all.
 -/
 
 namespace PcmkVerif.Cli.AttrdTrace
@@ -152,18 +151,13 @@ def parseTrace (j : Json) : Except String Trace := do
   for s in seqs do
     unless (s.zip s.tail).all (fun (a, b) => a.t ≤ b.t) do
       throw "sequences: times must not decrease within a sequence"
-  let values := protocol :: seqs.flatten.filterMap fun o => match o.obs with
-    | .client _ _ _ (some v) _ _ _ => some v
-    | _ => none
-  let lower := values.map String.toLower
-  unless lower.eraseDups.length == lower.length do
-    throw "values: client requests must set values that differ ignoring case"
   pure { nodes, attrs, protocol, seqs }
 
 def kindJson : Kind → Json
   | .deliver n => Json.mkObj [("event", "deliver"), ("node", toJson n)]
-  | .update n a h set w => Json.mkObj [("event", "update"), ("node", toJson n),
-      ("attr", toJson a), ("host", toJson h), ("set", toJson set), ("wait", Attrd.syncJson w)]
+  | .order n => Json.mkObj [("event", "order"), ("node", toJson n)]
+  | .update n a h v w => Json.mkObj [("event", "update"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("value", toJson v), ("wait", Attrd.syncJson w)]
   | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
       ("attr", toJson a), ("host", toJson h), ("wait", Attrd.syncJson w)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]

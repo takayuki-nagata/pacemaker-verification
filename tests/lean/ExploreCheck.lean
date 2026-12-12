@@ -123,10 +123,27 @@ open PcmkVerif.Model.Attrd
 
 def attrdBounds : Bounds := { nodes := 2, clientOps := 1, partition := 1 }
 
-/-- The state after node 0 sets attribute 1 for itself, waiting for nothing. -/
-def afterUpdate : Option State :=
+/-- Let corosync order every message sent (the outbox of the least node first). -/
+def flushAll (b : Bounds) : Nat → State → State
+  | 0, s => s
+  | k + 1, s => match (next b s).find? (fun (e, _) => e.action matches .order _) with
+    | some (_, t) => flushAll b k t
+    | none => s
+
+/-- The state after node 0 sets attribute 1 for itself, waiting for nothing, before corosync
+orders the broadcast. -/
+def sent : Option State :=
   ((next attrdBounds (initial attrdBounds)).find? fun (e, _) => match e.action with
     | .update 0 1 0 (some _) none => true | _ => false).map (·.2)
+
+-- The broadcast waits in node 0's outbox; ordering it reaches both nodes.
+#guard (sent.map fun s => ((s.node 0).outbox.length, (s.node 0).inbox, (s.node 1).inbox)) ==
+  some (1, [], [])
+#guard (sent.map fun s => (next attrdBounds s).any fun (e, _) => e.action matches .order 0) ==
+  some true
+#guard (sent.map fun s => s.settled) == some false
+
+def afterUpdate : Option State := sent.map (flushAll attrdBounds 8)
 
 def partitionDrops (s : State) : List (List (NodeId × Nat) × Nat) :=
   ((next attrdBounds s).filter fun (e, _) => match e.action with
@@ -158,8 +175,21 @@ def pending : State :=
 -- before either.
 def crashBounds : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1, delayOps := 1 }
 
+/-- The first step that passes `p`, after which corosync orders what was sent. -/
 def stepTo (b : Bounds) (s : State) (p : Action → Bool) : Option State :=
-  ((next b s).find? fun (e, _) => p e.action).map (·.2)
+  ((next b s).find? fun (e, _) => p e.action).map fun (_, t) => flushAll b 8 t
+
+-- Messages of two nodes enter the total order in either order, whenever they were sent.
+def twoSent : State :=
+  { nodes := [{ outbox := [(none, .confirm 1 false)] }, { outbox := [(none, .confirm 2 false)] }],
+    parts := [[0, 1]], views := [[0, 1], [0, 1]], budget := {} }
+#guard ((next {nodes := 2} twoSent).filter (·.1.action matches .order _)).map
+  (fun (_, t) => ((flushAll {nodes := 2} 4 t).node 0).inbox) ==
+  [[.msg 0 (.confirm 1 false) false, .msg 1 (.confirm 2 false) false],
+   [.msg 1 (.confirm 2 false) false, .msg 0 (.confirm 1 false) false]]
+-- A crash loses the outbox.
+#guard ((next { nodes := 2, crashReboot := 1 } twoSent).filter (·.1.action matches .crash 0)).all
+  (fun (_, t) => (t.node 0).outbox.isEmpty)
 
 def crashed : Option State := stepTo crashBounds (initial crashBounds) (· matches .daemonCrash 1)
 def joined : Option State := crashed.bind (stepTo crashBounds · (· matches .boot 1 [0]))
@@ -222,8 +252,16 @@ def voting : State :=
   s.setNode 1 { s.node 1 with election := .inProgress, writer := none }
 #guard ((next { nodes := 2 } voting).filterMap fun (e, t) => match e.action with
   | .lose 1 w => some (w, (t.node 1).writer, (t.node 1).election, (t.node 0).election,
-      (t.node 0).inbox)
-  | _ => none) == [(0, some 0, .lost, .inProgress, [.msg 1 .noVote true])]
+      (t.node 1).outbox)
+  | _ => none) == [(0, some 0, .lost, .inProgress, [(some 0, .noVote)])]
+-- The no-vote waits behind what the loser sent before; until it is processed, the other
+-- node does not win, and the loser does not lose to it again.
+def lostBehind : State :=
+  let ob : List (Option NodeId × Msg) := [(none, .confirm 3 false), (some 0, .noVote)]
+  voting.setNode 1 { voting.node 1 with election := .lost, writer := some 0, outbox := ob }
+#guard (next { nodes := 2 } lostBehind).all fun (e, _) => match e.action with
+  | .win 0 | .lose 1 _ => false | _ => true
+#guard (((lostBehind.order 1).order 1).node 0).inbox.getLast? == some (.msg 1 .noVote true)
 def lostOne : State := voting.setNode 1 { voting.node 1 with election := .lost, writer := some 0 }
 #guard ((next { nodes := 2 } lostOne).filterMap fun (e, t) => match e.action with
   | .revote 1 => some ((t.node 1).writer, (t.node 1).election) | _ => none) ==

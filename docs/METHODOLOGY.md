@@ -60,8 +60,9 @@ statement of `PcmkVerif.Spec.Attrd` it stands for; the converse is not proved, s
 counterexample is read by hand before it is triaged. An explored claim also rests on the
 model's abstractions, which are part of its trusted base: the election of the writer is
 abstract (a node wins or loses rather than exchanging votes), corosync's guarantees hold by
-construction (a broadcast reaches every member of the sender's part in one step, and at a
-split each group misses the same last broadcasts), and the parameter `stable` of
+construction (a message waits in its sender's outbox until a step puts it in the total
+order, then reaches every member of the sender's part in one step, and at a split each group
+misses the same last broadcasts), and the parameter `stable` of
 `Spec.Attrd.WaitClusterStable` is a ghost of the model. The module documentation of
 `PcmkVerif.Model.Attrd` states them.
 

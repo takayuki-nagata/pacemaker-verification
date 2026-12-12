@@ -39,11 +39,6 @@ def one_node(new: str = "5") -> dict[str, Any]:
     ], []]}
 
 
-def client(value: str, request: int) -> dict[str, Any]:
-    return {"t": 0, "kind": "client", "request": request, "attr": 1, "host": 0, "value": value,
-            "wait": "no", "delay": False, "writer": False}
-
-
 @unittest.skipUnless(shutil.which("lake"), "lake is not on PATH")
 class Validate(unittest.TestCase):
     @classmethod
@@ -65,8 +60,8 @@ class Validate(unittest.TestCase):
         self.assertTrue(out["replayed"])
         self.assertEqual((out["observations"], out["consumed"]), (6, 6))
         self.assertEqual([e["event"] for e in out["events"]],
-                         ["boot", "connect", "start", "deliver", "deliver"])
-        self.assertEqual(len(out["witness"]), 5)
+                         ["boot", "connect", "start", "order", "deliver", "order", "deliver"])
+        self.assertEqual(len(out["witness"]), 7)
         self.assertEqual(out["witness"][0], {"kind": {"event": "boot", "node": 0, "part": []},
                                              "index": 0})
 
@@ -78,7 +73,7 @@ class Validate(unittest.TestCase):
         self.assertEqual((out["consumed"], out["positions"]), (3, [3, 0]))
         self.assertEqual(out["next"][0]["kind"], "set")
         self.assertIsNone(out["next"][1])
-        self.assertEqual([e["event"] for e in out["enabled"]], ["deliver"])
+        self.assertEqual([e["event"] for e in out["enabled"]], ["order"])
         self.assertEqual(out["state"]["nodes"][0]["status"], "running")
 
     def test_inconclusive(self) -> None:
@@ -130,10 +125,6 @@ class Validate(unittest.TestCase):
             ({"nodes": 1}, ["--model", "attrd"], "missing attrs"),
             (bad_seqs, ["--model", "attrd"], "one per node and the driver's"),
             (decreasing, ["--model", "attrd"], "must not decrease"),
-            (dict(good, sequences=[[client("v1", 1), client("V1", 2)], []]), ["--model", "attrd"],
-             "differ ignoring case"),
-            (dict(good, sequences=[[client("5", 1)], []]), ["--model", "attrd"],
-             "differ ignoring case"),
             (dict(good, sequences=[[{"t": 0, "kind": "bogus"}], []]), ["--model", "attrd"],
              "unknown kind bogus"),
             (dict(good, sequences=[[{"t": 0, "kind": "processed", "task": "x", "peer": 0}], []]),

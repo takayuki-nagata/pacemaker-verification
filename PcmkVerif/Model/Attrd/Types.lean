@@ -197,7 +197,10 @@ it has not processed yet (`inbox`).
 * `writer`: `peer_writer`; `election`: the state of the election;
 * `protocolPeers`: the nodes in `peer_protocol_vers` (sorted);
 * `waitKey`: `waitlist_client`, the last key given to a waiting client;
-* `waitlist`, `expected`: the tables of `attrd_sync.c`.
+* `waitlist`, `expected`: the tables of `attrd_sync.c`;
+* `inbox`: what corosync delivered to the node and it has not processed yet;
+* `outbox`: the messages it sent that corosync has not put in its total order yet (`dest`
+  none for a broadcast), lost when it stops.
 
 upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 (the daemon's globals) -/
 structure Node where
@@ -211,6 +214,7 @@ structure Node where
   waitlist : List Waiting := []
   expected : List Expected := []
   inbox : List Delivery := []
+  outbox : List (Option NodeId × Msg) := []
   deriving BEq, Hashable, Repr
 
 end PcmkVerif.Model.Attrd

@@ -56,6 +56,7 @@ def deliveryJson : Delivery → Json
 
 def actionJson : Action → Json
   | .deliver n d => Json.mkObj [("event", "deliver"), ("node", toJson n), ("delivery", deliveryJson d)]
+  | .order n => Json.mkObj [("event", "order"), ("node", toJson n)]
   | .update n a h v w => Json.mkObj [("event", "update"), ("node", toJson n), ("attr", toJson a),
       ("host", toJson h), ("value", toJson v), ("wait", syncJson w)]
   | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
@@ -102,7 +103,9 @@ instance : ToJson State where
         ("wait", syncJson (some w.syncPoint)), ("request", toJson w.request)]).toArray),
       ("expected", Json.arr (n.expected.map fun e => Json.mkObj [("callid", toJson e.callid),
         ("respondents", toJson e.respondents), ("request", toJson e.request)]).toArray),
-      ("inbox", Json.arr (n.inbox.map deliveryJson).toArray)]).toArray),
+      ("inbox", Json.arr (n.inbox.map deliveryJson).toArray),
+      ("outbox", Json.arr (n.outbox.map fun (d, m) =>
+        Json.mkObj [("to", toJson d), ("message", msgJson m)]).toArray)]).toArray),
     ("parts", toJson s.parts), ("views", toJson s.views),
     ("requests", Json.arr (s.requests.map fun r => Json.mkObj [("id", toJson r.id),
       ("node", toJson r.origin), ("attr", toJson r.attr), ("host", toJson r.host),

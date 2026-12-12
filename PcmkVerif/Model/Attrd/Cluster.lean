@@ -13,12 +13,15 @@ election).
 
 **Delivery.** corosync is assumed to agree on the membership and to deliver the messages
 within one membership in one order (`Spec.Attrd.DeliveryAgreed`). The model realizes this by
-construction: a node in the cluster belongs to one part (`State.parts`), a broadcast is
-appended in one step to the inbox of every node of the sender's part (the sender included,
-as CPG delivers a node's own messages), and a message to one node only reaches it if it is
-in the sender's part. A membership change is appended to the inboxes in the same way, so
-that it is ordered with the messages. Delay is the interleaving itself: a node processes
-its inbox whenever it takes a step.
+construction: a node in the cluster belongs to one part (`State.parts`). What a node sends
+waits in its outbox until corosync puts it in the total order (`order`, a step of its own:
+CPG orders a message when the token reaches the sender, so a message sent later by another
+node may come first); then a broadcast is appended in one step to the inbox of every node of
+the sender's part at that time (the sender included, as CPG delivers a node's own
+messages), and a message to one node only reaches it if it is in that part. A membership
+change is appended to the inboxes in the same way, so that it is ordered with the messages.
+Delay is the interleaving itself: a node orders its messages and processes its inbox
+whenever it takes a step.
 
 When the membership splits (`partition`, `hang`, `crash`), the nodes that stay together may
 miss the last broadcasts that the nodes they part from sent before the split, as long as none
@@ -45,8 +48,9 @@ on a stale vote of a node that no longer votes. A node that has won may also win
 another node of its part has an election in progress, which over-approximates a new round
 that the writer wins. A node wins only once it has processed the answers of the nodes that lost to it: a node that loses
 sends the winner a message (`noVote`, as `election_count_vote` answers a vote it loses to),
-and the winner may win once no such message is pending in its inbox, whatever follows it
-there. Its synchronization is thus ordered after what came before those answers, as in
+and the winner may win once no such message is pending, in its inbox or in a loser's
+outbox, whatever follows it there. The no-vote waits in the loser's outbox behind what the
+loser sent before. Its synchronization is thus ordered after what came before those answers, as in
 corosync's order, and may overwrite on the others what came after. Left out: a win that
 completes on a loss of a peer reported outside corosync's order of messages, and the
 election's timeout (120 s). A win that no loss preceded needs no such message, though in C
@@ -122,6 +126,11 @@ structure Bounds where
   hang : Nat := 0
   partition : Nat := 0
   daemonCrash : Nat := 0
+  /-- The values a client may set. Empty (as in explorations): each request sets its own
+  number, so that the values of different requests differ. Trace validation gives the
+  strings of the trace instead, numbered, as Pacemaker takes equal strings for the same
+  value. -/
+  values : List Val := []
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -144,6 +153,7 @@ structure State where
 upstream: none (the events of the transition system) -/
 inductive Action where
   | deliver (node : NodeId) (d : Delivery)
+  | order (node : NodeId)
   | update (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val)
       (wait : Option SyncPoint)
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
@@ -225,14 +235,24 @@ upstream: none (canonical form of the model's sets) -/
 def normParts (ps : List (List NodeId)) : List (List NodeId) :=
   (ps.filter (!·.isEmpty)).foldr insertPart []
 
-/-- Carry out what node `n` emitted: its messages reach the nodes of its part, and its
-undefined behaviour is recorded.
+/-- Carry out what node `n` emitted: its messages go to its outbox, and its undefined
+behaviour is recorded.
 
 upstream: none (corosync's delivery, assumed correct) -/
 def State.emit (s : State) (n : NodeId) (out : Out) : State :=
-  let part := s.partOf n
   let s := { s with ub := s.ub || out.ub }
-  out.sends.foldl (init := s) fun s (dest, m) =>
+  s.setNode n { s.node n with outbox := (s.node n).outbox ++ out.sends }
+
+/-- corosync puts the first message of `n`'s outbox in its total order: it reaches the nodes
+of `n`'s part.
+
+upstream: none (corosync's delivery, assumed correct) -/
+def State.order (s : State) (n : NodeId) : State :=
+  match (s.node n).outbox with
+  | [] => s
+  | (dest, m) :: rest =>
+    let part := s.partOf n
+    let s := s.setNode n { s.node n with outbox := rest }
     match dest with
     | none => s.enqueue part (.msg n m false)
     | some p => if part.contains p then s.enqueue [p] (.msg n m true) else s
@@ -365,7 +385,9 @@ apart, so that trace validation computes only those its observations allow.
 upstream: none (the events of the transition system) -/
 inductive Kind where
   | deliver (node : NodeId)
-  | update (node : NodeId) (attr : AttrId) (host : NodeId) (set : Bool) (wait : Option SyncPoint)
+  | order (node : NodeId)
+  | update (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val)
+      (wait : Option SyncPoint)
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
   | win (node : NodeId)
@@ -390,9 +412,13 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let ids := nodeIds bounds.nodes
   let running := ids.filter s.running
   let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
+  let orders := ids.filter (fun n => !(s.node n).outbox.isEmpty &&
+    (s.node n).status != .down && (s.node n).status != .hung) |>.map .order
+  let values := (if bounds.values.isEmpty then [s.requests.length + 1] else bounds.values).map
+    some ++ [none]
   let updates := if s.budget.clientOps = 0 then [] else
     running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
-      [true, false].flatMap fun v => [none, some .local, some .cluster].map fun w =>
+      values.flatMap fun v => [none, some .local, some .cluster].map fun w =>
         Kind.update n (a + 1) h v w
   let delayUpdates := if s.budget.delayOps = 0 then [] else
     running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
@@ -403,9 +429,11 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     let part := s.partOf n
     let others := part.filter fun m => m != n && (s.node m).election = .won
     let inProgress := part.any fun m => (s.node m).election = .inProgress
-    let noVotePending := node.inbox.any fun
+    -- a no-vote to n not yet processed: in n's inbox, or in the outbox of a node of its part
+    let noVotePending := node.inbox.any (fun
       | .msg _ .noVote _ => true
-      | _ => false
+      | _ => false) ||
+      part.any fun m => (s.node m).outbox.any (· == (some n, .noVote))
     (if others.isEmpty && !noVotePending &&
         (node.election = .inProgress || (node.election = .won && inProgress))
      then [Kind.win n] else []) ++
@@ -413,7 +441,8 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
       (part.filter fun w => w != n &&
           ((s.node w).election = .won || (s.node w).election = .inProgress) &&
           -- w counts n's no-vote once
-          !(s.node w).inbox.any (· == .msg n .noVote true)).map (Kind.lose n)) ++
+          !(s.node w).inbox.any (· == .msg n .noVote true) &&
+          !node.outbox.any (· == (some w, .noVote))).map (Kind.lose n)) ++
     (if (node.election = .lost || node.election = .none) &&
         part.any (fun m => m != n && (s.node m).election = .inProgress)
      then [Kind.revote n] else [])
@@ -432,14 +461,14 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
       .daemonCrash
-  delivers ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
+  delivers ++ orders ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
     connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
 
 /-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
 a way `gen` relies on; `kinds` decides which kinds are).
 
 upstream: none (the transition relation of the model) -/
-def gen (bounds : Bounds) (s : State) : Kind → List (Event × State)
+def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
   | .deliver n =>
     match (s.node n).inbox with
     | d :: rest =>
@@ -452,9 +481,9 @@ def gen (bounds : Bounds) (s : State) : Kind → List (Event × State)
         let (t, acks, notes) := s'.run n (deliver d) c
         ({ action := .deliver n d, acks, notes, delayChanged := c }, t)
     | [] => []
-  | .update n a h set w =>
+  | .order n => [({ action := .order n, acks := [] }, s.order n)]
+  | .update n a h v w =>
     let id := s.requests.length + 1
-    let v := if set then some id else none
     let stable := if w = some .cluster then (s.partOf n).filter s.running else []
     let r : Request := { id, origin := n, attr := a, host := h, value := v, wait := w, stable }
     let b := { s.budget with clientOps := s.budget.clientOps - 1 }
@@ -484,9 +513,10 @@ def gen (bounds : Bounds) (s : State) : Kind → List (Event × State)
     -- not count.)
     let s := if (s.node w).election = .won && node.election != .none then
       s.setNode w { s.node w with election := .inProgress, writer := none } else s
-    let s := s.enqueue [w] (.msg n .noVote true)
+    -- the no-vote goes through corosync like n's other messages, after them
     [({ action := .lose n w, acks := [] },
-      s.setNode n { node with election := .lost, writer := some w })]
+      s.setNode n { node with election := .lost, writer := some w,
+                              outbox := node.outbox ++ [(some w, .noVote)] })]
   | .revote n =>
     [({ action := .revote n, acks := [] },
       s.setNode n { s.node n with election := .inProgress, writer := none })]
@@ -587,6 +617,7 @@ empty inbox and no election in progress, so that only a new request or fault can
 upstream: none (the model's notion of `Spec.Attrd.Snapshot.settled`) -/
 def State.settled (s : State) : Bool :=
   s.nodes.all (fun n => (n.status = .running || n.status = .down) && n.inbox.isEmpty &&
+    n.outbox.isEmpty &&
     n.election != .inProgress) &&
     s.parts.length ≤ 1
 

@@ -18,14 +18,16 @@ before connecting): the trace does not constrain them. A query (`Query arrived f
 the reply) is not a transition: it is checked against the values the node holds.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
-sequences they belong to. Across sequences it keeps the order of the times: an observation
+sequences they belong to (except that a run of values, which Pacemaker logs in the order of
+a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences it keeps the order of the times: an observation
 may be consumed only when no sequence still has one logged more than a millisecond before
-it (`Config.inOrder`), as times are cut to milliseconds. The model's values are numbers of
-requests; the trace's are strings: the monitor learns which request of the trace is which
-request of the model, and the string each value stands for, when it consumes a client's
-request, and compares values through that table. The model's values of different requests
-differ, so a trace whose requests set strings that Pacemaker would take for equal (it
-compares them ignoring case) is not read (`PcmkVerif.Cli.AttrdTrace`).
+it (`Config.inOrder`), as times are cut to milliseconds. The trace's values are strings:
+the model's clients set the numbers of those strings (`Trace.labels`, ignoring case, as
+Pacemaker compares values), and the monitor compares values through that table. This is
+looser than Pacemaker for the answers to queries: an unchanged value keeps the case it was
+first set with, which the monitor does not check. It learns
+which request of the trace is which request of the model when it consumes a client's
+request.
 
 What the reducer of the test bed's traces must bridge, and what makes a trace rejected
 rather than accepted wrongly:
@@ -114,14 +116,28 @@ structure Trace where
   seqs : List (List Timed)
   deriving Repr
 
-/-- The bounds of the model for a trace: its nodes and attributes, as many client requests
-and faults of each kind as it shows.
+/-- The values of a trace, numbered: the protocol version is `protocolVersion`, and the
+other strings that client requests set, ignoring case (as Pacemaker compares values), get
+the numbers from 1 in the order they come.
+
+upstream: none (the observations trace validation compares) -/
+def Trace.labels (tr : Trace) : List (Val × String) :=
+  let protocol := tr.protocol.toLower
+  let strings := (tr.seqs.flatten.filterMap fun o => match o.obs with
+    | .client _ _ _ (some v) _ _ _ => some v.toLower
+    | _ => none).eraseDups.filter (· != protocol)
+  (protocolVersion, protocol) :: strings.zipIdx.map fun (v, i) => (i + 1, v)
+
+/-- The bounds of the model for a trace: its nodes and attributes, the values its client
+requests set, and as many client requests and faults of each kind as it shows.
 
 upstream: none (the observations trace validation compares) -/
 def Trace.bounds (tr : Trace) : Bounds :=
   let all := tr.seqs.flatten.map (·.obs)
   let count (p : Obs (Option String) → Bool) := (all.filter p).length
+  let set := all.filterMap fun | .client _ _ _ (some v) _ _ _ => some v.toLower | _ => none
   { nodes := tr.nodes, attrs := tr.attrs,
+    values := (tr.labels.filter fun (_, v) => set.contains v).map (·.1),
     clientOps := count fun | .client _ _ _ _ _ false _ => true | _ => false,
     delayOps := count fun | .client _ _ _ _ _ true _ => true | _ => false,
     crashReboot := count fun | .crash _ => true | _ => false,
@@ -173,7 +189,7 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .update n a h v w => (n, .client id a h v w false writer) :: notes n
   | .updateDelay n a h w => (n, .client id a h none w true writer) :: notes n
   | .timeout n _ | .win n | .connect n | .start n => notes n
-  | .lose .. | .revote _ | .boot .. => []
+  | .order _ | .lose .. | .revote _ | .boot .. => []
   | .crash n => [(driver, .crash n)]
   | .daemonCrash n => [(driver, .daemonCrash n)]
   | .hang n => [(driver, .hang n)]
@@ -182,7 +198,8 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .merge .. => [(driver, .merge)]
 
 /-- How far the monitor has consumed each sequence, which request of the trace is which
-request of the model, and which string each value of the model stands for.
+request of the model, and which string (in lower case) each value of the model stands for
+(`Trace.labels`, fixed for a trace).
 
 upstream: none (the monitor of trace validation) -/
 structure Config where
@@ -196,7 +213,7 @@ structure Config where
 upstream: none (the monitor of trace validation) -/
 def Config.val (c : Config) : Option Val → Option String → Bool
   | none, none => true
-  | some x, some y => c.labels.lookup x == some y
+  | some x, some y => c.labels.lookup x == some y.toLower
   | _, _ => false
 
 /-- Whether the trace's request `r` is the model's request `m`.
@@ -217,12 +234,7 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .client m a h v w d wr, .client r a' h' v' w' d' wr' =>
     if a == a' && h == h' && w == w' && d == d' && wr == wr' &&
         !(c.reqs.any fun (r₀, m₀) => r₀ == r || m₀ == m) then
-      let c := { c with reqs := (r, m) :: c.reqs }
-      match v, v' with
-      | none, none => some c
-      | some x, some y => if c.labels.any (·.1 == x) then none
-        else some { c with labels := (x, y) :: c.labels }
-      | _, _ => none
+      if c.val v v' then some { c with reqs := (r, m) :: c.reqs } else none
     else none
   | .alert m sp, .alert r sp' => if c.req m r && sp == sp' then some c else none
   | .timedOut m, .timedOut r => if c.req m r then some c else none
@@ -252,15 +264,69 @@ def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
     | some o => t ≤ o.t + 1
     | none => true
 
-/-- Consume the observations of a transition, in order; then check their times.
+/-- Whether an observation may be logged out of the model's order within a run of values
+(`set`, `same`, `kept`, and `electionStarted`): a transition that handles several values
+logs them in the order of a hash table (the sender's, for a sync response), which the model
+does not follow, and an election starts at the first value that changed in that order.
+This is looser than C: an election may also match before every value of its run, though C
+logs it after the first value that changed.
+
+upstream: none (the monitor of trace validation) -/
+def Obs.floats {V : Type} : Obs V → Bool
+  | .set .. | .same .. | .kept .. | .electionStarted => true
+  | _ => false
+
+/-- Match `mine` with `theirs` as multisets.
+
+upstream: none (the monitor of trace validation) -/
+def Config.matchBag (c : Config) (mine : List (Obs (Option Val)))
+    (theirs : List (Obs (Option String))) : Option Config := do
+  let (c, rest) ← mine.foldlM (init := (c, theirs)) fun (c, rest) m => do
+    let i ← rest.findIdx? fun o => (c.unify m o).isSome
+    let c ← c.unify m (← rest[i]?)
+    pure (c, rest.eraseIdx i)
+  if rest.isEmpty then some c else none
+
+/-- Match `mine` with `theirs`: each maximal run of observations that float
+(`Obs.floats`) as a multiset, against a run of the same length at the same place; the
+others in order. (`fuel` bounds the runs; the length of `mine` is enough.)
+
+upstream: none (the monitor of trace validation) -/
+def Config.matchRuns (c : Config) :
+    Nat → List (Obs (Option Val)) → List (Obs (Option String)) → Option Config
+  | _, [], [] => some c
+  | 0, _, _ => none
+  | fuel + 1, mine, theirs => do
+    let run := mine.takeWhile (·.floats)
+    let run' := theirs.takeWhile (·.floats)
+    if run.length != run'.length then none
+    let c ← c.matchBag run run'
+    match mine.drop run.length, theirs.drop run.length with
+    | [], [] => some c
+    | m :: ms, o :: os => (← c.unify m o).matchRuns fuel ms os
+    | _, _ => none
+
+/-- Match the observations one transition makes on one sequence with the next ones of the
+trace (`matchRuns`).
+
+upstream: none (the monitor of trace validation) -/
+def Config.matchWindow (c : Config) (mine : List (Obs (Option Val))) (window : List Timed) :
+    Option Config :=
+  c.matchRuns (mine.length + 1) mine (window.map (·.obs))
+
+/-- Consume the observations of a transition: on each sequence, as many as it makes
+(`matchWindow`); then check their times.
 
 upstream: none (the monitor of trace validation) -/
 def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
     Option Config := do
-  let (c, ts) ← items.foldlM (init := (c, ([] : List Nat))) fun (c, ts) (j, m) => do
-    let o ← c.head tr j
-    let c ← c.unify m o.obs
-    pure ({ c with pos := c.pos.modify j (· + 1) }, o.t :: ts)
+  let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
+    fun (c, ts) j => do
+      let mine := (items.filter (·.1 == j)).map (·.2)
+      let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
+      if window.length != mine.length then none
+      let c ← c.matchWindow mine window
+      pure ({ c with pos := c.pos.modify j (· + mine.length) }, ts ++ window.map (·.t))
   if ts.all (c.inOrder tr) then some c else none
 
 /-- The values of `attr` that node `n` would report to a query, sorted by node: none when
@@ -304,8 +370,8 @@ is one.
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
-  | .update n a h set w => match ((c.head tr n).map (·.obs) : Option (Obs (Option String))) with
-    | some (.client _ a' h' v w' false _) => a == a' && h == h' && set == v.isSome && w == w'
+  | .update n a h v w => match ((c.head tr n).map (·.obs) : Option (Obs (Option String))) with
+    | some (.client _ a' h' v' w' false _) => a == a' && h == h' && c.val v v' && w == w'
     | _ => false
   | .updateDelay n a h w => match ((c.head tr n).map (·.obs) : Option (Obs (Option String))) with
     | some (.client _ a' h' _ w' true _) => a == a' && h == h' && w == w'
@@ -320,7 +386,7 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
   | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
-  | .deliver _ | .lose .. | .revote _ | .boot .. => true
+  | .deliver _ | .order _ | .lose .. | .revote _ | .boot .. => true
 
 /-- The validator of a trace: the cluster within the trace's bounds (`next`), monitored.
 
@@ -340,6 +406,6 @@ version's string known.
 upstream: none (the monitor of trace validation) -/
 def Trace.start (tr : Trace) : State × Config :=
   (initialDown tr.bounds,
-   { pos := tr.seqs.map fun _ => 0, labels := [(protocolVersion, tr.protocol)] })
+   { pos := tr.seqs.map fun _ => 0, labels := tr.labels })
 
 end PcmkVerif.Model.Attrd

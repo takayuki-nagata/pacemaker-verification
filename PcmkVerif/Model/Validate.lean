@@ -115,7 +115,8 @@ def insertBy {X : Type} (key : X → Nat) (x : X) : List X → List X
 
 /-- Search for a run that consumes the whole trace from `s0` and `c0`, seeing at most
 `maxConfigs` configurations. Depth first: the moves of a configuration are pushed so that
-the one consuming the most is tried first.
+the one consuming the most is tried first, and among those consuming as much, the one
+`successors` lists first.
 
 upstream: none (the validator is ours) -/
 def search {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
@@ -130,7 +131,10 @@ def search {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
     | none => return .rejected furthest parent.size
     | some x =>
       stack := stack.pop
-      let next := (successors v x).foldl (fun acc m => insertBy (fun m => v.progress m.2.2) m acc) []
+      -- Sorted by progress, the moves `successors` lists first last among equals, so that
+      -- the stack tries them first.
+      let next := (successors v x).reverse.foldl
+        (fun acc m => insertBy (fun m => v.progress m.2.2) m acc) []
       for (m, y) in next do
         if parent.contains y then continue
         if parent.size ≥ maxConfigs then return .inconclusive furthest parent.size

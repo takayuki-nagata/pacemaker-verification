@@ -134,12 +134,36 @@ inductive Reaches (b : Bounds) : State → State → Prop where
   | refl (s : State) : Reaches b s s
   | step {s t u : State} (e : Event) : (e, t) ∈ next b s → Reaches b t u → Reaches b s u
 
+/-- Put the messages the nodes sent in corosync's total order, the outbox of the least node
+first, in at most `fuel` steps. -/
+def flush (b : Bounds) : Nat → State → State
+  | 0, s => s
+  | fuel + 1, s => match (next b s).find? (fun (e, _) => e.action matches .order _) with
+    | some (_, t) => flush b fuel t
+    | none => s
+
+theorem Reaches.trans {b : Bounds} {s t u : State} (h₁ : Reaches b s t) (h₂ : Reaches b t u) :
+    Reaches b s u := by
+  induction h₁ with
+  | refl => exact h₂
+  | step e he _ ih => exact .step e he (ih h₂)
+
+theorem flush_reaches (b : Bounds) : ∀ (fuel : Nat) (s : State), Reaches b s (flush b fuel s)
+  | 0, s => .refl s
+  | fuel + 1, s => by
+    simp only [flush]
+    split
+    · rename_i e t hf
+      exact .step e (List.mem_of_find?_eq_some hf) (flush_reaches b fuel t)
+    · exact .refl s
+
 /-- Follow a run from `s`: at each step, the first event of `next` whose action passes the
-step's test. -/
+step's test, after which corosync orders what was sent (`flush`, as many messages as one
+step sends in the runs below). -/
 def follow (b : Bounds) (s : State) : List (Action → Bool) → Option State
   | [] => some s
   | p :: ps => match (next b s).find? (fun (e, _) => p e.action) with
-    | some (_, t) => follow b t ps
+    | some (_, t) => follow b (flush b 8 t) ps
     | none => none
 
 theorem follow_reaches (b : Bounds) (ps : List (Action → Bool)) :
@@ -151,7 +175,8 @@ theorem follow_reaches (b : Bounds) (ps : List (Action → Bool)) :
     simp only [follow] at h
     split at h
     · rename_i e t hf
-      exact .step e (List.mem_of_find?_eq_some hf) (ih t u h)
+      exact .step e (List.mem_of_find?_eq_some hf)
+        ((flush_reaches b 8 t).trans (ih _ u h))
     · cases h
 
 /-- Whether `s` is settled, has nodes 0 and 1 as members, and node 0 answers 2 and node 1
