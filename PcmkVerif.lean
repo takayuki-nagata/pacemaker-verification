@@ -5,7 +5,9 @@ import PcmkVerif.Spec.Attrd
 import PcmkVerif.Model.Basic
 import PcmkVerif.Model.Score
 import PcmkVerif.Model.Explore
+import PcmkVerif.Model.Validate
 import PcmkVerif.Model.Attrd
 import PcmkVerif.Proofs.Basic
 import PcmkVerif.Proofs.Score
 import PcmkVerif.Proofs.Attrd
+import PcmkVerif.Proofs.Validate

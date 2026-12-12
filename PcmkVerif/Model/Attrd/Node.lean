@@ -17,6 +17,46 @@ given (`handle_missing_host` fills in the local node otherwise).
 
 namespace PcmkVerif.Model.Attrd
 
+/-- What a handler logs that trace validation compares with Pacemaker's log: one item per
+log call that the model follows, with the model's values.
+
+* `set`: a value changed (`Setting <attr>[<host>]: <old> -> <new>`);
+* `same`: a value came again (`<attr>[<host>] from <peer> is unchanged`, at trace level);
+* `kept`: a sync response's other value for the node itself was not taken (`local value
+  ... takes priority over ...`);
+* `newWriter`, `otherWriter`, `lostWriter`: `Recorded new attribute writer`, `Detected
+  another attribute writer`, `Lost attribute writer`;
+* `electionStarted`: `Starting an election to determine the writer`;
+* `syncTo`, `protocolTo`: `Syncing values to` a peer or all, `Sending` (to a peer) or
+  `Broadcasting` (to all) `attrd protocol version`;
+* `delay`: an attribute's write delay changed (`Update attribute ... delay`);
+* `broadcast`: a client's request is sent to the cluster (`Broadcasting <attr>[<host>]=<value>`,
+  with ` (writer)` when the node has won);
+* `alert`: the client of a request is answered at its sync point (`Alerting client ... for
+  reached <sync point> sync point`);
+* `timedOut`: confirmations for a request were awaited in vain (`Timed out waiting for
+  confirmations for client`);
+* `won`: `Recorded local node as attribute writer`.
+
+upstream: daemons/attrd/attrd_corosync.c:update_attr_on_host @ Pacemaker-2.1.11 (and the
+other functions named in the handlers that emit them) -/
+inductive Note where
+  | set (attr : AttrId) (host : NodeId) (old new : Option Val)
+  | same (attr : AttrId) (host : NodeId) (value : Option Val)
+  | kept (attr : AttrId) (host : NodeId) (mine theirs : Option Val)
+  | newWriter (peer : NodeId)
+  | otherWriter (peer : NodeId)
+  | lostWriter (peer : NodeId)
+  | electionStarted
+  | syncTo (peer : Option NodeId)
+  | protocolTo (peer : Option NodeId)
+  | delay (attr : AttrId)
+  | broadcast (writer : Bool)
+  | alert (request : Nat) (syncPoint : SyncPoint)
+  | timedOut (request : Nat)
+  | won
+  deriving BEq, Hashable, Repr, DecidableEq
+
 /-- What a node's handlers emit: messages (`dest = none` broadcasts, `some p` sends to `p`
 only), the answers to clients (the request and whether it succeeded), and whether the C
 code has undefined behaviour on the way (see `doNotExpectFromPeer`).
@@ -27,6 +67,7 @@ structure Out where
   sends : List (Option NodeId × Msg) := []
   acks : List (Nat × Bool) := []
   ub : Bool := false
+  notes : List Note := []
   deriving Repr
 
 /-- The handlers work on the node, what they emit, and the node's own name. The model keeps
@@ -74,6 +115,12 @@ upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -
 def send (dest : Option NodeId) (m : Msg) : M Unit :=
   modify fun c => { c with out.sends := c.out.sends ++ [(dest, m)] }
 
+/-- Log a note.
+
+upstream: none (the model's record of the log calls it follows) -/
+def note (n : Note) : M Unit :=
+  modify fun c => { c with out.notes := c.out.notes ++ [n] }
+
 /-- Change the node's values.
 
 upstream: none (the model's way of threading state through the handlers) -/
@@ -89,11 +136,11 @@ def electionWon : M Bool := do
 /-- Start an election unless the writer is known or one is in progress.
 
 upstream: daemons/attrd/attrd_elections.c:attrd_start_election_if_needed @ Pacemaker-2.1.11 -/
-def startElectionIfNeeded : M Unit :=
-  modify fun c =>
-    if c.node.writer.isNone && c.node.election != .inProgress then
-      { c with node.election := .inProgress }
-    else c
+def startElectionIfNeeded : M Unit := do
+  let c ← get
+  if c.node.writer.isNone && c.node.election != .inProgress then
+    set { c with node.election := .inProgress }
+    note .electionStarted
 
 /-- Write an attribute to the CIB when this node is the writer (not modelled), or else make
 sure that there will be a writer.
@@ -120,6 +167,7 @@ def ackWaitlistClients (syncPoint : SyncPoint) (callid : Option Nat) : M Unit :=
   let some key := callid | return
   let some w := (← get).node.waitlist.find? (·.key = key) | return
   if w.syncPoint != syncPoint then return
+  note (.alert w.request syncPoint)
   answerClient w.request true
 
 /-- The next free key of the waitlist after `waitKey` (at most `fuel` tries; the waitlist
@@ -191,6 +239,7 @@ upstream: daemons/attrd/attrd_sync.c:confirmation_timeout_cb @ Pacemaker-2.1.11 
 def confirmationTimeout (callid : Nat) : M Unit := do
   let some a := (← get).node.expected.find? (·.callid = callid) | return
   modify fun c => { c with node.expected := c.node.expected.filter (·.callid != callid) }
+  note (.timedOut a.request)
   answerClient a.request false
 
 /-- Broadcast this node's own value of an attribute, after a peer's sync response had
@@ -213,10 +262,13 @@ def updateAttrOnHost (attr : AttrId) (value : Option Val) (host : NodeId) (filte
   modifyValues (setEntry attr host v)
   let changed := v.current != value
   if changed && filter && host = c.self then
+    note (.kept attr host v.current value)
     broadcastValue attr host v.current
   else if changed then
+    note (.set attr host v.current value)
     modifyValues (setEntry attr host { v with current := value })
     writeOrElectAttribute
+  else note (.same attr host value)
   let v := (findEntry (← get).node.values attr host).getD v
   modifyValues (setEntry attr host { v with fromPeer := true })
 
@@ -271,7 +323,9 @@ def peerUpdate (peer : NodeId) (body : Body) (callid : Option Nat) (sync : Optio
   | .delay attr _ =>
     -- attrd_populate_attribute: only the write delay changes, if the node knows the
     -- attribute; a change writes it or makes sure there is a writer (attrd_update_dampening)
-    if (← get).delayChanged && (← get).node.attrs.contains attr then writeOrElectAttribute
+    if (← get).delayChanged && (← get).node.attrs.contains attr then
+      note (.delay attr)
+      writeOrElectAttribute
   if sync.isSome then ackWaitlistClients .local callid
 
 /-- Send every value this node holds to `peer`, or to every node.
@@ -280,6 +334,7 @@ upstream: daemons/attrd/attrd_corosync.c:attrd_peer_sync @ Pacemaker-2.1.11 -/
 def peerSync (peer : Option NodeId) : M Unit := do
   let values := (← get).node.values.map fun e =>
     ({ attr := e.attr, host := e.host, value := e.value.current } : ValueXml)
+  note (.syncTo peer)
   send peer (.syncResponse values (← electionWon))
 
 /-- Announce this node's protocol version, by an update of `#attrd-protocol` for itself.
@@ -288,6 +343,7 @@ upstream: daemons/attrd/attrd_messages.c:attrd_send_protocol @ Pacemaker-2.1.11 
 def sendProtocol (peer : Option NodeId) : M Unit := do
   let self := (← get).self
   let v : ValueXml := { attr := protocolAttr, host := self, value := some protocolVersion }
+  note (.protocolTo peer)
   send peer (.update (.single v) none none false (← electionWon))
 
 /-- A message from `peer` says whether its sender is the writer: record it, or start an
@@ -299,8 +355,10 @@ def checkForNewWriter (peer : NodeId) (writer : Bool) : M Bool := do
     let c ← get
     if c.node.election = .won && peer != c.self then
       set { c with node.election := .inProgress }
+      note (.otherWriter peer)
     else if c.node.writer != some peer then
       set { c with node.writer := some peer }
+      note (.newWriter peer)
   return writer
 
 /-- Broadcast the values for this node that the writer's sync response did not have.
@@ -336,6 +394,7 @@ upstream: daemons/attrd/attrd_elections.c:attrd_remove_voter @ Pacemaker-2.1.11 
 def removeVoter (peer : NodeId) : M Unit := do
   if (← get).node.writer = some peer then
     modify fun c => { c with node.writer := none }
+    note (.lostWriter peer)
     startElectionIfNeeded
 
 /-- What happens when a peer's attribute manager is gone: it is no longer a voter, its
@@ -409,6 +468,7 @@ def clientUpdate (request : Nat) (attr : AttrId) (host : NodeId) (value : Option
     | some sp => some <$> addClientToWaitlist sp request
     | none => do answerClient request true; pure none
   let v : ValueXml := { attr, host, value }
+  note (.broadcast (← electionWon))
   sendUpdate request (.single v) callid wait
 
 /-- A client's request to change the write delay of `attr` (`attrd_updater -Y`), waiting
@@ -422,7 +482,9 @@ def clientUpdateDelay (request : Nat) (attr : AttrId) (host : NodeId)
   let callid ← match wait with
     | some sp => some <$> addClientToWaitlist sp request
     | none => do answerClient request true; pure none
-  if (← get).node.attrs.contains attr then sendUpdate request (.delay attr host) callid wait
+  if (← get).node.attrs.contains attr then
+    note (.broadcast (← electionWon))
+    sendUpdate request (.delay attr host) callid wait
 
 /-- A starting attribute manager connects to the cluster: its own node becomes a member,
 and it sends its protocol version to itself. It does not know its own name yet, so the
@@ -433,6 +495,7 @@ upstream: lib/cluster/cpg.c:pcmk__cpg_connect @ Pacemaker-2.1.11 (with
 `attrd_peer_change_cb` on its own node and `attrd_send_protocol`) -/
 def connect : M Unit := do
   let self := (← get).self
+  note (.protocolTo (some self))
   send (some self) (.update (.allHosts protocolAttr (some protocolVersion)) none none false
     (← electionWon))
 
@@ -447,6 +510,7 @@ def start : M Unit := sendProtocol none
 
 upstream: daemons/attrd/attrd_elections.c:attrd_election_cb @ Pacemaker-2.1.11 -/
 def electionCb : M Unit := do
+  note .won
   modify fun c => { c with node.election := .won, node.writer := some c.self }
   peerSync none
 

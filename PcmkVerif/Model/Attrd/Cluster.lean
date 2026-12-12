@@ -173,6 +173,8 @@ structure Event where
   dropped : List (NodeId × Nat) := []
   /-- For the delivery of an update-delay request: whether the delay changed (see `Ctx`). -/
   delayChanged : Bool := false
+  /-- What the step logged (`Note`), on the node that took it. -/
+  notes : List Note := []
   deriving Repr
 
 /-- The node with index `n`.
@@ -259,10 +261,10 @@ the daemon stopped, to start again later (`boot`).
 
 upstream: none (one step of one node) -/
 def State.run (s : State) (n : NodeId) (h : M Unit) (delayChanged := false) :
-    State × List (Nat × Bool) :=
+    State × List (Nat × Bool) × List Note :=
   let (node, out) := runOn n (s.node n) h delayChanged
-  if out.ub then ({ s with ub := true }.stop n, [])
-  else ((s.setNode n node).emit n out, out.acks)
+  if out.ub then ({ s with ub := true }.stop n, [], [])
+  else ((s.setNode n node).emit n out, out.acks, out.notes)
 
 /-- The nodes `0 .. count - 1`.
 
@@ -356,147 +358,198 @@ upstream: none (corosync's delivery at a membership change) -/
 def State.cuts2 (s : State) (g h : List NodeId) : List (State × List (NodeId × Nat)) :=
   (s.cuts g h).flatMap fun (s, d) => (s.cuts h g).map fun (s, d') => (s, d ++ d')
 
-/-- Every event enabled in `s`, with the state it leads to.
+/-- A kind of event, with the choices that `next` enumerates fixed except the drops at a split
+and the outcome of an update-delay delivery: the transitions of one kind (`gen`) are computed
+apart, so that trace validation computes only those its observations allow.
+
+upstream: none (the events of the transition system) -/
+inductive Kind where
+  | deliver (node : NodeId)
+  | update (node : NodeId) (attr : AttrId) (host : NodeId) (set : Bool) (wait : Option SyncPoint)
+  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
+  | timeout (node : NodeId) (callid : Nat)
+  | win (node : NodeId)
+  | lose (node : NodeId) (to : NodeId)
+  | revote (node : NodeId)
+  | crash (node : NodeId)
+  | boot (node : NodeId) (part : List NodeId)
+  | connect (node : NodeId)
+  | start (node : NodeId)
+  | hang (node : NodeId)
+  | resume (node : NodeId)
+  | partition (part group : List NodeId)
+  | merge (a b : List NodeId)
+  | daemonCrash (node : NodeId)
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The kinds of events enabled in `s` (each of which `gen` may still find without
+transitions).
 
 upstream: none (the transition relation of the model) -/
-def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
+def kinds (bounds : Bounds) (s : State) : List Kind :=
   let ids := nodeIds bounds.nodes
-  let step (a : Action) (r : State × List (Nat × Bool)) : Event × State :=
-    ({ action := a, acks := r.2 }, r.1)
-  let plain (a : Action) (t : State) : Event × State := ({ action := a, acks := [] }, t)
-  -- A node processes its next delivery.
-  let delivers := ids.filterMap fun n =>
-    match (s.node n).inbox with
-    | d :: rest =>
-      if s.running n then
-        let s' := s.setNode n { s.node n with inbox := rest }
-        -- An update-delay request may or may not change the delay the node has (see `Ctx`).
-        let choices := match d with
-          | .msg _ (.update (.delay ..) ..) _ => [false, true]
-          | _ => [false]
-        some (choices.map fun c =>
-          let r := s'.run n (deliver d) c
-          (({ action := .deliver n d, acks := r.2, delayChanged := c } : Event), r.1))
-      else none
-    | [] => none
-  -- A client's request.
-  let updates :=
-    if s.budget.clientOps = 0 then [] else
-    let id := s.requests.length + 1
-    ids.filter s.running |>.flatMap fun n =>
-      (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
-        [some id, none].flatMap fun v => [none, some .local, some .cluster].map fun w =>
-          let stable := if w = some .cluster then (s.partOf n).filter s.running else []
-          let r : Request := { id, origin := n, attr := a + 1, host := h, value := v, wait := w,
-                               stable }
-          let b := { s.budget with clientOps := s.budget.clientOps - 1 }
-          let s' := { s with requests := s.requests ++ [r], budget := b }
-          step (.update n (a + 1) h v w) (s'.run n (clientUpdate id (a + 1) h v w))
-  let delayUpdates :=
-    if s.budget.delayOps = 0 then [] else
-    let id := s.requests.length + 1
-    ids.filter s.running |>.flatMap fun n =>
-      (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
-        [none, some .local, some .cluster].map fun w =>
-          let stable := if w = some .cluster then (s.partOf n).filter s.running else []
-          let r : Request := { id, origin := n, attr := a + 1, host := h, value := none, wait := w,
-                               delay := true, stable }
-          let b := { s.budget with delayOps := s.budget.delayOps - 1 }
-          let s' := { s with requests := s.requests ++ [r], budget := b }
-          step (.updateDelay n (a + 1) h w) (s'.run n (clientUpdateDelay id (a + 1) h w))
-  -- A confirmation timer expires.
-  let timeouts := ids.filter s.running |>.flatMap fun n =>
-    (s.node n).expected.map fun e => step (.timeout n e.callid) (s.run n (confirmationTimeout e.callid))
-  -- The abstract election.
-  let wonIn (n : NodeId) : List NodeId :=
-    (s.partOf n).filter fun m => m != n && (s.node m).election = .won
-  let elections := ids.filter s.running |>.flatMap fun n =>
+  let running := ids.filter s.running
+  let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
+  let updates := if s.budget.clientOps = 0 then [] else
+    running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
+      [true, false].flatMap fun v => [none, some .local, some .cluster].map fun w =>
+        Kind.update n (a + 1) h v w
+  let delayUpdates := if s.budget.delayOps = 0 then [] else
+    running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
+      [none, some .local, some .cluster].map fun w => Kind.updateDelay n (a + 1) h w
+  let timeouts := running.flatMap fun n => (s.node n).expected.map fun e => Kind.timeout n e.callid
+  let elections := running.flatMap fun n =>
     let node := s.node n
-    let others := wonIn n
-    let inProgress := (s.partOf n).any fun m => (s.node m).election = .inProgress
+    let part := s.partOf n
+    let others := part.filter fun m => m != n && (s.node m).election = .won
+    let inProgress := part.any fun m => (s.node m).election = .inProgress
     let noVotePending := node.inbox.any fun
       | .msg _ .noVote _ => true
       | _ => false
     (if others.isEmpty && !noVotePending &&
         (node.election = .inProgress || (node.election = .won && inProgress))
-     then [step (.win n) (s.run n electionCb)] else []) ++
+     then [Kind.win n] else []) ++
     (if node.election = .lost then [] else
-      ((s.partOf n).filter fun w => w != n &&
+      (part.filter fun w => w != n &&
           ((s.node w).election = .won || (s.node w).election = .inProgress) &&
           -- w counts n's no-vote once
-          !(s.node w).inbox.any (· == .msg n .noVote true)).map fun w =>
-        -- A winner counts `n`'s vote, which it beats: it votes again (election_start, which
-        -- forgets the writer) and, winning, syncs its values again (attrd_election_cb). A
-        -- node still voting counts it.
-        -- (a node that never voted sends only its no-vote, which w does not count)
-        let s := if (s.node w).election = .won && node.election != .none then
-          s.setNode w { s.node w with election := .inProgress, writer := none } else s
-        let s := s.enqueue [w] (.msg n .noVote true)
-        plain (.lose n w) (s.setNode n { node with election := .lost, writer := some w })) ++
+          !(s.node w).inbox.any (· == .msg n .noVote true)).map (Kind.lose n)) ++
     (if (node.election = .lost || node.election = .none) &&
-        (s.partOf n).any (fun m => m != n && (s.node m).election = .inProgress)
-     then [plain (.revote n) (s.setNode n { node with election := .inProgress, writer := none })]
-     else [])
-  -- Faults.
-  let split (a : Action) (r : List (State × List (NodeId × Nat))) : List (Event × State) :=
-    r.map fun (t, d) => ({ action := a, acks := [], dropped := d }, t)
+        part.any (fun m => m != n && (s.node m).election = .inProgress)
+     then [Kind.revote n] else [])
   let crashes := if s.budget.crashReboot = 0 then [] else
-    ids.filter (fun n => (s.node n).status != .down) |>.flatMap fun n =>
-      split (.crash n) <| (s.cuts ((s.partOf n).erase n) [n]).map fun (s, d) =>
-        let s := s.stop n
-        ({ s with budget := { s.budget with crashReboot := s.budget.crashReboot - 1 } }, d)
-  -- A stopped attribute manager starts into a part (or alone): the members learn that it
-  -- joined and it learns of them; it connects and starts in later steps, so the members'
-  -- answers to its joining may come before its own messages.
+    ids.filter (fun n => (s.node n).status != .down) |>.map .crash
   let boots := ids.filter (fun n => (s.node n).status = .down) |>.flatMap fun n =>
-    (s.parts ++ [[]]).map fun part =>
-      let joined := insertSorted n part
-      let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
-      let s := part.foldl (fun (s : State) m => s.setView m (insertSorted n (s.views.getD m []))) s
-      let s := s.setView n joined
-      let s := s.enqueue part (.joined n)
-      let s := s.setNode n { status := .joining }
-      plain (.boot n part) (part.foldl (fun (s : State) m => s.enqueue [n] (.joined m)) s)
-  let connects := ids.filter (fun n => (s.node n).status = .joining) |>.map fun n =>
-    step (.connect n) ((s.setNode n { s.node n with status := .connected }).run n connect)
-  let starts := ids.filter (fun n => (s.node n).status = .connected) |>.map fun n =>
-    step (.start n) ((s.setNode n { s.node n with status := .running }).run n start)
-  let hangs := if s.budget.hang = 0 then [] else
-    ids.filter s.running |>.flatMap fun n =>
-      split (.hang n) <| (s.cuts2 ((s.partOf n).erase n) [n]).map fun (s, d) =>
-        let s := s.leave n
-        ({ (s.setNode n { s.node n with status := .hung }) with
-          budget := { s.budget with hang := s.budget.hang - 1 } }, d)
-  let resumes := ids.filter (fun n => (s.node n).status = .hung) |>.map fun n =>
+    (s.parts ++ [[]]).map (Kind.boot n)
+  let connects := ids.filter (fun n => (s.node n).status = .joining) |>.map .connect
+  let starts := ids.filter (fun n => (s.node n).status = .connected) |>.map .start
+  let hangs := if s.budget.hang = 0 then [] else running.map .hang
+  let resumes := ids.filter (fun n => (s.node n).status = .hung) |>.map .resume
+  let partitions := if s.budget.partition = 0 then [] else
+    s.parts.flatMap fun part => (splits part).map (Kind.partition part)
+  let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
+    if a.head! < b.head! then some (Kind.merge a b) else none
+  let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
+    ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
+      .daemonCrash
+  delivers ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
+    connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
+
+/-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
+a way `gen` relies on; `kinds` decides which kinds are).
+
+upstream: none (the transition relation of the model) -/
+def gen (bounds : Bounds) (s : State) : Kind → List (Event × State)
+  | .deliver n =>
+    match (s.node n).inbox with
+    | d :: rest =>
+      let s' := s.setNode n { s.node n with inbox := rest }
+      -- An update-delay request may or may not change the delay the node has (see `Ctx`).
+      let choices := match d with
+        | .msg _ (.update (.delay ..) ..) _ => [false, true]
+        | _ => [false]
+      choices.map fun c =>
+        let (t, acks, notes) := s'.run n (deliver d) c
+        ({ action := .deliver n d, acks, notes, delayChanged := c }, t)
+    | [] => []
+  | .update n a h set w =>
+    let id := s.requests.length + 1
+    let v := if set then some id else none
+    let stable := if w = some .cluster then (s.partOf n).filter s.running else []
+    let r : Request := { id, origin := n, attr := a, host := h, value := v, wait := w, stable }
+    let b := { s.budget with clientOps := s.budget.clientOps - 1 }
+    let s' := { s with requests := s.requests ++ [r], budget := b }
+    let (t, acks, notes) := s'.run n (clientUpdate id a h v w)
+    [({ action := .update n a h v w, acks, notes }, t)]
+  | .updateDelay n a h w =>
+    let id := s.requests.length + 1
+    let stable := if w = some .cluster then (s.partOf n).filter s.running else []
+    let r : Request := { id, origin := n, attr := a, host := h, value := none, wait := w,
+                         delay := true, stable }
+    let b := { s.budget with delayOps := s.budget.delayOps - 1 }
+    let s' := { s with requests := s.requests ++ [r], budget := b }
+    let (t, acks, notes) := s'.run n (clientUpdateDelay id a h w)
+    [({ action := .updateDelay n a h w, acks, notes }, t)]
+  | .timeout n c =>
+    let (t, acks, notes) := s.run n (confirmationTimeout c)
+    [({ action := .timeout n c, acks, notes }, t)]
+  | .win n =>
+    let (t, acks, notes) := s.run n electionCb
+    [({ action := .win n, acks, notes }, t)]
+  | .lose n w =>
+    let node := s.node n
+    -- A winner counts `n`'s vote, which it beats: it votes again (election_start, which
+    -- forgets the writer) and, winning, syncs its values again (attrd_election_cb). A node
+    -- still voting counts it. (A node that never voted sends only its no-vote, which w does
+    -- not count.)
+    let s := if (s.node w).election = .won && node.election != .none then
+      s.setNode w { s.node w with election := .inProgress, writer := none } else s
+    let s := s.enqueue [w] (.msg n .noVote true)
+    [({ action := .lose n w, acks := [] },
+      s.setNode n { node with election := .lost, writer := some w })]
+  | .revote n =>
+    [({ action := .revote n, acks := [] },
+      s.setNode n { s.node n with election := .inProgress, writer := none })]
+  | .crash n =>
+    (s.cuts ((s.partOf n).erase n) [n]).map fun (t, d) =>
+      let t := t.stop n
+      ({ action := .crash n, acks := [], dropped := d },
+       { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
+  | .boot n part =>
+    -- A stopped attribute manager joins a part (or none): the members learn that it joined
+    -- and it learns of them; it connects and starts in later steps, so the members' answers
+    -- to its joining may come before its own messages.
+    let joined := insertSorted n part
+    let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
+    let s := part.foldl (fun (s : State) m => s.setView m (insertSorted n (s.views.getD m []))) s
+    let s := s.setView n joined
+    let s := s.enqueue part (.joined n)
+    let s := s.setNode n { status := .joining }
+    [({ action := .boot n part, acks := [] },
+      part.foldl (fun (s : State) m => s.enqueue [n] (.joined m)) s)]
+  | .connect n =>
+    let (t, acks, notes) := (s.setNode n { s.node n with status := .connected }).run n connect
+    [({ action := .connect n, acks, notes }, t)]
+  | .start n =>
+    let (t, acks, notes) := (s.setNode n { s.node n with status := .running }).run n start
+    [({ action := .start n, acks, notes }, t)]
+  | .hang n =>
+    (s.cuts2 ((s.partOf n).erase n) [n]).map fun (t, d) =>
+      let t := t.leave n
+      ({ action := .hang n, acks := [], dropped := d },
+       { (t.setNode n { t.node n with status := .hung }) with
+         budget := { t.budget with hang := t.budget.hang - 1 } })
+  | .resume n =>
     let s := (s.views.getD n []).erase n |>.foldl (fun s m => s.enqueue [n] (.lost m)) s
     let s := { (s.setView n [n]) with parts := normParts (s.parts ++ [[n]]) }
-    plain (.resume n) (s.setNode n { s.node n with status := .running })
-  let partitions := if s.budget.partition = 0 then [] else
-    s.parts.flatMap fun part => (splits part).flatMap fun g =>
-      let h := part.filter (!g.contains ·)
-      split (.partition part g) <| (s.cuts2 g h).map fun (s, d) =>
+    [({ action := .resume n, acks := [] }, s.setNode n { s.node n with status := .running })]
+  | .partition part g =>
+    let h := part.filter (!g.contains ·)
+    (s.cuts2 g h).map fun (s, d) =>
       let s := { s with parts := normParts ((s.parts.erase part) ++ [g, h]),
                         budget := { s.budget with partition := s.budget.partition - 1 } }
       let s := g.foldl (fun s m => s.setView m ((s.views.getD m []).filter (!h.contains ·))) s
       let s := h.foldl (fun s m => s.setView m ((s.views.getD m []).filter (!g.contains ·))) s
       let s := h.foldl (fun s m => s.enqueue g (.lost m)) s
-      (g.foldl (fun s m => s.enqueue h (.lost m)) s, d)
-  let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
-    if a.head! < b.head! then
-      let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [sortNodes (a ++ b)]) }
-      let s := a.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ b))) s
-      let s := b.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ a))) s
-      let s := b.foldl (fun s m => s.enqueue a (.joined m)) s
-      some (plain (.merge a b) (a.foldl (fun s m => s.enqueue b (.joined m)) s))
-    else none
-  let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
-    ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.flatMap fun n =>
-      split (.daemonCrash n) <| (s.cuts ((s.partOf n).erase n) [n]).map fun (s, d) =>
-        let s := s.stop n
-        ({ s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }, d)
-  delivers.flatten ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
-    connects ++ starts ++ hangs ++ resumes ++
-    partitions ++ merges ++ daemonCrashes
+      ({ action := .partition part g, acks := [], dropped := d },
+       g.foldl (fun s m => s.enqueue h (.lost m)) s)
+  | .merge a b =>
+    let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [sortNodes (a ++ b)]) }
+    let s := a.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ b))) s
+    let s := b.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ a))) s
+    let s := b.foldl (fun s m => s.enqueue a (.joined m)) s
+    [({ action := .merge a b, acks := [] }, a.foldl (fun s m => s.enqueue b (.joined m)) s)]
+  | .daemonCrash n =>
+    (s.cuts ((s.partOf n).erase n) [n]).map fun (t, d) =>
+      let t := t.stop n
+      ({ action := .daemonCrash n, acks := [], dropped := d },
+       { t with budget := { t.budget with daemonCrash := t.budget.daemonCrash - 1 } })
+
+/-- Every event enabled in `s`, with the state it leads to.
+
+upstream: none (the transition relation of the model) -/
+def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
+  (kinds bounds s).flatMap (gen bounds s)
 
 /-- Keep the stable nodes of every request whose client still waits: those that are still
 running members of the part of the client's node.
