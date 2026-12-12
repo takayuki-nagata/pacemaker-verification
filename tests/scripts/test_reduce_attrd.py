@@ -28,10 +28,11 @@ class Events:
         self.events: list[dict[str, Any]] = []
         self.seq: dict[str, int] = {}
 
-    def log(self, host: str, msg: str, t: int, pid: int = 10, sev: str = "debug") -> Events:
+    def log(self, host: str, msg: str, t: int, pid: int = 10, sev: str = "debug",
+            func: str = "f") -> Events:
         seq = self.seq.get(host, 0)
         self.seq[host] = seq + 1
-        self.events.append({"type": "log", "src": f"{host}/pacemaker-attrd", "host": host,
+        self.events.append({"type": "log", "src": f"{host}/pacemaker-attrd", "host": host, "func": func,
                             "msg": msg, "t": t * MS, "pid": pid, "seq": seq, "sev": sev})
         return self
 
@@ -190,6 +191,15 @@ class Lines(unittest.TestCase):
             {"kind": "alert", "wait": "local", "request": 1},
             {"kind": "timed-out", "request": 2},
         ])
+
+    def test_gave_up(self) -> None:
+        """A client that leaves the waitlist by closing its connection; the same message of other
+        functions tells nothing."""
+        ev = Events().nodes("node1")
+        ev.log("node1", "1 clients now on waitlist", 1, func="attrd_add_client_to_waitlist")
+        ev.log("node1", "0 clients now on waitlist", 2, func="attrd_remove_client_from_waitlist")
+        ev.log("node1", "0 clients now on waitlist", 3, func="attrd_ack_waitlist_clients")
+        self.assertEqual(reduce(ev.events)["sequences"][0], [{"t": 2, "kind": "gave-up", "left": 0}])
 
     def test_delays(self) -> None:
         """The write delay of a request is that of the driver's command that explains it."""

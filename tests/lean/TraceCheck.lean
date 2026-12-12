@@ -23,6 +23,7 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .client r a h v w d wr => .client (treq r) a h (v.map label) w d wr
   | .alert r sp => .alert (treq r) sp
   | .timedOut r => .timedOut (treq r)
+  | .gaveUp k => .gaveUp k
   | .won => .won
   | .newWriter p => .newWriter p
   | .otherWriter p => .otherWriter p
@@ -278,6 +279,28 @@ def tr5 : Trace := traceOf b5 run5
   | .client 102 a h _ w d wr => { o with obs := .client 102 a h (some "v9") w d wr }
   | _ => o) == ("rejected", false)
 
+/-- One node, whose client gives up waiting for the local sync point before the node processes
+its request: no one is answered then. -/
+def b8 : Bounds := { nodes := 1, clientOps := 1, giveUps := 1 }
+def run8 : List (List (Nat × Obs (Option Val))) := follow b8 (initialDown b8)
+  (aloneSteps ++ [(· matches .update 0 1 0 (some _) (some .local)), (· matches .giveUp 0 _),
+    (· matches .deliver 0)])
+def tr8 : Trace := traceOf b8 run8
+
+#guard run8.length == 10
+#guard run8[8]? == some [(0, .gaveUp 0)]
+#guard tr8.bounds == { b8 with values := [1] }
+#guard (tr8.seqs.getD 0 []).all (!·.obs matches .alert ..)
+#guard verdict tr8 == ("accepted", true)
+-- Without the line, nothing explains that the client gets no answer; and the number of those
+-- still waiting is compared.
+#guard verdict (withSeq tr8 0 fun os => os.filter (!·.obs matches .gaveUp _)) == ("rejected", false)
+#guard verdict (withSeq tr8 0 fun os => os.map fun o => match o.obs with
+  | .gaveUp _ => { o with obs := .gaveUp 1 }
+  | _ => o) == ("rejected", false)
+-- Nobody gives up who does not wait.
+#guard verdict (withSeq tr5 0 fun os => os ++ [{ t := 1000, obs := .gaveUp 0 }]) == ("rejected", false)
+
 -- The search misses no client request: in every configuration it sees on the way to an
 -- acceptance, the client requests of `kinds` that the monitor allows are those of `guide`.
 def guideComplete (tr : Trace) : Bool :=
@@ -317,7 +340,7 @@ def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
 #guard verdict (withSeq tr6 0 fun os => os.map fun o =>
   if o.obs == .processed .updateBoth 1 then { o with obs := .processed .update 1 } else o)
   == ("rejected", false)
-#guard [tr2, tr3, tr4, tr5, tr6].all guideComplete
+#guard [tr2, tr3, tr4, tr5, tr6, tr8].all guideComplete
 
 /-- A contested election: node 1 starts before node 0 answers, so its own protocol message
 makes it vote; node 0, the writer, beats that vote and votes itself; node 1 loses to node 0's
@@ -403,3 +426,21 @@ def lastLines : List (Obs (Option String)) :=
 #guard timeoutVerdict lastLines abandoned == ("accepted", true)
 #guard timeoutVerdict (lastLines.take 1) abandoned == ("rejected", false)
 #guard timeoutVerdict (lastLines ++ [.set 1 1 (some "v7") none]) abandoned == ("rejected", false)
+
+/-- Node 0 waits for node 1's confirmation, which stays away. -/
+def unconfirmed : State :=
+  { abandoned with
+    nodes := abandoned.nodes.modify 0 ({ · with inbox := [] }), budget := { b7 with giveUps := 1 } }
+-- The client gives up waiting, or the confirmation timer answers it, and it then leaves the
+-- waitlist as well.
+def gone (o : List (Obs (Option String))) : String × Bool :=
+  let tr := timeoutTrace o
+  match search (validator tr) unconfirmed { tr.start.2 with reqs := [(1, 1)] } 1000 with
+  | .accepted .. => ("accepted", true)
+  | _ => ("rejected", false)
+#guard gone [.gaveUp 0] == ("accepted", true)
+#guard gone [.timedOut 1, .gaveUp 0] == ("accepted", true)
+#guard gone [.timedOut 1, .gaveUp 1] == ("rejected", false)
+-- A client that gave up got no answer; one whose timer expired got a failure.
+#guard (gen b7 unconfirmed (.giveUp 0 1)).map (·.1.acks) == [[]]
+#guard (gen b7 unconfirmed (.timeout 0 1)).map (·.1.acks) == [[(1, false)]]

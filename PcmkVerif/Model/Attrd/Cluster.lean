@@ -63,7 +63,8 @@ its inbox, and learns that the others are lost only from its inbox), a part spli
 node, waiting for nothing, the local or the cluster sync point; with a write delay for the
 attribute as well (`updateBoth`); or change only its write delay (`updateDelay`, which sets
 no value). A client gets its answer and closes its connection in the same step; a client
-whose node crashes gets no answer.
+whose node crashes gets no answer. A client that waits may also give up and close its connection
+(`giveUp`, within its own budget; `attrd_updater` does so some 6 seconds after its request).
 
 **Write delays** matter to the model only because a changed delay, or a changed value whose
 delay is over, makes a node that knows no writer start an election. The end of a delay is a
@@ -113,6 +114,8 @@ structure Bounds where
   hang : Nat := 0
   partition : Nat := 0
   daemonCrash : Nat := 0
+  /-- Waiting clients that close their connections without an answer. -/
+  giveUps : Nat := 0
   /-- The values a client may set. Empty (as in explorations): each request sets its own
   number, so that the values of different requests differ. Trace validation gives the
   strings of the trace instead, numbered, as Pacemaker takes equal strings for the same
@@ -148,6 +151,7 @@ inductive Action where
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (delay : Nat)
       (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
+  | giveUp (node : NodeId) (request : Nat)
   | electionTimeout (node : NodeId)
   | dampen (node : NodeId) (attr : AttrId)
   | crash (node : NodeId)
@@ -382,6 +386,7 @@ inductive Kind where
   | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (delay : Nat)
       (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
+  | giveUp (node : NodeId) (request : Nat)
   | electionTimeout (node : NodeId)
   | dampen (node : NodeId) (attr : AttrId)
   | crash (node : NodeId)
@@ -432,6 +437,8 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let orders := ids.filter (fun n => !(s.node n).outbox.isEmpty &&
     (s.node n).status != .down && (s.node n).status != .hung) |>.map .order
   let timeouts := running.flatMap fun n => (s.node n).expected.map fun e => Kind.timeout n e.callid
+  let gone := if s.budget.giveUps = 0 then [] else
+    running.flatMap fun n => (s.node n).waitlist.map fun w => Kind.giveUp n w.request
   let idle := (running.all fun n => (s.node n).inbox.isEmpty && (s.node n).outbox.isEmpty) &&
     s.nodes.all fun n => n.status != .joining && n.status != .connected
   let elections := if !idle then [] else
@@ -452,7 +459,7 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
       .daemonCrash
-  delivers ++ orders ++ clients ++ timeouts ++ elections ++ dampens ++ crashes ++ boots ++
+  delivers ++ orders ++ clients ++ timeouts ++ gone ++ elections ++ dampens ++ crashes ++ boots ++
     connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
 
 /-- The kinds of events enabled in `s` (each of which `gen` may still find without
@@ -532,6 +539,10 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
   | .timeout n c =>
     let (t, acks, notes) := s.run n (confirmationTimeout c)
     [({ action := .timeout n c, acks, notes }, t)]
+  | .giveUp n r =>
+    let b := { s.budget with giveUps := s.budget.giveUps - 1 }
+    let (t, acks, notes) := { s with budget := b }.run n (clientGone r)
+    [({ action := .giveUp n r, acks, notes }, t)]
   | .electionTimeout n =>
     let (t, acks, notes) := s.run n electionTimeout
     [({ action := .electionTimeout n, acks, notes }, t)]

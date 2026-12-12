@@ -135,3 +135,13 @@ class Explore(unittest.TestCase):
             counts.append(int((states[1] or states[2]).replace(",", "")))
         self.assertEqual(counts[0], 1)
         self.assertGreater(counts[1], 1)
+        # `give_ups` adds waiting clients that close their connections.
+        counts = []
+        for n in (0, 1):
+            rc, out, _ = self.main("attrd", "--bounds", json.dumps(
+                {"nodes": 1, "client_ops": 1, "give_ups": n, "depth": 3}))
+            self.assertEqual(rc, 0, out)
+            states = re.search(r"([\d,]+) states|states=([\d,]+)", out)
+            assert states is not None, out
+            counts.append(int((states[1] or states[2]).replace(",", "")))
+        self.assertGreater(counts[1], counts[0])

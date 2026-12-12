@@ -55,6 +55,8 @@ rather than accepted wrongly:
   that joins a node without a manager to one of two parts (the model would merge the two);
 * the span of a crash or a hang is also that of the faulty node: a step of that node within it
   would be accepted, though the node was dead or frozen;
+* after a confirmation timeout, the model's client closes its connection in the same step: lines
+  that the node logs between the two make the trace rejected;
 * a step with undefined behaviour (`Out.ub`) logs what came before that, and sends nothing,
   though Pacemaker may have sent what came before it: traces where a peer received that are
   rejected;
@@ -92,7 +94,7 @@ inductive ClientOp where
 from a trace) and the numbers of requests (the model's, or those the trace gives).
 
 * `set`, `same`, `kept`, `newWriter`, `otherWriter`, `lostWriter`, `electionStarted`,
-  `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `won`, `voteStarted`, `counted`,
+  `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `gaveUp`, `won`, `voteStarted`, `counted`,
   `waiting`, `electionTimedOut`, `presumed`: the notes (`Note`);
 * `processed`: the node processed a message with that task from a peer;
 * `peer`: a peer joined (`Node <peer> is now a peer`) or left (`is no longer a peer`);
@@ -114,6 +116,7 @@ inductive Obs (V : Type) where
       (wait : Option SyncPoint) (op : ClientOp) (writer : Option Bool)
   | alert (request : Nat) (syncPoint : SyncPoint)
   | timedOut (request : Nat)
+  | gaveUp (left : Nat)
   | won
   | newWriter (peer : NodeId)
   | otherWriter (peer : NodeId)
@@ -187,6 +190,7 @@ def Trace.bounds (tr : Trace) : Bounds :=
       | _ => none).eraseDups,
     crashReboot := count fun | .crash _ => true | _ => false,
     daemonCrash := count fun | .daemonCrash _ => true | _ => false,
+    giveUps := count fun | .gaveUp _ => true | _ => false,
     hang := count fun | .hang _ => true | _ => false,
     partition := count fun | .partition _ => true | _ => false }
 
@@ -223,6 +227,7 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .delay a d => some (.delay a d)
   | .alert r sp => some (.alert r sp)
   | .timedOut r => some (.timedOut r)
+  | .gaveUp k => some (.gaveUp k)
   | .won => some .won
   | .broadcast _ => none
 
@@ -241,7 +246,7 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .update n a h v w => (n, .client id a h v w .update writer) :: notes n
   | .updateBoth n a h v d w => (n, .client id a h v w (.both d) writer) :: notes n
   | .updateDelay n a h d w => (n, .client id a h none w (.delay d) writer) :: notes n
-  | .timeout n _ | .electionTimeout n | .dampen n _ | .connect n | .start n => notes n
+  | .timeout n _ | .giveUp n _ | .electionTimeout n | .dampen n _ | .connect n | .start n => notes n
   | .order _ | .boot .. => []
   | .crash n => [(driver, .crash n)]
   | .daemonCrash n => [(driver, .daemonCrash n)]
@@ -291,6 +296,7 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
     else none
   | .alert m sp, .alert r sp' => if c.req m r && sp == sp' then some c else none
   | .timedOut m, .timedOut r => if c.req m r then some c else none
+  | .gaveUp k, .gaveUp k' => if k == k' then some c else none
   | .processed t p, .processed t' p' => if t == t' && p == p' then some c else none
   | .peer p j, .peer p' j' => if p == p' && j == j' then some c else none
   | .won, .won | .electionStarted, .electionStarted | .electionTimedOut, .electionTimedOut
@@ -466,6 +472,7 @@ fault only when its sequence's next observation is one.
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
+  | .giveUp n _ => (c.head tr n).any fun o => (o.obs matches .gaveUp _)
   | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
   | .dampen n _ => (c.head tr n).any fun o => (o.obs matches .electionStarted)
   | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)

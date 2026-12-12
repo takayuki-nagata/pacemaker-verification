@@ -49,6 +49,8 @@ log call that the model follows, with the model's values.
   with ` (writer)` when the node has won);
 * `alert`: the client of a request is answered at its sync point (`Alerting client ... for
   reached <sync point> sync point`);
+* `gaveUp`: a client on the waitlist closed its connection, leaving so many on the waitlist (`<n>
+  clients now on waitlist`);
 * `timedOut`: confirmations for a request were awaited in vain (`Timed out waiting for
   confirmations for client`);
 * `won`: `Recorded local node as attribute writer`;
@@ -79,6 +81,7 @@ inductive Note where
   | broadcast (writer : Bool)
   | alert (request : Nat) (syncPoint : SyncPoint)
   | timedOut (request : Nat)
+  | gaveUp (left : Nat)
   | won
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -189,15 +192,21 @@ upstream: daemons/attrd/attrd_cib.c:attrd_write_or_elect_attribute @ Pacemaker-2
 def writeOrElectAttribute : M Unit := do
   unless ← electionWon do startElectionIfNeeded
 
-/-- A client has its answer and closes its connection: `attrd_ipc_closed` removes it from
-the waitlist and from the expected confirmations (in the model, at once).
+/-- The client of `request` closes its connection: it is removed from the waitlist and from the
+expected confirmations.
 
 upstream: daemons/attrd/attrd_ipc.c:attrd_ipc_closed @ Pacemaker-2.1.11 -/
-def answerClient (request : Nat) (ok : Bool) : M Unit :=
+def closeClient (request : Nat) : M Unit :=
   modify fun c => { c with
-    out.acks := c.out.acks ++ [(request, ok)],
     node.waitlist := c.node.waitlist.filter (·.request != request),
     node.expected := c.node.expected.filter (·.request != request) }
+
+/-- A client gets its answer and closes its connection (in the model, at once).
+
+upstream: daemons/attrd/attrd_ipc.c:attrd_ipc_closed @ Pacemaker-2.1.11 -/
+def answerClient (request : Nat) (ok : Bool) : M Unit := do
+  modify fun c => { c with out.acks := c.out.acks ++ [(request, ok)] }
+  closeClient request
 
 /-- Answer the client waiting for `syncPoint` under the key `callid`, if there is one. The
 key is that of the node that sent the update, but it is looked up in this node's waitlist.
@@ -273,7 +282,8 @@ def doNotExpectFromPeer (host : NodeId) : M Unit := do
   for callid in callids do handleConfirmation callid host
 
 /-- The confirmation timer of the update with `callid` expired: answer its client with a
-timeout and stop waiting.
+timeout and stop waiting. The client stays on the waitlist until it closes its connection, which
+logs that it left (`gaveUp`); in the model, it does so in the same step.
 
 upstream: daemons/attrd/attrd_sync.c:confirmation_timeout_cb @ Pacemaker-2.1.11 -/
 def confirmationTimeout (callid : Nat) : M Unit := do
@@ -281,6 +291,15 @@ def confirmationTimeout (callid : Nat) : M Unit := do
   modify fun c => { c with node.expected := c.node.expected.filter (·.callid != callid) }
   note (.timedOut a.request)
   answerClient a.request false
+  note (.gaveUp (← get).node.waitlist.length)
+
+/-- The client of `request`, which waits for a sync point, closes its connection without an
+answer (`attrd_updater` gives up some 6 seconds after its request).
+
+upstream: daemons/attrd/attrd_ipc.c:attrd_ipc_closed @ Pacemaker-2.1.11 -/
+def clientGone (request : Nat) : M Unit := do
+  closeClient request
+  note (.gaveUp (← get).node.waitlist.length)
 
 /-- The write delay of an attribute, in seconds (0 for none, or for an unknown attribute).
 

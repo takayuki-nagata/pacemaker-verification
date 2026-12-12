@@ -8,13 +8,14 @@ import PcmkVerif.Cli.Explore
 
 The bounds (`coverage/README.md`) of an exploration of `PcmkVerif.Model.Attrd`:
 
-    {"nodes": n, "depth": d, "client_ops": c, "delay_ops": k, "attrs": a,
+    {"nodes": n, "depth": d, "client_ops": c, "delay_ops": k, "give_ups": g, "attrs": a,
      "faults": {"crash-reboot": k, "hang": k, "partition": k, "daemon-crash": k, "delay": 1}}
 
 `nodes` (default 3), `client_ops` (2), `delay_ops` (requests that change only the write delay,
 0) and `attrs` (1) size the model; with `delay_ops`, every request may also set a write delay,
 of 0 or 1 second, and without, no attribute has one (so a change from one delay to another,
-neither of them 0, is never explored); `depth` (12) is the number of steps. Each fault is
+neither of them 0, is never explored); `give_ups` (0) is how many waiting clients may close
+their connections without an answer; `depth` (12) is the number of steps. Each fault is
 allowed as often as given (default 0). `delay` is not a budget: the model always interleaves
 deliveries with every other step, so it may only be given as 1, to record that.
 -/
@@ -73,6 +74,7 @@ def actionJson : Action → Json
       ("attr", toJson a), ("host", toJson h), ("delay", toJson d), ("wait", syncJson w)]
   | .dampen n a => Json.mkObj [("event", "dampen"), ("node", toJson n), ("attr", toJson a)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
+  | .giveUp n r => Json.mkObj [("event", "give-up"), ("node", toJson n), ("request", toJson r)]
   | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
@@ -144,15 +146,16 @@ def budget (b : Bounds) : String → Nat
 def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   let .obj kvs := j | throw "bounds: an object is required"
   for (k, _) in kvs.toArray do
-    unless k ∈ ["nodes", "depth", "client_ops", "delay_ops", "attrs", "faults"] do
+    unless k ∈ ["nodes", "depth", "client_ops", "delay_ops", "give_ups", "attrs", "faults"] do
       throw s!"bounds: unknown key {k}"
   let nodes ← Explore.boundNat j "nodes" 3
   let attrs ← Explore.boundNat j "attrs" 1
   let clientOps ← Explore.boundNat j "client_ops" 2
   let delayOps ← Explore.boundNat j "delay_ops" 0
+  let giveUps ← Explore.boundNat j "give_ups" 0
   let depth ← Explore.boundNat j "depth" 12
   let delays := if delayOps = 0 then [] else [0, 1]
-  let mut b : Bounds := { nodes, attrs, clientOps, delayOps, delays }
+  let mut b : Bounds := { nodes, attrs, clientOps, delayOps, delays, giveUps }
   match j.getObjVal? "faults" with
   | .error _ => pure ()
   | .ok f@(.obj fs) =>
@@ -176,7 +179,7 @@ def model : Explore.Model where
     let faults := ("delay", 1) :: (faultKeys.map fun (k, _) => (k, budget b k)).filter (·.2 != 0)
     let used := Json.mkObj [("nodes", toJson b.nodes), ("attrs", toJson b.attrs),
       ("client_ops", toJson b.clientOps), ("delay_ops", toJson b.delayOps),
-      ("depth", toJson depth),
+      ("give_ups", toJson b.giveUps), ("depth", toJson depth),
       ("faults", Json.mkObj (faults.map fun (k, n) => (k, toJson n)))]
     pure (Json.mkObj [("bounds", used)] |>.mergeObj
       (Explore.resultJson (Model.Explore.explore (system b) props depth maxStates)))

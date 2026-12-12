@@ -19,6 +19,8 @@ shutdown) is not modelled.
         point from `Added client C to waitlist for S sync point` (attrd_sync.c) before it
     Alerting client C for reached S sync point      alert     (attrd_sync.c)
     Timed out waiting for confirmations for client C  timed-out
+    N clients now on waitlist                       gave-up: a waiting client closed its
+        connection (from attrd_remove_client_from_waitlist only)
     Recorded local node as attribute writer         won       (attrd_elections.c)
     Recorded new attribute writer: P                new-writer
     Detected another attribute writer (P)           other-writer
@@ -121,6 +123,7 @@ BROADCAST = re.compile(r"^Broadcasting (\S+)\[(\S+)\]=(.*?)( \(writer\))?$")
 WAITLIST = re.compile(r"^Added client (\S+) to waitlist for (\S+) sync point$")
 ALERT = re.compile(r"^Alerting client (\S+) for reached (\S+) sync point$")
 TIMED_OUT = re.compile(r"^Timed out waiting for confirmations for client (\S+)$")
+WAITING = re.compile(r"^(\d+) clients now on waitlist$")
 WON = re.compile(r"^Recorded local node as attribute writer ")
 NEW_WRITER = re.compile(r"^Recorded new attribute writer: (\S+) \(was ")
 OTHER_WRITER = re.compile(r"^Detected another attribute writer \((\S+)\)")
@@ -281,6 +284,8 @@ class Reducer:
             if query is not None and not msg.startswith("Reply"):
                 query = None
             obs = self.line(me, msg, t)
+            if ev.get("func") == "attrd_remove_client_from_waitlist" and (m := WAITING.match(msg)):
+                obs = {"t": t, "kind": "gave-up", "left": int(m[1])}
             if obs is None:
                 pass
             elif obs["kind"] == "client-line":

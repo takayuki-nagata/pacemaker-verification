@@ -227,7 +227,8 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 ### The attribute manager (`daemons/attrd/`)
 
 Modeled (`PcmkVerif.Model.Attrd`): the attribute values of pacemaker-attrd on each node,
-client updates with `--wait`, the peer messages (updates, synchronization, confirmations),
+client updates with `--wait` (a client may also give up waiting), the peer messages (updates,
+synchronization, confirmations),
 the reactions to membership changes (of the attribute manager's process group, so a
 crashed attribute manager is lost to its peers and joins again when it starts), the start of
 an attribute manager, the attributes' write delays as far as they start elections (a changed

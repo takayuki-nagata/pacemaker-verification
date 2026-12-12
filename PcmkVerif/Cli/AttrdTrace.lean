@@ -21,7 +21,7 @@ milliseconds after `t` within which it happened (for the driver's faults), and i
     set (attr, host, old, new)       same (attr, host, value)    kept (attr, host, mine, theirs)
     processed (task, peer)           peer (node, joined)
     client (request, attr, host, value, wait, task, delay, writer)
-    alert (request, wait)            timed-out (request)
+    alert (request, wait)            timed-out (request)         gave-up (left)
     won    new-writer (peer)    other-writer (peer)    lost-writer (peer)    election-started
     vote-started (round)    counted (peer, round, no_vote, result)
     waiting (missing, members)    election-timed-out    presumed (peer)
@@ -93,6 +93,7 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .alert r sp => Json.mkObj [("kind", "alert"), ("request", toJson r),
       ("wait", Attrd.syncJson (some sp))]
   | .timedOut r => Json.mkObj [("kind", "timed-out"), ("request", toJson r)]
+  | .gaveUp k => Json.mkObj [("kind", "gave-up"), ("left", toJson k)]
   | .won => Json.mkObj [("kind", "won")]
   | .newWriter p => Json.mkObj [("kind", "new-writer"), ("peer", toJson p)]
   | .otherWriter p => Json.mkObj [("kind", "other-writer"), ("peer", toJson p)]
@@ -142,6 +143,7 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
       match ← parseWait (← field j "wait") with
       | some sp => return .alert (← n "request") sp
       | none => throw "alert: wait must be local or cluster"
+    | "gave-up" => return .gaveUp (← n "left")
     | "timed-out" => return .timedOut (← n "request")
     | "won" => return .won
     | "new-writer" => return .newWriter (← n "peer")
@@ -207,6 +209,7 @@ def kindJson : Kind → Json
       ("attr", toJson a), ("host", toJson h), ("delay", toJson d), ("wait", Attrd.syncJson w)]
   | .dampen n a => Json.mkObj [("event", "dampen"), ("node", toJson n), ("attr", toJson a)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
+  | .giveUp n r => Json.mkObj [("event", "give-up"), ("node", toJson n), ("request", toJson r)]
   | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
