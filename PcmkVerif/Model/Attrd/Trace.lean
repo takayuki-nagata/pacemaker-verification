@@ -47,8 +47,9 @@ rather than accepted wrongly:
   one merge of the model stands for each `merge`: the reducer passes the driver's groups of
   corosync nodes on as they are, so a partition while a node's manager is down or a node is
   already apart is rejected, as is a heal that joins three parts at once;
-* a step with undefined behaviour (`Out.ub`) logs nothing in the model, though Pacemaker
-  logs what came before it: such traces are rejected;
+* a step with undefined behaviour (`Out.ub`) logs what came before that, and sends nothing,
+  though Pacemaker may have sent what came before it: traces where a peer received that are
+  rejected;
 * the line of a client's request does not show the write delay it sets: the reducer takes it
   from the driver's command.
 -/

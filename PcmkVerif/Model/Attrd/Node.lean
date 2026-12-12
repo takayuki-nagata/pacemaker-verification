@@ -143,11 +143,12 @@ upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -
 def send (dest : Option NodeId) (m : Msg) : M Unit :=
   modify fun c => { c with out.sends := c.out.sends ++ [(dest, m)] }
 
-/-- Log a note.
+/-- Log a note, unless undefined behaviour (`Out.ub`) came before: what would follow it is
+not known, and the step ends the daemon (`State.run`).
 
 upstream: none (the model's record of the log calls it follows) -/
 def note (n : Note) : M Unit :=
-  modify fun c => { c with out.notes := c.out.notes ++ [n] }
+  modify fun c => if c.out.ub then c else { c with out.notes := c.out.notes ++ [n] }
 
 /-- Change the node's values.
 
@@ -264,8 +265,8 @@ are integers stored as pointers (`GINT_TO_POINTER`): whenever the table is not e
 dereferences a call ID as an address, which is undefined behaviour (finding F-0002). The
 model records that (`Out.ub`) and, for completeness of this function, goes on as the code
 means to, with the call IDs themselves; but the cluster (`State.run`) discards what the node
-did in that step and stops its daemon instead (to start again later), as the crash this most
-likely is. -/
+did in that step, except for what it logged before, and stops its daemon instead (to start
+again later), as the crash this most likely is. -/
 def doNotExpectFromPeer (host : NodeId) : M Unit := do
   let callids := (← get).node.expected.map (·.callid)
   unless callids.isEmpty do modify fun c => { c with out.ub := true }

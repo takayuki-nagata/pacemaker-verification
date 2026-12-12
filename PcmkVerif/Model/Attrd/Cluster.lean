@@ -265,14 +265,14 @@ def State.stop (s : State) (n : NodeId) : State :=
 
 /-- Run a handler on node `n` and carry out what it emitted; returns the answers to clients.
 A step with undefined behaviour (finding F-0002) is taken to crash the daemon before it
-answers or sends anything: what the handler did is discarded, the behaviour recorded, and
-the daemon stopped, to start again later (`boot`).
+answers or sends anything: what the handler did is discarded but for what it logged before
+(`note`), the behaviour recorded, and the daemon stopped, to start again later (`boot`).
 
 upstream: none (one step of one node) -/
 def State.run (s : State) (n : NodeId) (h : M Unit) (choice := false) :
     State × List (Nat × Bool) × List Note :=
   let (node, out) := runOn n (s.node n) h choice
-  if out.ub then ({ s with ub := true }.stop n, [], [])
+  if out.ub then ({ s with ub := true }.stop n, [], out.notes)
   else ((s.setNode n node).emit n out, out.acks, out.notes)
 
 /-- The nodes `0 .. count - 1`.

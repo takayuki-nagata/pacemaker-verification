@@ -362,3 +362,19 @@ def dampened : State := waitingState.setNode 0
   { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
 #guard timeoutVerdict [.electionStarted, .voteStarted 1] dampened == ("accepted", true)
 #guard timeoutVerdict [.electionStarted, .voteStarted 1] waitingState == ("rejected", false)
+
+/-- Node 0 waits for node 1's confirmation, and node 1, the writer, has left (finding F-0002). -/
+def abandoned : State :=
+  { nodes := [{ status := .running, peers := [0, 1], protocolPeers := [0, 1], writer := some 1,
+                waitlist := [{ key := 1, syncPoint := .cluster, request := 1 }],
+                expected := [{ callid := 1, respondents := [1], request := 1 }],
+                values := [⟨1, 1, { current := some 7, fromPeer := true }⟩], inbox := [.lost 1] },
+      { status := .down }],
+    parts := [[0]], views := [[0]], budget := b7 }
+-- The step that crashes the manager shows what it logged before that, and nothing after: not
+-- the removal of the peer's values, nor a second round of the same.
+def lastLines : List (Obs (Option String)) :=
+  [.peer 1 false, .lostWriter 1, .electionStarted, .voteStarted 1]
+#guard timeoutVerdict lastLines abandoned == ("accepted", true)
+#guard timeoutVerdict (lastLines.take 1) abandoned == ("rejected", false)
+#guard timeoutVerdict (lastLines ++ [.set 1 1 (some "v7") none]) abandoned == ("rejected", false)
