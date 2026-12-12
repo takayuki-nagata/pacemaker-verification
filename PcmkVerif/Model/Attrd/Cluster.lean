@@ -35,7 +35,17 @@ progress may win when no other node of its part has won (`win`), and loses when 
 (`election_count_vote` answers `election_start`): its election is in progress again, and it
 must win again. A node that has won may also win again while another node of its part has
 an election in progress, which over-approximates a new round that the writer wins. A node
-that wins sends every value to every node (`attrd_election_cb`).
+wins only once it has processed the answers of the nodes that lost to it: a node that loses
+sends the winner a message (`noVote`, as `election_count_vote` answers a vote it loses to),
+and the winner may win once no such message is pending in its inbox, whatever follows it
+there. Its synchronization is thus ordered after what came before those answers, as in
+corosync's order, and may overwrite on the others what came after. Left out: a win that
+completes on a loss of a peer reported outside corosync's order of messages, and the
+election's timeout (120 s). A win that no loss preceded needs no such message, though in C
+every win follows a vote the winner counts: this lets a node that is alone win earlier
+(with no peer to disagree with), and in a part of several nodes the last win of an election
+always follows the losses of the others. A node that wins sends every value to every node
+(`attrd_election_cb`).
 
 **Faults** (`coverage/faults.json`), each within its budget: a node crashes and later
 boots (`crash`, `boot`: it loses its state and starts alone, to be merged), hangs and
@@ -325,13 +335,18 @@ def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
     let node := s.node n
     let others := wonIn n
     let inProgress := (s.partOf n).any fun m => (s.node m).election = .inProgress
-    (if others.isEmpty && (node.election = .inProgress || (node.election = .won && inProgress))
+    let noVotePending := node.inbox.any fun
+      | .msg _ .noVote _ => true
+      | _ => false
+    (if others.isEmpty && !noVotePending &&
+        (node.election = .inProgress || (node.election = .won && inProgress))
      then [step (.win n) (s.run n electionCb)] else []) ++
     (match others with
      | w :: _ => if node.election = .inProgress then
          -- The winner counted `n`'s vote, which it beats: it votes again (election_start)
          -- and, winning, syncs its values again (attrd_election_cb).
          let s := s.setNode w { s.node w with election := .inProgress }
+         let s := s.enqueue [w] (.msg n .noVote true)
          [plain (.lose n) (s.setNode n { node with election := .lost, writer := some w })]
        else []
      | [] => [])

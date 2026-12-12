@@ -337,6 +337,7 @@ def peerMessage (peer : NodeId) (m : Msg) : M Unit := do
     let peerWon ← checkForNewWriter peer writer
     if peer != (← get).self then peerSyncResponse peer peerWon values
   | .confirm callid _ => handleConfirmation callid peer
+  | .noVote => pure ()
 
 /-- Process the next delivery.
 

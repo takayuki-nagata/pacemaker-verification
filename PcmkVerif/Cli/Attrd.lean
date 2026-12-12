@@ -43,6 +43,7 @@ def msgJson : Msg → Json
       ("values", Json.arr (values.map valueXmlJson).toArray), ("writer", toJson writer)]
   | .confirm callid writer =>
     Json.mkObj [("task", Json.str "confirm"), ("callid", toJson callid), ("writer", toJson writer)]
+  | .noVote => Json.mkObj [("task", Json.str "no-vote")]
 
 def deliveryJson : Delivery → Json
   | .msg src m direct => Json.mkObj ([("from", toJson src), ("message", msgJson m)] ++
