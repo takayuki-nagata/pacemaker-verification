@@ -404,16 +404,12 @@ inductive Kind where
   | daemonCrash (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
-/-- The kinds of events enabled in `s` (each of which `gen` may still find without
-transitions).
+/-- The kinds of client requests enabled in `s`: every request the bounds allow.
 
 upstream: none (the transition relation of the model) -/
-def kinds (bounds : Bounds) (s : State) : List Kind :=
+def clientKinds (bounds : Bounds) (s : State) : List Kind :=
   let ids := nodeIds bounds.nodes
   let running := ids.filter s.running
-  let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
-  let orders := ids.filter (fun n => !(s.node n).outbox.isEmpty &&
-    (s.node n).status != .down && (s.node n).status != .hung) |>.map .order
   let values := (if bounds.values.isEmpty then [s.requests.length + 1] else bounds.values).map
     some ++ [none]
   let updates := if s.budget.clientOps = 0 then [] else
@@ -423,6 +419,17 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let delayUpdates := if s.budget.delayOps = 0 then [] else
     running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
       [none, some .local, some .cluster].map fun w => Kind.updateDelay n (a + 1) h w
+  updates ++ delayUpdates
+
+/-- The kinds of events enabled in `s`, with `clients` for those of client requests.
+
+upstream: none (the transition relation of the model) -/
+def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
+  let ids := nodeIds bounds.nodes
+  let running := ids.filter s.running
+  let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
+  let orders := ids.filter (fun n => !(s.node n).outbox.isEmpty &&
+    (s.node n).status != .down && (s.node n).status != .hung) |>.map .order
   let timeouts := running.flatMap fun n => (s.node n).expected.map fun e => Kind.timeout n e.callid
   let elections := running.flatMap fun n =>
     let node := s.node n
@@ -461,8 +468,15 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
       .daemonCrash
-  delivers ++ orders ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
+  delivers ++ orders ++ clients ++ timeouts ++ elections ++ crashes ++ boots ++
     connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
+
+/-- The kinds of events enabled in `s` (each of which `gen` may still find without
+transitions).
+
+upstream: none (the transition relation of the model) -/
+def kinds (bounds : Bounds) (s : State) : List Kind :=
+  kindsWith (clientKinds bounds s) bounds s
 
 /-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
 a way `gen` relies on; `kinds` decides which kinds are).

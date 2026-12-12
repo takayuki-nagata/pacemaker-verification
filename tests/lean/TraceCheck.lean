@@ -71,13 +71,14 @@ def traceOf (b : Bounds) (steps : List (List (Nat × Obs (Option Val)))) : Trace
 /-- Two nodes start one after the other, node 0 wins, and node 1's client sets attribute 1
 on node 0. -/
 def b2 : Bounds := { nodes := 2, clientOps := 1 }
-def run2 : List (List (Nat × Obs (Option Val))) := follow b2 (initialDown b2)
+def steps2 : List (Kind → Bool) :=
   [(· matches .boot 0 []), (· matches .connect 0), (· matches .start 0), (· matches .deliver 0),
    (· matches .deliver 0), (· matches .boot 1 [0]), (· matches .connect 1), (· matches .start 1),
    (· matches .deliver 0), (· matches .deliver 0), (· matches .deliver 1), (· matches .deliver 1),
    (· matches .deliver 1), (· matches .deliver 1), (· matches .win 0), (· matches .deliver 0),
    (· matches .deliver 1), (· matches .update 1 1 0 (some _) none), (· matches .deliver 0),
    (· matches .deliver 1)]
+def run2 : List (List (Nat × Obs (Option Val))) := follow b2 (initialDown b2) steps2
 def tr2 : Trace := traceOf b2 run2
 
 #guard run2.length == 20
@@ -232,3 +233,29 @@ def tr5 : Trace := traceOf b5 run5
 #guard verdict (withSeq tr5 0 fun os => os.map fun o => match o.obs with
   | .client 102 a h _ w d wr => { o with obs := .client 102 a h (some "v9") w d wr }
   | _ => o) == ("rejected", false)
+
+-- The search misses no client request: in every configuration it sees on the way to an
+-- acceptance, the client requests of `kinds` that the monitor allows are those of `guide`.
+def guideComplete (tr : Trace) : Bool :=
+  let v := validator tr
+  let isClient : Kind → Bool := fun k => (k matches .update ..) || (k matches .updateDelay ..)
+  let allowed (s : State) (c : Config) (k : Kind) := (v.gen s k).any fun (e, t) => (v.step c s e t).isSome
+  let rec go : State → Config → List (Move Kind) → Bool
+    | s, c, w =>
+      (((v.kinds s).filter isClient).filter (allowed s c) ==
+        ((v.guide c s).filter isClient).filter (allowed s c)) &&
+      match w with
+      | [] => true
+      | .skip i :: w => ((v.skip c s)[i]?).any fun c' => go s c' w
+      | .step k i :: w => ((v.gen s k)[i]?).any fun (e, t) => (v.step c s e t).any fun c' => go t c' w
+  let (s, c) := tr.start
+  match search v s c 100000 with
+  | .accepted w _ => go s c w
+  | _ => false
+-- With a change of a write delay too, after the update.
+def b6 : Bounds := { b2 with delayOps := 1 }
+def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
+  (steps2 ++ [(· matches .updateDelay 0 1 0 none), (· matches .deliver 0), (· matches .deliver 1)]))
+#guard (tr6.seqs.getD 0 []).any fun o => o.obs matches .client _ 1 0 _ _ true _
+#guard verdict tr6 == ("accepted", true)
+#guard [tr2, tr3, tr4, tr5, tr6].all guideComplete

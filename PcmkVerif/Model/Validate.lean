@@ -24,14 +24,16 @@ reached) carries the configuration that consumed the most, for triage.
 namespace PcmkVerif.Model.Validate
 
 /-- A transition system (`kinds`, `gen`) with a monitor of a trace (`step`, `skip`, `done`).
-`worth` only narrows the kinds that the search tries; `progress` counts the observations a
-configuration has consumed.
+`guide` lists the kinds that the search tries. It must name every kind of `kinds` that has a
+transition the monitor allows: a rejection relies on that. (A kind it names outside `kinds`
+would only be refused by the replay.) `progress` counts the observations a configuration has
+consumed.
 
 upstream: none (the validator is ours) -/
 structure Validator (S K E C : Type) where
   kinds : S → List K
   gen : S → K → List (E × S)
-  worth : C → S → K → Bool
+  guide : C → S → List K
   step : C → S → E → S → Option C
   skip : C → S → List C
   done : C → S → Bool
@@ -90,7 +92,7 @@ def successors {S K E C : Type} (v : Validator S K E C) (x : S × C) :
     List (Move K × (S × C)) :=
   let (s, c) := x
   ((v.skip c s).zipIdx.map fun (c', i) => (Move.skip i, (s, c'))) ++
-  ((v.kinds s).filter (v.worth c s)).flatMap fun k =>
+  (v.guide c s).flatMap fun k =>
     (v.gen s k).zipIdx.filterMap fun ((e, t), i) =>
       (v.step c s e t).map fun c' => (Move.step k i, (t, c'))
 

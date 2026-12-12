@@ -365,18 +365,27 @@ def Config.queries (tr : Trace) (c : Config) (s : State) : List Config :=
         c.inOrder tr o.t
     then some { c with pos := c.pos.modify n (· + 1) } else none
 
-/-- Whether a kind of event may consume the next observations: a client's request, a
-timeout, a win, a connection or start, or a fault only when its sequence's next observation
-is one.
+/-- The client request that the next observation of node `n` shows, as a kind of event the
+bounds allow.
+
+upstream: none (the monitor of trace validation) -/
+def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId) :
+    Option Kind := do
+  let o ← c.head tr n
+  let .client _ a h v w delay _ := o.obs | none
+  if !s.running n || a == 0 || a > b.attrs || h ≥ b.nodes then none
+  else if delay then if s.budget.delayOps == 0 then none else some (.updateDelay n a h w)
+  else if s.budget.clientOps == 0 then none
+  else match v with
+    | none => some (.update n a h none w)
+    | some v => (c.labels.find? (·.2 == v.toLower)).map fun (x, _) => .update n a h (some x) w
+
+/-- Whether a kind of event, other than a client's request, may consume the next
+observations: a timeout, a win, a connection or start, or a fault only when its sequence's
+next observation is one.
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
-  | .update n a h v w => match ((c.head tr n).map (·.obs) : Option (Obs (Option String))) with
-    | some (.client _ a' h' v' w' false _) => a == a' && h == h' && c.val v v' && w == w'
-    | _ => false
-  | .updateDelay n a h w => match ((c.head tr n).map (·.obs) : Option (Obs (Option String))) with
-    | some (.client _ a' h' _ w' true _) => a == a' && h == h' && w == w'
-    | _ => false
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
   | .win n => (c.head tr n).any fun o => (o.obs matches .won)
   | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)
@@ -387,19 +396,30 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
   | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
-  | .deliver _ | .order _ | .lose .. | .revote _ | .boot .. => true
+  | .deliver _ | .order _ | .lose .. | .revote _ | .boot .. | .update .. | .updateDelay .. => true
 
-/-- The validator of a trace: the cluster within the trace's bounds (`next`), monitored.
+/-- The cluster within bounds `b` (`next`), monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
-def validator (tr : Trace) : Validator State Kind Event Config where
-  kinds := kinds tr.bounds
-  gen s k := (gen tr.bounds s k).map fun (e, t) => (e, t.keepStable)
-  worth c _ k := c.worth tr k
+def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config where
+  kinds := kinds b
+  gen s k := (gen b s k).map fun (e, t) => (e, t.keepStable)
+  guide c s :=
+    let clients := (List.range tr.nodes).filterMap (c.client b tr s)
+    -- in the order of `clientKinds`
+    let (updates, delays) := clients.partition (· matches .update ..)
+    (kindsWith (updates ++ delays) b s).filter (c.worth tr)
   step c s e _ := c.consume tr (project tr.nodes s e)
   skip c s := c.queries tr s
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
   progress c := c.pos.foldl (· + ·) 0
+
+/-- The validator of a trace: the cluster within the trace's bounds (computed once, as they
+read the whole trace), monitored.
+
+upstream: none (the monitor of trace validation) -/
+def validator (tr : Trace) : Validator State Kind Event Config :=
+  validatorWith tr.bounds tr
 
 /-- Where a validation starts: every node down, nothing consumed, and the protocol
 version's string known.

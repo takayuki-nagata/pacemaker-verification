@@ -58,7 +58,7 @@ open PcmkVerif.Model.Validate PcmkVerif.Model.Attrd PcmkVerif.Proofs.Validate
 /-- The transitions the validator of a trace replays are those of the cluster within the
 trace's bounds. -/
 theorem validator_next (tr : Trace) (s : State) : (validator tr).next s = next tr.bounds s := by
-  simp [Validator.next, validator, next, nextRaw, List.map_flatMap]
+  simp [Validator.next, validator, validatorWith, next, nextRaw, List.map_flatMap]
 
 /-- A trace the replay accepts with a witness is made by a run of the model from every node
 down, within the trace's bounds: each move is a transition of `next tr.bounds` (by

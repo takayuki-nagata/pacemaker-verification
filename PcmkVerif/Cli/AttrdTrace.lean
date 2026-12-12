@@ -174,15 +174,15 @@ def kindJson : Kind → Json
   | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
   | .daemonCrash n => Json.mkObj [("event", "daemon-crash"), ("node", toJson n)]
 
-/-- The events of the run a witness replays (without checking it). -/
-def events (tr : Trace) : State → Config → List (Move Kind) → List Json
+/-- The events of the run a witness replays with the validator `v` (without checking it). -/
+def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json
   | _, _, [] => []
-  | s, c, .skip i :: w => match ((validator tr).skip c s)[i]? with
-    | some c' => Json.mkObj [("event", "query")] :: events tr s c' w
+  | s, c, .skip i :: w => match (v.skip c s)[i]? with
+    | some c' => Json.mkObj [("event", "query")] :: events v s c' w
     | none => []
-  | s, c, .step k i :: w => match ((validator tr).gen s k)[i]? with
-    | some (e, t) => match (validator tr).step c s e t with
-      | some c' => toJson e :: events tr t c' w
+  | s, c, .step k i :: w => match (v.gen s k)[i]? with
+    | some (e, t) => match v.step c s e t with
+      | some c' => toJson e :: events v t c' w
       | none => []
     | none => []
 
@@ -214,7 +214,7 @@ def model : Validate.Model where
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
         ("witness", Json.arr (w.map moveJson).toArray),
-        ("events", Json.arr (events tr s0 c0 w).toArray)]), ok)
+        ("events", Json.arr (events (validator tr) s0 c0 w).toArray)]), ok)
     | .rejected x n =>
       pure (Json.mkObj (head ++ [("result", Json.str "rejected"), ("configs", toJson n)] ++
         furthestJson tr x), true)
