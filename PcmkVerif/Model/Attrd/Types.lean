@@ -12,9 +12,10 @@ between the nodes. Names, attribute names and values are numbers here:
 * a value that a client sets is the number of its request (from 1), so that every request
   sets a value of its own; `#attrd-protocol` always has the value `protocolVersion`.
 
-The CIB, dampening, regular expressions, value expansion (`++`), private attributes,
-utilization sets, Pacemaker Remote nodes and the operations other than updates are not
-modelled.
+The CIB, dampening (the delay of writes to the CIB; requests that change only the delay are
+modelled, as updates that change no value), regular expressions, value expansion (`++`),
+private attributes, utilization sets, Pacemaker Remote nodes and the operations other than
+updates are not modelled.
 -/
 
 namespace PcmkVerif.Model.Attrd
@@ -98,10 +99,17 @@ child elements, each with its element name and its value (`children`). The peer 
 only children named `op` (`attrd_peer_update`); `attrd_broadcast_value` sends one child
 named `attrd_add_value_xml`.
 
+Two more forms: `allHosts`, a value without a node, which the peer applies to every node it
+holds a value of the attribute for (only `attrd_send_protocol` sends one, while the
+daemon does not know its own name yet); and `delay`, a request of task `update-delay`
+(`attrd_updater -Y`), which only changes the attribute's write delay, outside the model.
+
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update @ Pacemaker-2.1.11 -/
 inductive Body where
   | single (v : ValueXml)
   | children (cs : List (String × ValueXml))
+  | allHosts (attr : AttrId) (value : Option Val)
+  | delay (attr : AttrId) (host : NodeId)
   deriving BEq, Hashable, Repr
 
 /-- A message between attribute managers, sent with `attrd_send_message`. Every message
@@ -126,15 +134,21 @@ inductive Msg where
 /-- What corosync delivers to a node's attribute manager, in order: a message from a node
 (`direct` when it was sent to this node only, as CPG sends a message to one node: a
 multicast in the total order that only that node delivers), or a change of a peer's
-membership (`crm_status_nstate`: it became a member or was lost) or of its process
-(`crm_status_processes`: its attribute manager went away).
+membership in the attribute manager's process group: it joined or left.
 
-upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 -/
+The library derives a peer's state from its process in the group (`crm_update_peer_proc`
+with `autoreap`, which the attribute manager leaves on): when the peer's attribute manager
+leaves, whether its node was lost or only its process, the callback hears first that the
+process is gone (`crm_status_processes`) and then that the peer is lost
+(`crm_status_nstate`); when it joins, that the process is there and the peer a member. One
+delivery stands for both.
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 (and
+lib/cluster/membership.c:crm_update_peer_proc) -/
 inductive Delivery where
   | msg (src : NodeId) (m : Msg) (direct : Bool)
   | joined (peer : NodeId)
   | lost (peer : NodeId)
-  | procGone (peer : NodeId)
   deriving BEq, Hashable, Repr
 
 /-- A client waiting for a sync point: the waitlist of `attrd_sync.c`, keyed by `key`. The
@@ -160,19 +174,26 @@ structure Expected where
   deriving BEq, Hashable, Repr
 
 /-- Whether a node runs, is frozen (it takes no step and is not a member, but keeps its
-state), or is down.
+state), or is down; or whether its attribute manager is starting: it has joined the process
+group (`joining`), and has then sent its protocol version to itself (`connected`), but does
+not process deliveries yet (its main loop has not started), while the members may already
+send to it.
 
 upstream: none (the fault model of docs/METHODOLOGY.md) -/
 inductive Status where
   | running
   | hung
   | down
+  | joining
+  | connected
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The state of one node's attribute manager, and what corosync has delivered to it but
 it has not processed yet (`inbox`).
 
 * `values`: the attribute values (sorted, see `Entry`);
+* `attrs`: the attributes the node knows (the table `attributes`, sorted), which outlive
+  their values: `attrd_peer_remove` removes only values;
 * `writer`: `peer_writer`; `election`: the state of the election;
 * `protocolPeers`: the nodes in `peer_protocol_vers` (sorted);
 * `waitKey`: `waitlist_client`, the last key given to a waiting client;
@@ -182,6 +203,7 @@ upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 (the daemon's 
 structure Node where
   status : Status := .running
   values : List Entry := []
+  attrs : List AttrId := []
   writer : Option NodeId := none
   election : Election := .none
   protocolPeers : List NodeId := []

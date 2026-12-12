@@ -225,10 +225,13 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 
 Modeled (`PcmkVerif.Model.Attrd`): the attribute values of pacemaker-attrd on each node,
 client updates with `--wait`, the peer messages (updates, synchronization, confirmations),
-the reactions to membership changes, and an abstract election of the writer, under the
-faults delay, partition, hang, crash and reboot, and respawn of an attribute manager
-(`coverage/attrd.json`). Not modeled: writing to the CIB, dampening, Pacemaker Remote
-nodes, and the details of `lib/cluster/election.c`.
+the reactions to membership changes (of the attribute manager's process group, so a
+crashed attribute manager is lost to its peers and joins again when it starts), the start of
+an attribute manager, requests that change only an attribute's write delay, and an abstract
+election of the writer, under the faults delay, partition, hang, crash and reboot, and crash
+of an attribute manager (`coverage/attrd.json`). Not modeled: writing to the CIB, the write
+delays themselves (dampening), Pacemaker Remote nodes, and the details of
+`lib/cluster/election.c`.
 
 **Specified** (`PcmkVerif.Spec.Attrd`, from `attrd_updater --help` and *Pacemaker
 Explained*): `Agreement` (once nothing is in flight and no fault is pending, every member

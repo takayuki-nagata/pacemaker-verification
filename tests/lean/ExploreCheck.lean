@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 -- Tests of PcmkVerif.Model.Explore on small systems whose answers are known by hand, and of
--- the attrd model's delivery at a split, run by
+-- the attrd model's steps (delivery at a split, starts, elections, delay-only requests), run by
 -- tests/scripts/test_explore_lean.py with `lake env lean`: every `#guard` must hold.
 import PcmkVerif.Model.Explore
 import PcmkVerif.Model.Attrd
@@ -152,4 +152,117 @@ def pending : State :=
   { nodes := [{ inbox := [bcast 2] }, { inbox := [bcast 2, direct 2] }, {}],
     parts := [[0, 1, 2]], views := [], budget := {} }
 #guard (pending.cuts [0, 1] [2]).length == 1
+-- A stopped attribute manager joins a part: the member hears that it joined, and it hears of
+-- the member, but processes nothing until it starts. It then connects (its protocol message
+-- to itself, without a node) and starts (its broadcast); the member may answer the join
+-- before either.
+def crashBounds : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1, delayOps := 1 }
+
+def stepTo (b : Bounds) (s : State) (p : Action → Bool) : Option State :=
+  ((next b s).find? fun (e, _) => p e.action).map (·.2)
+
+def crashed : Option State := stepTo crashBounds (initial crashBounds) (· matches .daemonCrash 1)
+def joined : Option State := crashed.bind (stepTo crashBounds · (· matches .boot 1 [0]))
+def started : Option State := (joined.bind (stepTo crashBounds · (· matches .connect 1))).bind
+  (stepTo crashBounds · (· matches .start 1))
+
+#guard (crashed.map fun s => ((s.node 0).inbox, (s.node 1).status, s.parts)) ==
+  some ([.lost 1], .down, [[0]])
+-- Booting alone is also possible.
+#guard (crashed.map fun s => (next crashBounds s).any fun (e, _) => e.action matches .boot 1 [])
+  == some true
+#guard (joined.map fun s => ((s.node 0).inbox, (s.node 1).inbox, (s.node 1).status, s.parts,
+    s.views)) == some ([.lost 1, .joined 1], [.joined 0], .joining, [[0, 1]], [[0, 1], [0, 1]])
+-- While joining, it takes no delivery and cannot start before it connects.
+#guard (joined.map fun s => (next crashBounds s).any fun (e, _) => match e.action with
+  | .deliver 1 _ | .start 1 => true | _ => false) == some false
+-- The member answers the join first: its sync reaches the joiner before the joiner's messages.
+def answeredFirst : Option State :=
+  ((((joined.bind (stepTo crashBounds · (· matches .deliver 0 _))).bind
+    (stepTo crashBounds · (· matches .deliver 0 _))).bind
+    (stepTo crashBounds · (· matches .connect 1))).bind (stepTo crashBounds · (· matches .start 1)))
+#guard (answeredFirst.map fun s => (s.node 1).inbox.map fun
+  | .msg src (.syncResponse ..) _ => s!"sync {src}"
+  | .msg src (.update (.allHosts ..) ..) _ => s!"all {src}"
+  | .msg src (.update ..) _ => s!"update {src}"
+  | .joined p => s!"joined {p}" | _ => "?") == some ["joined 0", "sync 0", "all 1", "update 1"]
+#guard (started.map fun s => ((s.node 0).inbox, (s.node 1).status)) ==
+  some ([.lost 1, .joined 1, .msg 1 (.update (.single { attr := 0, host := 1, value := some 0 })
+    none none false false) false], .running)
+#guard (started.map fun s => (s.node 1).inbox) ==
+  some [.joined 0, .msg 1 (.update (.allHosts 0 (some 0)) none none false false) true,
+    .msg 1 (.update (.single { attr := 0, host := 1, value := some 0 }) none none false false) false]
+
+-- A lost peer's values are removed (here its protocol version).
+#guard (crashed.bind (stepTo crashBounds · (· matches .deliver 0 _))).map
+  (fun s => (s.node 0).values.map (·.host)) == some [0]
+
+-- A value without a node reaches every node the attribute has a value for, and only those.
+def allHostsNode : Node := (runOn 0 { values := [{ attr := 0, host := 0, value :=
+  { current := some 0, fromPeer := false } }] } (peerUpdate 1 (.allHosts 0 (some 0)) none none false)).1
+#guard allHostsNode.values.map (fun e => (e.host, e.value.fromPeer)) == [(0, true)]
+#guard allHostsNode.attrs == [0] && allHostsNode.protocolPeers == [1]
+
+-- A request that changes only the delay: refused without a broadcast when the node does not
+-- know the attribute; otherwise broadcast, changing no value on the peer but answering a
+-- local waiter whose key matches.
+#guard (runOn 0 {} (clientUpdateDelay 1 1 0 none)).2.sends.length == 0
+#guard (runOn 0 {} (clientUpdateDelay 1 1 0 none)).2.acks == [(1, true)]
+#guard (runOn 0 { attrs := [1] } (clientUpdateDelay 1 1 0 (some .local))).2.sends ==
+  [(none, .update (.delay 1 0) (some 1) (some .local) false false)]
+def delayed : Node × Out := runOn 0 { waitlist := [{ key := 1, syncPoint := .local, request := 7 }] }
+  (peerUpdate 0 (.delay 1 0) (some 1) (some .local) false)
+#guard delayed.1.values.isEmpty && delayed.1.attrs.isEmpty && delayed.2.acks == [(7, true)]
+
+-- Elections: a node may lose to a node that is still voting, and presumes it the writer; a
+-- node that lost may vote again while another votes.
+def voting : State :=
+  let s := initial { nodes := 2 }
+  let s := s.setNode 0 { s.node 0 with election := .inProgress }
+  s.setNode 1 { s.node 1 with election := .inProgress, writer := none }
+#guard ((next { nodes := 2 } voting).filterMap fun (e, t) => match e.action with
+  | .lose 1 w => some (w, (t.node 1).writer, (t.node 1).election, (t.node 0).election,
+      (t.node 0).inbox)
+  | _ => none) == [(0, some 0, .lost, .inProgress, [.msg 1 .noVote true])]
+def lostOne : State := voting.setNode 1 { voting.node 1 with election := .lost, writer := some 0 }
+#guard ((next { nodes := 2 } lostOne).filterMap fun (e, t) => match e.action with
+  | .revote 1 => some ((t.node 1).writer, (t.node 1).election) | _ => none) ==
+  [(none, .inProgress)]
+-- A node that has won may lose to a new voter, which forgets nothing yet; a winner that
+-- counts a vote it beats votes again and forgets the writer.
+def newVoter : State :=
+  let s := initial { nodes := 2 }
+  s.setNode 1 { s.node 1 with election := .inProgress, writer := none }
+#guard ((next { nodes := 2 } newVoter).filterMap fun (e, t) => match e.action with
+  | .lose 0 1 => some ((t.node 0).election, (t.node 0).writer) | _ => none) == [(.lost, some 1)]
+#guard ((next { nodes := 2 } newVoter).filterMap fun (e, t) => match e.action with
+  | .lose 1 0 => some ((t.node 0).election, (t.node 0).writer) | _ => none) ==
+  [(.inProgress, none)]
+-- No second loss to the same node while its no-vote is pending.
+def afterLose : Option State := stepTo { nodes := 2 } voting (· matches .lose 1 0)
+#guard (afterLose.bind (stepTo { nodes := 2 } · (· matches .revote 1))).map
+  (fun s => (next { nodes := 2 } s).any fun (e, _) => e.action matches .lose 1 0) == some false
+-- An update-delay request reaching a node that knows the attribute: two outcomes, and only a
+-- changed delay starts an election (no writer known here).
+def delayAt : State :=
+  { nodes := [{ attrs := [1], inbox := [.msg 0 (.update (.delay 1 0) none none false false) false] }],
+    parts := [[0]], views := [[0]], budget := {} }
+#guard ((next { nodes := 1 } delayAt).filterMap fun (e, t) => match e.action with
+  | .deliver .. => some (t.node 0).election | _ => none) == [.none, .inProgress]
+#guard ((next { nodes := 1 } delayAt).filterMap fun (e, _) =>
+  if e.action matches .deliver .. then some e.delayChanged else none) == [false, true]
+-- A node that never voted loses without making the winner vote again.
+def nonVoter : State :=
+  let s := initial { nodes := 2 }
+  s.setNode 1 { s.node 1 with election := .none, writer := none }
+#guard ((next { nodes := 2 } nonVoter).filterMap fun (e, t) => match e.action with
+  | .lose 1 0 => some ((t.node 0).election, (t.node 1).election) | _ => none) == [(.won, .lost)]
+-- An attribute manager may crash again while it starts.
+#guard (joined.map fun s => (next crashBounds { s with budget := { s.budget with daemonCrash := 1 } }).any
+  fun (e, _) => e.action matches .daemonCrash 1) == some true
+-- No revote when nobody votes.
+#guard !((next { nodes := 2 } (initial { nodes := 2 })).any fun (e, _) => e.action matches .revote _)
+-- From every node down, the first attribute manager starts alone.
+#guard ((next { nodes := 2 } (initialDown { nodes := 2 })).map fun (e, t) => match e.action with
+  | .boot n p => some (n, p, t.parts) | _ => none) == [some (0, [], [[0]]), some (1, [], [[1]])]
 end Attrd

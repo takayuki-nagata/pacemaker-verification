@@ -8,10 +8,11 @@ import PcmkVerif.Cli.Explore
 
 The bounds (`coverage/README.md`) of an exploration of `PcmkVerif.Model.Attrd`:
 
-    {"nodes": n, "depth": d, "client_ops": c, "attrs": a,
+    {"nodes": n, "depth": d, "client_ops": c, "delay_ops": k, "attrs": a,
      "faults": {"crash-reboot": k, "hang": k, "partition": k, "daemon-crash": k, "delay": 1}}
 
-`nodes` (default 3), `client_ops` (2) and `attrs` (1) size the model; `depth` (12) is the
+`nodes` (default 3), `client_ops` (2), `delay_ops` (requests that change only the write
+delay, 0) and `attrs` (1) size the model; `depth` (12) is the
 number of steps. Each fault is allowed as often as given (default 0). `delay` is not a
 budget: the model always interleaves deliveries with every other step, so it may only be
 given as 1, to record that.
@@ -36,6 +37,8 @@ def msgJson : Msg → Json
       | .single v => [("value", valueXmlJson v)]
       | .children cs => [("children", Json.arr (cs.map fun (n, v) =>
           Json.mkObj [("element", toJson n), ("value", valueXmlJson v)]).toArray)]
+      | .allHosts a v => [("all_hosts", Json.mkObj [("attr", toJson a), ("value", toJson v)])]
+      | .delay a h => [("delay", Json.mkObj [("attr", toJson a), ("host", toJson h)])]
     Json.mkObj ([("task", Json.str "update")] ++ body ++ [("callid", toJson callid),
       ("wait", syncJson sync), ("confirm", toJson confirm), ("writer", toJson writer)])
   | .syncResponse values writer =>
@@ -50,17 +53,21 @@ def deliveryJson : Delivery → Json
       if direct then [("direct", toJson true)] else [])
   | .joined p => Json.mkObj [("joined", toJson p)]
   | .lost p => Json.mkObj [("lost", toJson p)]
-  | .procGone p => Json.mkObj [("process_gone", toJson p)]
 
 def actionJson : Action → Json
   | .deliver n d => Json.mkObj [("event", "deliver"), ("node", toJson n), ("delivery", deliveryJson d)]
   | .update n a h v w => Json.mkObj [("event", "update"), ("node", toJson n), ("attr", toJson a),
       ("host", toJson h), ("value", toJson v), ("wait", syncJson w)]
+  | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("wait", syncJson w)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
   | .win n => Json.mkObj [("event", "win"), ("node", toJson n)]
-  | .lose n => Json.mkObj [("event", "lose"), ("node", toJson n)]
+  | .lose n w => Json.mkObj [("event", "lose"), ("node", toJson n), ("to", toJson w)]
+  | .revote n => Json.mkObj [("event", "revote"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
-  | .boot n => Json.mkObj [("event", "boot"), ("node", toJson n)]
+  | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
+  | .connect n => Json.mkObj [("event", "connect"), ("node", toJson n)]
+  | .start n => Json.mkObj [("event", "start"), ("node", toJson n)]
   | .hang n => Json.mkObj [("event", "hang"), ("node", toJson n)]
   | .resume n => Json.mkObj [("event", "resume"), ("node", toJson n)]
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
@@ -70,14 +77,16 @@ def actionJson : Action → Json
 instance : ToJson Event where
   toJson e := (actionJson e.action).mergeObj (Json.mkObj ([("answers", Json.arr (e.acks.map
     fun (r, ok) => Json.mkObj [("request", toJson r), ("ok", toJson ok)]).toArray)] ++
-    if e.dropped.isEmpty then [] else [("dropped", Json.arr (e.dropped.map
-      fun (n, k) => Json.mkObj [("node", toJson n), ("messages", toJson k)]).toArray)]))
+    (if e.dropped.isEmpty then [] else [("dropped", Json.arr (e.dropped.map
+      fun (n, k) => Json.mkObj [("node", toJson n), ("messages", toJson k)]).toArray)]) ++
+    if e.delayChanged then [("delay_changed", toJson true)] else []))
 
 def electionName : Election → String
   | .none => "none" | .inProgress => "in-progress" | .lost => "lost" | .won => "won"
 
 def statusName : Status → String
-  | .running => "running" | .hung => "hung" | .down => "down"
+  | .running => "running" | .hung => "hung" | .down => "down" | .joining => "joining"
+  | .connected => "connected"
 
 instance : ToJson State where
   toJson s := Json.mkObj [
@@ -86,6 +95,7 @@ instance : ToJson State where
       ("values", Json.arr (n.values.map fun e => Json.mkObj [("attr", toJson e.attr),
         ("host", toJson e.host), ("value", toJson e.value.current),
         ("from_peer", toJson e.value.fromPeer)]).toArray),
+      ("attrs", toJson n.attrs),
       ("writer", toJson n.writer), ("election", Json.str (electionName n.election)),
       ("protocol_peers", toJson n.protocolPeers),
       ("waitlist", Json.arr (n.waitlist.map fun w => Json.mkObj [("key", toJson w.key),
@@ -96,7 +106,7 @@ instance : ToJson State where
     ("parts", toJson s.parts), ("views", toJson s.views),
     ("requests", Json.arr (s.requests.map fun r => Json.mkObj [("id", toJson r.id),
       ("node", toJson r.origin), ("attr", toJson r.attr), ("host", toJson r.host),
-      ("value", toJson r.value), ("wait", syncJson r.wait),
+      ("value", toJson r.value), ("wait", syncJson r.wait), ("delay", toJson r.delay),
       ("stable", toJson r.stable)]).toArray),
     ("undefined_behaviour", toJson s.ub)]
 
@@ -119,13 +129,14 @@ def budget (b : Bounds) : String → Nat
 def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   let .obj kvs := j | throw "bounds: an object is required"
   for (k, _) in kvs.toArray do
-    unless k ∈ ["nodes", "depth", "client_ops", "attrs", "faults"] do
+    unless k ∈ ["nodes", "depth", "client_ops", "delay_ops", "attrs", "faults"] do
       throw s!"bounds: unknown key {k}"
   let nodes ← Explore.boundNat j "nodes" 3
   let attrs ← Explore.boundNat j "attrs" 1
   let clientOps ← Explore.boundNat j "client_ops" 2
+  let delayOps ← Explore.boundNat j "delay_ops" 0
   let depth ← Explore.boundNat j "depth" 12
-  let mut b : Bounds := { nodes, attrs, clientOps }
+  let mut b : Bounds := { nodes, attrs, clientOps, delayOps }
   match j.getObjVal? "faults" with
   | .error _ => pure ()
   | .ok f@(.obj fs) =>
@@ -148,7 +159,8 @@ def model : Explore.Model where
     -- Delay is the interleaving itself, always explored.
     let faults := ("delay", 1) :: (faultKeys.map fun (k, _) => (k, budget b k)).filter (·.2 != 0)
     let used := Json.mkObj [("nodes", toJson b.nodes), ("attrs", toJson b.attrs),
-      ("client_ops", toJson b.clientOps), ("depth", toJson depth),
+      ("client_ops", toJson b.clientOps), ("delay_ops", toJson b.delayOps),
+      ("depth", toJson depth),
       ("faults", Json.mkObj (faults.map fun (k, n) => (k, toJson n)))]
     pure (Json.mkObj [("bounds", used)] |>.mergeObj
       (Explore.resultJson (Model.Explore.explore (system b) props depth maxStates)))

@@ -68,38 +68,43 @@ theorem reflectsB_sound (s : State) (r : Request) (answer : Option Val)
     · simpa [spec] using hh
 
 /-- A successful check of `--wait=local` at a step means `Spec.Attrd.WaitLocal` after the
-step for every request of a client that the step answered with success. -/
+step for every request that sets a value of a client that the step answered with success. -/
 theorem waitB_local_sound (e : Event) (t : State) (hb : waitB .local e t = true)
     (id : Nat) (hack : (id, true) ∈ e.acks) (r : Request)
-    (hr : t.requests.find? (·.id = id) = some r) (hw : r.wait = some .local) :
+    (hr : t.requests.find? (·.id = id) = some r) (hd : r.delay = false)
+    (hw : r.wait = some .local) :
     WaitLocal (t.observe t.members) t.specRequests (spec r) r.origin := by
   unfold waitB at hb
   have := (List.all_eq_true.mp hb) (id, true) hack
-  simp only [hr, hw, Bool.not_true, Bool.false_or] at this
+  have hne : ((some .local : Option SyncPoint) != some .local) = false := rfl
+  simp only [hr, hw, hd, hne, Bool.not_true, Bool.false_or, Bool.false_eq_true,
+    ite_false] at this
   exact reflectsB_sound t r _ this
 
 /-- A successful check of `--wait=cluster` at a step means `Spec.Attrd.WaitCluster` after
-the step, among the running nodes of the client's node's part, for every request of a client
-that the step answered with success. -/
+the step, among the running nodes of the client's node's part, for every request that sets
+a value of a client that the step answered with success. -/
 theorem waitB_cluster_sound (e : Event) (t : State) (hb : waitB .cluster e t = true)
     (id : Nat) (hack : (id, true) ∈ e.acks) (r : Request)
-    (hr : t.requests.find? (·.id = id) = some r) (hw : r.wait = some .cluster) :
+    (hr : t.requests.find? (·.id = id) = some r) (hd : r.delay = false)
+    (hw : r.wait = some .cluster) :
     WaitCluster (t.observe ((t.partOf r.origin).filter t.running)) t.specRequests (spec r) := by
   unfold waitB at hb
   have := (List.all_eq_true.mp hb) (id, true) hack
   have hne : (some SyncPoint.cluster != some SyncPoint.cluster) = false := rfl
-  simp only [hr, hw, Bool.not_true, Bool.false_or, hne, Bool.false_eq_true, ite_false,
+  simp only [hr, hw, hd, Bool.not_true, Bool.false_or, hne, Bool.false_eq_true, ite_false,
     List.all_eq_true] at this
   intro n hn
   exact reflectsB_sound t r _ (this n hn)
 
 /-- A successful check of the weaker guarantee of `--wait=cluster` at a step means
 `Spec.Attrd.WaitClusterStable` after the step, among the running nodes of the client's
-node's part, with the stable nodes the model keeps (`Request.stable`), for every request of a
-client that the step answered with success. -/
+node's part, with the stable nodes the model keeps (`Request.stable`), for every request
+that sets a value of a client that the step answered with success. -/
 theorem waitStableB_sound (e : Event) (t : State) (hb : waitStableB e t = true)
     (id : Nat) (hack : (id, true) ∈ e.acks) (r : Request)
-    (hr : t.requests.find? (·.id = id) = some r) (hw : r.wait = some .cluster) :
+    (hr : t.requests.find? (·.id = id) = some r) (hd : r.delay = false)
+    (hw : r.wait = some .cluster) :
     WaitClusterStable (t.observe ((t.partOf r.origin).filter t.running)) t.specRequests
       (spec r) (· ∈ r.stable) := by
   unfold waitStableB at hb
@@ -108,7 +113,7 @@ theorem waitStableB_sound (e : Event) (t : State) (hb : waitStableB e t = true)
   have hne : (some SyncPoint.cluster != some SyncPoint.cluster) = false := rfl
   have hhost : r.stable.contains r.host = true := List.elem_iff.mpr hh
   have hn' : r.stable.contains n = true := List.elem_iff.mpr hs
-  simp only [hr, hw, Bool.not_true, Bool.false_or, hne, hhost, Bool.false_eq_true, ite_false,
+  simp only [hr, hw, hd, Bool.not_true, Bool.false_or, hne, hhost, Bool.false_eq_true, ite_false,
     List.all_eq_true] at this
   have := this n hn
   simp only [hn', Bool.not_true, Bool.false_or] at this
@@ -157,24 +162,28 @@ def disagrees (s : Option State) : Bool :=
       t.query 0 1 0 == some 2 && t.query 1 1 0 == some 1
   | none => false
 
-/-- The steps of the run of F-0007, with 2 nodes, 2 client requests and one respawn: node 0
-sets attribute 1 for itself to 1 and both nodes apply it; node 1's attribute manager is
-respawned, learns of node 0, and loses to node 0, which processes its messages and its
-no-vote; a client of node `m` sets the value to 2; node 0 wins; and both nodes process
-everything that is left. -/
+/-- The steps of the run of F-0007, with 2 nodes, 2 client requests and one crash of an
+attribute manager: node 0 sets attribute 1 for itself to 1 and both nodes apply it; node 1's
+attribute manager crashes, joins node 0's part again, connects and starts; node 0 removes node 1's
+values, learns that node 1 joined and sends it every value; node 1 learns of node 0 and
+applies its own protocol messages, which start an election, and loses to node 0; node 0
+processes node 1's protocol messages and its no-vote; a client of node `m` sets the value to
+2; node 0 wins; and both nodes process everything that is left. -/
 def overwriteSteps (m : NodeId) : List (Action → Bool) :=
   let update (n v : NodeId) : Action → Bool
     | .update n' 1 0 (some v') none => n' == n && v' == v | _ => false
   let deliver (n : NodeId) : Action → Bool | .deliver n' _ => n' == n | _ => false
-  [update 0 1, deliver 0, deliver 1, (· matches .daemonCrash 1), deliver 1, deliver 0,
-   deliver 1, deliver 0, (· matches .lose 1), deliver 0, deliver 0, update m 2,
-   (· matches .win 0), deliver 0, deliver 0, deliver 1, deliver 1]
+  [update 0 1, deliver 0, deliver 1, (· matches .daemonCrash 1), (· matches .boot 1 [0]),
+   (· matches .connect 1), (· matches .start 1), deliver 0, deliver 0, deliver 1, deliver 1,
+   deliver 1, (· matches .lose 1 0),
+   deliver 0, deliver 0, deliver 0, update m 2, (· matches .win 0),
+   deliver 0, deliver 0, deliver 1, deliver 0, deliver 1, deliver 1, deliver 1]
 
 /-- The bounds of the run of F-0007. -/
 def overwriteBounds : Bounds := { nodes := 2, clientOps := 2, daemonCrash := 1 }
 
 /-- Finding F-0007: the run `overwriteSteps m` exists within 2 nodes, 2 client requests and
-one respawn of an attribute manager, whether the second update comes from the winner
+one crash of an attribute manager, whether the second update comes from the winner
 (`m = 0`) or from the other node (`m = 1`). It ends in a settled state where node 0, the
 writer, answers the second update's value 2 and node 1 the first update's value 1, so the
 agreement of the specification fails. In the run, node 1 has applied the second update

@@ -30,12 +30,20 @@ common sequence (`Spec.Attrd.DeliveryAgreed`).
 
 **Election.** The election of the writer (`lib/cluster/election.c`, whose votes compare
 the nodes' CPU time) is not modelled message by message. A node that has an election in
-progress may win when no other node of its part has won (`win`), and loses when one has
-(`lose`). The node that has won counts the loser's vote, which it beats, and so votes again
-(`election_count_vote` answers `election_start`): its election is in progress again, and it
-must win again. A node that has won may also win again while another node of its part has
-an election in progress, which over-approximates a new round that the writer wins. A node
-wins only once it has processed the answers of the nodes that lost to it: a node that loses
+progress may win when no other node of its part has won (`win`). A node that has not lost
+may lose to any other node of its part that has won or has an election in progress
+(`lose`), as `election_count_vote` makes a node that counts a vote it loses to lost, in any
+state: upstream, the loser presumes that the node whose vote beat it is the writer
+(`attrd_handle_election_op`), which need not be the node that wins in the end. The other
+node counts the loser's no-vote once (no second `lose` to it while the first no-vote is
+pending). A node that has won and counts the vote of a loser that voted, which it beats, votes again
+(`election_count_vote` answers `election_start`, and the writer is forgotten): its election
+is in progress again, and it must win again. A node that has lost, or never voted, may start
+voting again while another node of its part has an election in progress (`revote`), as when
+it counts a vote it beats: it forgets the writer (`Unsetting writer`); left out is the same
+on a stale vote of a node that no longer votes. A node that has won may also win again while
+another node of its part has an election in progress, which over-approximates a new round
+that the writer wins. A node wins only once it has processed the answers of the nodes that lost to it: a node that loses
 sends the winner a message (`noVote`, as `election_count_vote` answers a vote it loses to),
 and the winner may win once no such message is pending in its inbox, whatever follows it
 there. Its synchronization is thus ordered after what came before those answers, as in
@@ -47,21 +55,35 @@ every win follows a vote the winner counts: this lets a node that is alone win e
 always follows the losses of the others. A node that wins sends every value to every node
 (`attrd_election_cb`).
 
-**Faults** (`coverage/faults.json`), each within its budget: a node crashes and later
-boots (`crash`, `boot`: it loses its state and starts alone, to be merged), hangs and
-resumes (`hang`, `resume`: while hung it takes no step and leaves the membership; it
-resumes alone, with what it had not processed still in its inbox, and learns that the
-others are lost only from its inbox), a part splits (`partition`), parts merge (`merge`,
-always possible), and the attribute manager of a node crashes and is respawned
-(`daemonCrash`: its peers see its process go away, not the node). A step with undefined
-behaviour (finding F-0002) is taken to be such a crash, outside the budget.
+**Membership.** What the attribute manager sees as membership is its process group: a
+peer is lost when its attribute manager leaves the group, whether its node failed or only
+the process, and joins when a new process joins (see `Delivery`).
+
+**Faults** (`coverage/faults.json`), each within its budget: a node crashes (`crash`) or its
+attribute manager does (`daemonCrash`), and the attribute manager later starts again
+(`boot`, after a reboot or pacemakerd's respawn): either way it loses its state and leaves
+the group, and it joins one of the parts, or none, with nothing but the notices of the
+members it joins. It connects and starts in two later steps (`connect`, `start`): the
+direct message to itself that `connect` sends and the broadcast of `start` may come after
+the members' answers to its joining, and until it starts it processes nothing. Joining any
+part over-approximates: after a crash of its attribute manager alone, its node is still in
+corosync, and it can only join the part of its node. Left out: a node that hangs while its
+attribute manager starts. A node hangs and resumes (`hang`, `resume`: while hung it takes no
+step and leaves the membership; it resumes alone, with what it had not processed still in
+its inbox, and learns that the others are lost only from its inbox), a part splits
+(`partition`), parts merge (`merge`, always possible). A step with undefined behaviour
+(finding F-0002) is taken to crash the attribute manager, outside the budget.
 
 **Clients** send updates to running nodes (`update`): set or delete one attribute for one
-node, waiting for nothing, the local or the cluster sync point. A client gets its answer and
-closes its connection in the same step; a client whose node crashes gets no answer.
+node, waiting for nothing, the local or the cluster sync point; or change only its write
+delay (`updateDelay`, which sets no value; a node that knows the attribute may or may not
+see its delay change, and a change makes sure there is a writer). A client gets its answer
+and closes its connection in the same step; a client whose node crashes gets no answer.
+Sync responses also carry write delays, which the model leaves out.
 
 The initial state is a settled cluster whose nodes have exchanged their protocol versions,
-with node 0 the writer (any other node would do: the nodes are symmetric).
+with node 0 the writer (any other node would do: the nodes are symmetric). Trace validation
+starts instead from every node down (`initialDown`).
 -/
 
 namespace PcmkVerif.Model.Attrd
@@ -77,6 +99,9 @@ structure Request where
   host : NodeId
   value : Option Val
   wait : Option SyncPoint
+  /-- A request that changes only the write delay (`attrd_updater -Y`): it sets no value,
+  and the specification's guarantees do not concern it. -/
+  delay : Bool := false
   /-- For `--wait=cluster`, the nodes stable since the request
   (`Spec.Attrd.WaitClusterStable`): members of the part of `origin` whose attribute manager
   ran throughout without restarting, kept up to date while the client waits. -/
@@ -91,6 +116,8 @@ structure Bounds where
   nodes : Nat := 3
   attrs : Nat := 1
   clientOps : Nat := 2
+  /-- Requests that change only the write delay, besides `clientOps`. -/
+  delayOps : Nat := 0
   crashReboot : Nat := 0
   hang : Nat := 0
   partition : Nat := 0
@@ -119,11 +146,15 @@ inductive Action where
   | deliver (node : NodeId) (d : Delivery)
   | update (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val)
       (wait : Option SyncPoint)
+  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
   | win (node : NodeId)
-  | lose (node : NodeId)
+  | lose (node : NodeId) (to : NodeId)
+  | revote (node : NodeId)
   | crash (node : NodeId)
-  | boot (node : NodeId)
+  | boot (node : NodeId) (part : List NodeId)
+  | connect (node : NodeId)
+  | start (node : NodeId)
   | hang (node : NodeId)
   | resume (node : NodeId)
   | partition (part group : List NodeId)
@@ -140,6 +171,8 @@ structure Event where
   /-- For a split of the membership: the nodes that missed the latest messages of the
   nodes they parted from, and how many. -/
   dropped : List (NodeId × Nat) := []
+  /-- For the delivery of an update-delay request: whether the delay changed (see `Ctx`). -/
+  delayChanged : Bool := false
   deriving Repr
 
 /-- The node with index `n`.
@@ -171,11 +204,24 @@ upstream: none (corosync's membership, assumed correct) -/
 def State.setView (s : State) (n : NodeId) (v : List NodeId) : State :=
   { s with views := s.views.set n v }
 
+/-- Sort a list of distinct nodes (by insertion, which the kernel evaluates, unlike
+`List.mergeSort`).
+
+upstream: none (canonical form of the model's sets) -/
+def sortNodes (ns : List NodeId) : List NodeId := ns.foldr insertSorted []
+
+/-- Insert a part into a list of parts sorted by their least node.
+
+upstream: none (canonical form of the model's sets) -/
+def insertPart (p : List NodeId) : List (List NodeId) → List (List NodeId)
+  | [] => [p]
+  | q :: qs => if p.head! ≤ q.head! then p :: q :: qs else q :: insertPart p qs
+
 /-- Sort the parts by their least node, dropping empty ones.
 
 upstream: none (canonical form of the model's sets) -/
 def normParts (ps : List (List NodeId)) : List (List NodeId) :=
-  (ps.filter (!·.isEmpty)).mergeSort fun a b => a.head! ≤ b.head!
+  (ps.filter (!·.isEmpty)).foldr insertPart []
 
 /-- Carry out what node `n` emitted: its messages reach the nodes of its part, and its
 undefined behaviour is recorded.
@@ -189,29 +235,33 @@ def State.emit (s : State) (n : NodeId) (out : Out) : State :=
     | none => s.enqueue part (.msg n m false)
     | some p => if part.contains p then s.enqueue [p] (.msg n m true) else s
 
-/-- The attribute manager of node `n` stops and its process starts again (pacemakerd
-respawns it): the other nodes of its part are told that its process is gone, and the new
-process, with nothing but the notices of the members it sees, starts.
+/-- Node `n` leaves its part: the others are told that it is lost.
 
-upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 -/
-def State.respawn (s : State) (n : NodeId) : State :=
-  let s : State :=
-    { s with requests := s.requests.map fun (r : Request) => { r with stable := r.stable.erase n } }
-  let s := s.enqueue ((s.partOf n).erase n) (.procGone n)
-  let s := s.setNode n { status := .running }
-  let s := ((s.views.getD n []).erase n).foldl (fun s m => s.enqueue [n] (.joined m)) s
-  let (node, out) := runOn n (s.node n) start
-  (s.setNode n node).emit n out
+upstream: none (corosync's membership, assumed correct) -/
+def State.leave (s : State) (n : NodeId) : State :=
+  let part := s.partOf n
+  let rest := part.erase n
+  let s := { s with parts := normParts (s.parts.map fun p => if p == part then rest else p) }
+  let s := rest.foldl (fun s m => s.setView m ((s.views.getD m []).erase n)) s
+  s.enqueue rest (.lost n)
+
+/-- The attribute manager of node `n` stops, with its state and its clients: it leaves its
+part and is down until it starts again (`boot`).
+
+upstream: none (the fault model) -/
+def State.stop (s : State) (n : NodeId) : State :=
+  ((s.leave n).setNode n { status := .down }).setView n []
 
 /-- Run a handler on node `n` and carry out what it emitted; returns the answers to clients.
 A step with undefined behaviour (finding F-0002) is taken to crash the daemon before it
 answers or sends anything: what the handler did is discarded, the behaviour recorded, and
-the daemon respawned.
+the daemon stopped, to start again later (`boot`).
 
 upstream: none (one step of one node) -/
-def State.run (s : State) (n : NodeId) (h : M Unit) : State × List (Nat × Bool) :=
-  let (node, out) := runOn n (s.node n) h
-  if out.ub then ({ s with ub := true }.respawn n, [])
+def State.run (s : State) (n : NodeId) (h : M Unit) (delayChanged := false) :
+    State × List (Nat × Bool) :=
+  let (node, out) := runOn n (s.node n) h delayChanged
+  if out.ub then ({ s with ub := true }.stop n, [])
   else ((s.setNode n node).emit n out, out.acks)
 
 /-- The nodes `0 .. count - 1`.
@@ -228,10 +278,20 @@ def initial (bounds : Bounds) : State :=
   let protocol : Value := { current := some protocolVersion, fromPeer := true }
   let values := ids.map fun h => ({ attr := protocolAttr, host := h, value := protocol } : Entry)
   let node (n : NodeId) : Node :=
-    { values, writer := some 0, election := if n = 0 then .won else .lost,
+    { values, attrs := [protocolAttr], writer := some 0,
+      election := if n = 0 then .won else .lost,
       protocolPeers := ids }
   { nodes := ids.map node, parts := if ids.isEmpty then [] else [ids],
     views := ids.map fun _ => ids, budget := bounds }
+
+/-- The state before any attribute manager has started: every node down, in no part. Trace
+validation starts here, as the test bed's runs do.
+
+upstream: none (a cluster before its start) -/
+def initialDown (bounds : Bounds) : State :=
+  let ids := nodeIds bounds.nodes
+  { nodes := ids.map fun _ => { status := .down }, parts := [], views := ids.map fun _ => [],
+    budget := bounds }
 
 /-- Whether `n` runs.
 
@@ -309,7 +369,14 @@ def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
     match (s.node n).inbox with
     | d :: rest =>
       if s.running n then
-        some (step (.deliver n d) ((s.setNode n { s.node n with inbox := rest }).run n (deliver d)))
+        let s' := s.setNode n { s.node n with inbox := rest }
+        -- An update-delay request may or may not change the delay the node has (see `Ctx`).
+        let choices := match d with
+          | .msg _ (.update (.delay ..) ..) _ => [false, true]
+          | _ => [false]
+        some (choices.map fun c =>
+          let r := s'.run n (deliver d) c
+          (({ action := .deliver n d, acks := r.2, delayChanged := c } : Event), r.1))
       else none
     | [] => none
   -- A client's request.
@@ -325,6 +392,18 @@ def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
           let b := { s.budget with clientOps := s.budget.clientOps - 1 }
           let s' := { s with requests := s.requests ++ [r], budget := b }
           step (.update n (a + 1) h v w) (s'.run n (clientUpdate id (a + 1) h v w))
+  let delayUpdates :=
+    if s.budget.delayOps = 0 then [] else
+    let id := s.requests.length + 1
+    ids.filter s.running |>.flatMap fun n =>
+      (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
+        [none, some .local, some .cluster].map fun w =>
+          let stable := if w = some .cluster then (s.partOf n).filter s.running else []
+          let r : Request := { id, origin := n, attr := a + 1, host := h, value := none, wait := w,
+                               delay := true, stable }
+          let b := { s.budget with delayOps := s.budget.delayOps - 1 }
+          let s' := { s with requests := s.requests ++ [r], budget := b }
+          step (.updateDelay n (a + 1) h w) (s'.run n (clientUpdateDelay id (a + 1) h w))
   -- A confirmation timer expires.
   let timeouts := ids.filter s.running |>.flatMap fun n =>
     (s.node n).expected.map fun e => step (.timeout n e.callid) (s.run n (confirmationTimeout e.callid))
@@ -341,38 +420,51 @@ def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
     (if others.isEmpty && !noVotePending &&
         (node.election = .inProgress || (node.election = .won && inProgress))
      then [step (.win n) (s.run n electionCb)] else []) ++
-    (match others with
-     | w :: _ => if node.election = .inProgress then
-         -- The winner counted `n`'s vote, which it beats: it votes again (election_start)
-         -- and, winning, syncs its values again (attrd_election_cb).
-         let s := s.setNode w { s.node w with election := .inProgress }
-         let s := s.enqueue [w] (.msg n .noVote true)
-         [plain (.lose n) (s.setNode n { node with election := .lost, writer := some w })]
-       else []
-     | [] => [])
+    (if node.election = .lost then [] else
+      ((s.partOf n).filter fun w => w != n &&
+          ((s.node w).election = .won || (s.node w).election = .inProgress) &&
+          -- w counts n's no-vote once
+          !(s.node w).inbox.any (· == .msg n .noVote true)).map fun w =>
+        -- A winner counts `n`'s vote, which it beats: it votes again (election_start, which
+        -- forgets the writer) and, winning, syncs its values again (attrd_election_cb). A
+        -- node still voting counts it.
+        -- (a node that never voted sends only its no-vote, which w does not count)
+        let s := if (s.node w).election = .won && node.election != .none then
+          s.setNode w { s.node w with election := .inProgress, writer := none } else s
+        let s := s.enqueue [w] (.msg n .noVote true)
+        plain (.lose n w) (s.setNode n { node with election := .lost, writer := some w })) ++
+    (if (node.election = .lost || node.election = .none) &&
+        (s.partOf n).any (fun m => m != n && (s.node m).election = .inProgress)
+     then [plain (.revote n) (s.setNode n { node with election := .inProgress, writer := none })]
+     else [])
   -- Faults.
-  let leave (s : State) (n : NodeId) : State :=
-    let part := s.partOf n
-    let rest := part.erase n
-    let s := { s with parts := normParts (s.parts.map fun p => if p == part then rest else p) }
-    let s := rest.foldl (fun s m => s.setView m ((s.views.getD m []).erase n)) s
-    s.enqueue rest (.lost n)
   let split (a : Action) (r : List (State × List (NodeId × Nat))) : List (Event × State) :=
     r.map fun (t, d) => ({ action := a, acks := [], dropped := d }, t)
   let crashes := if s.budget.crashReboot = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down) |>.flatMap fun n =>
       split (.crash n) <| (s.cuts ((s.partOf n).erase n) [n]).map fun (s, d) =>
-        let s := leave s n
-        let s := s.setNode n { status := .down }
-        ({ (s.setView n []) with
-          budget := { s.budget with crashReboot := s.budget.crashReboot - 1 } }, d)
-  let boots := ids.filter (fun n => (s.node n).status = .down) |>.map fun n =>
-    let s := { (s.setView n [n]) with parts := normParts (s.parts ++ [[n]]) }
-    step (.boot n) (s.run n start)
+        let s := s.stop n
+        ({ s with budget := { s.budget with crashReboot := s.budget.crashReboot - 1 } }, d)
+  -- A stopped attribute manager starts into a part (or alone): the members learn that it
+  -- joined and it learns of them; it connects and starts in later steps, so the members'
+  -- answers to its joining may come before its own messages.
+  let boots := ids.filter (fun n => (s.node n).status = .down) |>.flatMap fun n =>
+    (s.parts ++ [[]]).map fun part =>
+      let joined := insertSorted n part
+      let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
+      let s := part.foldl (fun (s : State) m => s.setView m (insertSorted n (s.views.getD m []))) s
+      let s := s.setView n joined
+      let s := s.enqueue part (.joined n)
+      let s := s.setNode n { status := .joining }
+      plain (.boot n part) (part.foldl (fun (s : State) m => s.enqueue [n] (.joined m)) s)
+  let connects := ids.filter (fun n => (s.node n).status = .joining) |>.map fun n =>
+    step (.connect n) ((s.setNode n { s.node n with status := .connected }).run n connect)
+  let starts := ids.filter (fun n => (s.node n).status = .connected) |>.map fun n =>
+    step (.start n) ((s.setNode n { s.node n with status := .running }).run n start)
   let hangs := if s.budget.hang = 0 then [] else
     ids.filter s.running |>.flatMap fun n =>
       split (.hang n) <| (s.cuts2 ((s.partOf n).erase n) [n]).map fun (s, d) =>
-        let s := leave s n
+        let s := s.leave n
         ({ (s.setNode n { s.node n with status := .hung }) with
           budget := { s.budget with hang := s.budget.hang - 1 } }, d)
   let resumes := ids.filter (fun n => (s.node n).status = .hung) |>.map fun n =>
@@ -391,21 +483,23 @@ def nextRaw (bounds : Bounds) (s : State) : List (Event × State) :=
       (g.foldl (fun s m => s.enqueue h (.lost m)) s, d)
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then
-      let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [(a ++ b).mergeSort]) }
-      let s := a.foldl (fun s m => s.setView m ((s.views.getD m []) ++ b).mergeSort) s
-      let s := b.foldl (fun s m => s.setView m ((s.views.getD m []) ++ a).mergeSort) s
+      let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [sortNodes (a ++ b)]) }
+      let s := a.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ b))) s
+      let s := b.foldl (fun s m => s.setView m (sortNodes ((s.views.getD m []) ++ a))) s
       let s := b.foldl (fun s m => s.enqueue a (.joined m)) s
       some (plain (.merge a b) (a.foldl (fun s m => s.enqueue b (.joined m)) s))
     else none
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
-    ids.filter s.running |>.map fun n =>
-      let s := { s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }
-      plain (.daemonCrash n) (s.respawn n)
-  delivers ++ updates ++ timeouts ++ elections ++ crashes ++ boots ++ hangs ++ resumes ++
+    ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.flatMap fun n =>
+      split (.daemonCrash n) <| (s.cuts ((s.partOf n).erase n) [n]).map fun (s, d) =>
+        let s := s.stop n
+        ({ s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }, d)
+  delivers.flatten ++ updates ++ delayUpdates ++ timeouts ++ elections ++ crashes ++ boots ++
+    connects ++ starts ++ hangs ++ resumes ++
     partitions ++ merges ++ daemonCrashes
 
 /-- Keep the stable nodes of every request whose client still waits: those that are still
-running members of the part of the client's node. (A respawn removes its node itself.)
+running members of the part of the client's node.
 
 upstream: none (the ghost state of `Spec.Attrd.WaitClusterStable`) -/
 def State.keepStable (s : State) : State :=
@@ -439,7 +533,8 @@ empty inbox and no election in progress, so that only a new request or fault can
 
 upstream: none (the model's notion of `Spec.Attrd.Snapshot.settled`) -/
 def State.settled (s : State) : Bool :=
-  s.nodes.all (fun n => n.status != .hung && n.inbox.isEmpty && n.election != .inProgress) &&
+  s.nodes.all (fun n => (n.status = .running || n.status = .down) && n.inbox.isEmpty &&
+    n.election != .inProgress) &&
     s.parts.length ≤ 1
 
 /-- The running nodes.
@@ -454,11 +549,17 @@ upstream: none (the observation of the model by the specification) -/
 def State.observe (s : State) (members : List NodeId) : Spec.Attrd.Snapshot NodeId AttrId Val :=
   { members, query := s.query, settled := s.settled = true }
 
-/-- The requests as the specification sees them.
+/-- The requests that set a value (not those that change only the write delay).
+
+upstream: none (the observation of the model by the specification) -/
+def State.valueRequests (s : State) : List Request :=
+  s.requests.filter (!·.delay)
+
+/-- The requests as the specification sees them: those that set a value.
 
 upstream: none (the observation of the model by the specification) -/
 def State.specRequests (s : State) : List (Spec.Attrd.Request NodeId AttrId Val) :=
-  s.requests.map fun r => { id := r.id, attr := r.attr, host := r.host, value := r.value }
+  s.valueRequests.map fun r => { id := r.id, attr := r.attr, host := r.host, value := r.value }
 
 /-- The (attribute, node) pairs that node `n` holds an entry for.
 
@@ -478,7 +579,7 @@ def agreementB (s : State) : Bool :=
 
 upstream: none (the decision of a property of the specification) -/
 def reflectsB (s : State) (r : Request) (answer : Option Val) : Bool :=
-  answer == r.value || s.requests.any fun r' =>
+  answer == r.value || s.valueRequests.any fun r' =>
     r.id < r'.id && r'.attr == r.attr && r'.host == r.host && answer == r'.value
 
 /-- Whether the successful answers to clients in `e` keep the guarantees of `--wait`: for
@@ -490,7 +591,7 @@ def waitB (sp : SyncPoint) (e : Event) (t : State) : Bool :=
   e.acks.all fun (id, ok) =>
     match t.requests.find? (·.id = id) with
     | some r =>
-      if !ok || r.wait != some sp then true
+      if !ok || r.delay || r.wait != some sp then true
       else match sp with
         | .local => reflectsB t r (t.query r.origin r.attr r.host)
         | .cluster => ((t.partOf r.origin).filter t.running).all fun n =>
@@ -506,7 +607,7 @@ def waitStableB (e : Event) (t : State) : Bool :=
   e.acks.all fun (id, ok) =>
     match t.requests.find? (·.id = id) with
     | some r =>
-      if !ok || r.wait != some .cluster || !r.stable.contains r.host then true
+      if !ok || r.delay || r.wait != some .cluster || !r.stable.contains r.host then true
       else ((t.partOf r.origin).filter t.running).all fun n =>
         !r.stable.contains n || reflectsB t r (t.query n r.attr r.host)
     | none => true
@@ -515,7 +616,8 @@ def waitStableB (e : Event) (t : State) : Bool :=
 
 upstream: none (where the properties of `--wait` apply) -/
 def answersWaiting (sp : SyncPoint) (e : Event) (t : State) : Bool :=
-  e.acks.any fun (id, ok) => ok && (t.requests.find? (·.id = id)).any (·.wait == some sp)
+  e.acks.any fun (id, ok) => ok && (t.requests.find? (·.id = id)).any fun r =>
+    !r.delay && r.wait == some sp
 
 /-- The properties that explorations of the model check. `agreement` applies to settled
 states; `wait-local` and `wait-cluster` to the steps that answer such a client with success.

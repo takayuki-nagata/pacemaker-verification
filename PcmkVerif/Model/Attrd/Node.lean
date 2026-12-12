@@ -9,9 +9,10 @@ change of membership and a timer, following the C functions named in each docstr
 handler changes the node and records what it sends and which clients it answers (`Out`).
 
 What the model leaves out of those functions: the CIB (writing, the node XML IDs),
-dampening, the shutdown attribute, election messages (see `Cluster.lean`), logging, and the
-checks of malformed XML. Only the update operation of clients is modelled, with the host
-always given (`handle_missing_host` fills in the local node otherwise).
+dampening (but whether a request changed an attribute's delay, see `Ctx`), the shutdown
+attribute, election messages (see `Cluster.lean`), logging, and the checks of malformed XML.
+Only the update and update-delay operations of clients are modelled, with the host always
+given (`handle_missing_host` fills in the local node otherwise).
 -/
 
 namespace PcmkVerif.Model.Attrd
@@ -28,13 +29,16 @@ structure Out where
   ub : Bool := false
   deriving Repr
 
-/-- The handlers work on the node, what they emit, and the node's own name.
+/-- The handlers work on the node, what they emit, and the node's own name. The model keeps
+no write delays, so whether an update-delay request changes the delay of an attribute the
+node knows is a choice of the step (`delayChanged`).
 
 upstream: none (the model's way of threading state through the handlers) -/
 structure Ctx where
   self : NodeId
   node : Node
   out : Out := {}
+  delayChanged : Bool := false
 
 /-- The handlers' monad.
 
@@ -173,7 +177,8 @@ are integers stored as pointers (`GINT_TO_POINTER`): whenever the table is not e
 dereferences a call ID as an address, which is undefined behaviour (finding F-0002). The
 model records that (`Out.ub`) and, for completeness of this function, goes on as the code
 means to, with the call IDs themselves; but the cluster (`State.run`) discards what the node
-did in that step and restarts its daemon instead, as the crash this most likely is. -/
+did in that step and stops its daemon instead (to start again later), as the crash this most
+likely is. -/
 def doNotExpectFromPeer (host : NodeId) : M Unit := do
   let callids := (← get).node.expected.map (·.callid)
   unless callids.isEmpty do modify fun c => { c with out.ub := true }
@@ -215,15 +220,42 @@ def updateAttrOnHost (attr : AttrId) (value : Option Val) (host : NodeId) (filte
   let v := (findEntry (← get).node.values attr host).getD v
   modifyValues (setEntry attr host { v with fromPeer := true })
 
+/-- Make sure the node knows attribute `attr`, as a value from a peer creates it (a request
+of task `update`, or a value of a sync response, which has no task).
+
+upstream: daemons/attrd/attrd_attributes.c:attrd_populate_attribute @ Pacemaker-2.1.11 -/
+def populateAttribute (attr : AttrId) : M Unit :=
+  modify fun c => { c with node.attrs := insertSorted attr c.node.attrs }
+
+/-- Record the sending peer's protocol version when the value is one of `#attrd-protocol`
+(`attrd_update_minimum_protocol_ver`, which ignores a missing value).
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
+def recordProtocol (peer : NodeId) (attr : AttrId) (value : Option Val) : M Unit :=
+  if attr = protocolAttr && value.isSome then
+    modify fun c => { c with node.protocolPeers := insertSorted peer c.node.protocolPeers }
+  else pure ()
+
 /-- Apply one value from a peer; a value of `#attrd-protocol` also records the sending
-peer's protocol version (`attrd_update_minimum_protocol_ver`, which ignores a missing
-value).
+peer's protocol version.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
 def peerUpdateOne (peer : NodeId) (v : ValueXml) (filter : Bool) : M Unit := do
+  populateAttribute v.attr
   updateAttrOnHost v.attr v.value v.host filter
-  if v.attr = protocolAttr && v.value.isSome then
-    modify fun c => { c with node.protocolPeers := insertSorted peer c.node.protocolPeers }
+  recordProtocol peer v.attr v.value
+
+/-- Apply a value without a node from a peer to every node the node holds a value of the
+attribute for (in the order of the model's entries; upstream, of the hash table, which does
+not matter: the nodes' values are independent).
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
+def peerUpdateAll (peer : NodeId) (attr : AttrId) (value : Option Val) (filter : Bool) :
+    M Unit := do
+  populateAttribute attr
+  let hosts := ((← get).node.values.filter (·.attr = attr)).map (·.host)
+  for h in hosts do updateAttrOnHost attr value h filter
+  recordProtocol peer attr value
 
 /-- Apply an update from a peer: the request's own value, or the values of its children
 named `op`; then, if it has a sync point, answer a local client waiting for the local sync
@@ -235,6 +267,11 @@ def peerUpdate (peer : NodeId) (body : Body) (callid : Option Nat) (sync : Optio
   match body with
   | .single v => peerUpdateOne peer v filter
   | .children cs => for (name, v) in cs do if name = "op" then peerUpdateOne peer v filter
+  | .allHosts attr value => peerUpdateAll peer attr value filter
+  | .delay attr _ =>
+    -- attrd_populate_attribute: only the write delay changes, if the node knows the
+    -- attribute; a change writes it or makes sure there is a writer (attrd_update_dampening)
+    if (← get).delayChanged && (← get).node.attrs.contains attr then writeOrElectAttribute
   if sync.isSome then ackWaitlistClients .local callid
 
 /-- Send every value this node holds to `peer`, or to every node.
@@ -311,8 +348,10 @@ def peerGone (peer : NodeId) : M Unit := do
   doNotExpectFromPeer peer
 
 /-- A change of membership: a peer that becomes a member gets every value from the writer
-or else this node's protocol version; a lost peer's values are removed and it is gone; a
-peer whose attribute manager went away is gone. Changes about the node itself are ignored.
+or else this node's protocol version; a lost peer's values are removed and it is gone
+(upstream, it is gone once as its process leaves and once more as it is lost; the second
+time changes nothing more). Changes about the node itself are ignored, but for the one at
+the start, which `start` stands for.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_change_cb @ Pacemaker-2.1.11 -/
 def peerChange (d : Delivery) : M Unit := do
@@ -321,7 +360,6 @@ def peerChange (d : Delivery) : M Unit := do
   | .joined p => if p != self then
       if ← electionWon then peerSync (some p) else sendProtocol (some p)
   | .lost p => if p != self then do peerRemove p; peerGone p
-  | .procGone p => if p != self then peerGone p
   | .msg .. => pure ()
 
 /-- Handle a message from `peer` (`attrd_handle_request` with the handlers of updates, sync
@@ -348,6 +386,17 @@ def deliver (d : Delivery) : M Unit :=
   | .msg src m _ => peerMessage src m
   | d => peerChange d
 
+/-- Broadcast a client's update, asking for confirmations when it waits for the cluster.
+
+upstream: daemons/attrd/attrd_ipc.c:send_update_msg_to_cluster @ Pacemaker-2.1.11 -/
+def sendUpdate (request : Nat) (body : Body) (callid : Option Nat) (wait : Option SyncPoint) :
+    M Unit := do
+  if wait = some .cluster then
+    expectConfirmations (callid.getD 0) request
+    send none (.update body callid wait true (← electionWon))
+  else
+    send none (.update body callid wait false (← electionWon))
+
 /-- A client's update of `attr` for `host` to `value` (`none` deletes), waiting for
 `wait`: put it on the waitlist or answer it at once, then broadcast it, asking for
 confirmations when it waits for the cluster.
@@ -360,19 +409,38 @@ def clientUpdate (request : Nat) (attr : AttrId) (host : NodeId) (value : Option
     | some sp => some <$> addClientToWaitlist sp request
     | none => do answerClient request true; pure none
   let v : ValueXml := { attr, host, value }
-  if wait = some .cluster then
-    expectConfirmations (callid.getD 0) request
-    send none (.update (.single v) callid wait true (← electionWon))
-  else
-    send none (.update (.single v) callid wait false (← electionWon))
+  sendUpdate request (.single v) callid wait
 
-/-- A node's attribute manager as it starts: no values, no writer, and its protocol version
-broadcast.
+/-- A client's request to change the write delay of `attr` (`attrd_updater -Y`), waiting
+for `wait`: like an update, but when the node does not know the attribute, it broadcasts
+nothing (and the client, already answered or put on the waitlist, gets no other answer).
+
+upstream: daemons/attrd/attrd_messages.c:handle_update_request @ Pacemaker-2.1.11 (with
+`handle_value_expansion` of attrd_ipc.c, which refuses a delay for an unknown attribute) -/
+def clientUpdateDelay (request : Nat) (attr : AttrId) (host : NodeId)
+    (wait : Option SyncPoint) : M Unit := do
+  let callid ← match wait with
+    | some sp => some <$> addClientToWaitlist sp request
+    | none => do answerClient request true; pure none
+  if (← get).node.attrs.contains attr then sendUpdate request (.delay attr host) callid wait
+
+/-- A starting attribute manager connects to the cluster: its own node becomes a member,
+and it sends its protocol version to itself. It does not know its own name yet, so the
+message has no node (`for node unknown`), and it will apply it to every node it then holds
+a value of `#attrd-protocol` for.
+
+upstream: lib/cluster/cpg.c:pcmk__cpg_connect @ Pacemaker-2.1.11 (with
+`attrd_peer_change_cb` on its own node and `attrd_send_protocol`) -/
+def connect : M Unit := do
+  let self := (← get).self
+  send (some self) (.update (.allHosts protocolAttr (some protocolVersion)) none none false
+    (← electionWon))
+
+/-- A starting attribute manager, connected, broadcasts its protocol version and starts its
+main loop.
 
 upstream: daemons/attrd/pacemaker-attrd.c:main @ Pacemaker-2.1.11 -/
-def start : M Unit := do
-  modify fun c => { c with node := { status := .running, inbox := c.node.inbox } }
-  sendProtocol none
+def start : M Unit := sendProtocol none
 
 /-- This node won the election: it is the writer, and it sends every value to every node
 (writing them to the CIB is not modelled).
@@ -385,8 +453,8 @@ def electionCb : M Unit := do
 /-- Run a handler on node `self`.
 
 upstream: none (the model's way of threading state through the handlers) -/
-def runOn (self : NodeId) (node : Node) (h : M Unit) : Node × Out :=
-  let c := (h.run { self, node }).2
+def runOn (self : NodeId) (node : Node) (h : M Unit) (delayChanged := false) : Node × Out :=
+  let c := (h.run { self, node, delayChanged }).2
   (c.node, c.out)
 
 end PcmkVerif.Model.Attrd
