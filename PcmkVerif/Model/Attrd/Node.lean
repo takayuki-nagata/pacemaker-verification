@@ -8,21 +8,20 @@ What one node's `pacemaker-attrd` does with a client's update, a message from a 
 change of membership and a timer, following the C functions named in each docstring. A
 handler changes the node and records what it sends and which clients it answers (`Out`).
 
-What the model leaves out of those functions: the CIB (writing, the node XML IDs),
-dampening (but whether a request changed an attribute's delay, see `Ctx`), the shutdown
-attribute, the comparison of the nodes' CPU time in an election (see `Ctx`), logging (but
-see `Note`), and the checks of malformed XML.
-Only the update and update-delay operations of clients are modelled, with the host always
-given (`handle_missing_host` fills in the local node otherwise).
--/
+What the model leaves out of those functions: the CIB (writing, with the timer that retries a
+failed write, the node XML IDs; of the write delay, the model keeps what starts elections and
+what peers are told), the shutdown attribute, the comparison of the nodes' CPU time in an
+election (see `Ctx`), logging (but see `Note`), and the checks of malformed XML. Only the
+update, update-both and update-delay operations of clients are modelled, with the host always
+given (`handle_missing_host` fills in the local node otherwise). -/
 
 namespace PcmkVerif.Model.Attrd
 
 /-- What a node makes of a vote or a no-vote: it records it (`Recorded`); ignores it, as the
 sender is not an active peer (`Peer is not part of our cluster`) or as it has no election in
 progress (`Not counting`); starts a new round, as it beats the vote (`pass`); or loses to
-it (`lost`). (A vote or no-vote for a former round of its own is ignored without a log line
-at debug level.)
+it (`lost`). (A vote or no-vote for a former
+round of its own is ignored without a log line at debug level.)
 
 upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 -/
 inductive Count where
@@ -76,7 +75,7 @@ inductive Note where
   | electionStarted
   | syncTo (peer : Option NodeId)
   | protocolTo (peer : Option NodeId)
-  | delay (attr : AttrId)
+  | delay (attr : AttrId) (delay : Nat)
   | broadcast (writer : Bool)
   | alert (request : Nat) (syncPoint : SyncPoint)
   | timedOut (request : Nat)
@@ -97,13 +96,11 @@ structure Out where
   deriving Repr
 
 /-- The handlers work on the node, what they emit, and the node's own name. What depends on
-something the model leaves out is a choice of the step (`choice`): whether an update-delay
-request changes the delay of an attribute the node knows, as the model keeps no write
-delays; and whether the node loses to another node's vote, which upstream compares the CPU
-time the two have used, and which a node also loses to for some 2 seconds after its last loss
-(`LOSS_DAMPEN`) unless the writer has left since. The outcomes of different comparisons need
-not fit together in the model, nor do they always upstream: the CPU times grow, and a node
-reuses its own for some seconds.
+something the model leaves out is a choice of the step (`choice`): whether the node loses to
+another node's vote, which upstream compares the CPU time the two have used, and which a node
+also loses to for some 2 seconds after its last loss (`LOSS_DAMPEN`) unless the writer has
+left since. The outcomes of different comparisons need not fit together in the model, nor do
+they always upstream: the CPU times grow, and a node reuses its own for some seconds.
 
 upstream: none (the model's way of threading state through the handlers) -/
 structure Ctx where
@@ -284,17 +281,34 @@ def confirmationTimeout (callid : Nat) : M Unit := do
   note (.timedOut a.request)
   answerClient a.request false
 
+/-- The write delay of an attribute, in seconds (0 for none, or for an unknown attribute).
+
+upstream: daemons/attrd/pacemaker-attrd.h:timeout_ms @ Pacemaker-2.1.11 -/
+def Node.delayOf (n : Node) (attr : AttrId) : Nat := (n.delays.lookup attr).getD 0
+
+/-- Set the write delay of an attribute, which stops its timer.
+
+upstream: daemons/attrd/pacemaker-attrd.h:timeout_ms @ Pacemaker-2.1.11 -/
+def Node.setDelay (n : Node) (attr : AttrId) (delay : Nat) : Node :=
+  let before := n.delays.filter (·.1 < attr)
+  let after := n.delays.filter (attr < ·.1)
+  { n with delays := before ++ (if delay = 0 then [] else [(attr, delay)]) ++ after,
+           timers := n.timers.erase attr }
+
 /-- Broadcast this node's own value of an attribute, after a peer's sync response had
 another one. The value goes into a child element named `attrd_add_value_xml` of an `op`
 element, which `attrd_peer_update` on the peers does not apply (finding F-0003).
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_broadcast_value @ Pacemaker-2.1.11 -/
 def broadcastValue (attr : AttrId) (host : NodeId) (current : Option Val) : M Unit := do
-  send none (.update (.children [("attrd_add_value_xml", { attr, host, value := current })])
+  let delay := (← get).node.delayOf attr
+  send none (.update (.children [("attrd_add_value_xml", { attr, host, value := current, delay })])
     none none false (← electionWon))
 
 /-- Apply a value for one attribute and node from a peer. With `filter` (a sync response),
-a different value for this node itself is not taken: the node broadcasts its own instead.
+a different value for this node itself is not taken: the node broadcasts its own instead. A
+change is written at once (`writeOrElectAttribute`), or, if the attribute has a write delay,
+when its timer, which each change starts anew, expires (`dampenExpired`).
 
 upstream: daemons/attrd/attrd_corosync.c:update_attr_on_host @ Pacemaker-2.1.11 -/
 def updateAttrOnHost (attr : AttrId) (value : Option Val) (host : NodeId) (filter : Bool) :
@@ -309,17 +323,33 @@ def updateAttrOnHost (attr : AttrId) (value : Option Val) (host : NodeId) (filte
   else if changed then
     note (.set attr host v.current value)
     modifyValues (setEntry attr host { v with current := value })
-    writeOrElectAttribute
+    if (← get).node.delayOf attr = 0 then writeOrElectAttribute
+    else modify fun c => { c with node.timers := insertSorted attr c.node.timers }
   else note (.same attr host value)
   let v := (findEntry (← get).node.values attr host).getD v
   modifyValues (setEntry attr host { v with fromPeer := true })
 
-/-- Make sure the node knows attribute `attr`, as a value from a peer creates it (a request
-of task `update`, or a value of a sync response, which has no task).
+/-- Change the write delay of an attribute to `delay`: if it is another, its timer stops,
+and the attribute is written at once (or a writer is sought).
+
+upstream: daemons/attrd/attrd_attributes.c:attrd_update_dampening @ Pacemaker-2.1.11 -/
+def updateDampening (attr : AttrId) (delay : Nat) : M Unit := do
+  if (← get).node.delayOf attr != delay then
+    modify fun c => { c with node := c.node.setDelay attr delay }
+    note (.delay attr delay)
+    writeOrElectAttribute
+
+/-- Make sure the node knows attribute `attr`, as a value from a peer creates it with the
+write delay it comes with (`attrd_create_attribute`, which logs this at trace level only).
+With `both` (a request of task `update-both`, or a value of a sync response, which has no
+task), the attribute also takes the delay if the node knew it already.
 
 upstream: daemons/attrd/attrd_attributes.c:attrd_populate_attribute @ Pacemaker-2.1.11 -/
-def populateAttribute (attr : AttrId) : M Unit :=
-  modify fun c => { c with node.attrs := insertSorted attr c.node.attrs }
+def populateAttribute (attr : AttrId) (delay : Nat) (both : Bool) : M Unit := do
+  unless (← get).node.attrs.contains attr do
+    modify fun c => { c with
+      node := { c.node.setDelay attr delay with attrs := insertSorted attr c.node.attrs } }
+  if both then updateDampening attr delay
 
 /-- Record the sending peer's protocol version when the value is one of `#attrd-protocol`
 (`attrd_update_minimum_protocol_ver`, which ignores a missing value).
@@ -330,12 +360,12 @@ def recordProtocol (peer : NodeId) (attr : AttrId) (value : Option Val) : M Unit
     modify fun c => { c with node.protocolPeers := insertSorted peer c.node.protocolPeers }
   else pure ()
 
-/-- Apply one value from a peer; a value of `#attrd-protocol` also records the sending
-peer's protocol version.
+/-- Apply one value from a peer, with its write delay (`both`: see `populateAttribute`); a
+value of `#attrd-protocol` also records the sending peer's protocol version.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
-def peerUpdateOne (peer : NodeId) (v : ValueXml) (filter : Bool) : M Unit := do
-  populateAttribute v.attr
+def peerUpdateOne (peer : NodeId) (v : ValueXml) (both filter : Bool) : M Unit := do
+  populateAttribute v.attr v.delay both
   updateAttrOnHost v.attr v.value v.host filter
   recordProtocol peer v.attr v.value
 
@@ -346,36 +376,40 @@ not matter: the nodes' values are independent).
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
 def peerUpdateAll (peer : NodeId) (attr : AttrId) (value : Option Val) (filter : Bool) :
     M Unit := do
-  populateAttribute attr
+  populateAttribute attr 0 false
   let hosts := ((← get).node.values.filter (·.attr = attr)).map (·.host)
   for h in hosts do updateAttrOnHost attr value h filter
   recordProtocol peer attr value
 
 /-- Apply an update from a peer: the request's own value, or the values of its children
 named `op`; then, if it has a sync point, answer a local client waiting for the local sync
-point under its call ID.
+point under its call ID. (A value of a sync response is applied by `peerSyncResponse`.)
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update @ Pacemaker-2.1.11 -/
 def peerUpdate (peer : NodeId) (body : Body) (callid : Option Nat) (sync : Option SyncPoint)
     (filter : Bool) : M Unit := do
   match body with
-  | .single v => peerUpdateOne peer v filter
-  | .children cs => for (name, v) in cs do if name = "op" then peerUpdateOne peer v filter
+  | .single v => peerUpdateOne peer v false filter
+  | .both v => peerUpdateOne peer v true filter
+  | .children cs => for (name, v) in cs do if name = "op" then peerUpdateOne peer v false filter
   | .allHosts attr value => peerUpdateAll peer attr value filter
-  | .delay attr _ =>
-    -- attrd_populate_attribute: only the write delay changes, if the node knows the
-    -- attribute; a change writes it or makes sure there is a writer (attrd_update_dampening)
-    if (← get).choice && (← get).node.attrs.contains attr then
-      note (.delay attr)
-      writeOrElectAttribute
+  | .delay attr _ delay =>
+    -- attrd_populate_attribute: only the write delay changes, if the node knows the attribute
+    if (← get).node.attrs.contains attr then updateDampening attr delay
   if sync.isSome then ackWaitlistClients .local callid
+
+/-- An entry of this node as it is sent to peers, with its attribute's write delay.
+
+upstream: daemons/attrd/attrd_attributes.c:attrd_add_value_xml @ Pacemaker-2.1.11 -/
+def Node.valueXml (n : Node) (e : Entry) : ValueXml :=
+  { attr := e.attr, host := e.host, value := e.value.current, delay := n.delayOf e.attr }
 
 /-- Send every value this node holds to `peer`, or to every node.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_sync @ Pacemaker-2.1.11 -/
 def peerSync (peer : Option NodeId) : M Unit := do
-  let values := (← get).node.values.map fun e =>
-    ({ attr := e.attr, host := e.host, value := e.value.current } : ValueXml)
+  let node := (← get).node
+  let values := node.values.map node.valueXml
   note (.syncTo peer)
   send peer (.syncResponse values (← electionWon))
 
@@ -410,8 +444,7 @@ def broadcastUnseenLocalValues : M Unit := do
   let c ← get
   let unseen := c.node.values.filter fun e => !e.value.fromPeer && e.host = c.self
   unless unseen.isEmpty do
-    send none (.syncResponse (unseen.map fun e =>
-      ({ attr := e.attr, host := e.host, value := e.value.current } : ValueXml)) (← electionWon))
+    send none (.syncResponse (unseen.map c.node.valueXml) (← electionWon))
 
 /-- Apply a sync response from `peer`; when it is the writer's, first forget which values
 came from peers, and afterwards broadcast this node's values that it did not have.
@@ -420,7 +453,7 @@ upstream: daemons/attrd/attrd_corosync.c:attrd_peer_sync_response @ Pacemaker-2.
 def peerSyncResponse (peer : NodeId) (peerWon : Bool) (values : List ValueXml) : M Unit := do
   if peerWon then
     modifyValues (·.map fun e => { e with value.fromPeer := false })
-  for v in values do peerUpdate peer (.single v) none none true
+  for v in values do peerUpdateOne peer v true true
   if peerWon then broadcastUnseenLocalValues
 
 /-- Remove every value for `host`.
@@ -581,35 +614,54 @@ def sendUpdate (request : Nat) (body : Body) (callid : Option Nat) (wait : Optio
   else
     send none (.update body callid wait false (← electionWon))
 
-/-- A client's update of `attr` for `host` to `value` (`none` deletes), waiting for
-`wait`: put it on the waitlist or answer it at once, then broadcast it, asking for
-confirmations when it waits for the cluster.
+/-- A client's update of `attr` for `host` to `value` (`none` deletes), and of its write delay
+to that of `both` if given (`attrd_updater -B`), waiting for `wait`: put it on the waitlist or
+answer it at once, then broadcast it, asking for confirmations when it waits for the cluster.
 
 upstream: daemons/attrd/attrd_messages.c:handle_update_request @ Pacemaker-2.1.11 (with
 `attrd_client_update` and `send_update_msg_to_cluster` of attrd_ipc.c) -/
 def clientUpdate (request : Nat) (attr : AttrId) (host : NodeId) (value : Option Val)
-    (wait : Option SyncPoint) : M Unit := do
+    (wait : Option SyncPoint) (both : Option Nat := none) : M Unit := do
   let callid ← match wait with
     | some sp => some <$> addClientToWaitlist sp request
     | none => do answerClient request true; pure none
-  let v : ValueXml := { attr, host, value }
   note (.broadcast (← electionWon))
-  sendUpdate request (.single v) callid wait
+  sendUpdate request (match both with
+    | none => .single { attr, host, value }
+    | some delay => .both { attr, host, value, delay }) callid wait
 
-/-- A client's request to change the write delay of `attr` (`attrd_updater -Y`), waiting
+/-- A client's request to change the write delay of `attr` to `delay` (`attrd_updater -Y`), waiting
 for `wait`: like an update, but when the node does not know the attribute, it broadcasts
 nothing (and the client, already answered or put on the waitlist, gets no other answer).
 
 upstream: daemons/attrd/attrd_messages.c:handle_update_request @ Pacemaker-2.1.11 (with
 `handle_value_expansion` of attrd_ipc.c, which refuses a delay for an unknown attribute) -/
-def clientUpdateDelay (request : Nat) (attr : AttrId) (host : NodeId)
+def clientUpdateDelay (request : Nat) (attr : AttrId) (host : NodeId) (delay : Nat)
     (wait : Option SyncPoint) : M Unit := do
   let callid ← match wait with
     | some sp => some <$> addClientToWaitlist sp request
     | none => do answerClient request true; pure none
   if (← get).node.attrs.contains attr then
     note (.broadcast (← electionWon))
-    sendUpdate request (.delay attr host) callid wait
+    sendUpdate request (.delay attr host delay) callid wait
+
+/-- The attributes whose timer, expiring now, would start an election: those whose write
+delay is running, on a node that knows no writer and has no election in progress. (On any
+other node the expiry only writes the attribute, if the node is the writer: nothing that the
+model has. The timer then stays in `timers`, which starts no false election later: a node that
+has known a writer, or taken part in an election, starts an election as soon as it loses the
+writer, so it does not come into this situation again.)
+
+upstream: daemons/attrd/attrd_cib.c:attribute_timer_cb @ Pacemaker-2.1.11 -/
+def Node.electingTimers (n : Node) : List AttrId :=
+  if n.writer.isNone && n.election != .inProgress && n.election != .won then n.timers else []
+
+/-- The write delay of `attr` is over: write it, or make sure that there will be a writer.
+
+upstream: daemons/attrd/attrd_cib.c:attribute_timer_cb @ Pacemaker-2.1.11 -/
+def dampenExpired (attr : AttrId) : M Unit := do
+  modify fun c => { c with node.timers := c.node.timers.erase attr }
+  writeOrElectAttribute
 
 /-- A starting attribute manager connects to the cluster: its own node becomes a member,
 and it sends its protocol version to itself. It does not know its own name yet, so the

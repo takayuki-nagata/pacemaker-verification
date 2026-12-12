@@ -93,6 +93,9 @@ structure ValueXml where
   attr : AttrId
   host : NodeId
   value : Option Val
+  /-- The attribute's write delay in seconds (`PCMK__XA_ATTR_DAMPENING`; 0 also when the
+  element has none). -/
+  delay : Nat := 0
   deriving BEq, Hashable, Repr
 
 /-- The body of an update: the request itself carries the value (`single`), or it has
@@ -100,24 +103,30 @@ child elements, each with its element name and its value (`children`). The peer 
 only children named `op` (`attrd_peer_update`); `attrd_broadcast_value` sends one child
 named `attrd_add_value_xml`.
 
-Two more forms: `allHosts`, a value without a node, which the peer applies to every node it
-holds a value of the attribute for (only `attrd_send_protocol` sends one, while the
-daemon does not know its own name yet); and `delay`, a request of task `update-delay`
-(`attrd_updater -Y`), which only changes the attribute's write delay, outside the model.
+Three more forms: `both`, a request of task `update-both` (`attrd_updater -B`), whose value is
+applied as that of `single`, after its write delay; `allHosts`, a value without a node, which
+the peer applies to every node it holds a value of the attribute for (only
+`attrd_send_protocol` sends one, while the daemon does not know its own name yet); and `delay`,
+a request of task `update-delay` (`attrd_updater -Y`), which only changes the attribute's write
+delay.
+
+Write delays are whole seconds, as `attrd_add_value_xml` sends them.
 
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update @ Pacemaker-2.1.11 -/
 inductive Body where
   | single (v : ValueXml)
   | children (cs : List (String × ValueXml))
   | allHosts (attr : AttrId) (value : Option Val)
-  | delay (attr : AttrId) (host : NodeId)
+  | both (v : ValueXml)
+  | delay (attr : AttrId) (host : NodeId) (delay : Nat)
   deriving BEq, Hashable, Repr
 
 /-- A message between attribute managers, sent with `attrd_send_message`. Every message
 carries `writer`, whether its sender's election state was `won` (`attrd_xml_add_writer`).
 
-* `update`: task `update`, with the call ID (only a request with a sync point has one), the
-  sync point and whether the sender asks for a confirmation (`PCMK__XA_CONFIRM`);
+* `update`: task `update` (or `update-both`, `update-delay`: see `Body`), with the call ID
+  (only a request with a sync point has one), the sync point and whether the sender asks for a
+  confirmation (`PCMK__XA_CONFIRM`);
 * `syncResponse`: task `sync-response` with the values as children;
 * `confirm`: task `confirm` for a call ID;
 * `vote`, `noVote`: the messages of the election of the writer (`election_vote`,
@@ -198,6 +207,10 @@ it has not processed yet (`inbox`).
 * `values`: the attribute values (sorted, see `Entry`);
 * `attrs`: the attributes the node knows (the table `attributes`, sorted), which outlive
   their values: `attrd_peer_remove` removes only values;
+* `delays`: the write delays of the attributes that have one (`timeout_ms`, in seconds,
+  sorted by attribute);
+* `timers`: the attributes whose write delay is running (`timer`, sorted), or was: the model
+  takes the end of one only where it starts an election (`Node.electingTimers`);
 * `peers`: the nodes of the peer cache that are active, itself included (sorted), as the
   changes of membership it has processed leave them;
 * `writer`: `peer_writer`; `election`: the state of the election; `round`: its counter of
@@ -215,6 +228,8 @@ structure Node where
   status : Status := .running
   values : List Entry := []
   attrs : List AttrId := []
+  delays : List (AttrId × Nat) := []
+  timers : List AttrId := []
   peers : List NodeId := []
   writer : Option NodeId := none
   election : Election := .none

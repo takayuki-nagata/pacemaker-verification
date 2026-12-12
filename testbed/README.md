@@ -267,7 +267,9 @@ shows in `attrd_cib.c`.
 turns `events.jsonl` into the trace of what the attribute managers logged (`trace.json` in
 the run's directory): per node, in log order, the values it set or kept, the requests it
 processed, its peers and its writer, its clients' updates and acknowledgements and its
-answers to queries; and the driver's crashes, hangs and partitions. It reads only lines of
+answers to queries; and the driver's crashes, hangs and partitions. What a query asks for and
+the write delay a request sets are not in those lines and come from the driver's commands. It
+reads only lines of
 fixed format strings of the C code (its module documentation lists them), and declares a
 run unsupported, with the reason, when the run uses what the model leaves out (a
 regular-expression update, a clear-failure request, an asymmetric partition) or when a line

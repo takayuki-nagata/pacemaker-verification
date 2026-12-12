@@ -94,7 +94,7 @@ class Lines(unittest.TestCase):
             {"kind": "same", "attr": 0, "host": 1, "value": "6"},
             {"kind": "kept", "attr": 1, "host": 0, "mine": None, "theirs": "v1"},
             {"kind": "processed", "task": "update", "peer": 1},
-            {"kind": "processed", "task": "update", "peer": 1},
+            {"kind": "processed", "task": "update-both", "peer": 1},
             {"kind": "processed", "task": "update-delay", "peer": 1},
             {"kind": "processed", "task": "sync-response", "peer": 1},
             {"kind": "processed", "task": "confirm", "peer": 1},
@@ -109,8 +109,8 @@ class Lines(unittest.TestCase):
             {"kind": "election-started"},
             {"kind": "sync-to", "peer": None},
             {"kind": "sync-to", "peer": 1},
-            {"kind": "delay", "attr": 1},
-            {"kind": "delay", "attr": 1},
+            {"kind": "delay", "attr": 1, "delay": 5},
+            {"kind": "delay", "attr": 1, "delay": 0},
         ])
         self.assertEqual(trace["sequences"][0][0]["t"], 100)
         self.assertEqual(obs(trace, 1), [])
@@ -158,6 +158,9 @@ class Lines(unittest.TestCase):
 
     def test_clients(self) -> None:
         ev = Events().nodes("node1", "node2")
+        for i, (name, d) in enumerate([("r-a1", "3"), ("r-a2", "0")]):
+            ev.driver("op-start", 4, op_id=i, node="node1",
+                      argv=["attrd_updater", "-n", name, "-Y", "-d", d])
         ev.log("node1", "Added client c1 to waitlist for local sync point", 1, sev="trace")
         ev.log("node1", "Broadcasting r-a1[node2]=v1 (writer)", 2)
         ev.log("node1", "Processed update request from client c1: complete", 3)
@@ -172,14 +175,61 @@ class Lines(unittest.TestCase):
         self.assertEqual(trace["attributes"], ["#attrd-protocol", "r-a1", "r-a2"])
         self.assertEqual(obs(trace, 0), [
             {"kind": "client", "attr": 1, "host": 1, "value": "v1", "writer": True, "request": 1,
-             "wait": "local", "delay": False},
+             "wait": "local", "task": "update", "delay": None},
             {"kind": "client", "attr": 1, "host": 0, "value": None, "writer": False, "request": 2,
-             "wait": "no", "delay": True},
+             "wait": "no", "task": "update-delay", "delay": 3},
             {"kind": "client", "attr": 2, "host": 0, "value": None, "writer": None, "request": 3,
-             "wait": "no", "delay": True},
+             "wait": "no", "task": "update-delay", "delay": 0},
             {"kind": "alert", "wait": "local", "request": 1},
             {"kind": "timed-out", "request": 2},
         ])
+
+    def test_delays(self) -> None:
+        """The write delay of a request is that of the driver's command that explains it."""
+        def delay(*commands: tuple[str, str, int, int | None], task: str = "update-both") -> Any:
+            ev = Events().nodes("node1", "node2")
+            for i, (node, args, start, end) in enumerate(commands):
+                ev.driver("op-start", start, op_id=i, node=node,
+                          argv=["attrd_updater", *args.split()])
+                if end is not None:
+                    ev.driver("op-end", end, op_id=i, node=node, rc=0)
+            ev.log("node1", "Broadcasting r-a1[node2]=v1", 5)
+            # the line of the request may come after the command's end
+            ev.log("node1", f"Processed {task} request from client c1: complete", 9)
+            o = obs(reduce(ev.events), 0)[0]
+            self.assertEqual(o["task"], task)
+            return o["delay"]
+
+        both = "-n r-a1 -B v1 -d 3"
+        self.assertEqual(delay(("node1", both, 4, 6)), 3)
+        self.assertEqual(delay(("node1", both, 4, None)), 3)
+        self.assertEqual(delay(("node1", "--name=r-a1 --update-both=v1 --delay=2s", 5, 5)), 2)
+        self.assertEqual(delay(("node1", "-nr-a1 -Bv1 -d3", 4, 6)), 3)
+        # commands that set the same delay need not be told apart
+        self.assertEqual(delay(("node1", both, 4, 6), ("node1", both, 5, 7)), 3)
+        # another node, time, attribute, value or operation does not explain it
+        others = [("node2", both, 4, 6), ("node1", both, 1, 4), ("node1", both, 6, 7),
+                  ("node1", "-n r-a2 -B v1 -d 1", 4, 6), ("node1", "-n r-a1 -B v2 -d 1", 4, 6),
+                  ("node1", "-n r-a1 -Y -d 1", 4, 6)]
+        self.assertEqual(delay(*others, ("node1", both, 4, 6)), 3)
+        self.assertIsNone(delay(("node1", both, 4, 6), task="update"))
+        for commands, reason in [
+            (others, "give 0 delays"),
+            ([("node1", both, 4, 6), ("node1", "-n r-a1 -B v1 -d 4", 4, 6)], "give 2 delays"),
+            ([("node1", "-n r-a1 -B v1", 4, 6)], "cannot read"),
+            ([("node1", "-n r-a1 -B v1 -d 500ms", 4, 6)], "cannot read"),
+            ([("node1", "-n r-a1 -U v1 -d 3", 4, 6)], "cannot read"),
+            ([("node1", "-n r-a1 -U v1 -d3", 4, 6)], "cannot read"),
+            ([("node1", "-B v1 -d 3", 4, 6)], "cannot read"),
+        ]:
+            with self.subTest(commands=commands):
+                with self.assertRaises(UnsupportedError) as cm:
+                    delay(*commands)
+                self.assertIn(reason, str(cm.exception))
+        # other commands set no delay
+        self.assertIsNone(reduce_attrd.delay_args([]))
+        self.assertIsNone(reduce_attrd.delay_args(["crm_attribute", "-d", "3"]))
+        self.assertIsNone(reduce_attrd.delay_args(["attrd_updater", "-n", "a", "-U", "v"]))
 
     def test_queries(self) -> None:
         ev = Events().nodes("node1", "node2")
@@ -285,6 +335,7 @@ class Lines(unittest.TestCase):
             (["Broadcasting r-a1[node1]=v1"], "without the line of its request"),
             (["Alerting client c9 for reached local sync point"], "of no request"),
             (["Setting r-a1[node9]: (unset) -> v1 | from node1 with "], "unknown node node9"),
+            (["Update attribute a delay to 1500ms (1.5s)"], "a write delay of 1500 ms"),
             (["Setting ^fail-count-.* to (null)"], "an update by regular expression"),
             (["Broadcasting r-a1[node1]=(unset)"], "a client's value (unset)"),
         ]

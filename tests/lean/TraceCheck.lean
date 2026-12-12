@@ -35,7 +35,7 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .presumed p => .presumed p
   | .syncTo p => .syncTo p
   | .protocolTo p => .protocolTo p
-  | .delay a => .delay a
+  | .delay a d => .delay a d
   | .crash n => .crash n
   | .daemonCrash n => .daemonCrash n
   | .hang n => .hang n
@@ -257,7 +257,8 @@ def tr5 : Trace := traceOf b5 run5
 -- acceptance, the client requests of `kinds` that the monitor allows are those of `guide`.
 def guideComplete (tr : Trace) : Bool :=
   let v := validator tr
-  let isClient : Kind → Bool := fun k => (k matches .update ..) || (k matches .updateDelay ..)
+  let isClient : Kind → Bool := fun k => (k matches .update ..) || (k matches .updateBoth ..) ||
+    (k matches .updateDelay ..)
   let allowed (s : State) (c : Config) (k : Kind) := (v.gen s k).any fun (e, t) => (v.step c s e t).isSome
   let rec go : State → Config → List (Move Kind) → Bool
     | s, c, w =>
@@ -271,12 +272,26 @@ def guideComplete (tr : Trace) : Bool :=
   match search v s c 100000 with
   | .accepted w _ => go s c w
   | _ => false
--- With a change of a write delay too, after the update.
-def b6 : Bounds := { b2 with delayOps := 1 }
+-- With write delays too, after the update: set with a value, then removed alone.
+def b6 : Bounds := { b2 with clientOps := 2, delayOps := 1, delays := [0, 3] }
 def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
-  (steps2 ++ [(· matches .updateDelay 0 1 0 none), (· matches .deliver 0), (· matches .deliver 1)]))
-#guard (tr6.seqs.getD 0 []).any fun o => o.obs matches .client _ 1 0 _ _ true _
+  (steps2 ++ [(· matches .updateBoth 1 1 0 (some _) 3 none), (· matches .deliver 0),
+    (· matches .deliver 1), (· matches .updateDelay 0 1 0 0 none), (· matches .deliver 0),
+    (· matches .deliver 1)]))
+#guard (tr6.seqs.getD 0 []).any fun o => o.obs matches .client _ 1 0 none _ (.delay 0) _
+#guard (tr6.seqs.getD 0 []).any fun o => o.obs == .delay 1 3
+#guard tr6.bounds == { b6 with values := [1, 2] }
 #guard verdict tr6 == ("accepted", true)
+-- The delay must be the one the request set, and every node must change it.
+#guard verdict (withSeq tr6 0 fun os => os.map fun o =>
+  if o.obs == .delay 1 3 then { o with obs := .delay 1 4 } else o) == ("rejected", false)
+#guard verdict (withSeq tr6 1 fun os => os.map fun o => match o.obs with
+  | .client r a h v w (.both _) wr => { o with obs := .client r a h v w (.both 5) wr }
+  | _ => o) == ("rejected", false)
+#guard verdict (withSeq tr6 0 fun os => os.filter (·.obs != .delay 1 3)) == ("rejected", false)
+#guard verdict (withSeq tr6 0 fun os => os.map fun o =>
+  if o.obs == .processed .updateBoth 1 then { o with obs := .processed .update 1 } else o)
+  == ("rejected", false)
 #guard [tr2, tr3, tr4, tr5, tr6].all guideComplete
 
 /-- A contested election: node 1 starts before node 0 answers, so its own protocol message
@@ -330,13 +345,20 @@ def waitingState : State :=
     parts := [[0, 1]], views := [[0, 1], [0, 1]], budget := b7 }
 def timeoutTrace (os : List (Obs (Option String))) : Trace :=
   { nodes := 2, attrs := 1, protocol := "5", seqs := [os.map ({ t := 0, obs := · }), [], []] }
-def timeoutVerdict (os : List (Obs (Option String))) : String × Bool :=
+def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingState) :
+    String × Bool :=
   let tr := timeoutTrace os
-  match search (validator tr) waitingState tr.start.2 1000 with
-  | .accepted w _ => ("accepted", checkWitness (validator tr) waitingState tr.start.2 w)
+  match search (validator tr) start tr.start.2 1000 with
+  | .accepted w _ => ("accepted", checkWitness (validator tr) start tr.start.2 w)
   | .rejected .. => ("rejected", false)
   | .inconclusive .. => ("inconclusive", false)
 -- The election's timeout makes it the winner; it cannot win without saying so.
 #guard timeoutVerdict [.electionTimedOut, .won, .syncTo none] == ("accepted", true)
 #guard timeoutVerdict [.won, .syncTo none] == ("rejected", false)
 #guard timeoutVerdict [.electionTimedOut, .syncTo none] == ("rejected", false)
+
+-- The end of a write delay starts an election on a node that knows no writer.
+def dampened : State := waitingState.setNode 0
+  { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
+#guard timeoutVerdict [.electionStarted, .voteStarted 1] dampened == ("accepted", true)
+#guard timeoutVerdict [.electionStarted, .voteStarted 1] waitingState == ("rejected", false)

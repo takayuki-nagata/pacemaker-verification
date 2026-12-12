@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import shutil
 import stat
 import tempfile
@@ -123,3 +124,14 @@ class Explore(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("complete=True, exhausted=True, violations=0", out)
         self.assertIn("agreement: holds", out)
+        # `delay_ops` adds requests that change the write delay (and their delays).
+        counts = []
+        for ops in (0, 1):
+            rc, out, _ = self.main("attrd", "--bounds", json.dumps(
+                {"nodes": 1, "client_ops": 0, "delay_ops": ops, "depth": 2}))
+            self.assertEqual(rc, 0, out)
+            states = re.search(r"([\d,]+) states|states=([\d,]+)", out)
+            assert states is not None, out
+            counts.append(int((states[1] or states[2]).replace(",", "")))
+        self.assertEqual(counts[0], 1)
+        self.assertGreater(counts[1], 1)

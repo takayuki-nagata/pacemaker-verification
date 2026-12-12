@@ -13,26 +13,27 @@ Each observation carries the time it was logged, in milliseconds.
 A transition of the model makes the observations of `project`: the notes its handler logged
 (`Note`), the delivery it processed (`Processed <task> request from peer`, or a peer that
 joined or left the process group), the client request it took, or the fault it is. Some
-transitions make none (corosync ordering a message, a node joining the process group, a vote
-or no-vote of a former round, unless it makes the node vote, presume a writer or say how many
-votes are missing): the trace does not constrain them. A query (`Query arrived from`, with the reply) is not a transition:
-it is checked against the values the node holds.
+transitions make none (corosync ordering a message, a node joining the process group, a vote or
+no-vote of a former round, unless it makes the node vote, presume a writer or say how many
+votes are missing): the trace does not constrain them. A query (`Query arrived from`, with the
+reply) is not a transition: it is checked against the values the node holds.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
 sequences they belong to (except that a run of values, which Pacemaker logs in the order of
 a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences
-it keeps the order of the times at which the steps began, that is, of the first observation
-of each: a step may be taken only when no sequence still has an observation logged more than
-a millisecond before that (`Config.inOrder`), as times are cut to milliseconds. The later
-observations of a step are not compared: a handler may take several milliseconds, while
-other nodes take steps of their own. The steps of a run, ordered by when they began, are a
-run, as what a step receives was sent by a step that began before it. (This takes the first
-line of a step for its beginning. Two handlers may send before their first line: a vote of a
-node that had none yet, and a writer's sync response without values. A trace would be rejected
-wrongly only if the receiver logged that more than a millisecond before the sender's line.)
-The order is looser than the real one: a message may seem to be received before the line that
-shows it was sent, though not before that step began. The trace's values are strings:
-the model's clients set the numbers of those strings (`Trace.labels`, ignoring case, as
+it keeps the order of the times at which the steps began, that is, of the first observation of
+each: a step may be taken only when no sequence still has an observation logged more than a
+millisecond before that (`Config.inOrder`), as times are cut to milliseconds. The later
+observations of a step are not compared: a handler may take several milliseconds, while other
+nodes take steps of their own. The steps of a run, ordered by when they began, are a run, as
+what a step receives was sent by a step that began before it. (This takes the first line of a
+step for its beginning. Two handlers may send before their first line: the vote of a node that
+has taken part in no election yet, when a vote or no-vote of a former round reaches it, and a
+writer's sync response without values. A trace would be rejected wrongly only if the receiver
+logged that more than a millisecond before the sender's line.) The order is looser than the
+real one: a message may seem to be received before the line that shows it was sent, though not
+before that step began. The trace's values are strings: the model's clients set the numbers of
+those strings (`Trace.labels`, ignoring case, as
 Pacemaker compares values), and the monitor compares values through that table. This is
 looser than Pacemaker for the answers to queries: an unchanged value keeps the case it was
 first set with, which the monitor does not check. It learns
@@ -47,8 +48,9 @@ rather than accepted wrongly:
   corosync nodes on as they are, so a partition while a node's manager is down or a node is
   already apart is rejected, as is a heal that joins three parts at once;
 * a step with undefined behaviour (`Out.ub`) logs nothing in the model, though Pacemaker
-  logs what came before it, and sync responses that change a write delay log a change the
-  model does not make: such traces are rejected.
+  logs what came before it: such traces are rejected;
+* the line of a client's request does not show the write delay it sets: the reducer takes it
+  from the driver's command.
 -/
 
 namespace PcmkVerif.Model.Attrd
@@ -61,9 +63,20 @@ it.
 upstream: daemons/attrd/attrd_messages.c:attrd_handle_request @ Pacemaker-2.1.11 -/
 inductive Task where
   | update
+  | updateBoth
   | updateDelay
   | syncResponse
   | confirm
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What a client's request sets: a value (`attrd_updater -U` or `-D`), a value and a write
+delay in seconds (`-B`), or only a delay (`-Y`).
+
+upstream: daemons/attrd/attrd_messages.c:handle_update_request @ Pacemaker-2.1.11 -/
+inductive ClientOp where
+  | update
+  | both (delay : Nat)
+  | delay (delay : Nat)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- One observation, with values of type `V` (`Option Val` from the model, `Option String`
@@ -75,8 +88,8 @@ from a trace) and the numbers of requests (the model's, or those the trace gives
 * `processed`: the node processed a message with that task from a peer;
 * `peer`: a peer joined (`Node <peer> is now a peer`) or left (`is no longer a peer`);
 * `client`: a client's request, from the driver's command and the line `Broadcasting`:
-  `writer` is whether the line says ` (writer)`, or none when nothing was broadcast (a delay
-  for an unknown attribute); `delay` for `attrd_updater -Y`;
+  `writer` is whether the line says ` (writer)`, or none when nothing was broadcast (only
+  a delay, for an unknown attribute);
 * `crash`, `daemonCrash`, `hang`, `resume`, `partition`, `merge`: the driver's faults (the
   groups of a partition, each sorted, sorted by their first node);
 * `query`: a query's reply, of the values of `attr` (on `host` only, if given).
@@ -89,7 +102,7 @@ inductive Obs (V : Type) where
   | processed (task : Task) (peer : NodeId)
   | peer (node : NodeId) (joined : Bool)
   | client (request : Nat) (attr : AttrId) (host : NodeId) (value : V)
-      (wait : Option SyncPoint) (delay : Bool) (writer : Option Bool)
+      (wait : Option SyncPoint) (op : ClientOp) (writer : Option Bool)
   | alert (request : Nat) (syncPoint : SyncPoint)
   | timedOut (request : Nat)
   | won
@@ -104,7 +117,7 @@ inductive Obs (V : Type) where
   | presumed (peer : NodeId)
   | syncTo (peer : Option NodeId)
   | protocolTo (peer : Option NodeId)
-  | delay (attr : AttrId)
+  | delay (attr : AttrId) (delay : Nat)
   | crash (node : NodeId)
   | daemonCrash (node : NodeId)
   | hang (node : NodeId)
@@ -155,8 +168,11 @@ def Trace.bounds (tr : Trace) : Bounds :=
   let set := all.filterMap fun | .client _ _ _ (some v) _ _ _ => some v.toLower | _ => none
   { nodes := tr.nodes, attrs := tr.attrs,
     values := (tr.labels.filter fun (_, v) => set.contains v).map (·.1),
-    clientOps := count fun | .client _ _ _ _ _ false _ => true | _ => false,
-    delayOps := count fun | .client _ _ _ _ _ true _ => true | _ => false,
+    clientOps := count fun | .client _ _ _ _ _ (.delay _) _ => false | .client .. => true | _ => false,
+    delayOps := count fun | .client _ _ _ _ _ (.delay _) _ => true | _ => false,
+    delays := (all.filterMap fun
+      | .client _ _ _ _ _ (.delay d) _ | .client _ _ _ _ _ (.both d) _ => some d
+      | _ => none).eraseDups,
     crashReboot := count fun | .crash _ => true | _ => false,
     daemonCrash := count fun | .daemonCrash _ => true | _ => false,
     hang := count fun | .hang _ => true | _ => false,
@@ -168,6 +184,7 @@ no-vote is none: what came of it is a note, `Count`).
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_message @ Pacemaker-2.1.11 -/
 def Msg.task : Msg → Option Task
   | .update (.delay ..) .. => some .updateDelay
+  | .update (.both ..) .. => some .updateBoth
   | .update .. => some .update
   | .syncResponse .. => some .syncResponse
   | .confirm .. => some .confirm
@@ -191,7 +208,7 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .presumed p => some (.presumed p)
   | .syncTo p => some (.syncTo p)
   | .protocolTo p => some (.protocolTo p)
-  | .delay a => some (.delay a)
+  | .delay a d => some (.delay a d)
   | .alert r sp => some (.alert r sp)
   | .timedOut r => some (.timedOut r)
   | .won => some .won
@@ -209,9 +226,10 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .deliver n (.msg src m _) => notes n ++ ((m.task.map fun t => (n, .processed t src)).toList)
   | .deliver n (.joined p) => (n, .peer p true) :: notes n
   | .deliver n (.lost p) => (n, .peer p false) :: notes n
-  | .update n a h v w => (n, .client id a h v w false writer) :: notes n
-  | .updateDelay n a h w => (n, .client id a h none w true writer) :: notes n
-  | .timeout n _ | .electionTimeout n | .connect n | .start n => notes n
+  | .update n a h v w => (n, .client id a h v w .update writer) :: notes n
+  | .updateBoth n a h v d w => (n, .client id a h v w (.both d) writer) :: notes n
+  | .updateDelay n a h d w => (n, .client id a h none w (.delay d) writer) :: notes n
+  | .timeout n _ | .electionTimeout n | .dampen n _ | .connect n | .start n => notes n
   | .order _ | .boot .. => []
   | .crash n => [(driver, .crash n)]
   | .daemonCrash n => [(driver, .daemonCrash n)]
@@ -271,9 +289,10 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .waiting k m, .waiting k' m' => if k == k' && m == m' then some c else none
   | .newWriter p, .newWriter p' | .otherWriter p, .otherWriter p'
   | .lostWriter p, .lostWriter p' | .crash p, .crash p' | .daemonCrash p, .daemonCrash p'
-  | .hang p, .hang p' | .resume p, .resume p' | .delay p, .delay p'
+  | .hang p, .hang p' | .resume p, .resume p'
   | .presumed p, .presumed p' =>
     if p == p' then some c else none
+  | .delay a d, .delay a' d' => if a == a' && d == d' then some c else none
   | .syncTo p, .syncTo p' | .protocolTo p, .protocolTo p' => if p == p' then some c else none
   | .partition g, .partition g' => if g == g' then some c else none
   | _, _ => none
@@ -294,15 +313,16 @@ def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
     | none => true
 
 /-- Whether an observation may be logged out of the model's order within a run of values
-(`set`, `same`, `kept`, `electionStarted` and `voteStarted`): a transition that handles several values
-logs them in the order of a hash table (the sender's, for a sync response), which the model
-does not follow, and an election starts at the first value that changed in that order.
-This is looser than C: an election may also match before every value of its run, though C
-logs it after the first value that changed.
+(`set`, `same`, `kept`, `delay`, `electionStarted` and `voteStarted`): a transition that
+handles several values logs them in the order of a hash table (the sender's, for a sync
+response), which the model does not follow, and an election starts at the first value that
+changed in that order. This is looser than C: an election may also match before every value of
+its run, though C logs it after the first value that changed, and the change of an attribute's
+delay may match after its values.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.floats {V : Type} : Obs V → Bool
-  | .set .. | .same .. | .kept .. | .electionStarted | .voteStarted _ => true
+  | .set .. | .same .. | .kept .. | .delay .. | .electionStarted | .voteStarted _ => true
   | _ => false
 
 /-- Match `mine` with `theirs` as multisets.
@@ -401,22 +421,25 @@ upstream: none (the monitor of trace validation) -/
 def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId) :
     Option Kind := do
   let o ← c.head tr n
-  let .client _ a h v w delay _ := o.obs | none
+  let .client _ a h v w op _ := o.obs | none
   if !s.running n || a == 0 || a > b.attrs || h ≥ b.nodes then none
-  else if delay then if s.budget.delayOps == 0 then none else some (.updateDelay n a h w)
-  else if s.budget.clientOps == 0 then none
-  else match v with
-    | none => some (.update n a h none w)
-    | some v => (c.labels.find? (·.2 == v.toLower)).map fun (x, _) => .update n a h (some x) w
+  let value : Option (Option Val) := match v with
+    | none => some none
+    | some v => (c.labels.find? (·.2 == v.toLower)).map (some ·.1)
+  match op with
+  | .delay d => if s.budget.delayOps == 0 then none else some (.updateDelay n a h d w)
+  | .both d => if s.budget.clientOps == 0 then none else value.map (.updateBoth n a h · d w)
+  | .update => if s.budget.clientOps == 0 then none else value.map (.update n a h · w)
 
-/-- Whether a kind of event, other than a client's request, may consume the next
-observations: a timeout, a connection or start, or a fault only when its sequence's
-next observation is one.
+/-- Whether a kind of event, other than a client's request, may consume the next observations:
+a timeout, the end of a write delay (which starts an election), a connection or start, or a
+fault only when its sequence's next observation is one.
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
   | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
+  | .dampen n _ => (c.head tr n).any fun o => (o.obs matches .electionStarted)
   | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)
   | .start n => (c.head tr n).any fun o => o.obs == .protocolTo none
   | .crash n => (c.head tr tr.nodes).any fun o => o.obs == .crash n
@@ -425,19 +448,21 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
   | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
-  | .deliver _ | .order _ | .boot .. | .update .. | .updateDelay .. => true
+  | .deliver _ | .order _ | .boot .. | .update .. | .updateBoth .. | .updateDelay .. => true
 
 /-- The cluster within bounds `b` (`next`), monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
 def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config where
   kinds := kinds b
+  enabled := enabled b
   gen s k := (gen b s k).map fun (e, t) => (e, t.keepStable)
   guide c s :=
     let clients := (List.range tr.nodes).filterMap (c.client b tr s)
     -- in the order of `clientKinds`
-    let (updates, delays) := clients.partition (· matches .update ..)
-    (kindsWith (updates ++ delays) b s).filter (c.worth tr)
+    let clients := clients.filter (· matches .update ..) ++
+      clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
+    (kindsWith clients b s).filter (c.worth tr)
   step c s e _ := c.consume tr (project tr.nodes s e)
   skip c s := c.queries tr s
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone

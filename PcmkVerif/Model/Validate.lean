@@ -26,12 +26,14 @@ namespace PcmkVerif.Model.Validate
 /-- A transition system (`kinds`, `gen`) with a monitor of a trace (`step`, `skip`, `done`).
 `guide` lists the kinds that the search tries. It must name every kind of `kinds` that has a
 transition the monitor allows: a rejection relies on that. (A kind it names outside `kinds`
-would only be refused by the replay.) `progress` counts the observations a configuration has
+would only be refused by the replay.) `enabled` decides whether a kind is one of `kinds`, for
+the replay, which need not list them all. `progress` counts the observations a configuration has
 consumed.
 
 upstream: none (the validator is ours) -/
 structure Validator (S K E C : Type) where
   kinds : S → List K
+  enabled : S → K → Bool
   gen : S → K → List (E × S)
   guide : C → S → List K
   step : C → S → E → S → Option C
@@ -59,11 +61,11 @@ of the system that the monitor allows (or a skip it offers), and the monitor mus
 the end.
 
 upstream: none (the validator is ours) -/
-def checkWitness {S K E C : Type} [DecidableEq K] (v : Validator S K E C) :
+def checkWitness {S K E C : Type} (v : Validator S K E C) :
     S → C → List (Move K) → Bool
   | s, c, [] => v.done c s
   | s, c, .step k i :: w =>
-    if k ∈ v.kinds s then
+    if v.enabled s k then
       match (v.gen s k)[i]? with
       | some (e, t) =>
         match v.step c s e t with

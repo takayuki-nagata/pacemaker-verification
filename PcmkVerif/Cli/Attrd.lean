@@ -11,11 +11,12 @@ The bounds (`coverage/README.md`) of an exploration of `PcmkVerif.Model.Attrd`:
     {"nodes": n, "depth": d, "client_ops": c, "delay_ops": k, "attrs": a,
      "faults": {"crash-reboot": k, "hang": k, "partition": k, "daemon-crash": k, "delay": 1}}
 
-`nodes` (default 3), `client_ops` (2), `delay_ops` (requests that change only the write
-delay, 0) and `attrs` (1) size the model; `depth` (12) is the
-number of steps. Each fault is allowed as often as given (default 0). `delay` is not a
-budget: the model always interleaves deliveries with every other step, so it may only be
-given as 1, to record that.
+`nodes` (default 3), `client_ops` (2), `delay_ops` (requests that change only the write delay,
+0) and `attrs` (1) size the model; with `delay_ops`, every request may also set a write delay,
+of 0 or 1 second, and without, no attribute has one (so a change from one delay to another,
+neither of them 0, is never explored); `depth` (12) is the number of steps. Each fault is
+allowed as often as given (default 0). `delay` is not a budget: the model always interleaves
+deliveries with every other step, so it may only be given as 1, to record that.
 -/
 
 namespace PcmkVerif.Cli.Attrd
@@ -29,17 +30,22 @@ def syncJson : Option SyncPoint → Json
   | some .cluster => Json.str "cluster"
 
 def valueXmlJson (v : ValueXml) : Json :=
-  Json.mkObj [("attr", toJson v.attr), ("host", toJson v.host), ("value", toJson v.value)]
+  Json.mkObj [("attr", toJson v.attr), ("host", toJson v.host), ("value", toJson v.value),
+    ("delay", toJson v.delay)]
 
 def msgJson : Msg → Json
-  | .update body callid sync confirm writer =>
-    let body := match body with
+  | .update body' callid sync confirm writer =>
+    let body := match body' with
       | .single v => [("value", valueXmlJson v)]
       | .children cs => [("children", Json.arr (cs.map fun (n, v) =>
           Json.mkObj [("element", toJson n), ("value", valueXmlJson v)]).toArray)]
       | .allHosts a v => [("all_hosts", Json.mkObj [("attr", toJson a), ("value", toJson v)])]
-      | .delay a h => [("delay", Json.mkObj [("attr", toJson a), ("host", toJson h)])]
-    Json.mkObj ([("task", Json.str "update")] ++ body ++ [("callid", toJson callid),
+      | .both v => [("value", valueXmlJson v)]
+      | .delay a h d => [("delay", Json.mkObj [("attr", toJson a), ("host", toJson h),
+          ("delay", toJson d)])]
+    let task := match body' with
+      | .both _ => "update-both" | .delay .. => "update-delay" | _ => "update"
+    Json.mkObj ([("task", Json.str task)] ++ body ++ [("callid", toJson callid),
       ("wait", syncJson sync), ("confirm", toJson confirm), ("writer", toJson writer)])
   | .syncResponse values writer =>
     Json.mkObj [("task", Json.str "sync-response"),
@@ -60,8 +66,12 @@ def actionJson : Action → Json
   | .order n => Json.mkObj [("event", "order"), ("node", toJson n)]
   | .update n a h v w => Json.mkObj [("event", "update"), ("node", toJson n), ("attr", toJson a),
       ("host", toJson h), ("value", toJson v), ("wait", syncJson w)]
-  | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
-      ("attr", toJson a), ("host", toJson h), ("wait", syncJson w)]
+  | .updateBoth n a h v d w => Json.mkObj [("event", "update-both"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("value", toJson v), ("delay", toJson d),
+      ("wait", syncJson w)]
+  | .updateDelay n a h d w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("delay", toJson d), ("wait", syncJson w)]
+  | .dampen n a => Json.mkObj [("event", "dampen"), ("node", toJson n), ("attr", toJson a)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
   | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
@@ -96,6 +106,8 @@ instance : ToJson State where
         ("host", toJson e.host), ("value", toJson e.value.current),
         ("from_peer", toJson e.value.fromPeer)]).toArray),
       ("attrs", toJson n.attrs),
+      ("delays", Json.arr (n.delays.map fun (a, d) => toJson [a, d]).toArray),
+      ("timers", toJson n.timers),
       ("writer", toJson n.writer), ("election", Json.str (electionName n.election)),
       ("round", toJson n.round), ("voted", toJson n.voted), ("peers", toJson n.peers),
       ("protocol_peers", toJson n.protocolPeers),
@@ -139,7 +151,8 @@ def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   let clientOps ← Explore.boundNat j "client_ops" 2
   let delayOps ← Explore.boundNat j "delay_ops" 0
   let depth ← Explore.boundNat j "depth" 12
-  let mut b : Bounds := { nodes, attrs, clientOps, delayOps }
+  let delays := if delayOps = 0 then [] else [0, 1]
+  let mut b : Bounds := { nodes, attrs, clientOps, delayOps, delays }
   match j.getObjVal? "faults" with
   | .error _ => pure ()
   | .ok f@(.obj fs) =>

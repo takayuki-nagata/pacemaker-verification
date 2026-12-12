@@ -19,17 +19,17 @@ Each observation is an object with its time `t` in milliseconds and its `kind`:
 
     set (attr, host, old, new)       same (attr, host, value)    kept (attr, host, mine, theirs)
     processed (task, peer)           peer (node, joined)
-    client (request, attr, host, value, wait, delay, writer)
+    client (request, attr, host, value, wait, task, delay, writer)
     alert (request, wait)            timed-out (request)
     won    new-writer (peer)    other-writer (peer)    lost-writer (peer)    election-started
     vote-started (round)    counted (peer, round, no_vote, result)
     waiting (missing, members)    election-timed-out    presumed (peer)
-    sync-to (peer)    protocol-to (peer)    delay (attr)
+    sync-to (peer)    protocol-to (peer)    delay (attr, delay)
     crash (node)    daemon-crash (node)    hang (node)    resume (node)
     partition (groups)    merge
     query (attr, host, values: [[host, value], ...])
 
-Values are strings or `null` (no value); `task` is one of `update`, `update-delay`,
+Values are strings or `null` (no value); `task` is one of `update`, `update-both`, `update-delay`,
 `sync-response` and `confirm`; `wait` is `no`, `local` or `cluster`; `writer` is a boolean,
 or `null` when nothing was broadcast; `result` is one of `recorded`, `foreign`, `ignored`,
 `pass` and `lost`; `peer` of `sync-to` and `protocol-to`, and `host` of
@@ -42,13 +42,25 @@ open Lean (Json FromJson ToJson toJson fromJson?)
 open PcmkVerif.Model.Attrd PcmkVerif.Model.Validate
 
 def taskName : Task → String
-  | .update => "update" | .updateDelay => "update-delay" | .syncResponse => "sync-response"
+  | .update => "update" | .updateDelay => "update-delay" | .updateBoth => "update-both"
+  | .syncResponse => "sync-response"
   | .confirm => "confirm"
 
 def parseTask : String → Except String Task
   | "update" => pure .update | "update-delay" => pure .updateDelay
+  | "update-both" => pure .updateBoth
   | "sync-response" => pure .syncResponse | "confirm" => pure .confirm
   | t => throw s!"unknown task {t}"
+
+def opJson : ClientOp → String × Json
+  | .update => ("update", Json.null) | .both d => ("update-both", toJson d)
+  | .delay d => ("update-delay", toJson d)
+
+def parseOp : String → Option Nat → Except String ClientOp
+  | "update", none => pure .update
+  | "update-both", some d => pure (.both d)
+  | "update-delay", some d => pure (.delay d)
+  | t, _ => throw s!"client: task {t} with this delay is no request of a client"
 
 def countName : Count → String
   | .recorded => "recorded" | .foreign => "foreign" | .ignored => "ignored"
@@ -76,7 +88,7 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .peer p j => Json.mkObj [("kind", "peer"), ("node", toJson p), ("joined", toJson j)]
   | .client r a h v w d wr => Json.mkObj [("kind", "client"), ("request", toJson r),
       ("attr", toJson a), ("host", toJson h), ("value", val v), ("wait", Attrd.syncJson w),
-      ("delay", toJson d), ("writer", toJson wr)]
+      ("task", Json.str (opJson d).1), ("delay", (opJson d).2), ("writer", toJson wr)]
   | .alert r sp => Json.mkObj [("kind", "alert"), ("request", toJson r),
       ("wait", Attrd.syncJson (some sp))]
   | .timedOut r => Json.mkObj [("kind", "timed-out"), ("request", toJson r)]
@@ -94,7 +106,7 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .presumed p => Json.mkObj [("kind", "presumed"), ("peer", toJson p)]
   | .syncTo p => Json.mkObj [("kind", "sync-to"), ("peer", toJson p)]
   | .protocolTo p => Json.mkObj [("kind", "protocol-to"), ("peer", toJson p)]
-  | .delay a => Json.mkObj [("kind", "delay"), ("attr", toJson a)]
+  | .delay a d => Json.mkObj [("kind", "delay"), ("attr", toJson a), ("delay", toJson d)]
   | .crash n => Json.mkObj [("kind", "crash"), ("node", toJson n)]
   | .daemonCrash n => Json.mkObj [("kind", "daemon-crash"), ("node", toJson n)]
   | .hang n => Json.mkObj [("kind", "hang"), ("node", toJson n)]
@@ -123,7 +135,8 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "processed" => return .processed (← parseTask (← field j "task")) (← n "peer")
     | "peer" => return .peer (← n "node") (← field j "joined")
     | "client" => return (.client (← n "request") (← n "attr") (← n "host") (← v "value")
-        (← parseWait (← field j "wait")) (← field j "delay") (← field j "writer"))
+        (← parseWait (← field j "wait")) (← parseOp (← field j "task") (← field j "delay"))
+        (← field j "writer"))
     | "alert" =>
       match ← parseWait (← field j "wait") with
       | some sp => return .alert (← n "request") sp
@@ -142,7 +155,7 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "presumed" => return .presumed (← n "peer")
     | "sync-to" => return .syncTo (← field j "peer")
     | "protocol-to" => return .protocolTo (← field j "peer")
-    | "delay" => return .delay (← n "attr")
+    | "delay" => return .delay (← n "attr") (← n "delay")
     | "crash" => return .crash (← n "node")
     | "daemon-crash" => return .daemonCrash (← n "node")
     | "hang" => return .hang (← n "node")
@@ -183,8 +196,12 @@ def kindJson : Kind → Json
   | .order n => Json.mkObj [("event", "order"), ("node", toJson n)]
   | .update n a h v w => Json.mkObj [("event", "update"), ("node", toJson n),
       ("attr", toJson a), ("host", toJson h), ("value", toJson v), ("wait", Attrd.syncJson w)]
-  | .updateDelay n a h w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
-      ("attr", toJson a), ("host", toJson h), ("wait", Attrd.syncJson w)]
+  | .updateBoth n a h v d w => Json.mkObj [("event", "update-both"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("value", toJson v), ("delay", toJson d),
+      ("wait", Attrd.syncJson w)]
+  | .updateDelay n a h d w => Json.mkObj [("event", "update-delay"), ("node", toJson n),
+      ("attr", toJson a), ("host", toJson h), ("delay", toJson d), ("wait", Attrd.syncJson w)]
+  | .dampen n a => Json.mkObj [("event", "dampen"), ("node", toJson n), ("attr", toJson a)]
   | .timeout n c => Json.mkObj [("event", "timeout"), ("node", toJson n), ("callid", toJson c)]
   | .electionTimeout n => Json.mkObj [("event", "election-timeout"), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]

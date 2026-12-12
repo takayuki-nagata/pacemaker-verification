@@ -43,6 +43,15 @@ driver, from the command `attrd_updater -n A -Q (-A | -N H)` it was running on t
 more than one, can explain makes the run unsupported. A reply's values are XML attributes,
 unescaped.
 
+Nor does the line of a client's request name the write delay it sets: it comes from the
+command `attrd_updater -B V -d D` or `-Y -d D` the driver was running on that node for that
+attribute (and value), in whole seconds. A request that sets a delay and that no such
+command, or commands with different delays, can explain makes the run unsupported, and so
+does a command that gives `-d` with `-U`. (A delay that something other than the driver gives
+with a plain update is not seen: the model then creates the attribute without it. And a
+request that is logged only after its own command ended, while another command for the same
+attribute and value runs, would get that command's delay.)
+
 A node's lines about itself as a peer are left out (the model's connection stands for
 them). Value `(unset)`, `unset` and `(null)` mean no value (a client's value `unset` or
 `(unset)` makes the run unsupported). A refused update-delay of an attribute the node does
@@ -111,13 +120,13 @@ ELECTION_TIMED_OUT = re.compile(r"^election-attrd timed out")
 PRESUMED = re.compile(r"^Election lost, presuming (\S+) is writer for now$")
 REGEX = re.compile(r"^Setting (\S+) to (.*)$")
 SYNC_TO = re.compile(r"^Syncing values to (.+)$")
-DELAY = re.compile(r"^Update attribute (\S+) (?:delay to |to remove delay)")
+DELAY = re.compile(r"^Update attribute (\S+) (?:delay to (\d+)ms |to remove delay$)")
 QUERY = re.compile(r"^Query arrived from ")
 REPLY_ATTR = re.compile(r"^Reply\s+<build_query_reply\b(.*?)/?>$")
 REPLY_NODE = re.compile(r"^Reply\s+<node\b(.*?)/>$")
 XML_ATTR = re.compile(r'(\w+)="([^"]*)"')
 UNSUPPORTED_TASKS = {"peer-remove", "clear-failure", "refresh", "flush"}
-TASKS = {"update": "update", "update-both": "update", "update-delay": "update-delay",
+TASKS = {"update": "update", "update-both": "update-both", "update-delay": "update-delay",
          "sync-response": "sync-response", "confirm": "confirm"}
 CLIENT_TASKS = {"update", "update-both", "update-delay"}
 
@@ -143,8 +152,45 @@ def query_args(argv: list[str]) -> tuple[str, str | None] | None:
     return opts["-n"], opts.get("-N")
 
 
+def seconds(text: str | None) -> int | None:
+    """A write delay in seconds (`5` or `5s`), or None for another form."""
+    m = re.fullmatch(r"(\d+)s?", text or "")
+    return int(m[1]) if m else None
+
+
+def delay_args(argv: list[str]) -> tuple[str, str | None, int] | None:
+    """The attribute, the value (None for `-Y`) and the write delay in seconds that an
+    `attrd_updater -B` or `-Y` command sets, or None for another command. Raises
+    UnsupportedError for one it cannot read."""
+    if not argv or Path(argv[0]).name != "attrd_updater":
+        return None
+    opts: dict[str, str] = {}
+    for i, a in enumerate(argv):
+        for short, long in (("-n", "--name"), ("-B", "--update-both"), ("-d", "--delay")):
+            if a in (short, long) and i + 1 < len(argv):
+                opts[short] = argv[i + 1]
+            elif a.startswith(long + "="):
+                opts[short] = a.split("=", 1)[1]
+            elif re.match(short + "[^-]", a):
+                opts[short] = a[2:]
+    only = bool({"-Y", "--update-delay"} & set(argv))
+    if not only and "-B" not in opts and "-d" not in opts:
+        return None
+    delay = seconds(opts.get("-d"))
+    if "-n" not in opts or delay is None or only == ("-B" in opts):
+        raise UnsupportedError(f"a write delay the reducer cannot read: {' '.join(argv)}")
+    return opts["-n"], opts.get("-B"), delay
+
+
 def value(text: str) -> str | None:
     return None if text in NO_VALUE else text
+
+
+def running(start: int, end: int | None, t: int) -> bool:
+    """Whether a command of the driver from `start` to `end` (None: never recorded) ran at
+    the log time `t` (all in ns), which is cut to milliseconds."""
+    ms = t // 1_000_000
+    return start // 1_000_000 <= ms and (end is None or ms <= end // 1_000_000)
 
 
 class Reducer:
@@ -158,17 +204,23 @@ class Reducer:
         self.requests = 0
         # (node, start, end or None, attribute, host or None): the driver's queries, in ns
         self.queries: list[tuple[str, int, int | None, str, str | None]] = []
+        # (node, start, end or None, attribute, value or None, seconds): its write delays
+        self.delays: list[tuple[str, int, int | None, str, str | None, int]] = []
 
-    def driver_queries(self, events: list[dict[str, Any]]) -> None:
-        """Collect when the driver was querying which attribute on which node."""
+    def driver_commands(self, events: list[dict[str, Any]]) -> None:
+        """Collect when the driver was querying which attribute on which node, and setting
+        which write delay."""
         ends = {(ev.get("op_id"), ev.get("node")): ev["t"] for ev in events
                 if ev["type"] == "op-end"}
         step_ends = {ev.get("step"): ev["t"] for ev in events if ev["type"] == "step-end"}
         for ev in events:
-            q = query_args(ev.get("argv") or []) if ev["type"] == "op-start" else None
-            if q is not None:
-                self.queries.append((ev["node"], ev["t"], ends.get((ev["op_id"], ev["node"])),
-                                     *q))
+            if ev["type"] == "op-start":
+                argv = ev.get("argv") or []
+                end = ends.get((ev["op_id"], ev["node"]))
+                if (q := query_args(argv)) is not None:
+                    self.queries.append((ev["node"], ev["t"], end, *q))
+                if (d := delay_args(argv)) is not None:
+                    self.delays.append((ev["node"], ev["t"], end, *d))
             elif ev["type"] == "step-start" and ev.get("wait") == "attribute":
                 self.queries.append((ev["node"], ev["t"], step_ends.get(ev["step"]),
                                      ev["name"], ev["host"]))
@@ -190,7 +242,7 @@ class Reducer:
         waits: dict[str, str] = {}  # client -> the sync point it waits for
         clients: dict[str, int] = {}  # client of this process -> the trace's request
         query: dict[str, Any] | None = None
-        pid = None
+        pid, began = None, 0  # `began`: when the pending request was logged, in ns
         for ev in lines:
             if ev.get("pid") != pid:
                 if pending is not None:
@@ -203,6 +255,7 @@ class Reducer:
             if obs is None:
                 pass
             elif obs["kind"] == "client-line":
+                began = ev["t"]
                 pending = {"t": t, "kind": "client", "attr": obs["attr"], "host": obs["host"],
                            "value": obs["value"], "writer": obs["writer"]}
                 out.append(pending)
@@ -219,6 +272,7 @@ class Reducer:
                     if task == "update-delay" and m:
                         pending = {"t": t, "kind": "client", "attr": self.attr(m.group(1)),
                                    "host": self.index[me], "value": None, "writer": None}
+                        began = ev["t"]
                         out.append(pending)
                     else:
                         raise UnsupportedError(f"{me}: a request {task} from a client without a "
@@ -227,7 +281,7 @@ class Reducer:
                 self.requests += 1
                 clients[client] = self.requests
                 pending.update(request=self.requests, wait=waits.pop(client, "no"),
-                               delay=task == "update-delay")
+                               task=task, delay=self.delay_set(me, began, task, pending))
                 pending = None
             elif obs["kind"] in ("alert", "timed-out"):
                 client = obs.pop("client")
@@ -258,13 +312,25 @@ class Reducer:
                 raise UnsupportedError(f"{me}: a query without its reply")
         return out
 
+    def delay_set(self, me: str, t: int, task: str, request: dict[str, Any]) -> int | None:
+        """The write delay in seconds (None for a request that sets none) that the client's
+        `request` of node `me`, logged at `t` (ns), sets: from the driver's commands running
+        there then for its attribute, and its value if it sets one."""
+        if task == "update":
+            return None
+        v = request["value"] if task == "update-both" else None
+        found = {d for (n, start, end, a, x, d) in self.delays
+                 if n == me and a == request["attr"] and x == v and running(start, end, t)}
+        if len(found) != 1:
+            raise UnsupportedError(f"{me}: a request {task} of {request['attr']} for which the "
+                                   f"driver's commands give {len(found)} delays")
+        return found.pop()
+
     def asked(self, me: str, t: int) -> tuple[str, int | None]:
         """The attribute and the host (None for all) of the query node `me` received at `t`
         (ns), from the driver's command or wait step running there then."""
-        ms = t // 1_000_000  # log times are cut to milliseconds
         found = {(a, h) for (n, start, end, a, h) in self.queries
-                 if n == me and start // 1_000_000 <= ms
-                 and (end is None or ms <= end // 1_000_000)}
+                 if n == me and running(start, end, t)}
         if len(found) != 1:
             raise UnsupportedError(f"{me}: a query that {len(found)} commands of the driver "
                                    "explain")
@@ -326,7 +392,10 @@ class Reducer:
             peer = None if m[1] == "all peers" else self.node(m[1])
             return {"t": t, "kind": "sync-to", "peer": peer}
         if m := DELAY.match(msg):
-            return {"t": t, "kind": "delay", "attr": self.attr(m[1])}
+            if m[2] is not None and int(m[2]) % 1000:
+                raise UnsupportedError(f"{me}: a write delay of {m[2]} ms")
+            return {"t": t, "kind": "delay", "attr": self.attr(m[1]),
+                    "delay": int(m[2] or 0) // 1000}
         if QUERY.match(msg):
             return {"t": t, "kind": "query", "values": []}
         if m := REPLY_ATTR.match(msg):
@@ -426,7 +495,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     if not nodes:
         raise UnsupportedError("no nodes")
     r = Reducer(nodes)
-    r.driver_queries(driver)
+    r.driver_commands(driver)
     seqs = []
     for n in nodes:
         lines = [ev for ev in events

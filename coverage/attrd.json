@@ -69,10 +69,10 @@
   ],
   "fault_model": ["delay", "partition", "hang", "crash-reboot", "daemon-crash"],
   "out_of_scope": [
-    "writing attributes to the CIB, dampening, and the write delay",
+    "writing attributes to the CIB, and how long an attribute's write delay (dampening) lasts: in the model it may end at any time, which matters only where it starts an election",
     "in the election of the writer (lib/cluster/election.c), the comparison of the nodes' CPU time (in the model, either of two candidates may win) and the detection of election storms",
     "Pacemaker Remote nodes, regular expressions and several attributes in one request, clearing failures, refresh, and the details of queries over IPC",
-    "timers other than the confirmation timeout of --wait=cluster, which fires nondeterministically, and the election's timeout, which in the model fires only when the running nodes have nothing left to process and no node is starting",
+    "timers other than the confirmation timeout of --wait=cluster and the write delays, which fire nondeterministically, and the election's timeout, which in the model fires only when the running nodes have nothing left to process and no node is starting",
     "fence-failure and agent-failure, which do not concern the attribute manager",
     "the liveness of the attribute manager (that values are eventually synchronized)"
   ]

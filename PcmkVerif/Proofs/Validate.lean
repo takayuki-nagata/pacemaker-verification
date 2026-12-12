@@ -25,8 +25,10 @@ inductive Accepted {S K E C : Type} (v : Validator S K E C) : S → C → Prop
       Accepted v s c
   | skip {s c c'} : c' ∈ v.skip c s → Accepted v s c' → Accepted v s c
 
-/-- A witness that the replay accepts is a run that the monitor accepts. -/
-theorem checkWitness_sound {S K E C : Type} [DecidableEq K] (v : Validator S K E C) :
+/-- A witness that the replay accepts is a run that the monitor accepts, if what `enabled`
+accepts are kinds of the system. -/
+theorem checkWitness_sound {S K E C : Type} (v : Validator S K E C)
+    (he : ∀ s k, v.enabled s k = true → k ∈ v.kinds s) :
     ∀ (w : List (Move K)) (s : S) (c : C), checkWitness v s c w = true → Accepted v s c
   | [], s, c, h => .done (by simpa [checkWitness] using h)
   | .step k i :: w, s, c, h => by
@@ -37,8 +39,8 @@ theorem checkWitness_sound {S K E C : Type} [DecidableEq K] (v : Validator S K E
       · rename_i e t hi
         split at h
         · rename_i c' hc
-          refine .step ?_ hc (checkWitness_sound v w t c' h)
-          exact List.mem_flatMap.mpr ⟨k, hk, List.mem_of_getElem? hi⟩
+          refine .step ?_ hc (checkWitness_sound v he w t c' h)
+          exact List.mem_flatMap.mpr ⟨k, he s k hk, List.mem_of_getElem? hi⟩
         · exact absurd h (by simp)
       · exact absurd h (by simp)
     · exact absurd h (by simp)
@@ -46,7 +48,7 @@ theorem checkWitness_sound {S K E C : Type} [DecidableEq K] (v : Validator S K E
     simp only [checkWitness] at h
     split at h
     · rename_i c' hi
-      exact .skip (List.mem_of_getElem? hi) (checkWitness_sound v w s c' h)
+      exact .skip (List.mem_of_getElem? hi) (checkWitness_sound v he w s c' h)
     · exact absurd h (by simp)
 
 end PcmkVerif.Proofs.Validate
@@ -60,6 +62,52 @@ trace's bounds. -/
 theorem validator_next (tr : Trace) (s : State) : (validator tr).next s = next tr.bounds s := by
   simp [Validator.next, validator, validatorWith, next, nextRaw, List.map_flatMap]
 
+/-- Every kind that `enabled` accepts is one of the cluster's. -/
+theorem enabled_mem (b : Bounds) (s : State) (k : Kind) (h : enabled b s k = true) :
+    k ∈ kinds b s := by
+  have client : k ∈ clientKinds b s → k ∈ kinds b s := by
+    intro hc
+    simp only [kinds, kindsWith, List.mem_append]
+    simp [hc]
+  have other : k ∈ kindsWith [] b s → k ∈ kinds b s := by
+    simp only [kinds, kindsWith, List.mem_append, List.not_mem_nil, or_false]
+    intro h
+    simp only [or_assoc] at h ⊢
+    rcases h with h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inr h))
+  have wait (w : Option SyncPoint) : w ∈ [none, some .local, some .cluster] := by
+    rcases w with _ | _ | _ <;> simp
+  have attr (a n : Nat) (h1 : 1 ≤ a) (h2 : a ≤ n) : ∃ x, x < n ∧ x + 1 = a :=
+    ⟨a - 1, by omega, by omega⟩
+  cases k with
+  | update n a o v w =>
+    simp only [enabled, clientTarget, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at h
+    obtain ⟨⟨hb, ⟨⟨⟨hn, hr⟩, h1⟩, h2⟩, hh⟩, hv⟩ := h
+    obtain ⟨x, hx, rfl⟩ := attr a b.attrs h1 h2
+    refine client (List.mem_append_left _ (List.mem_append_left _ ?_))
+    simp only [hb, ite_false, List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_range]
+    exact ⟨n, ⟨hn, hr⟩, x, hx, o, hh, v, hv, w, wait w, rfl⟩
+  | updateBoth n a o v d w =>
+    simp only [enabled, clientTarget, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at h
+    obtain ⟨⟨⟨hb, ⟨⟨⟨hn, hr⟩, h1⟩, h2⟩, hh⟩, hv⟩, hd⟩ := h
+    obtain ⟨x, hx, rfl⟩ := attr a b.attrs h1 h2
+    refine client (List.mem_append_left _ (List.mem_append_right _ ?_))
+    simp only [hb, ite_false, List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_range]
+    exact ⟨n, ⟨hn, hr⟩, x, hx, o, hh, v, hv, d, hd, w, wait w, rfl⟩
+  | updateDelay n a o d w =>
+    simp only [enabled, clientTarget, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at h
+    obtain ⟨⟨hb, ⟨⟨⟨hn, hr⟩, h1⟩, h2⟩, hh⟩, hd⟩ := h
+    obtain ⟨x, hx, rfl⟩ := attr a b.attrs h1 h2
+    refine client (List.mem_append_right _ ?_)
+    simp only [hb, ite_false, List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_range]
+    exact ⟨n, ⟨hn, hr⟩, x, hx, o, hh, d, hd, w, wait w, rfl⟩
+  | _ => exact other (of_decide_eq_true h)
+
 /-- A trace the replay accepts with a witness is made by a run of the model from every node
 down, within the trace's bounds: each move is a transition of `next tr.bounds` (by
 `validator_next`) whose observations the monitor consumed in order, or a query it checked,
@@ -67,6 +115,6 @@ and at the end the whole trace is consumed. -/
 theorem checkWitness_accepts (tr : Trace) (w : List (Move Kind))
     (h : checkWitness (validator tr) tr.start.1 tr.start.2 w = true) :
     Accepted (validator tr) tr.start.1 tr.start.2 :=
-  checkWitness_sound (validator tr) w _ _ h
+  checkWitness_sound (validator tr) (enabled_mem tr.bounds) w _ _ h
 
 end PcmkVerif.Proofs.Attrd

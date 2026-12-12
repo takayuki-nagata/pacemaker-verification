@@ -60,11 +60,14 @@ its inbox, and learns that the others are lost only from its inbox), a part spli
 (finding F-0002) is taken to crash the attribute manager, outside the budget.
 
 **Clients** send updates to running nodes (`update`): set or delete one attribute for one
-node, waiting for nothing, the local or the cluster sync point; or change only its write
-delay (`updateDelay`, which sets no value; a node that knows the attribute may or may not
-see its delay change, and a change makes sure there is a writer). A client gets its answer
-and closes its connection in the same step; a client whose node crashes gets no answer.
-Sync responses also carry write delays, which the model leaves out.
+node, waiting for nothing, the local or the cluster sync point; with a write delay for the
+attribute as well (`updateBoth`); or change only its write delay (`updateDelay`, which sets
+no value). A client gets its answer and closes its connection in the same step; a client
+whose node crashes gets no answer.
+
+**Write delays** matter to the model only because a changed delay, or a changed value whose
+delay is over, makes a node that knows no writer start an election. The end of a delay is a
+step (`dampen`) where it does; it may come at any time, as no other timer bounds it.
 
 The initial state is a settled cluster whose nodes have exchanged their protocol versions,
 with node 0 the writer (any other node would do: the nodes are symmetric). Trace validation
@@ -101,8 +104,11 @@ structure Bounds where
   nodes : Nat := 3
   attrs : Nat := 1
   clientOps : Nat := 2
-  /-- Requests that change only the write delay, besides `clientOps`. -/
+  /-- Requests that change only the write delay, besides `clientOps`; none without `delays`. -/
   delayOps : Nat := 0
+  /-- The write delays, in seconds, that clients may set (with a value, within `clientOps`,
+  or without, within `delayOps`). -/
+  delays : List Nat := []
   crashReboot : Nat := 0
   hang : Nat := 0
   partition : Nat := 0
@@ -137,9 +143,13 @@ inductive Action where
   | order (node : NodeId)
   | update (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val)
       (wait : Option SyncPoint)
-  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
+  | updateBoth (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val) (delay : Nat)
+      (wait : Option SyncPoint)
+  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (delay : Nat)
+      (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
   | electionTimeout (node : NodeId)
+  | dampen (node : NodeId) (attr : AttrId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId)
   | connect (node : NodeId)
@@ -160,8 +170,7 @@ structure Event where
   /-- For a split of the membership: the nodes that missed the latest messages of the
   nodes they parted from, and how many. -/
   dropped : List (NodeId × Nat) := []
-  /-- For the delivery of an update-delay request, whether the delay changed; of another
-  node's vote, whether the node lost to it (see `Ctx`). -/
+  /-- For the delivery of another node's vote, whether the node lost to it (see `Ctx`). -/
   choice : Bool := false
   /-- What the step logged (`Note`), on the node that took it. -/
   notes : List Note := []
@@ -368,9 +377,13 @@ inductive Kind where
   | order (node : NodeId)
   | update (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val)
       (wait : Option SyncPoint)
-  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (wait : Option SyncPoint)
+  | updateBoth (node : NodeId) (attr : AttrId) (host : NodeId) (value : Option Val) (delay : Nat)
+      (wait : Option SyncPoint)
+  | updateDelay (node : NodeId) (attr : AttrId) (host : NodeId) (delay : Nat)
+      (wait : Option SyncPoint)
   | timeout (node : NodeId) (callid : Nat)
   | electionTimeout (node : NodeId)
+  | dampen (node : NodeId) (attr : AttrId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId)
   | connect (node : NodeId)
@@ -380,7 +393,13 @@ inductive Kind where
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
   | daemonCrash (node : NodeId)
-  deriving BEq, Hashable, Repr, DecidableEq
+  deriving Hashable, Repr, DecidableEq
+
+/-- The values a client's request may set in `s`, or none to delete.
+
+upstream: none (the transition relation of the model) -/
+def clientValues (bounds : Bounds) (s : State) : List (Option Val) :=
+  (if bounds.values.isEmpty then [s.requests.length + 1] else bounds.values).map some ++ [none]
 
 /-- The kinds of client requests enabled in `s`: every request the bounds allow.
 
@@ -388,16 +407,20 @@ upstream: none (the transition relation of the model) -/
 def clientKinds (bounds : Bounds) (s : State) : List Kind :=
   let ids := nodeIds bounds.nodes
   let running := ids.filter s.running
-  let values := (if bounds.values.isEmpty then [s.requests.length + 1] else bounds.values).map
-    some ++ [none]
+  let values := clientValues bounds s
   let updates := if s.budget.clientOps = 0 then [] else
     running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
       values.flatMap fun v => [none, some .local, some .cluster].map fun w =>
         Kind.update n (a + 1) h v w
+  let boths := if s.budget.clientOps = 0 then [] else
+    running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
+      values.flatMap fun v => bounds.delays.flatMap fun d =>
+        [none, some .local, some .cluster].map fun w => Kind.updateBoth n (a + 1) h v d w
   let delayUpdates := if s.budget.delayOps = 0 then [] else
     running.flatMap fun n => (List.range bounds.attrs).flatMap fun a => ids.flatMap fun h =>
-      [none, some .local, some .cluster].map fun w => Kind.updateDelay n (a + 1) h w
-  updates ++ delayUpdates
+      bounds.delays.flatMap fun d =>
+        [none, some .local, some .cluster].map fun w => Kind.updateDelay n (a + 1) h d w
+  updates ++ boths ++ delayUpdates
 
 /-- The kinds of events enabled in `s`, with `clients` for those of client requests.
 
@@ -413,6 +436,7 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
     s.nodes.all fun n => n.status != .joining && n.status != .connected
   let elections := if !idle then [] else
     running.filter (fun n => (s.node n).election = .inProgress) |>.map .electionTimeout
+  let dampens := running.flatMap fun n => (s.node n).electingTimers.map (Kind.dampen n)
   let crashes := if s.budget.crashReboot = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down) |>.map .crash
   let boots := ids.filter (fun n => (s.node n).status = .down) |>.flatMap fun n =>
@@ -428,7 +452,7 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
       .daemonCrash
-  delivers ++ orders ++ clients ++ timeouts ++ elections ++ crashes ++ boots ++
+  delivers ++ orders ++ clients ++ timeouts ++ elections ++ dampens ++ crashes ++ boots ++
     connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
 
 /-- The kinds of events enabled in `s` (each of which `gen` may still find without
@@ -437,6 +461,29 @@ transitions).
 upstream: none (the transition relation of the model) -/
 def kinds (bounds : Bounds) (s : State) : List Kind :=
   kindsWith (clientKinds bounds s) bounds s
+
+/-- Whether a client may send node `n` a request about `attr` of `host`.
+
+upstream: none (the transition relation of the model) -/
+def clientTarget (bounds : Bounds) (s : State) (n : NodeId) (attr : AttrId) (host : NodeId) :
+    Bool :=
+  (nodeIds bounds.nodes).contains n && s.running n && decide (1 ≤ attr) &&
+    decide (attr ≤ bounds.attrs) && (nodeIds bounds.nodes).contains host
+
+/-- Whether `k` is one of `kinds`, without listing the client requests, which are many when
+the bounds have many values.
+
+upstream: none (the transition relation of the model) -/
+def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool :=
+  match k with
+  | .update n a h v _ =>
+    s.budget.clientOps != 0 && clientTarget bounds s n a h && (clientValues bounds s).contains v
+  | .updateBoth n a h v d _ =>
+    s.budget.clientOps != 0 && clientTarget bounds s n a h && (clientValues bounds s).contains v &&
+      bounds.delays.contains d
+  | .updateDelay n a h d _ =>
+    s.budget.delayOps != 0 && clientTarget bounds s n a h && bounds.delays.contains d
+  | k => decide (k ∈ kindsWith [] bounds s)
 
 /-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
 a way `gen` relies on; `kinds` decides which kinds are).
@@ -447,10 +494,8 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
     match (s.node n).inbox with
     | d :: rest =>
       let s' := s.setNode n { s.node n with inbox := rest }
-      -- An update-delay request may or may not change the delay the node has, and the node
-      -- may or may not lose to another node's vote (see `Ctx`).
+      -- The node may or may not lose to another node's vote (see `Ctx`).
       let choices := match d with
-        | .msg _ (.update (.delay ..) ..) _ => [false, true]
         | .msg src (.vote _) _ => if src != n && (s.node n).peers.contains src
             then [false, true] else [false]
         | _ => [false]
@@ -467,21 +512,32 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
     let s' := { s with requests := s.requests ++ [r], budget := b }
     let (t, acks, notes) := s'.run n (clientUpdate id a h v w)
     [({ action := .update n a h v w, acks, notes }, t)]
-  | .updateDelay n a h w =>
+  | .updateBoth n a h v d w =>
+    let id := s.requests.length + 1
+    let stable := if w = some .cluster then (s.partOf n).filter s.running else []
+    let r : Request := { id, origin := n, attr := a, host := h, value := v, wait := w, stable }
+    let b := { s.budget with clientOps := s.budget.clientOps - 1 }
+    let s' := { s with requests := s.requests ++ [r], budget := b }
+    let (t, acks, notes) := s'.run n (clientUpdate id a h v w (some d))
+    [({ action := .updateBoth n a h v d w, acks, notes }, t)]
+  | .updateDelay n a h d w =>
     let id := s.requests.length + 1
     let stable := if w = some .cluster then (s.partOf n).filter s.running else []
     let r : Request := { id, origin := n, attr := a, host := h, value := none, wait := w,
                          delay := true, stable }
     let b := { s.budget with delayOps := s.budget.delayOps - 1 }
     let s' := { s with requests := s.requests ++ [r], budget := b }
-    let (t, acks, notes) := s'.run n (clientUpdateDelay id a h w)
-    [({ action := .updateDelay n a h w, acks, notes }, t)]
+    let (t, acks, notes) := s'.run n (clientUpdateDelay id a h d w)
+    [({ action := .updateDelay n a h d w, acks, notes }, t)]
   | .timeout n c =>
     let (t, acks, notes) := s.run n (confirmationTimeout c)
     [({ action := .timeout n c, acks, notes }, t)]
   | .electionTimeout n =>
     let (t, acks, notes) := s.run n electionTimeout
     [({ action := .electionTimeout n, acks, notes }, t)]
+  | .dampen n a =>
+    let (t, acks, notes) := s.run n (dampenExpired a)
+    [({ action := .dampen n a, acks, notes }, t)]
   | .crash n =>
     (s.cuts ((s.partOf n).erase n) [n]).map fun (t, d) =>
       let t := t.stop n
@@ -574,13 +630,14 @@ def State.query (s : State) (n : NodeId) (a : AttrId) (h : NodeId) : Option Val 
   (findEntry (s.node n).values a h).bind (·.current)
 
 /-- Whether the cluster has settled: every node that is not down runs, in one part, with an
-empty inbox and no election in progress, so that only a new request or fault can change it.
+empty inbox, no election in progress and no write delay whose end would start one, so that
+only a new request or fault can change it.
 
 upstream: none (the model's notion of `Spec.Attrd.Snapshot.settled`) -/
 def State.settled (s : State) : Bool :=
   s.nodes.all (fun n => (n.status = .running || n.status = .down) && n.inbox.isEmpty &&
     n.outbox.isEmpty &&
-    n.election != .inProgress) &&
+    n.election != .inProgress && (n.status = .down || n.electingTimers.isEmpty)) &&
     s.parts.length ≤ 1
 
 /-- The running nodes.

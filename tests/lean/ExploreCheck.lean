@@ -173,7 +173,7 @@ def pending : State :=
 -- the member, but processes nothing until it starts. It then connects (its protocol message
 -- to itself, without a node) and starts (its broadcast); the member may answer the join
 -- before either.
-def crashBounds : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1, delayOps := 1 }
+def crashBounds : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1 }
 
 /-- The first step that passes `p`, after which corosync orders what was sent. -/
 def stepTo (b : Bounds) (s : State) (p : Action → Bool) : Option State :=
@@ -236,12 +236,12 @@ def allHostsNode : Node := (runOn 0 { values := [{ attr := 0, host := 0, value :
 -- A request that changes only the delay: refused without a broadcast when the node does not
 -- know the attribute; otherwise broadcast, changing no value on the peer but answering a
 -- local waiter whose key matches.
-#guard (runOn 0 {} (clientUpdateDelay 1 1 0 none)).2.sends.length == 0
-#guard (runOn 0 {} (clientUpdateDelay 1 1 0 none)).2.acks == [(1, true)]
-#guard (runOn 0 { attrs := [1] } (clientUpdateDelay 1 1 0 (some .local))).2.sends ==
-  [(none, .update (.delay 1 0) (some 1) (some .local) false false)]
+#guard (runOn 0 {} (clientUpdateDelay 1 1 0 2 none)).2.sends.length == 0
+#guard (runOn 0 {} (clientUpdateDelay 1 1 0 2 none)).2.acks == [(1, true)]
+#guard (runOn 0 { attrs := [1] } (clientUpdateDelay 1 1 0 2 (some .local))).2.sends ==
+  [(none, .update (.delay 1 0 2) (some 1) (some .local) false false)]
 def delayed : Node × Out := runOn 0 { waitlist := [{ key := 1, syncPoint := .local, request := 7 }] }
-  (peerUpdate 0 (.delay 1 0) (some 1) (some .local) false)
+  (peerUpdate 0 (.delay 1 0 2) (some 1) (some .local) false)
 #guard delayed.1.values.isEmpty && delayed.1.attrs.isEmpty && delayed.2.acks == [(7, true)]
 
 -- Elections (lib/cluster/election.c), one message at a time on node 0 of three nodes.
@@ -336,18 +336,79 @@ def stuck : State := lostBehind.setNode 1 { election := .lost }
 -- A frozen node's unprocessed messages do not keep the timer from expiring.
 #guard timeouts (stuck.setNode 1 { status := .hung, inbox := [.lost 0] }) == [(0, .won, some 0)]
 #guard timeouts (initial { nodes := 2 }) == []
--- It does not expire while a node is starting.
+-- Nor while a node is starting.
 #guard timeouts (stuck.setNode 1 { status := .joining }) == []
 #guard timeouts (stuck.setNode 1 { status := .connected }) == []
--- An update-delay request reaching a node that knows the attribute: two outcomes, and only a
--- changed delay starts an election (no writer known here).
-def delayAt : State :=
-  { nodes := [{ attrs := [1], inbox := [.msg 0 (.update (.delay 1 0) none none false false) false] }],
-    parts := [[0]], views := [[0]], budget := {} }
-#guard ((next { nodes := 1 } delayAt).filterMap fun (e, t) => match e.action with
-  | .deliver .. => some (t.node 0).election | _ => none) == [.none, .inProgress]
-#guard ((next { nodes := 1 } delayAt).filterMap fun (e, _) =>
-  if e.action matches .deliver .. then some e.choice else none) == [false, true]
+-- Write delays (attrd_attributes.c): node 0 knows attribute 1 and no writer, and no election
+-- is in progress, so whatever writes the attribute starts one.
+def knows (delays : List (AttrId × Nat)) (timers : List AttrId := []) : Node :=
+  { attrs := [1], delays, timers, peers := [0] }
+/-- After an update from node 1: the delays, the timers, whether an election started, and
+what was logged but for the election's lines. -/
+def updated (n : Node) (m : Msg) : List (AttrId × Nat) × List AttrId × Bool × List Note :=
+  let (n, out) := runOn 0 n (peerMessage 1 m)
+  (n.delays, n.timers, n.election == .inProgress, out.notes.filter fun
+    | .electionStarted | .voteStarted _ => false | _ => true)
+def upd (b : Body) : Msg := .update b none none false false
+def val (v : Option Val) (delay : Nat := 0) : ValueXml :=
+  { attr := 1, host := 1, value := v, delay }
+-- A changed delay is logged and writes at once; the same one does nothing.
+#guard updated (knows [(1, 2)] [1]) (upd (.delay 1 1 3)) == ([(1, 3)], [], true, [.delay 1 3])
+#guard updated (knows [(1, 2)] [1]) (upd (.delay 1 1 0)) == ([], [], true, [.delay 1 0])
+#guard updated (knows [(1, 2)] [1]) (upd (.delay 1 1 2)) == ([(1, 2)], [1], false, [])
+-- Of an attribute the node does not know, nothing.
+#guard updated ({ peers := [0] } : Node) (upd (.delay 1 1 3)) == ([], [], false, [])
+-- A changed value waits for the delay, if there is one; an unchanged one starts no timer.
+#guard updated (knows []) (upd (.single (val (some 7)))) == ([], [], true, [.set 1 1 none (some 7)])
+#guard updated (knows [(1, 2)]) (upd (.single (val (some 7)))) ==
+  ([(1, 2)], [1], false, [.set 1 1 none (some 7)])
+#guard updated (knows [(1, 2)]) (upd (.single (val none))) == ([(1, 2)], [], false, [.same 1 1 none])
+-- The delay of a plain update counts only when it creates the attribute, which logs nothing.
+#guard updated (knows [(1, 2)]) (upd (.single (val (some 7) 5))) ==
+  ([(1, 2)], [1], false, [.set 1 1 none (some 7)])
+#guard updated ({ peers := [0] } : Node) (upd (.single (val (some 7) 5))) ==
+  ([(1, 5)], [1], false, [.set 1 1 none (some 7)])
+#guard updated ({ peers := [0] } : Node) (upd (.both (val (some 7) 5))) ==
+  ([(1, 5)], [1], false, [.set 1 1 none (some 7)])
+-- With update-both, the delay changes before the value.
+#guard updated (knows [(1, 2)]) (upd (.both (val (some 7) 5))) ==
+  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7)])
+-- So it does with each value of a sync response, which carries the sender's delays.
+#guard updated (knows [(1, 2)]) (.syncResponse [val (some 7) 5] false) ==
+  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7)])
+def held : Entry := { attr := 1, host := 0, value := { current := some 7, fromPeer := true } }
+#guard (runOn 0 { (knows [(1, 2)]) with values := [held] } (peerSync none)).2.sends ==
+  [(none, .syncResponse [{ attr := 1, host := 0, value := some 7, delay := 2 }] false)]
+-- Delays are kept sorted by attribute.
+#guard (({ delays := [(1, 2), (3, 4)] } : Node).setDelay 2 9).delays == [(1, 2), (2, 9), (3, 4)]
+
+-- The end of a delay is a step where it starts an election, and only there.
+def waits (n : Node) : List (AttrId × Election) :=
+  (next { nodes := 1 } { nodes := [n], parts := [[0]], views := [[0]], budget := {} }).filterMap
+    fun (e, t) => match e.action with | .dampen 0 a => some (a, (t.node 0).election) | _ => none
+#guard waits (knows [(1, 2)] [1]) == [(1, .inProgress)]
+#guard waits (knows [(1, 2)]) == []
+#guard waits { (knows [(1, 2)] [1]) with writer := some 0, election := .won } == []
+#guard waits { (knows [(1, 2)] [1]) with writer := some 1, election := .lost } == []
+#guard waits { (knows [(1, 2)] [1]) with election := .inProgress } == []
+#guard (runOn 0 (knows [(1, 2)] [1]) (dampenExpired 1)).1.timers == []
+-- A cluster in which it would is not settled.
+def oneNode (n : Node) : State := { nodes := [n], parts := [[0]], views := [[0]], budget := {} }
+#guard !(oneNode (knows [(1, 2)] [1])).settled && (oneNode (knows [(1, 2)])).settled
+
+-- `enabled` decides membership in `kinds`.
+def enabledAgrees (b : Bounds) (s : State) (others : List Kind) : Bool :=
+  (kinds b s).all (enabled b s) && others.all fun k => enabled b s k == (kinds b s).contains k
+def delayBounds : Bounds :=
+  { nodes := 2, clientOps := 1, delayOps := 1, delays := [0, 1], crashReboot := 1 }
+def strangers : List Kind := [.update 0 1 0 (some 2) none, .update 2 1 0 none none,
+  .update 0 0 0 none none, .update 0 2 0 none none, .update 0 1 2 none none, .updateBoth 0 1 0 none 2 none,
+  .updateDelay 0 1 0 2 none, .deliver 0, .crash 0, .hang 0]
+#guard (kinds delayBounds (initial delayBounds)).any (· matches .updateDelay ..)
+#guard enabledAgrees delayBounds (initial delayBounds) strangers
+#guard enabledAgrees delayBounds (initialDown delayBounds) strangers
+#guard enabledAgrees delayBounds { (initial delayBounds) with budget := { clientOps := 0 } } strangers
+#guard strangers.filter (enabled delayBounds (initial delayBounds)) == [.crash 0]
 -- An attribute manager may crash again while it starts.
 #guard (joined.map fun s => (next crashBounds { s with budget := { s.budget with daemonCrash := 1 } }).any
   fun (e, _) => e.action matches .daemonCrash 1) == some true
