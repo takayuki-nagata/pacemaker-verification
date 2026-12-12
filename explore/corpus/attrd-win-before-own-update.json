@@ -1,0 +1,346 @@
+{
+ "class": "model-bug",
+ "campaign": "C-0019",
+ "note": "The abstract election let node 0 win while its own earlier update was still in its inbox. In Pacemaker the writer wins again only when it processes the no-vote of the respawned node, which corosync orders after that update, so its synchronization includes the update. Fixed by having the losing node send the winner a no-vote and enabling the win only once no no-vote is pending in the winner's inbox. After the fix the same bounds give no violation of agreement.",
+ "events": [
+  {
+   "answers": [
+    {
+     "ok": true,
+     "request": 1
+    }
+   ],
+   "attr": 1,
+   "event": "update",
+   "host": 0,
+   "node": 0,
+   "value": 1,
+   "wait": "no"
+  },
+  {
+   "answers": [],
+   "event": "daemon-crash",
+   "node": 1
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "joined": 0
+   },
+   "event": "deliver",
+   "node": 1
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "from": 1,
+    "message": {
+     "callid": null,
+     "confirm": false,
+     "task": "update",
+     "value": {
+      "attr": 0,
+      "host": 1,
+      "value": 0
+     },
+     "wait": "no",
+     "writer": false
+    }
+   },
+   "event": "deliver",
+   "node": 1
+  },
+  {
+   "answers": [],
+   "event": "lose",
+   "node": 1
+  },
+  {
+   "answers": [],
+   "event": "win",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "from": 0,
+    "message": {
+     "callid": null,
+     "confirm": false,
+     "task": "update",
+     "value": {
+      "attr": 1,
+      "host": 0,
+      "value": 1
+     },
+     "wait": "no",
+     "writer": true
+    }
+   },
+   "event": "deliver",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "process_gone": 1
+   },
+   "event": "deliver",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "from": 1,
+    "message": {
+     "callid": null,
+     "confirm": false,
+     "task": "update",
+     "value": {
+      "attr": 0,
+      "host": 1,
+      "value": 0
+     },
+     "wait": "no",
+     "writer": false
+    }
+   },
+   "event": "deliver",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "direct": true,
+    "from": 1,
+    "message": {
+     "callid": null,
+     "confirm": false,
+     "task": "update",
+     "value": {
+      "attr": 0,
+      "host": 1,
+      "value": 0
+     },
+     "wait": "no",
+     "writer": false
+    }
+   },
+   "event": "deliver",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "from": 0,
+    "message": {
+     "task": "sync-response",
+     "values": [
+      {
+       "attr": 0,
+       "host": 0,
+       "value": 0
+      },
+      {
+       "attr": 0,
+       "host": 1,
+       "value": 0
+      }
+     ],
+     "writer": true
+    }
+   },
+   "event": "deliver",
+   "node": 0
+  },
+  {
+   "answers": [],
+   "delivery": {
+    "from": 0,
+    "message": {
+     "task": "sync-response",
+     "values": [
+      {
+       "attr": 0,
+       "host": 0,
+       "value": 0
+      },
+      {
+       "attr": 0,
+       "host": 1,
+       "value": 0
+      }
+     ],
+     "writer": true
+    }
+   },
+   "event": "deliver",
+   "node": 1
+  }
+ ],
+ "last": {
+  "nodes": [
+   {
+    "election": "won",
+    "expected": [],
+    "inbox": [],
+    "protocol_peers": [
+     0,
+     1
+    ],
+    "status": "running",
+    "values": [
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 0,
+      "value": 0
+     },
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 1,
+      "value": 0
+     },
+     {
+      "attr": 1,
+      "from_peer": true,
+      "host": 0,
+      "value": 1
+     }
+    ],
+    "waitlist": [],
+    "writer": 0
+   },
+   {
+    "election": "lost",
+    "expected": [],
+    "inbox": [],
+    "protocol_peers": [
+     0,
+     1
+    ],
+    "status": "running",
+    "values": [
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 0,
+      "value": 0
+     },
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 1,
+      "value": 0
+     }
+    ],
+    "waitlist": [],
+    "writer": 0
+   }
+  ],
+  "parts": [
+   [
+    0,
+    1
+   ]
+  ],
+  "requests": [
+   {
+    "attr": 1,
+    "host": 0,
+    "id": 1,
+    "node": 0,
+    "stable": [],
+    "value": 1,
+    "wait": "no"
+   }
+  ],
+  "undefined_behaviour": false,
+  "views": [
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    1
+   ]
+  ]
+ },
+ "property": "agreement",
+ "start": {
+  "nodes": [
+   {
+    "election": "won",
+    "expected": [],
+    "inbox": [],
+    "protocol_peers": [
+     0,
+     1
+    ],
+    "status": "running",
+    "values": [
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 0,
+      "value": 0
+     },
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 1,
+      "value": 0
+     }
+    ],
+    "waitlist": [],
+    "writer": 0
+   },
+   {
+    "election": "lost",
+    "expected": [],
+    "inbox": [],
+    "protocol_peers": [
+     0,
+     1
+    ],
+    "status": "running",
+    "values": [
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 0,
+      "value": 0
+     },
+     {
+      "attr": 0,
+      "from_peer": true,
+      "host": 1,
+      "value": 0
+     }
+    ],
+    "waitlist": [],
+    "writer": 0
+   }
+  ],
+  "parts": [
+   [
+    0,
+    1
+   ]
+  ],
+  "requests": [],
+  "undefined_behaviour": false,
+  "views": [
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    1
+   ]
+  ]
+ }
+}

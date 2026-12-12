@@ -5,13 +5,14 @@ A Lean 4 specification, executable model and proofs of parts of
 implementation by differential testing.
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
-tested. The cluster's daemons are checked on a multi-node test bed but not modeled yet. See
-"Current claims" in `docs/METHODOLOGY.md`.
+tested. The attribute manager (pacemaker-attrd) is modeled, specified and explored within
+small bounds. The cluster's daemons are checked on a multi-node test bed. See "Current
+claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
 - **proved** (by the Lean kernel): the model satisfies the specification;
-- **explored** (exhaustive enumeration, planned for the daemons; none yet): the model
+- **explored** (exhaustive enumeration, so far for the attribute manager): the model
   satisfies a property in every state reachable within stated bounds;
 - **tested** (differential tests; trace validation is planned): the model agrees with
   Pacemaker 2.1.11 on the inputs that were run;

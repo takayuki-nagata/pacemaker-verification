@@ -14,8 +14,9 @@
 For the daemons, which react to messages, timers, client commands and faults on several
 nodes, the model is to be a transition system: a global state made of every node's local
 state, the messages in flight and the membership, and one step per event. The
-specification will then state properties of the reachable states and of the runs. No such
-model exists yet; this section and the next ones say how it will be claimed and checked.
+specification states properties of the reachable states and of the runs. The attribute
+manager has such a model (`PcmkVerif.Model.Attrd`); this section and the next ones say how
+it is claimed and checked.
 
 Keeping the specification apart from the model is deliberate: a model copied from the C
 code reproduces the code's bugs, and a proof that "the model does what the model does"
@@ -37,13 +38,12 @@ input. Trusted base:
 
 ## What is explored
 
-No exploration has been made yet. An exploration enumerates every state of a model
-reachable within stated bounds (for example 3 nodes, 12 steps, 2 client requests, one
-partition and one hang) and checks stated properties of each state or, for bounded
-properties of runs, of each run. A complete exploration supports the claim: the model
-satisfies the property in every state (or run) reachable within those bounds. It says
-nothing beyond them. Only complete enumerations count; random walks find bugs but support
-no claim.
+An exploration enumerates every state of a model reachable within stated bounds (for example
+3 nodes, 12 steps, 2 client requests, one partition and one hang) and checks stated
+properties of each state or, for bounded properties of runs, of each run. A complete
+exploration supports the claim: the model satisfies the property in every state (or run)
+reachable within those bounds. It says nothing beyond them. Only complete enumerations
+count; random walks find bugs but support no claim.
 
 The explorer is a `Model`-layer program under the same rules (total, computable, no
 forbidden constructs), but its verdict comes from running compiled code, not from the
@@ -51,7 +51,19 @@ kernel. The trusted base of an explored claim therefore adds the explorer's code
 compiler and runtime, the C compiler that builds them, and the record of the run (bounds,
 `complete`, number of states), which the inventory (`scripts/inventory/`) checks for shape
 only. A
-property that matters is proved where possible.
+property that matters is proved where possible. That the explorer visits every reachable
+state is not proved.
+
+An exploration checks Boolean properties of states and steps. For the attribute manager,
+`PcmkVerif.Proofs.Attrd` proves that each check, where it succeeds, establishes the
+statement of `PcmkVerif.Spec.Attrd` it stands for; the converse is not proved, so a
+counterexample is read by hand before it is triaged. An explored claim also rests on the
+model's abstractions, which are part of its trusted base: the election of the writer is
+abstract (a node wins or loses rather than exchanging votes), corosync's guarantees hold by
+construction (a broadcast reaches every member of the sender's part in one step, and at a
+split each group misses the same last broadcasts), and the parameter `stable` of
+`Spec.Attrd.WaitClusterStable` is a ghost of the model. The module documentation of
+`PcmkVerif.Model.Attrd` states them.
 
 Which method a property gets depends on its kind:
 
@@ -101,6 +113,8 @@ A run is judged by these checks:
 - no unexpected daemon exit;
 - no log line that means an internal error;
 - after the cluster settles, one DC and equal CIBs and attribute values on every node;
+- an `attrd_updater --wait=local` client is answered only while its node applies an update
+  of its own (`wait-local`);
 - no primitive active on two nodes at once.
 
 The last check rests on the test bed's fencing, which really powers the fenced node off.
@@ -207,9 +221,76 @@ Not covered (as `out_of_scope` in `coverage/scores.json`): how the scheduler set
 `yellow` and `green` from the node health options (they are inputs here), strings that are
 not ASCII or contain NUL, and integers beyond a C `int`.
 
+### The attribute manager (`daemons/attrd/`)
+
+Modeled (`PcmkVerif.Model.Attrd`): the attribute values of pacemaker-attrd on each node,
+client updates with `--wait`, the peer messages (updates, synchronization, confirmations),
+the reactions to membership changes, and an abstract election of the writer, under the
+faults delay, partition, hang, crash and reboot, and respawn of an attribute manager
+(`coverage/attrd.json`). Not modeled: writing to the CIB, dampening, Pacemaker Remote
+nodes, and the details of `lib/cluster/election.c`.
+
+**Specified** (`PcmkVerif.Spec.Attrd`, from `attrd_updater --help` and *Pacemaker
+Explained*): `Agreement` (once nothing is in flight and no fault is pending, every member
+answers every query alike), `WaitLocal` and `WaitCluster` (what a successful `--wait=local`
+or `--wait=cluster` promises, in the help's words), and `WaitClusterStable` (our reading of
+`--wait=cluster` for the members that stay members with their attribute manager running).
+
+**Proved** (`PcmkVerif.Proofs.Attrd`): the checks the explorer runs establish these
+statements where they succeed (`agreementB_sound`, `waitB_local_sound`,
+`waitB_cluster_sound`, `waitStableB_sound`); and two facts behind findings
+(`broadcast_value_ignored` for F-0003, `election_sync_overwrites` for F-0007).
+
+**Explored** (`python3 -I explore/run.py attrd`, commit `ef9497d`; every exploration
+complete, none stopped by its limit of states). Agreement holds in every settled state
+reachable within each of these bounds (1 attribute; a delay of messages is part of every
+run):
+
+- C-0022: 3 nodes, 2 client requests, depth 12, no fault: 1,839,727 states, agreement
+  checked in 2,647 settled ones.
+  <!-- inv {"C-0022": {"params.bounds.nodes": 3, "params.bounds.client_ops": 2, "params.bounds.depth": 12, "result.states": 1839727, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 2647}} -->
+- C-0024: 2 nodes, 1 client request, depth 12, one partition: 1,016,864 states, agreement
+  checked in 25 settled ones.
+  <!-- inv {"C-0024": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 1016864, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 25}} -->
+- C-0026: 2 nodes, 1 client request, depth 12, one hang: 449,353 states, agreement checked
+  in 25 settled ones.
+  <!-- inv {"C-0026": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 449353, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 25}} -->
+- C-0028: 2 nodes, 1 client request, depth 12, one crash and reboot: 736,905 states,
+  agreement checked in 115 settled ones.
+  <!-- inv {"C-0028": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 736905, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 115}} -->
+- C-0030: 2 nodes, 1 client request, depth 12, one respawn of an attribute manager: 232,437
+  states, agreement checked in 26 settled ones.
+  <!-- inv {"C-0030": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 232437, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 26}} -->
+- C-0032: 3 nodes, 1 client request, depth 10, one crash and reboot: 1,526,227 states,
+  agreement checked in 237 settled ones.
+  <!-- inv {"C-0032": {"params.bounds.nodes": 3, "params.bounds.client_ops": 1, "params.bounds.depth": 10, "result.states": 1526227, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 237}} -->
+
+These bounds are small: with a fault, few settled states are reached within 12 steps, and
+none of the runs of F-0007, which need 2 client requests and a fault, is within them.
+
+In the same bounds, the other properties are violated (campaigns `C-0023`, `C-0025`,
+`C-0027`, `C-0029`, `C-0031`). The shortest counterexample of each violated property was
+read and triaged to a finding:
+
+- `wait-local` (F-0004): a `--wait=local` client is answered by another node's update with
+  the same call ID, in 3 steps without faults;
+- `no-undefined-behaviour` (F-0002): a peer leaves while a `--wait=cluster` request waits,
+  in 3 steps under each fault;
+- `wait-cluster` (F-0006): a node joins, or an attribute manager is respawned, during the
+  wait;
+- `wait-cluster-stable` (F-0005): a node does not wait for a member whose protocol version
+  it has not received.
+
+An earlier exploration of the same bounds, at commit `acf1296` (campaigns `C-0011` to
+`C-0021`), found a violation of agreement that was an error of the model's election
+(`explore/corpus/attrd-win-before-own-update.json`); the election was changed, and the
+review of that change found F-0007.
+
+**Checked** on the test bed: see `C-0010` below.
+
 ### The cluster on the test bed (`testbed/`)
 
-**Checked** (campaigns `C-0002` to `C-0009` in `coverage/campaigns/`). No model is
+**Checked** (campaigns `C-0002` to `C-0010` in `coverage/campaigns/`). No model is
 involved: these runs are judged only by the external checks, as they were at the campaigns'
 commits.
 
@@ -272,7 +353,13 @@ not have, and node1 rejoins after a restart.
 
 Each of these runs failed only `attrd-converge`, with the end state F-0003 describes.
 
-The failures were triaged, and every failure in these eight campaigns is accounted for:
+Campaign `C-0010` (commit `acf1296`, image `b4559eedd19a`) ran `attrd-wait-local`, in which
+every node sets attributes with `--wait=local`, judged also by the check `wait-local`: 10
+runs, 5 failed. <!-- inv {"C-0010": {"params.runs": 10, "result.passed": 5, "result.failed": 5}} -->
+Each failure failed only `wait-local`: a client was answered by a peer's update with the
+same call ID before its own node had applied its update (F-0004).
+
+The failures were triaged, and every failure in these nine campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -283,6 +370,9 @@ The failures were triaged, and every failure in these eight campaigns is account
   - `findings/F-0003.md`: the broadcast by which a rejoining node restores its own
     attribute value is built with an element name its peers ignore. A stale value
     therefore stays on the other nodes and in the CIB.
+  - `findings/F-0004.md`: the call ID by which pacemaker-attrd matches an update to a
+    waiting `--wait=local` client is a per-node counter, so a peer's update with the same
+    number answers the client early.
 
 `cluster/attrd-workload` has reached its goal of 20 runs without failures, in a campaign
 made under the earlier checks (`C-0003`).

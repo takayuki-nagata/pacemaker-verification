@@ -1,0 +1,79 @@
+{
+  "area": "attrd",
+  "targets": [
+    {
+      "id": "attrd/agreement",
+      "kind": "explore",
+      "description": "once the cluster has settled, every running node's attribute manager answers every query alike (Spec.Attrd.Agreement), in the model of PcmkVerif.Model.Attrd",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_update"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync_response"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_change_cb"}
+      ],
+      "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
+    },
+    {
+      "id": "attrd/wait-local",
+      "kind": "explore",
+      "description": "a successful attrd_updater --wait=local leaves the value, or a later one, on its node (Spec.Attrd.WaitLocal)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_add_client_to_waitlist"},
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_ack_waitlist_clients"}
+      ],
+      "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
+    },
+    {
+      "id": "attrd/wait-cluster",
+      "kind": "explore",
+      "description": "a successful attrd_updater --wait=cluster leaves the value, or a later one, on every member (Spec.Attrd.WaitCluster)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_expect_confirmations"},
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_handle_confirmation"}
+      ],
+      "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
+    },
+    {
+      "id": "attrd/wait-cluster-stable",
+      "kind": "explore",
+      "description": "a successful attrd_updater --wait=cluster leaves the value, or a later one, on every member that stayed one, with its attribute manager running, from the request to the answer (Spec.Attrd.WaitClusterStable)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_expect_confirmations"},
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_handle_confirmation"}
+      ],
+      "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
+    },
+    {
+      "id": "attrd/no-undefined-behaviour",
+      "kind": "explore",
+      "description": "no step of the model reaches code whose behaviour C leaves undefined (finding F-0002)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_do_not_expect_from_peer"}
+      ],
+      "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
+    },
+    {
+      "id": "attrd/checks-sound",
+      "kind": "proof",
+      "description": "each Boolean check that the explorations of attrd use establishes the statement of PcmkVerif.Spec.Attrd it stands for, and an update with its value in a child named attrd_add_value_xml changes nothing (finding F-0003)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_broadcast_value"}
+      ],
+      "goal": {"theorems": [
+        "PcmkVerif.Proofs.Attrd.agreementB_sound",
+        "PcmkVerif.Proofs.Attrd.waitB_local_sound",
+        "PcmkVerif.Proofs.Attrd.waitB_cluster_sound",
+        "PcmkVerif.Proofs.Attrd.waitStableB_sound",
+        "PcmkVerif.Proofs.Attrd.broadcast_value_ignored"
+      ]}
+    }
+  ],
+  "fault_model": ["delay", "partition", "hang", "crash-reboot", "daemon-crash"],
+  "out_of_scope": [
+    "writing attributes to the CIB, dampening, and the write delay",
+    "the election of the writer message by message (lib/cluster/election.c): the model has a node win or lose an election as one step",
+    "Pacemaker Remote nodes, regular expressions and several attributes in one request, clearing failures, refresh, and the details of queries over IPC",
+    "timers other than the confirmation timeout of --wait=cluster, which fires nondeterministically",
+    "fence-failure and agent-failure, which do not concern the attribute manager",
+    "the liveness of the attribute manager (that values are eventually synchronized)"
+  ]
+}

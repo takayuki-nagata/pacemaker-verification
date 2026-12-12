@@ -10,13 +10,12 @@ The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacema
 2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
 checks the model against the real implementation with differential tests. For the daemons,
 a multi-node test bed (`testbed/`) runs Pacemaker under injected faults and concurrent
-client commands and checks what is visible from outside. Two things are still to come:
-exhaustive exploration of the model within bounds, and validation of the test bed's traces
-against the model.
+client commands and checks what is visible from outside, and the model of the attribute
+manager is explored exhaustively within bounds. Still to come: validation of the test
+bed's traces against the model.
 
-What the project claims has four kinds, and documents must keep them apart. So far only
-proved, tested and checked claims have been made (see "Current claims" in
-`docs/METHODOLOGY.md`):
+What the project claims has four kinds, and documents must keep them apart (see "Current
+claims" in `docs/METHODOLOGY.md` for those made so far):
 
 - **Proved:** the model satisfies the specification (`PcmkVerif.Proofs`), checked by the
   Lean kernel, with the trusted base listed in `docs/METHODOLOGY.md`.

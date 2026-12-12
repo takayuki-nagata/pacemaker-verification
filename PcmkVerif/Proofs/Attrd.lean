@@ -12,9 +12,10 @@ a claim about the specification. (The converse, that a violation the explorer re
 violates the statement, is not proved; a counterexample is read by hand before it becomes a
 finding.)
 
-A last theorem shows the mechanism of finding F-0003: an update whose only child is named
-`attrd_add_value_xml`, as `attrd_broadcast_value` sends it, leaves the receiving node as it
-was.
+Two last theorems concern findings. One shows the mechanism of F-0003: an update whose only
+child is named `attrd_add_value_xml`, as `attrd_broadcast_value` sends it, leaves the
+receiving node as it was. The other shows a run of the model that ends with the nodes
+disagreeing, F-0007.
 -/
 
 namespace PcmkVerif.Proofs.Attrd
@@ -122,5 +123,85 @@ theorem broadcast_value_ignored (self peer : NodeId) (node : Node) (v : ValueXml
       (.update (.children [("attrd_add_value_xml", v)]) none none false writer)) =
       (node, {}) := by
   rfl
+
+/-- State `u` is reachable from state `s` by steps of the model within `b`. -/
+inductive Reaches (b : Bounds) : State → State → Prop where
+  | refl (s : State) : Reaches b s s
+  | step {s t u : State} (e : Event) : (e, t) ∈ next b s → Reaches b t u → Reaches b s u
+
+/-- Follow a run from `s`: at each step, the first event of `next` whose action passes the
+step's test. -/
+def follow (b : Bounds) (s : State) : List (Action → Bool) → Option State
+  | [] => some s
+  | p :: ps => match (next b s).find? (fun (e, _) => p e.action) with
+    | some (_, t) => follow b t ps
+    | none => none
+
+theorem follow_reaches (b : Bounds) (ps : List (Action → Bool)) :
+    ∀ (s u : State), follow b s ps = some u → Reaches b s u := by
+  induction ps with
+  | nil => intro s u h; cases h; exact .refl s
+  | cons p ps ih =>
+    intro s u h
+    simp only [follow] at h
+    split at h
+    · rename_i e t hf
+      exact .step e (List.mem_of_find?_eq_some hf) (ih t u h)
+    · cases h
+
+/-- Whether `s` is settled, has nodes 0 and 1 as members, and node 0 answers 2 and node 1
+answers 1 for attribute 1 of node 0. -/
+def disagrees (s : Option State) : Bool :=
+  match s with
+  | some t => t.settled && t.members.contains 0 && t.members.contains 1 &&
+      t.query 0 1 0 == some 2 && t.query 1 1 0 == some 1
+  | none => false
+
+/-- The steps of the run of F-0007, with 2 nodes, 2 client requests and one respawn: node 0
+sets attribute 1 for itself to 1 and both nodes apply it; node 1's attribute manager is
+respawned, learns of node 0, and loses to node 0, which processes its messages and its
+no-vote; a client of node `m` sets the value to 2; node 0 wins; and both nodes process
+everything that is left. -/
+def overwriteSteps (m : NodeId) : List (Action → Bool) :=
+  let update (n v : NodeId) : Action → Bool
+    | .update n' 1 0 (some v') none => n' == n && v' == v | _ => false
+  let deliver (n : NodeId) : Action → Bool | .deliver n' _ => n' == n | _ => false
+  [update 0 1, deliver 0, deliver 1, (· matches .daemonCrash 1), deliver 1, deliver 0,
+   deliver 1, deliver 0, (· matches .lose 1), deliver 0, deliver 0, update m 2,
+   (· matches .win 0), deliver 0, deliver 0, deliver 1, deliver 1]
+
+/-- The bounds of the run of F-0007. -/
+def overwriteBounds : Bounds := { nodes := 2, clientOps := 2, daemonCrash := 1 }
+
+/-- Finding F-0007: the run `overwriteSteps m` exists within 2 nodes, 2 client requests and
+one respawn of an attribute manager, whether the second update comes from the winner
+(`m = 0`) or from the other node (`m = 1`). It ends in a settled state where node 0, the
+writer, answers the second update's value 2 and node 1 the first update's value 1, so the
+agreement of the specification fails. In the run, node 1 has applied the second update
+before node 0's synchronization, which node 0 built when it won, before it had applied that
+update. -/
+theorem election_sync_overwrites (m : NodeId) (hm : m = 0 ∨ m = 1) :
+    ∃ t, follow overwriteBounds (initial overwriteBounds) (overwriteSteps m) = some t ∧
+      Reaches overwriteBounds (initial overwriteBounds) t ∧ t.settled = true ∧
+      t.query 0 1 0 = some 2 ∧ t.query 1 1 0 = some 1 ∧
+      ¬ Agreement (t.observe t.members) := by
+  have key : disagrees (follow overwriteBounds (initial overwriteBounds)
+      (overwriteSteps m)) = true := by
+    rcases hm with rfl | rfl
+    · decide +kernel
+    · decide +kernel
+  revert key
+  cases hf : follow overwriteBounds (initial overwriteBounds) (overwriteSteps m) with
+  | none => intro k; cases k
+  | some t =>
+    intro k
+    simp only [disagrees, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at k
+    obtain ⟨⟨⟨⟨hset, h0⟩, h1⟩, q0⟩, q1⟩ := k
+    refine ⟨t, rfl, follow_reaches _ _ _ _ hf, hset, q0, q1, ?_⟩
+    intro hagr
+    have := hagr hset 0 h0 1 h1 1 0
+    simp only [State.observe] at this
+    rw [q0, q1] at this
+    cases this
 
 end PcmkVerif.Proofs.Attrd
