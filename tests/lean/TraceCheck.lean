@@ -152,6 +152,17 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
   if o.t == 180 then { o with t := 168 } else o) == ("rejected", false)
 #guard verdict (withSeq tr2 0 fun os => os.map fun o =>
   if o.t == 180 then { o with t := 169 } else o) == ("accepted", true)
+-- Steps are ordered by when they began, however long they took: node 1 applies the update
+-- from 180 to 200 ms, while node 0 applies it from 190 to 210 ms.
+def slow (t₀ u₀ t₁ u₁ : Nat) : Trace :=
+  let last (t u : Nat) (os : List Timed) : List Timed :=
+    (os.take (os.length - 2)) ++ (os.drop (os.length - 2)).zipWith (fun o t => { o with t }) [t, u]
+  withSeq (withSeq tr2 0 (last t₀ u₀)) 1 (last t₁ u₁)
+#guard verdict (slow 190 210 180 200) == ("accepted", true)
+#guard verdict (slow 180 210 190 200) == ("accepted", true)
+-- But node 0 may not begin before the client sent the request (at 170 ms), whenever it ends.
+#guard verdict (slow 160 210 180 200) == ("rejected", false)
+
 -- The client's request in the trace must be the model's: another attribute is refused.
 #guard verdict (withSeq tr2 1 fun os => os.map fun o => match o.obs with
   | .client r _ h v w d wr => { o with obs := .client r 2 h v w d wr }

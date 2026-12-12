@@ -20,9 +20,18 @@ it is checked against the values the node holds.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
 sequences they belong to (except that a run of values, which Pacemaker logs in the order of
-a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences it keeps the order of the times: an observation
-may be consumed only when no sequence still has one logged more than a millisecond before
-it (`Config.inOrder`), as times are cut to milliseconds. The trace's values are strings:
+a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences
+it keeps the order of the times at which the steps began, that is, of the first observation
+of each: a step may be taken only when no sequence still has an observation logged more than
+a millisecond before that (`Config.inOrder`), as times are cut to milliseconds. The later
+observations of a step are not compared: a handler may take several milliseconds, while
+other nodes take steps of their own. The steps of a run, ordered by when they began, are a
+run, as what a step receives was sent by a step that began before it. (This takes the first
+line of a step for its beginning. Two handlers may send before their first line: a vote of a
+node that had none yet, and a writer's sync response without values. A trace would be rejected
+wrongly only if the receiver logged that more than a millisecond before the sender's line.)
+The order is looser than the real one: a message may seem to be received before the line that
+shows it was sent, though not before that step began. The trace's values are strings:
 the model's clients set the numbers of those strings (`Trace.labels`, ignoring case, as
 Pacemaker compares values), and the monitor compares values through that table. This is
 looser than Pacemaker for the answers to queries: an unchanged value keeps the case it was
@@ -275,8 +284,8 @@ upstream: none (the monitor of trace validation) -/
 def Config.head (tr : Trace) (c : Config) (j : Nat) : Option Timed :=
   (tr.seqs.getD j [])[c.pos.getD j 0]?
 
-/-- Whether an observation logged at `t` may be consumed now: no sequence still has one
-logged more than a millisecond before.
+/-- Whether a step that began at `t`, or a query at `t`, may be consumed now: no sequence
+still has an observation logged more than a millisecond before.
 
 upstream: none (the monitor of trace validation) -/
 def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
@@ -335,7 +344,7 @@ def Config.matchWindow (c : Config) (mine : List (Obs (Option Val))) (window : L
   c.matchRuns (mine.length + 1) mine (window.map (·.obs))
 
 /-- Consume the observations of a transition: on each sequence, as many as it makes
-(`matchWindow`); then check their times.
+(`matchWindow`); then check the time of the first on each, when the step began.
 
 upstream: none (the monitor of trace validation) -/
 def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
@@ -346,7 +355,8 @@ def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option V
       let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
       if window.length != mine.length then none
       let c ← c.matchWindow mine window
-      pure ({ c with pos := c.pos.modify j (· + mine.length) }, ts ++ window.map (·.t))
+      pure ({ c with pos := c.pos.modify j (· + mine.length) },
+        ts ++ (window.head?.map (·.t)).toList)
   if ts.all (c.inOrder tr) then some c else none
 
 /-- The values of `attr` that node `n` would report to a query, sorted by node: none when
