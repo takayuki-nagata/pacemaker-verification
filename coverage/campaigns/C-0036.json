@@ -1,0 +1,37 @@
+{
+  "id": "C-0036",
+  "date": "2026-12-12",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-wait-local"
+  ],
+  "commit": "3690eb67f196b03d342213b323704ed1db5ce6cc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-wait-local",
+    "faults": [],
+    "workload": [
+      "attrd-update"
+    ],
+    "runs": 5,
+    "seeds": [
+      200,
+      201,
+      202,
+      203,
+      204
+    ]
+  },
+  "result": {
+    "events": 680055,
+    "passed": 1,
+    "failed": 4
+  },
+  "image": "b4559eedd19a",
+  "triage": [
+    {
+      "finding": "F-0004"
+    }
+  ]
+}

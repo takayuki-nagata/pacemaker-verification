@@ -1,0 +1,39 @@
+{
+  "id": "C-0047",
+  "date": "2026-12-13",
+  "kind": "explore",
+  "area": "attrd",
+  "targets": [
+    "attrd/agreement"
+  ],
+  "commit": "3690eb67f196b03d342213b323704ed1db5ce6cc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "properties": [
+      "agreement"
+    ],
+    "bounds": {
+      "attrs": 1,
+      "client_ops": 1,
+      "delay_ops": 0,
+      "depth": 16,
+      "faults": {
+        "crash-reboot": 1,
+        "delay": 1
+      },
+      "give_ups": 0,
+      "nodes": 2
+    },
+    "max_states": 6000000
+  },
+  "result": {
+    "states": 454560,
+    "complete": true,
+    "exhausted": false,
+    "violations": 0,
+    "applicable": {
+      "agreement": 148
+    }
+  }
+}

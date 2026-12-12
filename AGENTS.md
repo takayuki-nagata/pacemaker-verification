@@ -11,8 +11,8 @@ The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacema
 checks the model against the real implementation with differential tests. For the daemons,
 a multi-node test bed (`testbed/`) runs Pacemaker under injected faults and concurrent
 client commands and checks what is visible from outside, and the model of the attribute
-manager is explored exhaustively within bounds. Still to come: validation of the test
-bed's traces against the model.
+manager is explored exhaustively within bounds and has to account for the traces of the
+test bed's runs (trace validation).
 
 What the project claims has four kinds, and documents must keep them apart (see "Current
 claims" in `docs/METHODOLOGY.md` for those made so far):
@@ -24,8 +24,8 @@ claims" in `docs/METHODOLOGY.md` for those made so far):
   each kind), found by exhaustive enumeration. This holds only within those bounds, and
   its trusted base is larger than that of a proof (see `docs/METHODOLOGY.md`).
 - **Tested:** the model agrees with Pacemaker 2.1.11 on the inputs the differential tests
-  ran (and, once trace validation exists, on the traces the test bed records). This is
-  evidence, not proof.
+  ran, or has the traces of the test bed's runs among its behaviours (trace validation).
+  This is evidence, not proof.
 - **Checked:** Pacemaker 2.1.11 passed the test bed's external checks (listed in
   `testbed/README.md`) in the recorded runs. No model is involved. This is evidence about
   those runs only, weaker than a tested claim: it says nothing about what Pacemaker should
@@ -72,8 +72,8 @@ difftest/           the differential-test driver (Python): request generators pe
 explore/            explorations (Python): run.py runs `pcmk-model explore` on a model (the
                     explorer is PcmkVerif/Model/Explore.lean) and records the campaign, and
                     corpus/ holds counterexamples that were errors of the model
-trace/corpus/       traces rejected through errors of the model (trace validation is still
-                    to come)
+trace/corpus/       traces rejected through errors of the model (trace validation:
+                    testbed/validate.py)
 docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
                     REVIEWING.md (what a review of a change looks for)
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")

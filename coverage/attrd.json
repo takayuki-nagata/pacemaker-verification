@@ -52,6 +52,46 @@
       "goal": {"nodes": 3, "client_ops": 2, "depth": 12}
     },
     {
+      "id": "attrd/trace-basic",
+      "kind": "trace",
+      "description": "the traces of concurrent attribute commands without faults (test bed scenario attrd-basic) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_update"},
+        {"path": "daemons/attrd/attrd_ipc.c", "function": "attrd_client_update"}
+      ],
+      "goal": {"runs": 5}
+    },
+    {
+      "id": "attrd/trace-wait-local",
+      "kind": "trace",
+      "description": "the traces of attrd_updater --wait=local from every node without faults (scenario attrd-wait-local) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_ack_waitlist_clients"}
+      ],
+      "goal": {"runs": 5}
+    },
+    {
+      "id": "attrd/trace-wait-cluster",
+      "kind": "trace",
+      "description": "the traces of attrd_updater --wait=cluster from every node while nodes leave the membership (scenario attrd-wait-cluster) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_handle_confirmation"},
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_do_not_expect_from_peer"}
+      ],
+      "goal": {"runs": 5}
+    },
+    {
+      "id": "attrd/trace-faults",
+      "kind": "trace",
+      "description": "the traces of concurrent attribute commands under partitions, hangs, crash-reboots, daemon crashes and delays (scenario attrd-faults) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_change_cb"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync_response"},
+        {"path": "daemons/attrd/attrd_elections.c", "function": "attrd_handle_election_op"}
+      ],
+      "goal": {"runs": 5}
+    },
+    {
       "id": "attrd/checks-sound",
       "kind": "proof",
       "description": "each Boolean check that the explorations of attrd use establishes the statement of PcmkVerif.Spec.Attrd it stands for, and an update with its value in a child named attrd_add_value_xml changes nothing (finding F-0003)",

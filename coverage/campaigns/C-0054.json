@@ -1,0 +1,62 @@
+{
+  "id": "C-0054",
+  "date": "2026-12-13",
+  "kind": "explore",
+  "area": "attrd",
+  "targets": [
+    "attrd/no-undefined-behaviour",
+    "attrd/wait-cluster",
+    "attrd/wait-cluster-stable",
+    "attrd/wait-local"
+  ],
+  "commit": "3690eb67f196b03d342213b323704ed1db5ce6cc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "properties": [
+      "wait-local",
+      "wait-cluster",
+      "wait-cluster-stable",
+      "no-undefined-behaviour"
+    ],
+    "bounds": {
+      "attrs": 1,
+      "client_ops": 2,
+      "delay_ops": 0,
+      "depth": 10,
+      "faults": {
+        "delay": 1,
+        "partition": 1
+      },
+      "give_ups": 0,
+      "nodes": 2
+    },
+    "max_states": 6000000
+  },
+  "result": {
+    "states": 2483375,
+    "complete": true,
+    "exhausted": false,
+    "violations": 540789,
+    "applicable": {
+      "no-undefined-behaviour": 2483375,
+      "wait-cluster": 3884,
+      "wait-cluster-stable": 3884,
+      "wait-local": 120014
+    }
+  },
+  "triage": [
+    {
+      "finding": "F-0002"
+    },
+    {
+      "finding": "F-0004"
+    },
+    {
+      "finding": "F-0005"
+    },
+    {
+      "finding": "F-0006"
+    }
+  ]
+}

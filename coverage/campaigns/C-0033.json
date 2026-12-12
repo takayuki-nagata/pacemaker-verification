@@ -1,0 +1,44 @@
+{
+  "id": "C-0033",
+  "date": "2026-12-13",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-basic"
+  ],
+  "commit": "3690eb67f196b03d342213b323704ed1db5ce6cc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-basic",
+    "faults": [],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 5,
+    "seeds": [
+      200,
+      201,
+      202,
+      203,
+      204
+    ],
+    "testbed_commits": [
+      "3690eb67f196b03d342213b323704ed1db5ce6cc"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 85581,
+    "observations": 6543,
+    "accepted": 5,
+    "rejected": 0
+  },
+  "image": "b4559eedd19a"
+}

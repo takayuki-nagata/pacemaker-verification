@@ -90,10 +90,29 @@ Agreement on the tested inputs is evidence that the model follows the implementa
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the
 model, a bug of Pacemaker, or an intended difference.
 
-Distributed behaviour is to be tested by trace validation (not built yet). The traces the
-test bed (below) records are reduced to the events of a model, and the model decides
-whether each trace is one of its behaviours. A rejected trace is then a bug of the model or
-of Pacemaker.
+Distributed behaviour is tested by trace validation, so far for the attribute manager. The
+test bed (below) records the daemons' logs and the faults it injects. `testbed/reduce_attrd.py`
+turns a run into the observations the model can make (what each node logged, in its order,
+with times, and the faults), and `pcmk-model validate` searches for a run of the model with
+those observations. A trace is **accepted** when there is one. A rejected trace is a bug of
+the model, of the reducer or of Pacemaker.
+
+- That an accepted trace is a behaviour of the model is proved up to the observations: the
+  search gives a run as a witness, and a replay checks every step of it
+  (`PcmkVerif.Proofs.Validate`). The trusted base adds the reducer (which log line means
+  what, and from when to when a fault took effect), the model's reading of the observations
+  (`PcmkVerif.Model.Attrd.Trace`), and compiled code, as for an exploration.
+- That the model has no run for a rejected trace is not proved. A search that reaches its
+  limit of configurations is inconclusive, and then no campaign is recorded.
+- Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
+  to about 8 seconds where corosync has to notice a loss, and the election's comparison of
+  CPU times is free. In a trial, made shortly before commit `3690eb6` with traces that were
+  accepted, single observations were removed or altered. Of 271 altered traces, 186 reached
+  the limit set for the trial (60,000 configurations) without a verdict, 60 were rejected, 19
+  were accepted, and 6 gave no result, for a reason that was not recorded. The 19 had lost
+  only an observation nothing else in the trace depends on, such as a query, or a merge when
+  the running attribute managers were in at most one part.
+- Like a differential test, it is evidence about the runs that were made, not proof.
 
 ## What is checked
 
@@ -250,66 +269,100 @@ statements where they succeed (`agreementB_sound`, `waitB_local_sound`,
 `waitB_cluster_sound`, `waitStableB_sound`); and two facts behind findings
 (`broadcast_value_ignored` for F-0003, `election_sync_overwrites` for F-0007).
 
-**Explored** (`python3 -I explore/run.py attrd`, commit `ef9497d`; every exploration
+**Explored** (`python3 -I explore/run.py attrd`, commit `3690eb6`; every exploration
 complete, none stopped by its limit of states). Agreement holds in every settled state
 reachable within each of these bounds (1 attribute; a delay of messages is part of every
-run):
+run; a client gives up waiting only where it is said):
 
-- C-0022: 3 nodes, 2 client requests, depth 12, no fault: 1,839,727 states, agreement
-  checked in 2,647 settled ones.
-  <!-- inv {"C-0022": {"params.bounds.nodes": 3, "params.bounds.client_ops": 2, "params.bounds.depth": 12, "result.states": 1839727, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 2647}} -->
-- C-0024: 2 nodes, 1 client request, depth 12, one partition: 1,016,864 states, agreement
-  checked in 25 settled ones.
-  <!-- inv {"C-0024": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 1016864, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 25}} -->
-- C-0026: 2 nodes, 1 client request, depth 12, one hang: 449,353 states, agreement checked
-  in 25 settled ones.
-  <!-- inv {"C-0026": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 449353, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 25}} -->
-- C-0028: 2 nodes, 1 client request, depth 12, one crash and reboot: 736,905 states,
-  agreement checked in 115 settled ones.
-  <!-- inv {"C-0028": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 736905, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 115}} -->
-- C-0030: 2 nodes, 1 client request, depth 12, one respawn of an attribute manager: 232,437
-  states, agreement checked in 26 settled ones.
-  <!-- inv {"C-0030": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 12, "result.states": 232437, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 26}} -->
-- C-0032: 3 nodes, 1 client request, depth 10, one crash and reboot: 1,526,227 states,
-  agreement checked in 237 settled ones.
-  <!-- inv {"C-0032": {"params.bounds.nodes": 3, "params.bounds.client_ops": 1, "params.bounds.depth": 10, "result.states": 1526227, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 237}} -->
+- C-0041: 3 nodes, 2 client requests, depth 12, no fault: 2,831,851 states, agreement
+  checked in 1,567 settled ones.
+  <!-- inv {"C-0041": {"params.bounds.nodes": 3, "params.bounds.client_ops": 2, "params.bounds.depth": 12, "params.bounds.give_ups": 0, "result.states": 2831851, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 1567}} -->
+- C-0057: 3 nodes, 2 client requests, depth 12, no fault, one client that gives up
+  waiting: 4,833,739 states, agreement checked in 2,737 settled ones.
+  <!-- inv {"C-0057": {"params.bounds.nodes": 3, "params.bounds.client_ops": 2, "params.bounds.depth": 12, "params.bounds.give_ups": 1, "result.states": 4833739, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 2737}} -->
+- C-0043: 2 nodes, 1 client request, depth 16, one partition: 192,891 states, agreement
+  checked in 57 settled ones.
+  <!-- inv {"C-0043": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 16, "params.bounds.give_ups": 0, "result.states": 192891, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 57}} -->
+- C-0045: 2 nodes, 1 client request, depth 16, one hang: 199,778 states, agreement
+  checked in 73 settled ones.
+  <!-- inv {"C-0045": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 16, "params.bounds.give_ups": 0, "result.states": 199778, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 73}} -->
+- C-0047: 2 nodes, 1 client request, depth 16, one crash and reboot: 454,560 states,
+  agreement checked in 148 settled ones.
+  <!-- inv {"C-0047": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 16, "params.bounds.give_ups": 0, "result.states": 454560, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 148}} -->
+- C-0049: 2 nodes, 1 client request, depth 16, one respawn of an attribute manager:
+  454,560 states, agreement checked in 148 settled ones.
+  <!-- inv {"C-0049": {"params.bounds.nodes": 2, "params.bounds.client_ops": 1, "params.bounds.depth": 16, "params.bounds.give_ups": 0, "result.states": 454560, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 148}} -->
+- C-0053: 2 nodes, 2 client requests, depth 10, one partition: 2,483,375 states,
+  agreement checked in 1,049 settled ones.
+  <!-- inv {"C-0053": {"params.bounds.nodes": 2, "params.bounds.client_ops": 2, "params.bounds.depth": 10, "params.bounds.give_ups": 0, "result.states": 2483375, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 1049}} -->
+- C-0055: 2 nodes, 2 client requests, depth 10, one respawn of an attribute manager:
+  1,886,985 states, agreement checked in 2,650 settled ones.
+  <!-- inv {"C-0055": {"params.bounds.nodes": 2, "params.bounds.client_ops": 2, "params.bounds.depth": 10, "params.bounds.give_ups": 0, "result.states": 1886985, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 2650}} -->
+- C-0051: 3 nodes, 1 client request, depth 10, one crash and reboot: 634,091 states,
+  agreement checked in 227 settled ones.
+  <!-- inv {"C-0051": {"params.bounds.nodes": 3, "params.bounds.client_ops": 1, "params.bounds.depth": 10, "params.bounds.give_ups": 0, "result.states": 634091, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 227}} -->
 
-The model has changed since that commit (among other things, it now has the messages of the
-election), and these explorations have not been repeated: they are claims about the model
-of commit `ef9497d`.
+In the model, a crash of a node and one of its attribute manager alone are the same step, so
+C-0047 and C-0049 visit the same states.
 
-These bounds are small: with a fault, few settled states are reached within 12 steps, and
-none of the runs of F-0007, which need 2 client requests and a fault, is within them.
+These bounds are small: with a fault and 1 client request, few settled states are reached
+within them, and none of the runs of F-0007, which need 2 client requests, a fault and more
+steps, is within them.
 
-In the same bounds, the other properties are violated (campaigns `C-0023`, `C-0025`,
-`C-0027`, `C-0029`, `C-0031`). The shortest counterexample of each violated property was
-read and triaged to a finding:
+Each of the other properties is violated in some of these bounds (campaigns `C-0042`,
+`C-0044`, `C-0046`, `C-0048`, `C-0050`, `C-0052`, `C-0054`, `C-0056`, `C-0058`). In `C-0052`
+(3 nodes) no `--wait=cluster` request succeeded within the bounds, so it says nothing
+about `wait-cluster` and `wait-cluster-stable`. The shortest counterexample of each violated
+property in each campaign was read and triaged to a finding:
 
 - `wait-local` (F-0004): a `--wait=local` client is answered by another node's update with
-  the same call ID, in 3 steps without faults;
+  the same call ID, in 4 steps without faults;
 - `no-undefined-behaviour` (F-0002): a peer leaves while a `--wait=cluster` request waits,
   in 3 steps under each fault;
 - `wait-cluster` (F-0006): a node joins, or an attribute manager is respawned, during the
-  wait;
+  wait, in 8 steps with a partition, 9 with a hang and 10 with a crash or a respawn;
 - `wait-cluster-stable` (F-0005): a node does not wait for a member whose protocol version
-  it has not received.
+  it has not received, in 10, 11 and 12 steps.
 
-An earlier exploration of the same bounds, at commit `acf1296` (campaigns `C-0011` to
-`C-0021`), found a violation of agreement that was an error of the model's election
-(`explore/corpus/attrd-win-before-own-update.json`); the election was changed, and the
-review of that change found F-0007.
+Earlier explorations, at commits `acf1296` (campaigns `C-0011` to `C-0021`) and `ef9497d`
+(`C-0022` to `C-0032`), were of earlier models, without the messages of the election among
+other things. Those of `acf1296` found a violation of agreement that was an error of the
+model's election (`explore/corpus/attrd-win-before-own-update.json`); the election was
+changed, and the review of that change found F-0007.
 
-**Checked** on the test bed: see `C-0010` below.
+**Tested** by trace validation (`testbed/validate.py`, commit `3690eb6`, image
+`b4559eedd19a`): the model has the traces of these 20 runs among its behaviours.
+
+- `attrd-basic` (commands from every node, no faults): 5 of 5 runs accepted.
+  <!-- inv {"C-0033": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-wait-local` (`--wait=local` from every node, no faults): 5 of 5.
+  <!-- inv {"C-0035": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-wait-cluster` (`--wait=cluster` from every node, a partition and a hang in each
+  run): 5 of 5. <!-- inv {"C-0037": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-faults` (a partition, a hang, a crash-reboot, a delay and a daemon kill in each
+  run): 5 of 5. <!-- inv {"C-0039": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+
+They include what the findings describe: crashes by F-0002, clients answered early
+(F-0004), and nodes that stayed apart (F-0003). The daemon killed was the CIB manager (2
+runs), after which the attribute manager stops by itself, or the controller (3 runs), which
+the attribute manager does not notice; no run of these campaigns killed the attribute
+manager. The model and the reducer were corrected with other runs of the same scenarios
+until they were accepted. The runs of these campaigns were made after that, with other
+seeds, and were accepted without a further change.
+
+**Checked** on the test bed: see "The cluster on the test bed" below.
 
 ### The cluster on the test bed (`testbed/`)
 
-**Checked** (campaigns `C-0002` to `C-0010` in `coverage/campaigns/`). No model is
+**Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038` and `C-0040` in
+`coverage/campaigns/`). No model is
 involved: these runs are judged only by the external checks, as they were at the campaigns'
 commits.
 
 The first campaigns, `C-0002` to `C-0005` (image `f62c6583f451`), were made with earlier
 checks. The checks have changed since, and those campaigns have not been run again, so
-their results could differ in either direction under the current checks:
+their results could differ in either direction under the current checks (later campaigns ran
+the same scenarios: `C-0006`, `C-0007`, `C-0034`, `C-0038` and `C-0040`):
 
 - they failed two kinds of lines that are designed reactions of Pacemaker, and have been
   relaxed for them (`testbed/corpus/`);
@@ -342,8 +395,7 @@ The first campaigns had these results under the earlier checks:
 
 The later campaigns, `C-0006` and `C-0007` (commit `16b2bd0`, image `b4559eedd19a`), ran
 two of these scenarios, `attrd-faults` and `cluster-fencing`, with the checks and the trace
-of that commit (`testbed/README.md`). `attrd-basic` and `attrd-wait-cluster` have not been
-run again.
+of that commit (`testbed/README.md`).
 
 - `attrd-faults`: 20 runs. 14 passed.
   <!-- inv {"C-0006": {"params.runs": 20, "result.passed": 14, "result.failed": 6}} -->
@@ -372,7 +424,20 @@ runs, 5 failed. <!-- inv {"C-0010": {"params.runs": 10, "result.passed": 5, "res
 Each failure failed only `wait-local`: a client was answered by a peer's update with the
 same call ID before its own node had applied its update (F-0004).
 
-The failures were triaged, and every failure in these nine campaigns is accounted for:
+Campaigns `C-0034`, `C-0036`, `C-0038` and `C-0040` (commit `3690eb6`, image
+`b4559eedd19a`) are the external checks of the 20 runs that trace validation accepted
+(above), 5 of each scenario:
+
+- `attrd-basic`: all passed. <!-- inv {"C-0034": {"params.runs": 5, "result.passed": 5}} -->
+- `attrd-wait-local`: 4 failed, each only `wait-local` (F-0004).
+  <!-- inv {"C-0036": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
+- `attrd-wait-cluster`: all failed on F-0002, with `crash` and `sanitizer`, and 3 also with
+  `bad-news`, as the controller could not reach the crashed attribute manager.
+  <!-- inv {"C-0038": {"params.runs": 5, "result.failed": 5}} -->
+- `attrd-faults`: 4 failed, 2 only `attrd-converge` (F-0003) and 2 only `wait-local`
+  (F-0004). <!-- inv {"C-0040": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
+
+The failures were triaged, and every failure in these thirteen campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -387,16 +452,17 @@ The failures were triaged, and every failure in these nine campaigns is accounte
     waiting `--wait=local` client is a per-node counter, so a peer's update with the same
     number answers the client early.
 
-`cluster/attrd-workload` has reached its goal of 20 runs without failures, in a campaign
-made under the earlier checks (`C-0003`).
+`cluster/attrd-workload` has reached its goal of 20 runs without failures, with 25
+runs: 20 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`).
 `cluster/fencing` has reached its goal: its only failures, in `C-0005`, were problems of
-the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003.
-`cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, under the earlier checks).
+the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003
+and F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
+`cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`).
-Through `C-0009`, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
+Among the test bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
 without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
-because every campaign that used them (`C-0004`, `C-0006`, and for `crash-reboot` also
-`C-0008`) failed on F-0003.
+because every campaign that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot`
+also `C-0008`, and for `partition` `C-0002` and `C-0038`) failed on a finding.
 
 ## What is not covered
 
