@@ -238,7 +238,7 @@ means:
 | `type` | From | Fields |
 |---|---|---|
 | `op-start`, `op-end` | driver | `op_id`, `node`, `op`, `argv`; at the end `rc` (null on `timeout` or `error`), `stdout`, `stderr` |
-| `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...) |
+| `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...); for `fault` and `heal` also `begun`, the time the driver began to inject or heal it (a kill or a thaw takes effect before the event is recorded) |
 | `step-start`, `step-end` | driver | `step` (its index); at the start, the step's own keys. A command step is also recorded as `op-start` and `op-end`, with `op` `step` and `op_id` the step's index |
 | `fault-error` | driver | an injection or heal that failed (`what`, `fault`, `error`), or a power-off or power-on of the fence service that failed (`id` `fence-power-off` or `fence-power-on`, `node`, `error`) |
 | `fence-req`, `fence-resp` | driver | `id`, `action`, `target`, `requester`, `mode`; `rc` |
@@ -260,6 +260,24 @@ a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/cluster/corosync.c`). 
 loop's timer functions are not traced, because they serve every daemon. A timer's expiry
 shows in `attrd_cib.c`.
 
+## Validating a run against the model
+
+`testbed/validate.py RUN_DIR...` checks that the model of the attribute manager
+(`PcmkVerif.Model.Attrd`) has each run's trace among its behaviours. `reduce_attrd.py`
+turns `events.jsonl` into the trace of what the attribute managers logged (`trace.json` in
+the run's directory): per node, in log order, the values it set or kept, the requests it
+processed, its peers and its writer, its clients' updates and acknowledgements and its
+answers to queries; and the driver's crashes, hangs and partitions. It reads only lines of
+fixed format strings of the C code (its module documentation lists them), and declares a
+run unsupported, with the reason, when the run uses what the model leaves out (a
+regular-expression update, a clear-failure request, an asymmetric partition) or when a line
+it needs is missing. `pcmk-model validate --model attrd` then searches for a run of the
+model with these observations, in log order on each node and in time order, 1 ms apart or
+more, across nodes; it accepts only with a run of the model that a replay checked
+(`PcmkVerif.Proofs.Validate`). The verdict is written as `validation.json`; with
+`--campaign` the runs are recorded as a `trace` campaign (coverage/README.md). A rejected
+run is either a finding or an error of the model (`trace/corpus/`).
+
 ## Layout
 
 - `run.py`: the driver.
@@ -269,6 +287,7 @@ shows in `attrd_cib.c`.
 - `workload.py`: scenarios and plans.
 - `trace.py`: the trace.
 - `checks.py`: the checks.
+- `reduce_attrd.py` and `validate.py`: validation against the model.
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself

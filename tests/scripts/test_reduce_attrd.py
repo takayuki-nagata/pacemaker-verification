@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of testbed/reduce_attrd.py on synthetic events and on a real run (the fixture of
+tests/fixtures/trace/)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from testbed import reduce_attrd
+from testbed.reduce_attrd import UnsupportedError, reduce
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-4"
+MS = 1_000_000
+
+
+class Events:
+    """Builds events.jsonl contents: log lines of pacemaker-attrd and driver events."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.seq: dict[str, int] = {}
+
+    def log(self, host: str, msg: str, t: int, pid: int = 10, sev: str = "debug") -> Events:
+        seq = self.seq.get(host, 0)
+        self.seq[host] = seq + 1
+        self.events.append({"type": "log", "src": f"{host}/pacemaker-attrd", "host": host,
+                            "msg": msg, "t": t * MS, "pid": pid, "seq": seq, "sev": sev})
+        return self
+
+    def driver(self, type: str, t: int, **fields: Any) -> Events:
+        self.events.append({"src": "driver", "type": type, "t": t * MS, **fields})
+        return self
+
+    def nodes(self, *names: str) -> Events:
+        for n in names:
+            self.driver("power", 0, node=n, state="on", reason="start")
+        return self
+
+
+def obs(trace: dict[str, Any], j: int) -> list[dict[str, Any]]:
+    return [{k: v for k, v in o.items() if k != "t"} for o in trace["sequences"][j]]
+
+
+class Lines(unittest.TestCase):
+    def test_values_peers_and_election(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        for i, msg in enumerate([
+            "Setting r-a1[node2] in instance_attributes: (unset) -> v1 | from node2 with no "
+            "write delay and node XML ID 2",
+            "Setting r-a1[node2]: v1 -> (unset) | from node1 with 5s write delay and node XML ID 2",
+            "r-a1[node1] from node2 is unchanged (unset)",
+            "#attrd-protocol[node2] from node2 is unchanged (6), forcing write",
+            "r-a1[node1]: local value '(unset)' takes priority over 'v1' from node2",
+            "Processed update request from peer node2: complete",
+            "Processed update-both request from peer node2: complete",
+            "Processed update-delay request from peer node2: complete",
+            "Processed sync-response request from peer node2: complete",
+            "Processed confirm request from peer node2: complete",
+            "Processed election-attrd request from peer node2: complete",
+            "Node node2[2] is now a peer",
+            "Node node2[2] is no longer a peer",
+            "Node node1[1] is now a peer",
+            "Sending attrd protocol version 6 for node node1[1] to node node2[2]",
+            "Broadcasting attrd protocol version 6 for node node1[1]",
+            "Recorded local node as attribute writer (was unset)",
+            "Recorded new attribute writer: node2 (was node1)",
+            "Detected another attribute writer (node2), starting new election",
+            "Lost attribute writer node2",
+            "Starting an election to determine the writer",
+            "Syncing values to all peers",
+            "Syncing values to node2",
+            "Syncing r-a1[node1]='v1' to node2",
+            "Update attribute r-a1 delay to 5000ms (5s)",
+            "Update attribute r-a1 to remove delay",
+            "Something else entirely",
+        ]):
+            ev.log("node1", msg, 100 + i)
+        trace = reduce(ev.events)
+        self.assertEqual((trace["nodes"], trace["attrs"], trace["protocol"]), (2, 1, "6"))
+        self.assertEqual(trace["attributes"], ["#attrd-protocol", "r-a1"])
+        self.assertEqual(trace["node_names"], ["node1", "node2"])
+        self.assertEqual(obs(trace, 0), [
+            {"kind": "set", "attr": 1, "host": 1, "old": None, "new": "v1"},
+            {"kind": "set", "attr": 1, "host": 1, "old": "v1", "new": None},
+            {"kind": "same", "attr": 1, "host": 0, "value": None},
+            {"kind": "same", "attr": 0, "host": 1, "value": "6"},
+            {"kind": "kept", "attr": 1, "host": 0, "mine": None, "theirs": "v1"},
+            {"kind": "processed", "task": "update", "peer": 1},
+            {"kind": "processed", "task": "update", "peer": 1},
+            {"kind": "processed", "task": "update-delay", "peer": 1},
+            {"kind": "processed", "task": "sync-response", "peer": 1},
+            {"kind": "processed", "task": "confirm", "peer": 1},
+            {"kind": "peer", "node": 1, "joined": True},
+            {"kind": "peer", "node": 1, "joined": False},
+            {"kind": "protocol-to", "peer": 1},
+            {"kind": "protocol-to", "peer": None},
+            {"kind": "won"},
+            {"kind": "new-writer", "peer": 1},
+            {"kind": "other-writer", "peer": 1},
+            {"kind": "lost-writer", "peer": 1},
+            {"kind": "election-started"},
+            {"kind": "sync-to", "peer": None},
+            {"kind": "sync-to", "peer": 1},
+            {"kind": "delay", "attr": 1},
+            {"kind": "delay", "attr": 1},
+        ])
+        self.assertEqual(trace["sequences"][0][0]["t"], 100)
+        self.assertEqual(obs(trace, 1), [])
+        self.assertEqual(obs(trace, 2), [])
+
+    def test_clients(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        ev.log("node1", "Added client c1 to waitlist for local sync point", 1, sev="trace")
+        ev.log("node1", "Broadcasting r-a1[node2]=v1 (writer)", 2)
+        ev.log("node1", "Processed update request from client c1: complete", 3)
+        ev.log("node1", "Broadcasting r-a1[node1]=(null)", 4)
+        ev.log("node1", "Processed update-delay request from client c2: complete", 5)
+        ev.log("node1", "Processed update-delay request from client c3: error (Attribute r-a2 "
+               "does not exist)", 6, sev="warning")
+        ev.log("node1", "Alerting client c1 for reached local sync point", 7, sev="notice")
+        ev.log("node1", "Timed out waiting for confirmations for client c2", 8, sev="trace")
+        ev.log("node1", "Processed query request from client c4: complete", 9)
+        trace = reduce(ev.events)
+        self.assertEqual(trace["attributes"], ["#attrd-protocol", "r-a1", "r-a2"])
+        self.assertEqual(obs(trace, 0), [
+            {"kind": "client", "attr": 1, "host": 1, "value": "v1", "writer": True, "request": 1,
+             "wait": "local", "delay": False},
+            {"kind": "client", "attr": 1, "host": 0, "value": None, "writer": False, "request": 2,
+             "wait": "no", "delay": True},
+            {"kind": "client", "attr": 2, "host": 0, "value": None, "writer": None, "request": 3,
+             "wait": "no", "delay": True},
+            {"kind": "alert", "wait": "local", "request": 1},
+            {"kind": "timed-out", "request": 2},
+        ])
+
+    def test_queries(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        # a command of the workload (op-start to op-end) and a wait step (step-start to
+        # step-end) tell which attribute and host a query is for
+        ev.events.append({"src": "driver", "type": "op-start", "t": 1 * MS + 999_999, "op_id": 7,
+                          "node": "node1", "op": "attrd-query",
+                          "argv": ["attrd_updater", "-n", "r-a1", "-Q", "-A", "--output-as=xml"]})
+        ev.driver("op-start", 0, op_id=99, node="node2", op="attrd-query",
+                  argv=["attrd_updater", "-n", "r-a1", "-Q", "-A", "--output-as=xml"])
+        ev.log("node1", "Query arrived from c1", 1)
+        ev.log("node1", 'Reply   <build_query_reply t="attrd" subt="query" attr_version="2.1" '
+               'attr_name="r-a1">', 1, sev="trace")
+        ev.log("node1", 'Reply     <node attr_host="node1" attr_value="v&amp;1"/>', 1, sev="trace")
+        ev.log("node1", 'Reply     <node attr_host="node2"/>', 1, sev="trace")
+        ev.log("node1", "Reply   </build_query_reply>", 1, sev="trace")
+        ev.driver("op-end", 2, op_id=7, node="node1", rc=0)
+        ev.driver("step-start", 3, step=4, wait="attribute", node="node1", name="r-a1",
+                  host="node2", value="v2")
+        ev.log("node1", "Query arrived from c2", 3)
+        ev.log("node1", 'Reply   <build_query_reply t="attrd" subt="query" attr_version="2.1" '
+               'attr_name="r-a1">', 3, sev="trace")
+        ev.log("node1", 'Reply     <node attr_host="node2" attr_value="v2"/>', 3, sev="trace")
+        # an attribute the node does not know: the reply names none and is empty
+        ev.log("node1", "Query arrived from c3", 4)
+        ev.log("node1", 'Reply   <build_query_reply t="attrd" subt="query" attr_version="2.1"/>',
+               4, sev="trace")
+        # a reply of another kind is not read
+        ev.log("node1", 'Reply   <other subt="x"/>', 4, sev="trace")
+        ev.driver("step-end", 5, step=4)
+        trace = reduce(ev.events)
+        self.assertEqual(obs(trace, 0), [
+            {"kind": "query", "values": [[0, "v&1"], [1, None]], "attr": 1, "host": None},
+            {"kind": "query", "values": [[1, "v2"]], "attr": 1, "host": 1},
+            {"kind": "query", "values": [], "attr": 1, "host": 1},
+        ])
+
+    def test_queries_unexplained(self) -> None:
+        def run(*driver: dict[str, Any], reply: str = "r-a1") -> None:
+            ev = Events().nodes("node1", "node2")
+            for d in driver:
+                ev.driver(**d)
+            ev.log("node1", "Query arrived from c1", 5)
+            ev.log("node1", 'Reply   <build_query_reply t="attrd" subt="query" attr_version="2.1"'
+                   f' attr_name="{reply}">', 5, sev="trace")
+            reduce(ev.events)
+
+        q = ["attrd_updater", "-n", "r-a1", "-Q", "-A"]
+        cases = [
+            ((), "0 commands"),  # nothing the driver ran
+            (({"typ": "op-start", "t": 1, "op_id": 1, "node": "node2", "argv": q},), "0 commands"),
+            (({"typ": "op-start", "t": 1, "op_id": 1, "node": "node1", "argv": q},
+              {"typ": "op-end", "t": 2, "op_id": 1, "node": "node1"}), "0 commands"),
+            (({"typ": "op-start", "t": 1, "op_id": 1, "node": "node1", "argv": q},
+              {"typ": "op-start", "t": 2, "op_id": 2, "node": "node1",
+               "argv": ["attrd_updater", "--name=r-a2", "--query", "--node=node2"]}), "2 commands"),
+            (({"typ": "op-start", "t": 1, "op_id": 1, "node": "node1",
+               "argv": ["attrd_updater", "-n", "r-a1", "-Q"]},), "cannot read"),
+        ]
+        for driver, reason in cases:
+            with self.subTest(reason=reason, n=len(driver)):
+                with self.assertRaises(UnsupportedError) as cm:
+                    run(*({"type": d["typ"], **{k: v for k, v in d.items() if k != "typ"}}
+                          for d in driver))
+                self.assertIn(reason, str(cm.exception))
+        with self.assertRaises(UnsupportedError) as cm:
+            run({"type": "op-start", "t": 1, "op_id": 1, "node": "node1", "argv": q}, reply="r-a2")
+        self.assertIn("a reply about r-a2 to a query of r-a1", str(cm.exception))
+        # other commands are not queries
+        self.assertIsNone(reduce_attrd.query_args(["crm_attribute", "-Q"]))
+        self.assertIsNone(reduce_attrd.query_args([]))
+        self.assertEqual(reduce_attrd.query_args(["/usr/sbin/attrd_updater", "-Q", "--name", "a",
+                                                  "-N", "node1"]), ("a", "node1"))
+
+    def test_query_without_reply(self) -> None:
+        ev = Events().nodes("node1")
+        ev.driver("op-start", 0, op_id=1, node="node1", argv=["attrd_updater", "-n", "a", "-Q", "-A"])
+        ev.log("node1", "Query arrived from c1", 1)
+        with self.assertRaises(UnsupportedError) as cm:
+            reduce(ev.events)
+        self.assertIn("a query without its reply", str(cm.exception))
+
+    def test_processes(self) -> None:
+        """What a client of an old process waits for is forgotten when a new one starts."""
+        ev = Events().nodes("node1")
+        ev.log("node1", "Added client c1 to waitlist for local sync point", 1, pid=10)
+        ev.log("node1", "Broadcasting r-a1[node1]=v1", 2, pid=11)
+        ev.log("node1", "Processed update request from client c1: complete", 3, pid=11)
+        self.assertEqual(obs(reduce(ev.events), 0)[0]["wait"], "no")
+        # a process that ends between a broadcast and the line of its request
+        ev = Events().nodes("node1")
+        ev.log("node1", "Broadcasting r-a1[node1]=v1", 1, pid=10)
+        ev.log("node1", "Processed update request from client c1: complete", 2, pid=11)
+        with self.assertRaises(UnsupportedError) as cm:
+            reduce(ev.events)
+        self.assertIn("without the line of its request", str(cm.exception))
+
+    def test_unsupported(self) -> None:
+        cases = [
+            (["Processed peer-remove request from peer node1: complete"], "peer-remove from a peer"),
+            (["Processed clear-failure request from client c1: complete"], "clear-failure from a client"),
+            (["Processed update request from client c1: complete"], "without a broadcast"),
+            (["Broadcasting r-a1[node1]=v1"], "without the line of its request"),
+            (["Alerting client c9 for reached local sync point"], "of no request"),
+            (["Setting r-a1[node9]: (unset) -> v1 | from node1 with "], "unknown node node9"),
+            (["Setting ^fail-count-.* to (null)"], "an update by regular expression"),
+            (["Broadcasting r-a1[node1]=(unset)"], "a client's value (unset)"),
+        ]
+        for lines, reason in cases:
+            with self.subTest(reason=reason):
+                ev = Events().nodes("node1")
+                for i, msg in enumerate(lines):
+                    ev.log("node1", msg, i)
+                with self.assertRaises(UnsupportedError) as cm:
+                    reduce(ev.events)
+                self.assertIn(reason, str(cm.exception))
+        with self.assertRaises(UnsupportedError):
+            reduce([])
+
+
+class Driver(unittest.TestCase):
+    def test_faults(self) -> None:
+        ev = Events().nodes("node1", "node2", "node3")
+        ev.driver("fault", 1, id="crash-reboot", node="node1")
+        ev.driver("heal", 2, id="crash-reboot", node="node1")
+        ev.driver("fault", 3, id="daemon-crash", node="node2", daemon="pacemaker-attrd")
+        ev.driver("fault", 4, id="daemon-crash", node="node2", daemon="pacemaker-based")
+        ev.driver("fault", 5, id="hang", node="node3")
+        ev.driver("heal", 6, id="hang", node="node3")
+        ev.driver("fault", 7, id="fence-failure", node="node2", mode="late")
+        ev.driver("power", 8, node="node2", state="off", reason="fencing")
+        ev.driver("power", 9, node="node2", state="on", reason="fencing reboot")
+        ev.driver("heal", 10, id="fence-failure", node="node2", mode="late")
+        ev.driver("fault", 11, id="fence-failure", mode="fail")
+        ev.driver("fault", 12, id="partition", groups=[["node3"], ["node2", "node1"]])
+        ev.driver("heal", 13, id="partition", groups=[["node3"], ["node2", "node1"]])
+        ev.driver("fault", 14, id="delay", node="node1", ms=50)
+        ev.driver("heal-all", 15)
+        ev.driver("fault", 16, id="crash-reboot", node="node1")
+        ev.log("node1", "Lost attribute writer node2", 17)
+        trace = reduce(ev.events)
+        self.assertEqual(obs(trace, 0), [])
+        self.assertEqual(obs(trace, 3), [
+            {"kind": "crash", "node": 0},
+            {"kind": "daemon-crash", "node": 1},
+            {"kind": "hang", "node": 2},
+            {"kind": "resume", "node": 2},
+            {"kind": "hang", "node": 1},
+            {"kind": "crash", "node": 1},
+            {"kind": "partition", "groups": [[0, 1], [2]]},
+            {"kind": "merge"},
+        ])
+        self.assertEqual([o["t"] for o in trace["sequences"][3]], [1, 3, 5, 6, 7, 8, 12, 13])
+
+    def test_fault_times(self) -> None:
+        """A fault is timed when the driver began it: `begun`, else its step's start."""
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="daemon-crash", node="node1", daemon="pacemaker-attrd", begun=8 * MS)
+        ev.driver("step-start", 20, step=1, fault={"id": "hang", "node": "node2"})
+        ev.driver("fault", 25, id="hang", node="node2")
+        ev.driver("step-end", 26, step=1)
+        ev.driver("step-start", 30, step=2, wait="settled")
+        ev.driver("step-start", 40, step=3, heal="hang")
+        ev.driver("heal", 45, id="hang", node="node2")
+        ev.driver("fault", 50, id="crash-reboot", node="node1")
+        # recorded after a power-off that came while it was being injected
+        ev.driver("power", 60, node="node2", state="off", reason="fencing")
+        ev.driver("fault", 61, id="partition", groups=[["node1"], ["node2"]], begun=59 * MS)
+        trace = reduce(ev.events)
+        self.assertEqual([(o["kind"], o["t"]) for o in trace["sequences"][2]],
+                         [("daemon-crash", 8), ("hang", 20), ("resume", 40), ("crash", 50),
+                          ("partition", 59), ("crash", 60)])
+
+    def test_cut(self) -> None:
+        """The trace ends at the end of the activity, before every fault is healed."""
+        ev = Events().nodes("node1")
+        ev.log("node1", "Lost attribute writer node1", 1)
+        ev.driver("activity-end", 2)
+        ev.log("node1", "Starting an election to determine the writer", 3)
+        ev.driver("heal-all", 4)
+        self.assertEqual(obs(reduce(ev.events), 0), [{"kind": "lost-writer", "peer": 0}])
+
+    def test_asymmetric(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 1, id="partition", groups=[["node1"], ["node2"]], asymmetric=True)
+        with self.assertRaises(UnsupportedError):
+            reduce(ev.events)
+
+
+class RealRun(unittest.TestCase):
+    def test_fixture(self) -> None:
+        from testbed.trace import read_jsonl
+        trace = reduce(read_jsonl(FIXTURE / "events.jsonl"))
+        self.assertEqual((trace["nodes"], trace["attrs"], trace["protocol"]), (3, 2, "6"))
+        self.assertEqual(trace["attributes"], ["#attrd-protocol", "#feature-set", "r-a1"])
+        self.assertEqual([len(s) for s in trace["sequences"]][-1], 1)
+        self.assertEqual(sum(len(s) for s in trace["sequences"]), 147)
+        kinds = {o["kind"] for s in trace["sequences"] for o in s}
+        self.assertTrue({"set", "same", "processed", "peer", "client", "won", "query",
+                         "crash", "sync-to", "protocol-to"} <= kinds)
+
+
+class Main(unittest.TestCase):
+    def main(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = reduce_attrd.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_main(self) -> None:
+        rc, out, _ = self.main(str(FIXTURE))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["nodes"], 3)
+        with self.assertRaises(SystemExit) as cm:
+            self.main()
+        self.assertEqual(cm.exception.code, 2)
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        rc, _, err = self.main(str(d))  # no events at all
+        self.assertEqual(rc, 2)
+        self.assertIn("unsupported: no nodes", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

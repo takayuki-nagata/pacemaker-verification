@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of testbed/validate.py: with a stand-in for pcmk-model that prints a fixed answer,
+and on a real run (tests/fixtures/trace/) with the built pcmk-model."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from testbed import validate
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-4"
+MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
+
+
+class Validate(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def run_dir(self, name: str = "run-0", seed: int = 0,
+                scenario: str = "attrd-rejoin-restart") -> Path:
+        d = self.dir / name
+        shutil.copytree(FIXTURE, d)
+        summary = json.loads((d / "summary.json").read_text())
+        (d / "summary.json").write_text(json.dumps({**summary, "seed": seed, "scenario": scenario}))
+        return d
+
+    def fake(self, answer: dict[str, Any] | None, status: int = 0) -> Path:
+        """A stand-in for pcmk-model that prints `answer`."""
+        exe = self.dir / "pcmk-model"
+        out = json.dumps(answer) if answer is not None else ""
+        exe.write_text(f"#!/bin/sh\ncat > /dev/null\ncat <<'EOF'\n{out}\nEOF\n"
+                       f'echo "a problem" >&2\nexit {status}\n', encoding="utf-8")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        return exe
+
+    def main(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = validate.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def answer(self, result: str) -> dict[str, Any]:
+        return {"result": result, "observations": 147, "consumed": 100, "configs": 7}
+
+    def test_verdicts_and_status(self) -> None:
+        for result, status in [("accepted", 0), ("rejected", 1), ("inconclusive", 2)]:
+            with self.subTest(result=result):
+                d = self.run_dir(result)
+                rc, out, _ = self.main(str(d), "--pcmk-model", str(self.fake(self.answer(result))))
+                self.assertEqual(rc, status)
+                self.assertIn(f"{result}: {result} (100/147 observations, 7 configurations)", out)
+                verdict = json.loads((d / "validation.json").read_text())
+                self.assertEqual(verdict, self.answer(result))
+                self.assertEqual(json.loads((d / "trace.json").read_text())["nodes"], 3)
+                self.assertEqual(json.loads((d / "validate.out.json").read_text())["result"], result)
+
+    def test_unsupported(self) -> None:
+        d = self.run_dir()
+        (d / "events.jsonl").write_text("")
+        rc, out, _ = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("accepted"))))
+        self.assertEqual(rc, 2)
+        self.assertIn("unsupported (no nodes)", out)
+        self.assertEqual(json.loads((d / "validation.json").read_text()),
+                         {"result": "unsupported", "reason": "no nodes"})
+
+    def test_errors(self) -> None:
+        d = self.run_dir()
+        rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(None, status=2)))
+        self.assertEqual(rc, 2)
+        self.assertIn("pcmk-model exited with 2: a problem", err)
+        rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("replay-refused"))))
+        self.assertEqual(rc, 2)
+        self.assertIn("unexpected result replay-refused", err)
+        rc, _, err = self.main(str(self.dir), "--pcmk-model", str(self.fake(None)))
+        self.assertEqual(rc, 2)
+        self.assertIn("no summary.json", err)
+        rc, _, err = self.main(str(d), "--pcmk-model", str(self.dir / "nope"))
+        self.assertEqual(rc, 2)
+        self.assertIn("not found", err)
+        rc, _, err = self.main(str(d), "--campaign", str(self.dir / "c.json"))
+        self.assertEqual(rc, 2)
+        self.assertIn("--campaign needs --area", err)
+        with mock.patch.object(validate, "campaign_commit", side_effect=ValueError("dirty")):
+            rc, _, err = self.main(str(d), "--campaign", str(self.dir / "c.json"), "--area", "a",
+                                   "--target", "a/t")
+        self.assertEqual(rc, 2)
+        self.assertIn("--campaign: dirty", err)
+
+    def test_campaign(self) -> None:
+        runs = [self.run_dir("run-0", 0), self.run_dir("run-1", 1)]
+        path = self.dir / "c.json"
+        exe = self.fake(self.answer("accepted"))
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, _, _ = self.main(*map(str, runs), "--pcmk-model", str(exe), "--campaign", str(path),
+                                 "--area", "attrd", "--target", "attrd/t", "--image", "img",
+                                 "--max-configs", "99")
+        self.assertEqual(rc, 0)
+        record = json.loads(path.read_text())
+        self.assertEqual({k: record[k] for k in ("kind", "area", "targets", "commit", "image")},
+                         {"kind": "trace", "area": "attrd", "targets": ["attrd/t"],
+                          "commit": "a" * 40, "image": "img"})
+        self.assertEqual(record["params"], {
+            "model": "attrd", "scenario": "attrd-rejoin-restart", "faults": ["crash-reboot"],
+            "workload": ["crm_attribute"], "runs": 2, "seeds": [0, 1],
+            "testbed_commits": ["b448aaeb01badd062335af4058a914ee41d659dc"], "max_configs": 99})
+        self.assertEqual(record["result"], {"events": 2 * 6268, "observations": 294,
+                                            "accepted": 2, "rejected": 0})
+
+    def test_no_campaign_without_verdicts(self) -> None:
+        path = self.dir / "c.json"
+        d = self.run_dir()
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("inconclusive"))),
+                                   "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
+        self.assertEqual(rc, 2)
+        self.assertIn("no campaign", err)
+        self.assertFalse(path.exists())
+        runs = [self.run_dir("a", scenario="attrd-rejoin-restart"),
+                self.run_dir("b", scenario="attrd-rejoin-fenced")]
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, _, err = self.main(*map(str, runs), "--pcmk-model", str(self.fake(self.answer("rejected"))),
+                                   "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
+        self.assertEqual(rc, 2)
+        self.assertIn("several scenarios", err)
+
+    @unittest.skipUnless(MODEL.exists(), "pcmk-model is not built")
+    def test_real_run(self) -> None:
+        d = self.run_dir()
+        rc, out, _ = self.main(str(d))
+        self.assertEqual(rc, 0, out)
+        verdict = json.loads((d / "validation.json").read_text())
+        self.assertEqual((verdict["result"], verdict["consumed"], verdict["observations"]),
+                         ("accepted", 147, 147))
+
+
+if __name__ == "__main__":
+    unittest.main()

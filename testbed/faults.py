@@ -196,13 +196,15 @@ class Injector:
         if fid not in self.known:
             raise LabError(f"fault {fid!r} is not in coverage/faults.json")
         with self.lock:
+            begun = time.time_ns()  # a fault may take effect before the event is recorded
             getattr(self, "_" + fid.replace("-", "_"))(f, heal=False)
-        self.rec.event("driver", "fault", **f)
+        self.rec.event("driver", "fault", begun=begun, **f)
 
     def heal(self, f: dict[str, Any]) -> None:
         with self.lock:
+            begun = time.time_ns()
             getattr(self, "_" + f["id"].replace("-", "_"))(f, heal=True)
-        self.rec.event("driver", "heal", **f)
+        self.rec.event("driver", "heal", begun=begun, **f)
 
     def heal_all(self) -> None:
         """Ends every fault: network rules, freezes, fence and agent modes, nodes that are off."""

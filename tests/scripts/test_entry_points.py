@@ -19,6 +19,8 @@ ENTRY_POINTS = [
     "difftest/run.py",
     "explore/run.py",
     "testbed/run.py",
+    "testbed/reduce_attrd.py",
+    "testbed/validate.py",
 ]
 
 

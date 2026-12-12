@@ -32,9 +32,10 @@ request.
 What the reducer of the test bed's traces must bridge, and what makes a trace rejected
 rather than accepted wrongly:
 
-* a partition's groups are those of the attribute managers' process group that split (the
-  driver names corosync nodes, among them nodes whose manager is down), and one merge of the
-  model stands for each `merge` (a heal that joins three parts at once is rejected);
+* a partition's groups are those of the attribute managers' process group that split, and
+  one merge of the model stands for each `merge`: the reducer passes the driver's groups of
+  corosync nodes on as they are, so a partition while a node's manager is down or a node is
+  already apart is rejected, as is a heal that joins three parts at once;
 * a step with undefined behaviour (`Out.ub`) logs nothing in the model, though Pacemaker
   logs what came before it, and sync responses that change a write delay log a change the
   model does not make: such traces are rejected.
