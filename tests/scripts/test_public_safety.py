@@ -266,6 +266,79 @@ class GitModes(unittest.TestCase):
         result = self.run_check("--push", stdin=f"refs/heads/main {head} refs/heads/main {first}\n")
         self.assertIn("message:1: [private-ipv4]", result.stderr)
 
+    def start_merge(self, side_text: str = "side\n") -> None:
+        """Branches main and side that both changed a.txt, and a merge of side left open."""
+        self.write("a.txt", "base\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("a.txt", "from side\n")
+        self.write("side.txt", side_text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "side")
+        self.git("checkout", "-q", "main")
+        self.write("a.txt", "from main\n")
+        self.git("commit", "-q", "-am", "main")
+        with self.assertRaises(subprocess.CalledProcessError):  # a.txt conflicts
+            self.git("merge", "-q", "--no-commit", "side")
+
+    def test_content_a_merge_introduces(self) -> None:
+        """A conflict's resolution and a file added during the merge are in no parent."""
+        self.start_merge()
+        self.write("a.txt", f"server {HOST}\n")
+        self.write("added.txt", f"server {IP}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "merge")
+        head = self.git("rev-parse", "HEAD").strip()
+        main = self.git("rev-parse", "HEAD^1").strip()
+        push = f"refs/heads/main {head} refs/heads/main {main}\n"
+        for result in (self.run_check("--history"), self.run_check("--push", stdin=push)):
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"commit {head[:12]}:a.txt:1: [internal-hostname]", result.stderr)
+            self.assertIn(f"commit {head[:12]}:added.txt:1: [private-ipv4]", result.stderr)
+
+    def test_merge_does_not_repeat_its_parents(self) -> None:
+        """What a parent holds is that parent's finding, not the merge's as well."""
+        self.start_merge(side_text=f"server {HOST}\n")
+        self.write("a.txt", "resolved\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "merge")
+        side = self.git("rev-parse", "side").strip()
+        result = self.run_check("--history")
+        self.assertIn(f"commit {side[:12]}:side.txt:1: [internal-hostname]", result.stderr)
+        self.assertIn("FAILED (1 findings in 4 commits", result.stderr)
+
+    def test_merge_of_three_parents(self) -> None:
+        self.write("a.txt", "base\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        parents = [self.git("commit-tree", tree, "-p", "HEAD", "-m", m).strip() for m in "xyz"]
+        self.write("a.txt", f"server {HOST}\n")
+        self.git("add", "-A")
+        tree = self.git("write-tree").strip()
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        merge = self.git("commit-tree", tree, *args, "-m", "merge").strip()
+        self.git("reset", "-q", "--hard", merge)
+        result = self.run_check("--history")
+        self.assertIn(f"commit {merge[:12]}:a.txt:1: [internal-hostname]", result.stderr)
+        self.assertIn("FAILED (1 findings in 5 commits", result.stderr)
+
+    def test_symlink_replaced_by_a_file(self) -> None:
+        """git reports a change of type (T), not a modification; the content is new."""
+        (self.repo / "a.txt").symlink_to("elsewhere")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "link")
+        (self.repo / "a.txt").unlink()
+        self.write("a.txt", f"server {HOST}\n")
+        self.git("add", "-A")
+        result = self.run_check("--staged")
+        self.assertIn("a.txt (staged):1: [internal-hostname]", result.stderr)
+        self.git("commit", "-q", "-m", "file")
+        result = self.run_check("--history")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(":a.txt:1: [internal-hostname]", result.stderr)
+
     @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen to sign a commit")
     def test_signed_commits_with_show_signature(self) -> None:
         """log.showSignature puts the signature check before a signed commit's record."""

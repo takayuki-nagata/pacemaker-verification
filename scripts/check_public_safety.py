@@ -5,7 +5,7 @@
 Run it with `python3 -I` from anywhere inside the work tree. Modes (one per run):
 
   --tree            tracked files and untracked files that are not ignored (the work tree)
-  --staged          the staged version of every added or modified file (pre-commit hook)
+  --staged          the staged version of every added or changed file (pre-commit hook)
   --message FILE    a commit message (commit-msg hook); lines starting with '#' are skipped
   --push            the commits a push would send, read from the pre-push hook's stdin;
                     --remote NAME passes the hook's first argument, the remote's name or URL
@@ -260,16 +260,29 @@ def scan_tree(scanner: Scanner, root: Path) -> None:
             scanner.scan_path_name(path, path)
 
 
-def staged_entries() -> list[tuple[str, str, str]]:
-    """(mode, blob sha, path) of every staged file that is added, copied or modified."""
-    out = git("diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=ACM")
+# The changes that bring content: T is a change of type, such as a symlink made a file.
+CONTENT_CHANGES = "--diff-filter=ACMT"
+
+
+def raw_entries(out: bytes) -> list[tuple[str, str, str]]:
+    """(new mode, new blob sha, path) of every entry of git's raw diff format with -z.
+
+    An entry starts with one colon per parent, then has each parent's mode, the new mode,
+    each parent's sha, the new sha and the status.
+    """
     fields = out.split(b"\0")
     entries = []
     for i in range(0, len(fields) - 1, 2):
         meta, path = fields[i].decode(), fields[i + 1].decode()
-        _, new_mode, _, new_sha, _ = meta.lstrip(":").split(" ")
-        entries.append((new_mode, new_sha, path))
+        values = meta.lstrip(":").split(" ")
+        parents = len(meta) - len(meta.lstrip(":"))
+        entries.append((values[parents], values[-2], path))
     return entries
+
+
+def staged_entries() -> list[tuple[str, str, str]]:
+    """(mode, blob sha, path) of every staged file whose content or type is new."""
+    return raw_entries(git("diff", "--cached", "--raw", "-z", "--no-renames", CONTENT_CHANGES))
 
 
 class Objects:
@@ -358,11 +371,10 @@ def scan_commits(scanner: Scanner, objects: Objects, revs: list[str]) -> int:
                 for m in rule.pattern.finditer(line):
                     scanner.findings.append(Finding(f"commit {short} identity", rule.name, m.group(0)))
         scan_message_text(scanner, f"commit {short} message", message)
-        out = git("diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames", "--diff-filter=ACM", sha)
-        tree = out.split(b"\0")
-        for j in range(0, len(tree) - 1, 2):
-            meta, path = tree[j].decode(), tree[j + 1].decode()
-            _, new_mode, _, new_sha, _ = meta.lstrip(":").split(" ")
+        # -c: of a merge, the files that differ from every parent. What a parent holds is
+        # scanned with that parent's commits, or is already where the push goes.
+        out = git("diff-tree", "-c", "-r", "-z", "--root", "--no-commit-id", "--no-renames", CONTENT_CHANGES, sha)
+        for new_mode, new_sha, path in raw_entries(out):
             label = f"commit {short}:{path}"
             if is_gitlink(new_mode):
                 scanner.scan_path_name(label, path)
