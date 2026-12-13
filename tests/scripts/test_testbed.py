@@ -525,6 +525,139 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(checks.attrd_converge(["n1", "n2"], snap)[0])
 
 
+class CheckDetailsTest(unittest.TestCase):
+    """What the checks report, whole: the nodes, daemons and counts a failure names, and the
+    edges of the rules (the fixtures of test_testbed_fixtures.py cover the verdicts)."""
+
+    KILL: dict[str, Any] = {"t": 10 * 10**9, "src": "driver", "type": "fault", "id": "daemon-crash",
+                            "node": "node1", "daemon": "pacemaker-based"}
+
+    @staticmethod
+    def respawn(t: int, daemon: str, node: str = "node1") -> dict[str, Any]:
+        return {"t": t, "src": f"{node}/pacemakerd", "type": "log", "sev": "error",
+                "msg": f"Respawning {daemon} subdaemon after unexpected exit"}
+
+    def test_crash_names_every_daemon_and_counts_its_exits(self) -> None:
+        snap = {"node1": {"daemons": [d for d in checks.DAEMONS
+                                      if d not in ("pacemaker-execd", "pacemaker-fenced")]},
+                "node2": {"daemons": list(checks.DAEMONS)}, "node4": {}}
+        events = [self.respawn(1, "pacemaker-attrd", "node2"),
+                  {"t": 2, "src": "node2/pacemakerd", "type": "log", "sev": "info", "msg": "other"},
+                  {"t": 3, "src": "node2/pacemaker-attrd", "type": "log", "sev": "info",
+                   "msg": "Respawning x subdaemon after unexpected exit"},  # not pacemakerd's
+                  self.respawn(4, "pacemaker-attrd", "node2"), self.respawn(5, "pacemaker-execd", "node2")]
+        everything = ", ".join(checks.DAEMONS)
+        self.assertEqual(checks.crash(["node1", "node2", "node3", "node4"], events, snap), (False, [
+            "node2: pacemaker-attrd exited unexpectedly 2 time(s) that no daemon kill explains",
+            "node2: pacemaker-execd exited unexpectedly 1 time(s) that no daemon kill explains",
+            "node1: not running at the end: pacemaker-execd, pacemaker-fenced",
+            f"node3: not running at the end: {everything}",
+            f"node4: not running at the end: {everything}"]))
+
+    def test_a_dependent_of_the_killed_daemon_has_one_respawn(self) -> None:
+        snap = {"node1": {"daemons": list(checks.DAEMONS)}}
+        t = self.KILL["t"]
+        once = self.respawn(t + 1, "pacemaker-attrd")
+        self.assertEqual(checks.crash(["node1"], [self.KILL, once], snap), (True, []))
+        self.assertEqual(checks.crash(["node1"], [self.KILL, once, self.respawn(t + 2, "pacemaker-attrd")], snap),
+                         (False, ["node1: pacemaker-attrd exited unexpectedly 1 time(s) that no daemon kill explains"]))
+
+    def test_both_ends_of_a_window_belong_to_it(self) -> None:
+        snap = {"node1": {"daemons": list(checks.DAEMONS)}}
+        lost = {"src": "node1/pacemaker-attrd", "type": "log", "sev": "crit",
+                "msg": "Lost connection to the CIB manager"}
+        t = self.KILL["t"]
+        lo, hi = t - checks.CASCADE_EARLY_NS, t + checks.CASCADE_NS
+        for at, inside in ((lo - 1, False), (lo, True), (hi, True), (hi + 1, False)):
+            with self.subTest(at=at):
+                self.assertEqual(checks.crash(["node1"], [self.KILL, self.respawn(at, "pacemaker-based")], snap)[0],
+                                 inside)
+                self.assertEqual(checks.bad_news([self.KILL, dict(lost, t=at)])[0], inside)
+
+    def test_a_later_event_past_the_window_leaves_it_whole(self) -> None:
+        heal = {"t": self.KILL["t"] + 2 * checks.CASCADE_NS, "src": "driver", "type": "heal-all"}
+        whole = checks.cascades([self.KILL])
+        self.assertEqual(checks.cascades([self.KILL, heal]), whole)
+        self.assertEqual(whole[0].hi, self.KILL["t"] + checks.CASCADE_NS)
+
+    def test_the_end_of_a_kill_on_the_node_leaves_its_window_open(self) -> None:
+        heal = dict(self.KILL, t=self.KILL["t"] + 20 * 10**9, type="heal")
+        self.assertEqual(checks.cascades([self.KILL, heal]), checks.cascades([self.KILL]))
+        again = dict(heal, type="fault")
+        self.assertEqual(checks.cascades([self.KILL, again])[0].hi, again["t"] - checks.CASCADE_EARLY_NS)
+
+    def test_bad_news_reports_the_line(self) -> None:
+        src = "node1/pacemaker-controld"
+        long = "I_ERROR " + "x" * 300
+        for sev in ("crit", "alert", "emerg"):
+            with self.subTest(sev=sev):
+                self.assertEqual(checks.bad_news([{"src": src, "type": "log", "sev": sev, "msg": "y" * 300}]),
+                                 (False, [f"{src}: {sev}: {'y' * 200}"], 0, 0))
+        self.assertEqual(checks.bad_news([{"src": src, "type": "log", "sev": "warning", "msg": long}]),
+                         (False, [f"{src}: warning: {long[:200]}"], 0, 0))
+        # a line that could not be parsed has its text in `raw` and no severity
+        self.assertEqual(checks.bad_news([{"src": src, "type": "log", "raw": "Assertion `x' failed"}]),
+                         (False, [f"{src}: ?: Assertion `x' failed"], 0, 0))
+        self.assertEqual(checks.bad_news([{"src": src, "type": "log"}]), (True, [], 0, 0))
+
+    def test_bad_news_counts_every_line_and_shows_fifty(self) -> None:
+        error = {"src": "node1/pacemaker-attrd", "type": "log", "sev": "error", "msg": "x"}
+        resync = {"src": "node1/pacemaker-based", "type": "log", "sev": "notice",
+                  "msg": "Local CIB 0.1.2 differs from node2: 0.1.1"}
+        self.assertEqual(checks.bad_news([error, resync, error, resync, resync]), (True, [], 2, 3))
+        ok, details, _, _ = checks.bad_news([dict(error, sev="crit")] * 60)
+        self.assertEqual((ok, len(details)), (False, 50))
+
+    def test_wait_local_names_every_sender(self) -> None:
+        def log(seq: int, msg: str) -> dict[str, Any]:
+            return {"seq": seq, "src": "node3/pacemaker-attrd", "type": "log", "msg": msg}
+        events = [log(1, "Setting a1[node1] in x | from node2 with y"), log(2, "a1[node1] from node1 is unchanged"),
+                  log(3, "Alerting client c9 for reached local sync point")]
+        self.assertEqual(checks.wait_local(events),
+                         (False, ["node3: client c9 answered while applying an update from node1, node2"]))
+
+    def test_sanitizer_quotes_the_first_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            s = Path(d) / "node2" / "var-log" / "sanitizer"
+            s.mkdir(parents=True)
+            (s / "asan.1").write_bytes(b"one \xff\ntwo\nthree\nfour\n")
+            self.assertEqual(checks.sanitizer(Path(d), ["node1", "node2"]),
+                             (False, ["node2: asan.1: one \ufffd | two | three"]))
+
+    def test_single_dc_names_the_nodes(self) -> None:
+        def mon(dc: str, *online: str) -> dict[str, str]:
+            nodes = "".join(f'<node name="{n}" online="{str(n in online).lower()}"/>' for n in ("n1", "n2", "n3"))
+            # crm_mon also lists the nodes a resource runs on, without `online`
+            return {"crm_mon": f'<r><summary><current_dc present="true" name="{dc}"/></summary><nodes>{nodes}'
+                               f'</nodes><resource><node name="n1"/></resource></r>'}
+        snap = {"n2": mon("n2", "n1"), "n3": mon("n3", "n1", "n2", "n3")}
+        self.assertEqual(checks.single_dc(["n1", "n2", "n3"], snap), (False, [
+            "n1: no crm_mon output", "n2: sees offline: n2, n3", "DCs seen: ['n2', 'n3']"]))
+
+    def test_attrd_converge_shows_every_view(self) -> None:
+        snap = {"n1": {"attrs": {"a1": [["n2", "v"], ["n1", "v"]], "a2": []}},
+                "n2": {"attrs": {"a1": [["n1", "v"], ["n2", "v"]]}}, "n3": {}}
+        self.assertEqual(checks.attrd_converge(["n1", "n2", "n3", "n4"], snap), (False, [
+            "a1: n1=[('n1', 'v'), ('n2', 'v')]; n2=[('n1', 'v'), ('n2', 'v')]; n3=[]; n4=[]"]))
+
+    def test_exclusive_names_every_other_node(self) -> None:
+        ev = [ledger(1, "n1", "p1", "start", "begin"), ledger(2, "n2", "p1", "start", "begin"),
+              ledger(3, "n2", "p1", "start", "end", 0), ledger(4, "n3", "p1", "start", "begin")]
+        self.assertEqual(checks.exclusive(ev), (False, [
+            "p1: start on n2 at 2 while active on n1", "p1: start on n3 at 4 while active on n1, n2"]))
+        # the node that comes back on does not end what runs there; a stop that was not
+        # preceded by a start, and a power-off of an idle node, are harmless
+        on = {"t": 2, "src": "driver", "type": "power", "node": "n1", "state": "on"}
+        self.assertFalse(checks.exclusive([ev[0], on, ledger(3, "n2", "p1", "start", "begin")])[0])
+        off = {"t": 2, "src": "driver", "type": "power", "node": "n3", "state": "off"}
+        self.assertEqual(checks.exclusive([ledger(0, "n2", "p1", "stop", "end", 0), ev[0], off]), (True, []))
+
+    def test_run_all_says_when_it_did_not_settle(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(checks.run_all(Path(d), [], [], {}, False)["quiesce"],
+                             {"ok": False, "details": ["did not settle"]})
+
+
 class FakeNode:
     def __init__(self, name: str) -> None:
         self.name, self.running = name, False

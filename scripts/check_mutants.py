@@ -29,18 +29,19 @@ from pathlib import Path
 if __package__ in (None, ""):  # run as a file: import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# measured on 2026-12-09 (3,413 mutants, about 32 minutes on 2 CPUs), rounded down
+# measured on 2026-12-13 (3,512 mutants, about 28 minutes on 2 CPUs), rounded down, with the
+# two mutants that timed out (of difftest/scores.py) not counted as killed
 FLOORS: dict[str, int] = {
-    "difftest/driver.py": 86,
-    "difftest/scores.py": 66,
-    "scripts/inventory/checks.py": 89,
-    "scripts/inventory/cli.py": 73,
-    "scripts/inventory/markdown.py": 71,
-    "scripts/inventory/records.py": 70,
-    "scripts/inventory/refs.py": 85,
-    "scripts/inventory/report.py": 77,
-    "scripts/inventory/schema.py": 77,
-    "testbed/checks.py": 80,
+    "difftest/driver.py": 94,
+    "difftest/scores.py": 96,
+    "scripts/inventory/checks.py": 95,
+    "scripts/inventory/cli.py": 83,
+    "scripts/inventory/markdown.py": 89,
+    "scripts/inventory/records.py": 85,
+    "scripts/inventory/refs.py": 88,
+    "scripts/inventory/report.py": 95,
+    "scripts/inventory/schema.py": 97,
+    "testbed/checks.py": 94,
 }
 
 KILLED = frozenset({"killed", "timeout", "caught by type check"})

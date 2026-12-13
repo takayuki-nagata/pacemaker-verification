@@ -85,7 +85,8 @@ The report shows each target as `open`, `reached` (the goal is met and no campai
 target counts as failed) or `failing` (some campaign of the target had failures that count;
 for the corpus of the test bed and of the model, see below). Differential-test runs with the
 same seed and count are counted once. A fault counts as explored, traced or checked (by the
-test bed) only through complete, failure-free campaigns.
+test bed) only through complete, failure-free campaigns. A `proof` target is shown as
+`stated`: no campaign counts for it, since the Lean checks establish its theorems.
 
 A `testbed`, `trace` or `explore` campaign whose triage names only corpus files, and no
 finding, failed through errors of our own tools, not of Pacemaker: of the test bed

@@ -1,0 +1,26 @@
+Findings: 3 (suspected 2, confirmed 1)
+  F-0001  confirmed        undefined-behaviour  scores: overflow
+  F-0002  suspected        documentation        attrd: naming
+  F-0003  suspected        documentation        attrd: third
+
+Area attrd
+  attrd/explore                    explore   reached  goal {"depth": 10, "faults": {"partition": 1}, "nodes": 3}, violations 0; campaigns: C-0002
+  attrd/trace                      trace     reached  runs 5/5, rejected 0; campaigns: C-0003, C-0005
+  faults:
+    partition        explored
+    hang             explored and traced
+  (a fault counts as explored, traced or checked only through campaigns without failures)
+
+Area cluster
+  cluster/faults                   testbed   reached  runs 3/3, failed 0; campaigns: C-0004
+  faults:
+    partition        checked
+    hang             none
+    fence-failure    none
+  (a fault counts as explored, traced or checked only through campaigns without failures)
+
+Area scores
+  scores/add                       difftest  failing  compared 12/10, disagree 1; campaigns: C-0001
+  scores/proof                     proof     stated   1 theorems; campaigns: -
+  scores/parse                     difftest  open     compared 0/5, disagree 0; campaigns: none
+  out of scope: non-ASCII strings

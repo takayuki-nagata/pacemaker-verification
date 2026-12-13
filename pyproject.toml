@@ -79,8 +79,9 @@ skip_empty = true
 # compare and count, the inventory's checks, and the test bed's external checks.
 # scripts/check_mutants.py checks the result per file against floors. mutmut runs on the
 # remote CI host, not with the other checks (AGENTS.md, "Checks"). The tests it runs do
-# not need Lean (the inventory's own records are left out: that test lists the Lean
-# declarations with lake).
+# not need Lean (the two tests that read the repository's own inventory are left out: they
+# list the Lean declarations with lake). test_fork_issue.py is among them because only
+# scripts/fork_issue.py uses some functions of the inventory.
 [tool.mutmut]
 source_paths = ["difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
@@ -89,8 +90,10 @@ do_not_mutate = ["scripts/inventory/__main__.py"]
 also_copy = ["scripts/", "difftest/", "testbed/", "coverage/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
-    "tests/scripts/test_testbed.py", "tests/scripts/test_testbed_fixtures.py", "tests/properties/",
+    "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
+    "tests/scripts/test_testbed_fixtures.py", "tests/properties/",
 ]
 pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",
+    "--deselect", "tests/scripts/test_fork_issue.py::LeaksTest::test_committed_findings_make_clean_issues",
 ]

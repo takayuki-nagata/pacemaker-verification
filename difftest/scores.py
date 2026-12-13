@@ -43,6 +43,11 @@ WORDS = ["INFINITY", "+INFINITY", "-INFINITY", "red", "yellow", "green"]
 SPACES = " \t\n\v\f\r"
 
 
+# The random inputs are not mutated (pyproject.toml, [tool.mutmut]): most mutants change a
+# weight or a range, which gives another valid sequence of requests that no test can call
+# wrong. What matters of these functions, that every kind of input occurs, is checked by
+# test_random_requests_reach_the_kinds_of_input (tests/scripts/test_difftest.py).
+# pragma: no mutate start
 def health(rng: random.Random) -> dict[str, Any]:
     def pick() -> int:
         return rng.choice([0, 0, rng.choice(BOUNDARY_INTS), rng.randint(-INF, INF)])
@@ -81,6 +86,7 @@ def random_string(rng: random.Random) -> str:
     return prefix + sign + digits + suffix
 
 
+# pragma: no mutate end
 def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
     """Every boundary case, then `count` random requests of each operation."""
     strings: list[Any] = [None] + UPSTREAM_STRINGS + EDGE_STRINGS

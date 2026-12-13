@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -227,6 +228,20 @@ class MainTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             fork_issue.main(["F-0001", "--post", "--update"])
         self.assertEqual(cm.exception.code, 2)
+
+    def test_default_private_directory(self) -> None:
+        """Without --private, a finding in the git directory is known, and refused as private."""
+        subprocess.run(["git", "init", "-q"], cwd=self.fx.root, check=True)
+        private = self.fx.root / ".git" / "pcmk-private-findings"
+        private.mkdir()
+        meta = dict(self.fx.findings["F-0001"], id="F-0002", status="suspected", evidence=[])
+        (private / "F-0002.md").write_text(finding_text(meta))
+        # (the commits that the fixture's campaigns name are in no repository)
+        with mock.patch.object(refs, "lean_names_of", return_value=LEAN_NAMES), \
+                mock.patch.object(refs.Commits, "error", return_value=None), \
+                mock.patch.object(fork_issue, "_gh", self.gh), self.assertRaisesRegex(SystemExit, "is private"):
+            fork_issue.main(["--root", str(self.fx.root), "F-0002", "--post"])
+        self.assertEqual(self.gh.calls, [])
 
     def test_refusals(self) -> None:
         cases: list[tuple[str, Any, str]] = [

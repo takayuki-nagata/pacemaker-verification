@@ -23,6 +23,9 @@ from unittest import mock
 
 from scripts import inventory
 from scripts.inventory import cli, markdown, refs
+from scripts.inventory.checks import markdown_files
+from scripts.inventory.report import bounds_reach
+from scripts.inventory.schema import is_id
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -175,6 +178,10 @@ class Fixture:
         return self.check().errors
 
 
+# the report of test_the_whole_report, whole
+REPORT = ROOT / "tests" / "fixtures" / "inventory" / "report.txt"
+
+
 class InventoryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -205,6 +212,24 @@ class InventoryTest(unittest.TestCase):
     def test_explore_not_reached_when_incomplete(self) -> None:
         self.fx.campaigns["C-0002"]["result"]["complete"] = False
         self.assertRegex(inventory.report(self.fx.check()), r"attrd/explore\s+explore\s+open")
+
+    def test_bounds_reach(self) -> None:
+        goal = {"nodes": 3, "depth": 10, "faults": {"partition": 1, "hang": 2}}
+        self.assertTrue(bounds_reach(goal, goal))
+        more = {"nodes": 4, "depth": 11, "faults": {"partition": 2, "hang": 2, "delay": 1}}
+        self.assertTrue(bounds_reach(more, goal))
+        for have in ({"nodes": 3, "depth": 10},
+                     {"nodes": 3, "depth": 10, "faults": {"partition": 1}},
+                     {"nodes": 3, "depth": 10, "faults": {"partition": 1, "hang": 1}},
+                     {"nodes": 3, "depth": 9, "faults": {"partition": 1, "hang": 2}},
+                     {"depth": 10, "faults": {"partition": 1, "hang": 2}}):
+            with self.subTest(have=have):
+                self.assertFalse(bounds_reach(have, goal))
+        self.assertFalse(bounds_reach({"faults": {"hang": 1}}, {"faults": {"partition": 1}}))
+        # bounds that are absent count as 0, whatever the order of the goal's keys
+        self.assertFalse(bounds_reach({}, {"nodes": 1}))
+        self.assertTrue(bounds_reach({}, {"give_ups": 0, "faults": {"hang": 0}}))
+        self.assertFalse(bounds_reach({"faults": {"hang": 1}}, {"faults": {"hang": 1}, "nodes": 1}))
 
     # findings
 
@@ -796,6 +821,21 @@ class InventoryTest(unittest.TestCase):
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "y"], cwd=root, check=True)
         self.assertIn("is not in the history of HEAD", commits.error(head) or "")
 
+    def test_default_private_dir(self) -> None:
+        base = Path(self.tmp.name).resolve()
+        self.assertIsNone(inventory.default_private_dir(base))  # not a repository
+        self.assertIsNone(inventory.default_private_dir(base / "missing"))
+        root = self.fx.write().resolve()
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+        private = root / ".git" / "pcmk-private-findings"
+        self.assertEqual(inventory.default_private_dir(root), private)
+        # the worktrees of a repository share its private findings
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], cwd=root, check=True)
+        subprocess.run([*git, "worktree", "add", "-q", str(base / "other")], cwd=root, check=True,
+                       capture_output=True)
+        self.assertEqual(inventory.default_private_dir(base / "other"), private)
+
     # corpus
 
     def test_implementation_bug_needs_finding(self) -> None:
@@ -875,6 +915,15 @@ class InventoryTest(unittest.TestCase):
                 'more <!-- x --><!-- inv [2] -->\n\n'
                 'a paragraph\nwhose second line <!-- inv [3] -->\n')
         self.assertEqual(list(markdown.markers(text)), [(1, [1]), (2, [2]), (5, [3])])
+        # several comments in one block, of which some are no markers
+        text = ("Text\n\n<div> <!-- x -->\n<!-- inv [1] -->\n<!-- y\n-->\n"
+                "<!-- inv [2] --> <!-- inv {\n-->\n<!-- inv [3]\n")
+        (a, b, (line, error)) = markdown.markers(text)
+        self.assertEqual((a, b, line), ((4, [1]), (7, [2]), 7))  # the last comment is not closed
+        self.assertIsInstance(error, json.JSONDecodeError)
+        # inline: hard line breaks and comments that span lines count
+        text = "a\\\nb <!-- x\ny --> c\nd <!-- inv [1] -->\n"
+        self.assertEqual(list(markdown.markers(text)), [(4, [1])])
 
     def test_marker_at_the_start_of_a_line(self) -> None:
         self.fx.docs["a.md"] = 'Text\n<!-- inv {"C-0001": {"result.compared": 1}} --> 12 compared\n'
@@ -887,6 +936,159 @@ class InventoryTest(unittest.TestCase):
                  b"#ifdef X\nvoid twice(void) { }\n#endif\n"
         self.assertEqual(refs.c_functions(source), {"name": [(1, 4)], "twice": [(6, 7), (9, 9)]})
         self.assertEqual(refs.c_functions(b"void (*handler(int sig))(int)\n{\n}\n"), {"handler": [(1, 3)]})
+
+    # every record is checked, whatever is wrong with the one before it
+
+    def test_one_bad_record_does_not_hide_the_next(self) -> None:
+        self.fx.corpus = [{"request": {"op": "x"}, "class": "model-bug", "note": "n"},
+                          dict(self.fx.corpus[0], finding="F-0008"), dict(self.fx.corpus[0], finding="F-0009")]
+        self.fx.docs = {"a.md": '<!-- inv {"C-0077": {"x": 1}, "C-0078": {"x": 1}} -->\n\n<!-- inv [] -->\n\n'
+                                '<!-- inv { -->\n\n<!-- inv {"C-0079": {"x": 1}} -->\n',
+                        "c.md": '<!-- inv {"C-0080": {"x": 1}} -->\n'}
+        record = dict(MODEL_BUG, campaign="C-0090")
+        self.fx.model_corpus = {"trace/corpus/a.json": "{", "trace/corpus/c.json": [], "trace/corpus/d.json": record}
+        self.fx.areas["attrd"]["targets"][0:0] = [
+            dict(self.fx.areas["attrd"]["targets"][1], id="other/x"), self.fx.areas["attrd"]["targets"][1]]
+        root = self.fx.write()
+        (root / "b.md").write_bytes(b"\xff")
+        (root / "trace/corpus/b.json").write_bytes(b"\xff")
+        (root / "difftest/corpus/scores/0.jsonl").write_bytes(b"\xff")
+        (root / "difftest/corpus/scores/1.jsonl").write_text('{\n\n{"class": 3}\n')
+        (root / "findings/README.md").write_text("formats")
+        (root / "coverage/campaigns/.gitkeep").write_text("")
+        (root / "coverage/campaigns/A.txt").write_text("")
+        errors = inventory.check(root, None, lambda: LEAN_NAMES).errors
+        for needle in (
+            "difftest/corpus/scores/0.jsonl: not valid UTF-8",
+            "difftest/corpus/scores/1.jsonl: line 1: not valid JSON",
+            "difftest/corpus/scores/1.jsonl: line 3: ",
+            "a.jsonl: line 2: names F-0008, which is not a finding",
+            "a.jsonl: line 3: names F-0009, which is not a finding",
+            "trace/corpus/a.json: not valid JSON", "trace/corpus/b.json: not valid UTF-8",
+            "trace/corpus/c.json: ", "trace/corpus/d.json: names C-0090, which is not a campaign",
+            "a.md: line 1: marker: no campaign C-0077", "a.md: line 1: marker: no campaign C-0078",
+            "a.md: line 3: marker must map", "a.md: line 5: marker is not valid JSON",
+            "a.md: line 7: marker: no campaign C-0079",
+            "b.md: not valid UTF-8", "c.md: line 1: marker: no campaign C-0080",
+            "coverage/attrd.json: target id 'other/x' must start with 'attrd/'",
+            "coverage/attrd.json: duplicate target id attrd/trace",
+            "coverage/campaigns/A.txt: a file here must be named C-NNNN.json",
+        ):
+            with self.subTest(needle=needle):
+                self.assertTrue(any(needle in e for e in errors), errors)
+        self.assertFalse([e for e in errors if "README" in e or ".gitkeep" in e])
+        self.assertEqual(sorted(e.split(":")[0] for e in errors if "C-000" in e), [])  # the good ones stay good
+
+    def test_the_targets_after_a_bad_one_are_known(self) -> None:
+        self.fx.areas["attrd"]["targets"][0:0] = [dict(self.fx.areas["attrd"]["targets"][1], id="other/x")]
+        self.assertEqual(self.fx.errors(),
+                         ["coverage/attrd.json: target id 'other/x' must start with 'attrd/'"])
+
+    def test_a_commit_that_is_not_in_the_repository_is_reported(self) -> None:
+        root = self.fx.write()
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], cwd=root, check=True)
+        errors = inventory.check(root, None, lambda: LEAN_NAMES).errors
+        for cid in ("C-0001", "C-0002", "C-0003"):
+            self.assertTrue(any(e.startswith(f"coverage/campaigns/{cid}.json: ") and SHA in e
+                                and "is not in the repository" in e for e in errors), errors)
+        self.assertEqual(len(errors), 3)
+
+    def test_only_tracked_documents_are_read(self) -> None:
+        bad = '<!-- inv {"C-0077": {"x": 1}} -->\n'
+        self.fx.docs = {"tracked.md": bad, "docs/naïve.md": bad, "untracked.md": bad, "upstream/u.md": bad,
+                        "text.txt": bad}
+        root = self.fx.write()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "tracked.md", "docs", "upstream/u.md", "text.txt"], cwd=root, check=True)
+        self.assertEqual([p.relative_to(root).as_posix() for p in markdown_files(root)],
+                         ["docs/naïve.md", "tracked.md"])
+
+    def test_a_campaign_is_evidence_of_the_model(self) -> None:
+        meta = self.fx.findings["F-0001"]
+        meta["status"], meta["evidence"] = "reproduced-model", [{"type": "campaign", "id": "C-0002"}]
+        self.assertEqual(self.fx.errors(), [])
+        meta["status"] = "reproduced-impl"
+        self.assertProblem("status reproduced-impl needs a corpus line")
+        meta["evidence"] = [{"type": "campaign", "id": "C-0099"}]
+        self.assertProblem('evidence {"type": "campaign", "id": "C-0099"}: no such campaign')
+
+    def test_a_fault_that_the_bounds_exclude_is_not_explored(self) -> None:
+        self.fx.campaigns["C-0002"]["params"]["bounds"]["faults"] = {"partition": 1, "hang": 0}
+        self.assertRegex(inventory.report(self.fx.check()), r"partition\s+explored\n\s+hang\s+traced\n")
+        del self.fx.campaigns["C-0002"]["params"]["bounds"]["faults"]["hang"]
+        self.assertRegex(inventory.report(self.fx.check()), r"partition\s+explored\n\s+hang\s+traced\n")
+
+    def test_a_goal_met_exactly_is_reached(self) -> None:
+        self.fx.campaigns["C-0001"]["result"] = {"compared": 10, "agree": 10, "disagree": 0, "skipped": 0}
+        self.assertRegex(inventory.report(self.fx.check()), r"scores/add\s+difftest\s+reached\s+compared 10/10,")
+
+    def test_a_commit_of_another_branch_is_not_in_the_history(self) -> None:
+        root = self.fx.write()
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["checkout", "-q", "-b", "side"],
+                     ["commit", "-q", "--allow-empty", "-m", "y"]):
+            subprocess.run([*git, *args], cwd=root, check=True)
+        side = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        subprocess.run([*git, "checkout", "-q", "--detach", "HEAD~1"], cwd=root, check=True)
+        self.assertIn("is not in the history of HEAD", refs.Commits(root).error(side) or "")
+
+    def test_a_corpus_line_is_the_one_named(self) -> None:
+        root = self.fx.write()
+        (root / "difftest/corpus/scores/b.jsonl").write_text("{}\n\n{}\n")
+        r = refs.Refs(root, lambda: LEAN_NAMES)
+        rel = "difftest/corpus/scores/b.jsonl"
+        self.assertEqual([r.corpus_line(rel, n) for n in (1, 2, 3, 4)], [True, False, True, False])
+        self.assertFalse(r.corpus_line("difftest/corpus/scores/none.jsonl", 1))
+        self.assertIsNone(r.repo_file("findings/../" + rel))
+        self.assertIsNone(r.repo_file(str(root / rel)))
+
+    def test_the_ends_of_a_definition_belong_to_it(self) -> None:
+        r = refs.Refs(self.fx.write(), lambda: LEAN_NAMES)
+        for lines, excerpt in (([1, 1], "int"), ([6, 6], "}"), ([6, 7], "}")):
+            with self.subTest(lines=lines):
+                self.assertIsNone(r.upstream_lines_error({**ADD, "lines": lines, "excerpt": excerpt}))
+
+    def test_an_explore_triage_names_a_record_of_its_campaign(self) -> None:
+        self.fx.model_corpus["explore/corpus/x.json"] = dict(MODEL_BUG, campaign="C-0002")
+        self.fx.campaigns["C-0004"] = dict(copy.deepcopy(EXPLORE), id="C-0004",
+                                           triage=[{"corpus": "explore/corpus/x.json"}])
+        self.assertProblem('triage entry {"corpus": "explore/corpus/x.json"}: not a record that names C-0004')
+
+    def test_ids(self) -> None:
+        self.assertTrue(is_id("F", "F-0001"))
+        for bad in ("F-001", "F-00001", "C-0001", "F-00a1", "F-a001", "F-000\u0661", "F-\u0661000", "F_0001", 1, None):
+            with self.subTest(id=bad):
+                self.assertFalse(is_id("F", bad))
+
+    def test_records_after_an_invalid_one_are_checked(self) -> None:
+        self.fx.areas["attrd"]["targets"] = 3
+        self.fx.areas["cluster"]["fault_model"] = ["no-such-fault"]
+        self.fx.findings["F-0002"] = dict(copy.deepcopy(FINDING), id="F-0007")
+        self.fx.private.mkdir()
+        (self.fx.private / "F-0001.md").write_text(finding_text(FINDING))
+        (self.fx.private / "F-0003.md").write_text(finding_text(dict(FINDING, id="F-0008")))
+        for needle in ("coverage/attrd.json: ", "fault 'no-such-fault' is not defined",
+                       "'id' must be 'F-0002'", "duplicate finding id F-0001", "'id' must be 'F-0003'"):
+            self.assertProblem(needle)
+
+    def test_the_whole_report(self) -> None:
+        second = dict(copy.deepcopy(FINDING), id="F-0002", title="naming", status="suspected", kind="documentation",
+                      subsystem="attrd", evidence=[], upstream_main=None)
+        self.fx.findings = {"F-0002": second, "F-0001": self.fx.findings["F-0001"]}
+        self.fx.findings["F-0003"] = dict(copy.deepcopy(second), id="F-0003", title="third")
+        self.fx.areas["scores"]["targets"].append(
+            {"id": "scores/parse", "kind": "difftest", "description": "parse", "upstream": [], "goal": {"compared": 5}})
+        self.fx.campaigns["C-0004"] = copy.deepcopy(TESTBED)
+        self.fx.campaigns["C-0005"] = dict(copy.deepcopy(TRACE), id="C-0005")
+        self.fx.campaigns["C-0005"]["params"]["runs"] = 3
+        self.fx.campaigns["C-0005"]["result"]["accepted"] = 3
+        inv = self.fx.check()
+        self.assertEqual(inv.errors, [])
+        inv.findings.reverse()  # the report sorts by id
+        self.assertEqual(inventory.report(inv) + "\n", REPORT.read_text(encoding="utf-8"))
 
     # writing and the command line
 
@@ -949,6 +1151,17 @@ class InventoryTest(unittest.TestCase):
             code = cli.main(["--root", str(self.fx.root), "--private", str(self.fx.private), *args])
         return code, out.getvalue(), err.getvalue()
 
+    def test_main_reads_the_default_private_directory(self) -> None:
+        root = self.fx.write()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        private = root / ".git" / "pcmk-private-findings"
+        private.mkdir()
+        (private / "F-0001.md").write_text(finding_text(FINDING))
+        err = io.StringIO()
+        with mock.patch.object(refs, "lean_names_of", return_value=LEAN_NAMES), redirect_stderr(err):
+            self.assertEqual(cli.main(["--root", str(root), "check"]), 1)
+        self.assertIn("duplicate finding id F-0001", err.getvalue())
+
     def test_main(self) -> None:
         self.fx.write()
         self.assertEqual(self.run_main("check"), (0, "inventory: OK (1 findings, 3 areas, 3 campaigns)\n", ""))
@@ -970,6 +1183,86 @@ class InventoryTest(unittest.TestCase):
         code, _, err = self.run_main("report")
         self.assertEqual(code, 1)
         self.assertIn("inventory: FAILED (1 problems)", err)
+
+
+class CommandLineTest(unittest.TestCase):
+    """What the commands write, and the arguments they need."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = Fixture(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_next_id(self) -> None:
+        self.assertEqual(cli.next_id("F", []), "F-0001")
+        self.assertEqual(cli.next_id("C", ["C-0009", "C-1234", "C-0010"]), "C-1235")
+
+    def test_new_finding_writes_the_template(self) -> None:
+        root = Path(self.tmp.name) / "empty"  # the directory of findings is made if need be
+        args = argparse.Namespace(title="naïve score", kind="safety", subsystem="attrd", how="explore",
+                                  private_finding=False)
+        path = cli.new_finding(root, None, args)
+        self.assertEqual(path, root / "findings/F-0001.md")
+        text = path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith('```json\n{\n  "id": "F-0001",\n  "title": "naïve score",\n'), text)
+        meta, body, error = inventory.parse_finding(text)
+        self.assertIsNone(error)
+        self.assertRegex(meta["discovered"].pop("date"), r"^\d{4}-\d\d-\d\d$")
+        self.assertEqual(meta, {
+            "id": "F-0001", "title": "naïve score", "status": "suspected", "kind": "safety", "subsystem": "attrd",
+            "upstream": [], "discovered": {"how": "explore"}, "evidence": [], "upstream_main": None,
+            "report": None, "fork_issue": None})
+        self.assertEqual(body, "\n## Summary\n\nnaïve score\n\n## Evidence\n\n## Reproduction\n\n## Upstream\n")
+
+    def test_add_campaign_numbers_the_record_itself(self) -> None:
+        """An id in the file is replaced, the rest is stored as it is, and the private
+        findings count for the check."""
+        self.fx.private.mkdir()
+        hidden = dict(copy.deepcopy(FINDING), id="F-0002")
+        (self.fx.private / "F-0002.md").write_text(finding_text(hidden))
+        root = self.fx.write()
+        src = Path(self.tmp.name) / "new.json"
+        rec = dict(copy.deepcopy(TESTBED), id="C-0700")
+        rec["params"]["scenario"] = "naïve"
+        src.write_text(json.dumps(rec), encoding="utf-8")
+        path, errors = cli.add_campaign(root, self.fx.private, src, lambda: LEAN_NAMES)
+        self.assertEqual(errors, [])
+        assert path is not None
+        self.assertEqual(path, root / "coverage/campaigns/C-0004.json")
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(json.loads(text), dict(rec, id="C-0004"))
+        self.assertTrue(text.startswith('{\n  "id": "C-0004",\n') and '"naïve"' in text, text)
+        hidden["id"] = "F-0009"  # a problem of a private finding stops it, too
+        (self.fx.private / "F-0002.md").write_text(finding_text(hidden))
+        path, errors = cli.add_campaign(root, self.fx.private, src, lambda: LEAN_NAMES)
+        self.assertIsNone(path)
+        self.assertIn("'id' must be 'F-0002'", errors[1])
+
+    def test_arguments_are_required_and_checked(self) -> None:
+        full = {"--title": "t", "--kind": "crash", "--subsystem": "s", "--how": "review"}
+        cases: list[list[str]] = [[]]
+        for left_out in full:
+            cases.append(["new-finding", *(x for k, v in full.items() if k != left_out for x in (k, v))])
+        for key in ("--kind", "--how"):
+            cases.append(["new-finding", *(x for k, v in dict(full, **{key: "nonsense"}).items() for x in (k, v))])
+        for argv in cases:
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                cli.main(["--root", str(self.fx.root), *argv])
+            self.assertEqual(cm.exception.code, 2)
+        self.assertFalse((self.fx.root / "findings").exists())
+
+    def test_check_prints_its_problems_to_stderr(self) -> None:
+        self.fx.campaigns["C-0001"]["result"]["agree"] = 3
+        self.fx.write()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(refs, "lean_names_of", return_value=LEAN_NAMES), \
+                redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(cli.main(["--root", str(self.fx.root), "--private", str(self.fx.private), "check"]), 1)
+        self.assertEqual((out.getvalue(), err.getvalue()), (
+            "", "inventory: coverage/campaigns/C-0001.json: result.compared must equal agree + disagree\n"
+                "inventory: FAILED (1 problems)\n"))
 
 
 if __name__ == "__main__":
