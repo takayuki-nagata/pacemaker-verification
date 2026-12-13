@@ -5,7 +5,8 @@
 #   podman run --rm <image> bash -s -- <LEAN_TOOLCHAIN> <PCMK_COMMIT> < oracle/smoke.sh
 # Checks that Lean is the toolchain lean-toolchain names, that Pacemaker was built from the
 # recorded commit, that crm_simulate runs one of upstream's scheduler inputs offline, that the
-# sanitizer build is the same commit, and that the test bed's tools are installed.
+# sanitizer build is the same commit, and that the test bed's tools and the license texts are
+# installed.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: smoke.sh <LEAN_TOOLCHAIN> <PCMK_COMMIT>" >&2; exit 2; }
@@ -55,6 +56,14 @@ for tool in corosync corosync-keygen corosync-cmapctl ip nft tc nsenter unshare 
 done
 
 [ -s /usr/share/doc/pcmk-verif-ci/SOURCES.md ] || fail "SOURCES.md missing"
+for f in elan-LICENSE-APACHE elan-LICENSE-MIT uv-LICENSE-APACHE uv-LICENSE-MIT libuv-LICENSE \
+        libuv-LICENSE-extra openssl-LICENSE.txt mimalloc-LICENSE; do
+    [ -s "/usr/share/doc/pcmk-verif-ci/licenses/$f" ] || fail "license text $f missing"
+done
+lean_prefix=$(lean --print-prefix)
+for f in LICENSE LICENSES; do
+    [ -s "$lean_prefix/$f" ] || fail "Lean's $f missing"
+done
 uv --version | grep -q "^uv ${UV_VERSION} " || fail "uv is not ${UV_VERSION}"
 for tool in python3 xmllint git; do
     command -v "$tool" >/dev/null || fail "$tool missing"

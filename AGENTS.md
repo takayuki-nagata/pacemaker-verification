@@ -123,18 +123,22 @@ tooling only builds, pulls and runs it; its definition lives here.
   in `/opt/pacemaker`, with the source and build tree kept in `/opt/pacemaker-src`; elan and
   the toolchain in `/opt/elan`, both checked by sha256 (`oracle/lean-toolchains.sha256`
   lists the toolchains `lean-toolchain` may name); `SOURCES.md` for the corresponding
-  source of what the image redistributes (`oracle/write-sources.sh`).
+  source of what the image redistributes, with the license texts of elan, uv and some
+  libraries in the Lean archive that their archives leave out (`oracle/write-sources.sh`).
 - `oracle/image-tag.sh`: the only definition of the image tag and build args, a hash of
   the index entries of `lean-toolchain`, the submodule's gitlink and `oracle/` (without
   `harness/`). It refuses to run when those differ from the index.
-- `oracle/smoke.sh`: checks a built image (toolchain, build hash, one scheduler input).
+- `oracle/smoke.sh`: checks a built image (toolchain, build hash, one scheduler input,
+  license texts).
 - `.github/workflows/image.yml`: on pushes to `main` that change those inputs (or by
   hand), builds the image, runs the smoke test and publishes it as
   `ghcr.io/<owner>/pcmk-verif-ci:<tag>` if that tag does not exist yet.
 
 Changing the toolchain means adding its archive's sha256 to `oracle/lean-toolchains.sha256`
-in the same commit. Patches to Pacemaker go in `oracle/patches/`, never in the submodule.
-Locally, podman runs on the host (`flatpak-spawn --host podman` from a toolbox).
+in the same commit, and reviewing what `oracle/write-sources.sh` says the Lean archive
+bundles (it refuses another version until then). Patches to Pacemaker go in
+`oracle/patches/`, never in the submodule. Locally, podman runs on the host
+(`flatpak-spawn --host podman` from a toolbox).
 
 ## Layers
 

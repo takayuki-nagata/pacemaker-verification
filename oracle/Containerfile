@@ -23,6 +23,7 @@
 #   /opt/elan            elan and the pinned Lean toolchain
 #   /usr/local/bin/uv    uv, which fetches the Python development tools uv.lock pins
 #   /usr/share/doc/pcmk-verif-ci/SOURCES.md   what was built, from which sources
+#   /usr/share/doc/pcmk-verif-ci/licenses/    license texts of elan, uv and libraries in Lean
 FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
@@ -123,6 +124,7 @@ RUN git init -q /opt/pacemaker-san-src && cd /opt/pacemaker-san-src \
 # cache's relative to the working directory, so both are under .lake/ of the mounted tree
 # when uv runs from the top level (scripts/check_python.sh does), and a host keeps them
 # across jobs. Python itself is the image's python3, never downloaded.
+# The version and the checksum are also in .github/workflows/ci.yml: change them together.
 ENV UV_VERSION=0.11.6 \
     UV_SHA256=0c6bab77a67a445dc849ed5e8ee8d3cb333b6e2eba863643ce1e228075f27943 \
     UV_CACHE_DIR=.lake/uv-cache \
@@ -141,9 +143,10 @@ RUN tmp=$(mktemp -d) \
 COPY write-sources.sh /opt/oracle/write-sources.sh
 RUN bash /opt/oracle/write-sources.sh
 
+# The licenses label names those of the main components; SOURCES.md has the details.
 LABEL org.opencontainers.image.title="pcmk-verif-ci" \
       org.opencontainers.image.description="Pacemaker oracle and Lean toolchain for differential testing. Sources: /usr/share/doc/pcmk-verif-ci/SOURCES.md" \
-      org.opencontainers.image.licenses="GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND (Apache-2.0 OR MIT)" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND (Apache-2.0 OR MIT) AND Apache-2.0 WITH LLVM-exception AND LGPL-3.0-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1 AND MIT AND Zlib" \
       pcmk.commit="${PCMK_COMMIT}" \
       lean.toolchain="${LEAN_TOOLCHAIN}" \
       pcmk-verif-ci.build="1"
