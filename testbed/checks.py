@@ -97,6 +97,7 @@ MEMBERSHIP_FAULTS = {"partition", "hang", "crash-reboot", "fence-failure"}
 CIB_RESYNC = re.compile(r"Local CIB .* differs from ")
 VOLATILE_CIB_ATTRS = ("cib-last-written", "update-origin", "update-client", "update-user",
                       "execution-date", "have-quorum")
+CIB_VERSION = ("admin_epoch", "epoch", "num_updates")  # attributes of the CIB's root
 PRIMITIVES = ("p1", "p2")
 
 
@@ -296,7 +297,7 @@ def cib_agree(nodes: list[str], snapshot: dict[str, Any]) -> tuple[bool, list[st
         if root is None:
             problems.append(f"{n}: no CIB")
             continue
-        versions[n] = tuple(root.get(k) for k in ("admin_epoch", "epoch", "num_updates"))
+        versions[n] = tuple(root.attrib.pop(k, None) for k in CIB_VERSION)  # not content
         contents[n] = _canonical(root)
     if len(set(versions.values())) > 1:
         problems.append(f"versions differ: {versions}")

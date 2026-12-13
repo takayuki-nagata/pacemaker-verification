@@ -500,6 +500,24 @@ class ChecksTest(unittest.TestCase):
         c = b.replace('epoch="5"', 'epoch="6"')
         self.assertFalse(checks.cib_agree(["n1", "n2"], {"n1": {"cib": a}, "n2": {"cib": c}})[0])
 
+    def test_cib_agree_tells_versions_from_contents(self) -> None:
+        def cib(version: tuple[int, int, int], inner: str = "") -> dict[str, str]:
+            a, e, u = version
+            return {"cib": f'<cib admin_epoch="{a}" epoch="{e}" num_updates="{u}"><c>{inner}</c></cib>'}
+        same = '<x id="1"/><x id="2"/>'
+        base = cib((0, 5, 3), same)
+        for other in ((1, 5, 3), (0, 6, 3), (0, 5, 4)):
+            with self.subTest(version=other):
+                ok, d = checks.cib_agree(["n1", "n2"], {"n1": base, "n2": cib(other, same)})
+                versions = {"n1": ("0", "5", "3"), "n2": tuple(map(str, other))}
+                self.assertEqual((ok, d), (False, [f"versions differ: {versions}"]))
+        # the order of elements with ids does not matter, their content does
+        self.assertEqual(checks.cib_agree(["n1", "n2"], {"n1": base, "n2": cib((0, 5, 3), '<x id="2"/><x id="1"/>')}),
+                         (True, []))
+        snap = {"n2": base, "n3": cib((0, 5, 3), '<x id="1"/>')}
+        self.assertEqual(checks.cib_agree(["n1", "n2", "n3"], snap),
+                         (False, ["n1: no CIB", "contents differ between n2, n3"]))
+
     def test_attrd_converge(self) -> None:
         snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}
         self.assertTrue(checks.attrd_converge(["n1", "n2"], snap)[0])
