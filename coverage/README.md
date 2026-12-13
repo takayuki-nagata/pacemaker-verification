@@ -50,6 +50,10 @@ Common keys: `date`, `kind`,
 ran), `pacemaker` (`2.1.11`), optional `image` (oracle image tag), `params`, `result` and
 `triage`.
 
+The `image` tag is the one `oracle/image-tag.sh` prints in a checkout of the campaign's
+`commit`. The registry may no longer have it; the image can then be built again from that
+commit, but not identically, because the versions of the Ubuntu packages are not pinned.
+
 | `kind` | `params` | `result` | Failures |
 |---|---|---|---|
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
