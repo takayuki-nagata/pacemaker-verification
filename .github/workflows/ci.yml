@@ -35,9 +35,11 @@ jobs:
           use-mathlib-cache: false
           leanchecker: false
       # uv for check_python.sh, check_shell.sh and check_tests.sh (the tools uv.lock pins)
+      # The version and the checksum are those of oracle/Containerfile: change them together
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.6"
+          checksum: "0c6bab77a67a445dc849ed5e8ee8d3cb333b6e2eba863643ce1e228075f27943"
           enable-cache: false
       - name: Pre-commit checks
         env:
