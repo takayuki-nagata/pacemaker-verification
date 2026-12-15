@@ -150,6 +150,24 @@ attribute manager must lose the writer election, which compares the daemons' CPU
 If node1 logs "Recorded local node as attribute writer", the run did not take the path of
 F-0003.
 
+`attrd-rejoin-hang` (target `cluster/attrd-rejoin-hang`) has the same steps, but node1
+only hangs and is thawed, with fencing disabled, so its attribute manager is not restarted
+and keeps its state and its CPU time. Its outcome depends on the writer election after the
+merge. node1 is expected to log "takes priority" for `r-a1[node1]` in either case: that is
+how it learns the peers' value, from the sync the peers' writer sends it when it joins, and
+the same call creates node1's own entry for `r-a1[node1]`, without a value. What tells the
+runs apart is whether node1 logs "Recorded local node as attribute writer" after the merge
+(it may also log it before, alone in its own membership after the thaw):
+- if it does not, the run takes the path of F-0003 and is expected to fail
+  `attrd-converge`;
+- if it does, its sync after the election carries that entry without a value, and node2 and
+  node3 are expected to log `Setting r-a1[node1] in instance_attributes: v1 -> (unset)`, so
+  that the values agree. This holds only if node1 processed the writer's sync before it
+  won. corosync delivers one sender's messages in order, and the writer sends its sync before
+  it can vote, so that is the case when the peers have a writer at the merge. If they have
+  none, or the election times out, node1 may win without an entry, and its peers keep `v1`
+  with no "takes priority" line: a path to a stale value other than F-0003.
+
 ## Checks
 
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.

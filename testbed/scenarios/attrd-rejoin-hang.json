@@ -1,0 +1,19 @@
+{
+  "name": "attrd-rejoin-hang",
+  "description": "A node's peers hold a reboot-lifetime value for it that it does not have, and the node rejoins without a restart: node1 hangs, node2 sets r-a1 for node1 once the others see node1 offline, then node1 is thawed (fencing disabled). Whether the values agree again depends on which node wins the writer election after the merge",
+  "target": "cluster/attrd-rejoin-hang",
+  "nodes": 3,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"fault": {"id": "hang", "node": "node1"}},
+    {"wait": "node-offline", "node": "node1", "timeout": 60},
+    {"command": ["crm_attribute", "-N", "node1", "-n", "r-a1", "-l", "reboot", "-v", "v1"], "node": "node2"},
+    {"wait": "attribute", "node": "node2", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"wait": "attribute", "node": "node3", "name": "r-a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"heal": "hang"},
+    {"wait": "node-online", "node": "node1", "timeout": 120},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}

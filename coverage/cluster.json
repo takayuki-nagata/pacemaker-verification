@@ -48,6 +48,24 @@
       }
     },
     {
+      "id": "cluster/attrd-rejoin-hang",
+      "kind": "testbed",
+      "description": "A node rejoins after a hang, without a restart, while its peers hold a reboot-lifetime value for it that it does not have; whether the values agree again depends on the writer election after the merge (testbed/scenarios/attrd-rejoin-hang.json: hung and thawed, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync_response"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "update_attr_on_host"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_broadcast_value"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_change_cb"},
+        {"path": "daemons/attrd/attrd_attributes.c", "function": "attrd_add_value_xml"},
+        {"path": "daemons/attrd/attrd_elections.c", "function": "attrd_check_for_new_writer"},
+        {"path": "daemons/attrd/attrd_elections.c", "function": "attrd_election_cb"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/faults",
       "kind": "testbed",
       "description": "Concurrent attribute commands under partitions, hangs, crash-reboots, daemon crashes and delays pass the external checks (testbed/scenarios/attrd-faults.json)",
