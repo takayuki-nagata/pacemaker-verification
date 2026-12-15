@@ -239,7 +239,10 @@ def moveJson : Move Kind → Json
   | .step k i => Json.mkObj [("kind", kindJson k), ("index", toJson i)]
   | .skip i => Json.mkObj [("skip", toJson i)]
 
-/-- Where a search stopped, for triage. -/
+/-- Where a search stopped, for triage. Of the requests of clients, the transitions enabled
+there list only those that the next observations show (`Config.clients`): the bounds of a
+trace allow one for every value its clients set, with every attribute, host and delay, and
+listing them all, each with its next state, takes gigabytes. -/
 def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
   let (s, c) := x
   [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
@@ -247,7 +250,8 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
       | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj [("t", toJson o.t)])
       | none => Json.null).toArray),
    ("state", toJson s),
-   ("enabled", toJson ((validator tr).next s |>.map (·.1)))]
+   ("enabled", toJson ((kindsWith (c.clients tr.bounds tr s) tr.bounds s).flatMap
+      ((validator tr).gen s) |>.map (·.1)))]
 
 /-- The attrd model for `pcmk-model validate`. -/
 def model : Validate.Model where

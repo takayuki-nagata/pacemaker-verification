@@ -77,6 +77,21 @@ class Validate(unittest.TestCase):
         self.assertEqual([e["event"] for e in out["enabled"]], ["order"])
         self.assertEqual(out["state"]["nodes"][0]["status"], "running")
 
+    def test_enabled_leaves_out_client_requests(self) -> None:
+        trace = one_node()
+        # The node has not won the election, so no request of a client shows this line; the
+        # request it asks for is enabled, and no other.
+        trace["sequences"][0].append(
+            {"t": 4, "kind": "client", "request": 1, "attr": 1, "host": 0, "value": "x",
+             "wait": "no", "task": "update", "delay": None, "writer": True})
+        result = validate(trace, "--model", "attrd")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual((out["result"], out["consumed"]), ("rejected", 7))
+        self.assertEqual(out["next"][0]["kind"], "client")
+        self.assertEqual([(e["event"], e.get("value"), e.get("wait")) for e in out["enabled"]],
+                         [("order", None, None), ("update", 1, "no")])
+
     def test_inconclusive(self) -> None:
         result = validate(one_node(), "--model", "attrd", "--max-configs", "2")
         self.assertEqual(result.returncode, 0, result.stderr)

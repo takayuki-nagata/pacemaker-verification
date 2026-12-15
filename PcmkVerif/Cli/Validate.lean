@@ -20,9 +20,11 @@ is proved in `PcmkVerif.Proofs.Validate`). A rejected trace (no run consumes it)
 inconclusive one (the limit on configurations was reached first) come with the
 configuration that consumed the most: how far each sequence was consumed (`"positions"`),
 the next observation of each (`"next"`), the model's state there (`"state"`) and the
-transitions it has (`"enabled"`). The exit status is 0 when the validation ran, whatever
-it found, 1 when the replay refused a witness the search found (`"replay-refused"`, a bug
-of the validator), and 2 for a usage error or a trace that cannot be read.
+transitions it has (`"enabled"`, where a model may leave some out: for attrd, the requests
+of clients that no next observation shows). The exit status is 0 when the validation ran,
+whatever it found, 1 when the replay refused a witness the search found
+(`"replay-refused"`, a bug of the validator), and 2 for a usage error or a trace that
+cannot be read.
 -/
 
 namespace PcmkVerif.Cli.Validate

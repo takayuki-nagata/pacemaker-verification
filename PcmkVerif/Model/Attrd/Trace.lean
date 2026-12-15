@@ -465,6 +465,15 @@ def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId
   | .both d => if s.budget.clientOps == 0 then none else value.map (.updateBoth n a h · d w)
   | .update => if s.budget.clientOps == 0 then none else value.map (.update n a h · w)
 
+/-- The client requests that the next observations of the nodes show, as kinds of events the
+bounds allow, in the order of `clientKinds`.
+
+upstream: none (the monitor of trace validation) -/
+def Config.clients (b : Bounds) (tr : Trace) (c : Config) (s : State) : List Kind :=
+  let clients := (List.range tr.nodes).filterMap (c.client b tr s)
+  clients.filter (· matches .update ..) ++
+    clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
+
 /-- Whether a kind of event, other than a client's request, may consume the next observations:
 a timeout, the end of a write delay (which starts an election), a connection or start, or a
 fault only when its sequence's next observation is one.
@@ -492,12 +501,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   kinds := kinds b
   enabled := enabled b
   gen s k := (gen b s k).map fun (e, t) => (e, t.keepStable)
-  guide c s :=
-    let clients := (List.range tr.nodes).filterMap (c.client b tr s)
-    -- in the order of `clientKinds`
-    let clients := clients.filter (· matches .update ..) ++
-      clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
-    (kindsWith clients b s).filter (c.worth tr)
+  guide c s := (kindsWith (c.clients b tr s) b s).filter (c.worth tr)
   step c s e _ := c.consume tr (project tr.nodes s e)
   skip c s := c.queries tr s ++ c.idleFaults tr s
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
