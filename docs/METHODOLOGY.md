@@ -106,12 +106,19 @@ the model, of the reducer or of Pacemaker.
   limit of configurations is inconclusive, and then no campaign is recorded.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
-  CPU times is free. In a trial, made shortly before commit `3690eb6` with traces that were
-  accepted, single observations were removed or altered. Of 271 altered traces, 186 reached
-  the limit set for the trial (60,000 configurations) without a verdict, 60 were rejected, 19
-  were accepted, and 6 gave no result, for a reason that was not recorded. The 19 had lost
-  only an observation nothing else in the trace depends on, such as a query, or a merge when
-  the running attribute managers were in at most one part.
+  CPU times is free. In a trial at commit `398fc6d`, one run of each scenario of the trace
+  campaigns below (seed 200) was validated again, intact and with one observation removed
+  (up to three of each kind) or altered (up to three of each of nine kinds), with a limit of
+  200,000 configurations: at that commit, each of the 20 runs of those campaigns is accepted
+  within 188,744. The four intact traces were accepted. Of 267 changed traces (200 removals,
+  67 alterations), 154 were rejected, 90 reached the limit without a verdict, and 23, all
+  removals, were accepted. The 23 had lost only an observation nothing else in the trace
+  depends on: a query; a merge when the running attribute managers were in at most one
+  part; one of several identical lines of an election logged within a few milliseconds of
+  each other; one of two events that each stop the same attribute manager (its shutdown and
+  its node's power-off); or a waiting client giving up, when its attribute manager stopped
+  soon after through F-0002 and dropped the client anyway. The trial is not a campaign: it
+  judges the validator, not Pacemaker.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 ## What is checked
