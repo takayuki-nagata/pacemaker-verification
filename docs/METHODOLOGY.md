@@ -431,6 +431,15 @@ not have, and node1 rejoins after a restart.
 
 Each of these runs failed only `attrd-converge`, with the end state F-0003 describes.
 
+Campaign `C-0061` (commit `a557243`, image `c3b9afde49ea`) ran `attrd-rejoin-hang`, the
+same steps with node1 only hung and thawed, fencing disabled, so that its attribute manager
+keeps its state and may win the writer election after the merge: 10 runs, 4 failed.
+<!-- inv {"C-0061": {"params.runs": 10, "result.passed": 6, "result.failed": 4}} -->
+In each, node1 logged that its unset value took priority over `v1`. In the 4 failures it
+lost the election, and each failed only `attrd-converge`, with the end state F-0003
+describes. In the 6 runs that passed it won, and node2 and node3 unset `r-a1[node1]` on its
+sync after the election. No run ended with a stale value once node1 had won the election.
+
 Campaign `C-0010` (commit `acf1296`, image `b4559eedd19a`) ran `attrd-wait-local`, in which
 every node sets attributes with `--wait=local`, judged also by the check `wait-local`: 10
 runs, 5 failed. <!-- inv {"C-0010": {"params.runs": 10, "result.passed": 5, "result.failed": 5}} -->
@@ -450,7 +459,7 @@ Campaigns `C-0034`, `C-0036`, `C-0038` and `C-0040` (commit `3690eb6`, image
 - `attrd-faults`: 4 failed, 2 only `attrd-converge` (F-0003) and 2 only `wait-local`
   (F-0004). <!-- inv {"C-0040": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
 
-The failures were triaged, and every failure in these thirteen campaigns is accounted for:
+The failures were triaged, and every failure in these fourteen campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -472,6 +481,7 @@ the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F
 and F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
 `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`).
+`cluster/attrd-rejoin-hang` fails on F-0003 (`C-0061`).
 Among the test bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
 without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
 because every campaign that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot`

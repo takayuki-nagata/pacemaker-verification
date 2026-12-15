@@ -1,0 +1,44 @@
+{
+  "id": "C-0061",
+  "date": "2026-12-15",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-rejoin-hang"
+  ],
+  "commit": "a5572432c033e8cb894c5326ffb8ef39bc1d4b5f",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-rejoin-hang",
+    "faults": [
+      "hang"
+    ],
+    "workload": [
+      "crm_attribute"
+    ],
+    "runs": 10,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  "result": {
+    "events": 64357,
+    "passed": 6,
+    "failed": 4
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0003"
+    }
+  ]
+}
