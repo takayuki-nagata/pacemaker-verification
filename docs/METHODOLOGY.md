@@ -42,12 +42,12 @@ input. Trusted base:
 
 ## What is explored
 
-An exploration enumerates every state of a model reachable within stated bounds (for example
-3 nodes, 12 steps, 2 client requests, one partition and one hang) and checks stated
-properties of each state or, for bounded properties of runs, of each run. A complete
-exploration supports the claim: the model satisfies the property in every state (or run)
-reachable within those bounds. It says nothing beyond them. Only complete enumerations
-count; random walks find bugs but support no claim.
+An exploration enumerates every state of a model reachable within stated bounds (for
+example 2 nodes, 10 steps, 2 client requests and one partition, as in `C-0053` below) and
+checks stated properties of each state or, for bounded properties of runs, of each run. A
+complete exploration supports the claim: the model satisfies the property in every state
+(or run) reachable within those bounds. It says nothing beyond them. Only complete
+enumerations count; random walks find bugs but support no claim.
 
 The explorer is a `Model`-layer program under the same rules (total, computable, no
 forbidden constructs), but its verdict comes from running compiled code, not from the
@@ -75,31 +75,36 @@ misses the same last broadcasts), and the parameter `stable` of
 Which method a property gets depends on its kind:
 
 - **Safety** (nothing bad happens, for example a resource is not started elsewhere before
-  its node is known to be fenced): proved as an inductive invariant over every event of the
-  fault model where possible, and explored within bounds to find counterexamples early.
+  its node is known to be fenced): to be proved as an inductive invariant over every event
+  of the fault model where possible, and explored within bounds to find counterexamples
+  early. So far no invariant of a daemon's model is proved: the safety properties of the
+  attribute manager are only explored within bounds.
 - **Liveness** (something good eventually happens, for example a single DC after the
   faults stop): it needs fairness and eventual stability, which are not modeled; it is only
-  explored in a bounded form, "within k steps after the last fault".
+  to be explored in a bounded form, "within k steps after the last fault". So far no
+  liveness property is explored.
 
 ## What is tested
 
-The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: tools such as
-`crm_simulate`, `crm_rule` and `iso8601`, or small C harnesses linked with Pacemaker's
-libraries) and to `pcmk-model`, normalize both outputs and compare them. Inputs come from
-generators and from upstream's regression corpus (`cts/scheduler`), restricted to the
-modeled subset; the model answers `unsupported` outside it, and those cases are skipped,
-not counted as agreement.
+The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: small C
+harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools such as
+`crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
+compare them. So far the only differential test is of score arithmetic, through
+`oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
+upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
+restricted to the modeled subset; the model answers `unsupported` outside it, and those
+cases are skipped, not counted as agreement.
 
 Agreement on the tested inputs is evidence that the model follows the implementation; it is
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the
 model, a bug of Pacemaker, or an intended difference.
 
 Distributed behaviour is tested by trace validation, so far for the attribute manager. The
-test bed (below) records the daemons' logs and the faults it injects. `testbed/reduce_attrd.py`
-turns a run into the observations the model can make (what each node logged, in its order,
-with times, and the faults), and `pcmk-model validate` searches for a run of the model with
-those observations. A trace is **accepted** when there is one. A rejected trace is a bug of
-the model, of the reducer or of Pacemaker.
+test bed (below) records the daemons' logs and the faults it injects.
+`testbed/reduce_attrd.py` turns a run into the observations the model can make (what each
+node logged, in its order, with times, and the faults), and `pcmk-model validate` searches
+for a run of the model with those observations. A trace is **accepted** when there is one.
+A rejected trace is a bug of the model, of the reducer or of Pacemaker.
 
 - That an accepted trace is a behaviour of the model is proved up to the observations: the
   search gives a run as a witness, and a replay checks every step of it
@@ -183,12 +188,9 @@ mechanical checks (`scripts/check_all.sh`) run, and a person or an agent that di
 it is to review it (`docs/REVIEWING.md`; no check enforces the review).
 
 The maintainer directs the work and approves changes of `Spec` and the publication of
-findings, on the strength of the agents' explanations. The maintainer has experience
-designing, deploying, operating and troubleshooting Pacemaker clusters, but is not a
-Pacemaker developer, has no standing to decide what Pacemaker is meant to do, and does not
-read or write Lean fluently. An approval means that an explanation seemed sound to the
-maintainer. It is neither an authoritative statement of Pacemaker's intended behaviour nor
-a line-by-line check of the Lean statements.
+findings, after the agents explain them. The maintainer is not a Pacemaker developer, so an
+approval means only that an explanation seemed sound; it is not an authoritative statement
+of what Pacemaker is meant to do.
 
 So, of a claim:
 
@@ -286,17 +288,17 @@ not ASCII or contain NUL, and integers beyond a C `int`.
 ### The attribute manager (`daemons/attrd/`)
 
 Modeled (`PcmkVerif.Model.Attrd`): the attribute values of pacemaker-attrd on each node,
-client updates with `--wait` (a client may also give up waiting), the peer messages (updates,
-synchronization, confirmations),
-the reactions to membership changes (of the attribute manager's process group, so a
-crashed attribute manager is lost to its peers and joins again when it starts), the start of
-an attribute manager, the attributes' write delays as far as they start elections (a changed
-delay, or the end of one after a changed value), with the requests that set them, and the
-votes and no-votes of the election of the writer, under the faults delay, partition, hang,
-crash and reboot, and crash of an attribute manager (`coverage/attrd.json`). Not modeled:
-writing to the CIB (and so what a write delay puts off), how long a write delay lasts,
-Pacemaker Remote nodes, and, of `lib/cluster/election.c`, the comparison of the nodes' CPU
-time (either may win) and the detection of election storms.
+client updates with `--wait` (a client may also give up waiting), the peer messages
+(updates, synchronization, confirmations), the reactions to membership changes (of the
+attribute manager's process group, so a crashed attribute manager is lost to its peers and
+joins again when it starts), the start of an attribute manager, the attributes' write
+delays as far as they start elections (a changed delay, or the end of one after a changed
+value), with the requests that set them, and the votes and no-votes of the election of the
+writer, under the faults delay, partition, hang, crash and reboot, and crash of an
+attribute manager (`coverage/attrd.json`). Not modeled: writing to the CIB (and so what a
+write delay puts off), how long a write delay lasts, Pacemaker Remote nodes, and, of
+`lib/cluster/election.c`, the comparison of the nodes' CPU time (either may win) and the
+detection of election storms.
 
 **Specified** (`PcmkVerif.Spec.Attrd`, from `attrd_updater --help` and *Pacemaker
 Explained*): `Agreement` (once nothing is in flight and no fault is pending, every member
@@ -430,9 +432,9 @@ the same scenarios: `C-0006`, `C-0007`, `C-0034`, `C-0038` and `C-0040`):
 - they failed two kinds of lines that are designed reactions of Pacemaker, and have been
   relaxed for them (`testbed/corpus/`);
 - the window in which respawns and lost connections after a daemon kill are allowed now
-  opens 1 s before the recorded kill and ends at the next fault, or end of a fault, that
-  involves the node or changes the membership, at the end of all faults, and when any node
-  is powered off or on;
+  opens 1 s before the recorded kill and ends after at most 120 s, or sooner at the next
+  fault, or end of a fault, that involves the node or changes the membership, at the end of
+  all faults, or when any node is powered off or on (`testbed/README.md` has the details);
 - a window now explains one respawn of the killed daemon and of each daemon that depends
   on it, not every respawn on the node, and allows only the `I_ERROR` of losing the killed
   daemon; storms, loops and assertions fail even when a line also reads like a lost
@@ -534,8 +536,8 @@ The failures were triaged, and every failure in these sixteen campaigns is accou
   Pacemaker for errors.
 - **Suspected bugs of Pacemaker** (findings, not confirmed by its developers):
   - `findings/F-0002.md`: pacemaker-attrd reads the integer keys of a table as pointers
-    and crashes when a peer leaves, on every node where an `attrd_updater --wait=cluster`
-    request is pending.
+    when a peer leaves, on every node where an `attrd_updater --wait=cluster` request is
+    pending, and crashes in every observed case (the call IDs were small).
   - `findings/F-0003.md`: the broadcast by which a rejoining node restores its own
     attribute value is built with an element name its peers ignore. A stale value
     therefore stays on the other nodes and in the CIB.
@@ -548,21 +550,20 @@ The failures were triaged, and every failure in these sixteen campaigns is accou
   - `findings/F-0007.md`: the writer's synchronization after it wins an election can
     overwrite, on the other nodes, a newer value whose update was ordered before it.
 
-`cluster/attrd-workload` has reached its goal of 20 runs without failures, with 25
-runs: 20 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`).
+`cluster/attrd-workload` has reached its goal of 20 runs without failures, with 25 runs:
+20 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`).
 `cluster/fencing` has reached its goal: its only failures, in `C-0005`, were problems of
-the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003
-and F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
-`cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`).
-`cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`).
-`cluster/attrd-rejoin-hang` fails on F-0003 (`C-0061`).
+the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003 and
+F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
+`cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`). `cluster/attrd-rejoin` fails on
+F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003 (`C-0061`).
 `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`), and
-`cluster/attrd-election-sync` on F-0007 (`C-0063`).
-Among the test bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
-without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
-because every campaign that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot`
-also `C-0008`, for `partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062` and
-`C-0063`, and for `daemon-crash` `C-0063`) failed on a finding.
+`cluster/attrd-election-sync` on F-0007 (`C-0063`). Among the test bed's campaigns, the
+faults `hang`, `fence-failure` and `agent-failure` have a campaign without failures.
+`delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign
+that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot` also `C-0008`, for
+`partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062` and `C-0063`, and for
+`daemon-crash` `C-0063`) failed on a finding.
 
 ## What is not covered
 

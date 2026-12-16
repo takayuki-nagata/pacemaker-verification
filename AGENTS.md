@@ -209,20 +209,19 @@ Not part of `check_all.sh`, because it takes about half an hour and memory that 
 machine running the other checks may not have: mutation testing of the core of the tooling
 (the differential tests' comparison, the inventory, the test bed's checks), configured in
 `[tool.mutmut]` of `pyproject.toml`. Run it in the oracle image on a host with enough
-memory, with limits on memory and processors: `uv run --locked --group dev mutmut run --max-children 2`,
-then `uv run --locked --group dev python scripts/check_mutants.py`, which requires each
-mutated file to keep the share of killed mutants that `FLOORS` records (raised and lowered
-like the coverage floors). Run it after changing those modules or their tests. mutmut
-counts a mutant that makes the tests time out as killed, so a loaded host can only raise
-the score.
+memory, with limits on memory and processors: `uv run --locked --group dev mutmut run
+--max-children 2`, then `uv run --locked --group dev python scripts/check_mutants.py`,
+which requires each mutated file to keep the share of killed mutants that `FLOORS` records
+(raised and lowered like the coverage floors). Run it after changing those modules or
+their tests. mutmut counts a mutant that makes the tests time out as killed, so a loaded
+host can only raise the score.
 
 ## Inventory
 
-`findings/` and `coverage/` record what was found and how far the search went; the
-formats are in `findings/README.md` and `coverage/README.md`, and
-`scripts/inventory` creates, checks and reports them (here and in the other documents,
-`scripts/inventory <command>` stands for `uv run --locked --group dev python scripts/inventory
-<command>`).
+`findings/` and `coverage/` record what was found and how far the search went; the formats
+are in `findings/README.md` and `coverage/README.md`, and `scripts/inventory` creates,
+checks and reports them (here and in the other documents, `scripts/inventory <command>`
+stands for `uv run --locked --group dev python scripts/inventory <command>`).
 
 - Every disagreement, failed proof attempt that reveals a difference between `Model` and
   `Spec`, counterexample of an exploration and violation seen in a test run ends up either
@@ -273,8 +272,8 @@ does not make it on its own authority:
 
 Weakening a statement so that a proof goes through is a specification change.
 
-The maintainer is not a Pacemaker developer and does not read Lean fluently: an approval
-means that the explanation seemed sound, not that the statement is authoritative (see "Who
+The maintainer is not a Pacemaker developer: an approval means that the explanation seemed
+sound, not that the statement is authoritative (see "Who
 checks what" in `docs/METHODOLOGY.md`). So the explanation must stand on its own: quote the
 documentation the statement rests on, say in plain words what the statement requires and
 where it goes beyond the documentation's words, and give an example of a run it allows and
@@ -305,8 +304,8 @@ refer to local notes, plans or item numbers kept outside the repository.
 The repository is public, or kept private only until it is first published. Nothing
 environment-specific or private may enter it: no absolute paths of anyone's home
 directory, host or container names, private addresses, credentials or tokens, and no
-references to notes, plans or other files kept only locally. This applies to file contents, file names, commit messages and
-author identities.
+references to notes, plans or other files kept only locally. This applies to file
+contents, file names, commit messages and author identities.
 
 `scripts/check_public_safety.py` enforces this with two sets of rules:
 

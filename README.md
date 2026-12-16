@@ -10,7 +10,8 @@ reviewed it. It is developed with AI coding agents (see "How this project is mad
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
 tested. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
 small bounds, and tested by validating the traces of test bed runs. The cluster's daemons
-are checked on a multi-node test bed. See "Current claims" in `docs/METHODOLOGY.md`.
+are checked in the scenarios of a multi-node test bed (`testbed/README.md`). See "Current
+claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
@@ -37,18 +38,14 @@ developers have not confirmed any of them.
 
 AI coding agents write the specification, the model, the proofs, the test bed, the tools
 and the findings. Each change is to be reviewed, before it is committed, by a person or an
-agent that did not write it (`docs/REVIEWING.md`); no check enforces this. The maintainer
-directs the work and approves changes of the specification and the publication of
-findings, on the strength of the agents' explanations.
+agent that did not write it (`docs/REVIEWING.md`); no check enforces this.
 
-The maintainer has experience designing, deploying, operating and troubleshooting
-Pacemaker clusters, but is not a Pacemaker developer, has no standing to decide what
-Pacemaker is meant to do, and does not read or write Lean fluently. An approval therefore
-means that an explanation seemed sound to the maintainer. It is neither an authoritative
-statement of Pacemaker's intended behaviour nor a line-by-line check of the Lean
-statements. What the Lean kernel, the explorer, the tests and the checks establish is
-mechanical; whether the specification says what Pacemaker's documentation means rests on
-this weaker review.
+The maintainer directs the work and approves changes of the specification and the
+publication of findings, after the agents explain them. The maintainer is not a Pacemaker
+developer, so an approval means only that an explanation seemed sound; it is not an
+authoritative statement of what Pacemaker is meant to do. What the Lean kernel, the
+explorer, the tests and the checks establish is mechanical; whether the specification says
+what Pacemaker's documentation means rests on this weaker review.
 
 ## Requirements
 
