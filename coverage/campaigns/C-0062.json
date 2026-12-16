@@ -1,0 +1,45 @@
+{
+  "id": "C-0062",
+  "date": "2026-12-16",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-wait-cluster-merge"
+  ],
+  "commit": "e280b038951cccd4963806d6c992c0f9c3d6432c",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-wait-cluster-merge",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater"
+    ],
+    "runs": 10,
+    "seeds": [
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109
+    ]
+  },
+  "result": {
+    "events": 66972,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0005"
+    }
+  ]
+}

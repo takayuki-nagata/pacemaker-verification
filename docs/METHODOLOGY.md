@@ -444,6 +444,25 @@ lost the election, and each failed only `attrd-converge`, with the end state F-0
 describes. In the 6 runs that passed it won, and node2 and node3 unset `r-a1[node1]` on its
 sync after the election. No run ended with a stale value once node1 had won the election.
 
+Two campaigns, `C-0062` and `C-0063` (commit `e280b03`, image `c3b9afde49ea`), ran the
+scenarios that reproduce F-0005 and F-0007 by fixed steps that pause attribute managers
+(`testbed/README.md`). A pause is the fault model's `delay`: it holds a window open that
+is otherwise a few milliseconds wide.
+
+- `attrd-wait-cluster-merge`: node1 merges again while its attribute manager is paused,
+  and node2 sets an attribute with `--wait=cluster`. 10 runs, all failed.
+  <!-- inv {"C-0062": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+  Each failed only `wait-cluster-stable`: node2 answered its client before node1, a peer
+  again, had applied the value, as F-0005 describes. The runs show that node2 did not wait
+  for node1. They do not show a query that returns the old value: under the pause, a query
+  to node1 would wait for its manager.
+- `attrd-election-sync` (two nodes): node1 wins the election of the writer while node2's
+  update of an attribute of node1 is ordered before node1's synchronization. 10 runs, all
+  failed. <!-- inv {"C-0063": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+  Each failed only `attrd-converge`, with the end state F-0007 describes: node2 applied the
+  synchronization's older value after the update (`v2 -> v1 | from node1`), and node1 kept
+  the newer one.
+
 Campaign `C-0010` (commit `acf1296`, image `b4559eedd19a`) ran `attrd-wait-local`, in which
 every node sets attributes with `--wait=local`, judged also by the check `wait-local`: 10
 runs, 5 failed. <!-- inv {"C-0010": {"params.runs": 10, "result.passed": 5, "result.failed": 5}} -->
@@ -463,7 +482,7 @@ Campaigns `C-0034`, `C-0036`, `C-0038` and `C-0040` (commit `3690eb6`, image
 - `attrd-faults`: 4 failed, 2 only `attrd-converge` (F-0003) and 2 only `wait-local`
   (F-0004). <!-- inv {"C-0040": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
 
-The failures were triaged, and every failure in these fourteen campaigns is accounted for:
+The failures were triaged, and every failure in these sixteen campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -477,6 +496,11 @@ The failures were triaged, and every failure in these fourteen campaigns is acco
   - `findings/F-0004.md`: the call ID by which pacemaker-attrd matches an update to a
     waiting `--wait=local` client is a per-node counter, so a peer's update with the same
     number answers the client early.
+  - `findings/F-0005.md`: a node waits for the `--wait=cluster` confirmations only of the
+    peers whose protocol version it has received since they last joined, so it does not
+    wait for a peer that has joined again but not yet sent it.
+  - `findings/F-0007.md`: the writer's synchronization after it wins an election can
+    overwrite, on the other nodes, a newer value whose update was ordered before it.
 
 `cluster/attrd-workload` has reached its goal of 20 runs without failures, with 25
 runs: 20 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`).
@@ -486,10 +510,13 @@ and F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), a
 `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`).
 `cluster/attrd-rejoin-hang` fails on F-0003 (`C-0061`).
+`cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`), and
+`cluster/attrd-election-sync` on F-0007 (`C-0063`).
 Among the test bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign
 without failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none,
 because every campaign that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot`
-also `C-0008`, and for `partition` `C-0002` and `C-0038`) failed on a finding.
+also `C-0008`, for `partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062` and
+`C-0063`, and for `daemon-crash` `C-0063`) failed on a finding.
 
 ## What is not covered
 
