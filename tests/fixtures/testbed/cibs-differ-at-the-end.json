@@ -18,5 +18,5 @@
   "node3": {"daemons": ["pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd"], "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>", "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:02 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>", "attrs": {"a1": [["node1", "1"], ["node2", "2"], ["node3", "3"]]}}
  },
  "quiesced": true,
- "expect": {"sanitizer": true, "crash": true, "bad-news": true, "single-dc": true, "cib-agree": false, "attrd-converge": true, "wait-local": true, "exclusive": true, "quiesce": true}
+ "expect": {"sanitizer": true, "crash": true, "bad-news": true, "single-dc": true, "cib-agree": false, "attrd-converge": true, "wait-local": true, "wait-cluster-stable": true, "exclusive": true, "quiesce": true}
 }

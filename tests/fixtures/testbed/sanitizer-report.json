@@ -19,5 +19,5 @@
  },
  "quiesced": true,
  "files": {"node2/var-log/sanitizer/ubsan.42": "scores.c:172:12: runtime error: signed integer overflow\n"},
- "expect": {"sanitizer": false, "crash": true, "bad-news": true, "single-dc": true, "cib-agree": true, "attrd-converge": true, "wait-local": true, "exclusive": true, "quiesce": true}
+ "expect": {"sanitizer": false, "crash": true, "bad-news": true, "single-dc": true, "cib-agree": true, "attrd-converge": true, "wait-local": true, "wait-cluster-stable": true, "exclusive": true, "quiesce": true}
 }

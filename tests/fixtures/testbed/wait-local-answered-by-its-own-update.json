@@ -290,6 +290,7 @@
   "cib-agree": true,
   "attrd-converge": true,
   "wait-local": true,
+  "wait-cluster-stable": true,
   "exclusive": true,
   "quiesce": true
  },

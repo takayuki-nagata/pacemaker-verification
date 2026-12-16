@@ -227,6 +227,25 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   trace-level log only for values that did not change. What it cannot see: an answer after
   no applied value (a peer's update of the delay only) is not judged, and neither is one
   within a request that also carries the node's own value.
+- **`wait-cluster-stable`:** a client of `attrd_updater --wait=cluster` that succeeds is answered
+  only after every peer of its node's attribute manager has applied the value (finding
+  F-0005: upstream waits only for the peers whose protocol version it has received since
+  they last joined, so a peer that rejoined and has not yet sent it is not waited for).
+  - The peers are those the manager logged as peers (`Node X[i] is now a peer`) when the
+    request began, less those it logged as no longer peers or as no longer members (`Cluster
+    node X[i] is now lost`). They are counted afresh for each process of the manager, which
+    begins with its start line or a line of another pid (a pid may be used again after a
+    reboot).
+  - A peer applied the value when it logged setting it, or, at trace level, that it was
+    unchanged, between the start and the end of the command. Both ends are taken to the
+    millisecond of the log lines and included.
+  - Not judged: a request during which the manager logged a change of its peers or a peer
+    as no longer a member, or restarted, or one on a node where a wait for confirmations
+    timed out meanwhile (the manager then answers the client anyway, after 15 s).
+  - The commands are read as the test bed spells them: `-U` or `-B`, `-n`, `-N` and `-W`,
+    short options with a separate value or long ones with a separate value or `=`.
+  - It shows that the answer came before a peer applied the value, not that a query
+    returned the old value: a query to a peer whose manager is paused waits.
 - **`exclusive`:** no primitive was active on two nodes at the same time.
   - Activity comes from the ledger. It runs from the beginning of a start until a stop
     ends successfully or the node is powered off.

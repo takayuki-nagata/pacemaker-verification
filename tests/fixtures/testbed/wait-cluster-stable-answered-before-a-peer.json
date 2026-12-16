@@ -1,0 +1,43 @@
+{
+ "description": "node1's attribute manager is paused across a partition and the merge; node2's attrd_updater --wait=cluster is answered once node2 and node3 have applied the value, while node1, a peer again, applies it only after it goes on (finding F-0005, the shape of the attrd-wait-cluster-merge scenario).",
+ "nodes": ["node1", "node2", "node3"],
+ "events": [
+  {"t": 1796400000000000000, "mono": 5000000000000, "src": "driver", "type": "power", "node": "node1", "state": "on", "reason": "start"},
+  {"t": 1796400000000000000, "mono": 5000000000000, "src": "driver", "type": "power", "node": "node2", "state": "on", "reason": "start"},
+  {"t": 1796400000000000000, "mono": 5000000000000, "src": "driver", "type": "power", "node": "node3", "state": "on", "reason": "start"},
+  {"t": 1796400001000000000, "src": "node1/pacemaker-controld", "type": "log", "pid": 1006, "func": "do_state_transition", "sev": "notice", "msg": "State transition S_IDLE -> S_POLICY_ENGINE"},
+  {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "begin", "rc": null},
+  {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "begin", "rc": null},
+  {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "end", "rc": 0},
+  {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "end", "rc": 0},
+  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
+  {"t": 1796400010000000000, "src": "node1/pacemaker-attrd", "type": "log", "pid": 1014, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node2[2] is now a peer"},
+  {"t": 1796400010000000000, "src": "node1/pacemaker-attrd", "type": "log", "pid": 1014, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node3[3] is now a peer"},
+  {"t": 1796400010000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is now a peer"},
+  {"t": 1796400010000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node3[3] is now a peer"},
+  {"t": 1796400010000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is now a peer"},
+  {"t": 1796400010000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node2[2] is now a peer"},
+  {"t": 1796400020000000000, "src": "driver", "type": "fault", "id": "partition", "groups": [["node1"], ["node2", "node3"]], "begun": 1796400020000000000},
+  {"t": 1796400024000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is no longer a peer"},
+  {"t": 1796400024000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is no longer a peer"},
+  {"t": 1796400025000000000, "src": "driver", "type": "fault", "id": "delay", "node": "node1", "daemon": "pacemaker-attrd", "begun": 1796400025000000000},
+  {"t": 1796400030000000000, "src": "driver", "type": "heal", "id": "partition", "groups": [["node1"], ["node2", "node3"]], "begun": 1796400030000000000},
+  {"t": 1796400032000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is now a peer"},
+  {"t": 1796400032000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Node node1[1] is now a peer"},
+  {"t": 1796400035000000000, "src": "driver", "type": "op-start", "op_id": 7, "node": "node2", "op": "step", "argv": ["attrd_updater", "-n", "a1", "-U", "v2", "-W", "cluster"]},
+  {"t": 1796400035010000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "update_attr_on_host", "sev": "notice", "msg": "Setting a1[node2] in instance_attributes: v1 -> v2 | from node2 with no write delay and node XML ID 2"},
+  {"t": 1796400035011000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "update_attr_on_host", "sev": "notice", "msg": "Setting a1[node2] in instance_attributes: v1 -> v2 | from node2 with no write delay and node XML ID 2"},
+  {"t": 1796400035012000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "msg": "Cluster node node9[9] is now in unknown state"},
+  {"t": 1796400035030000000, "src": "driver", "type": "op-end", "op_id": 7, "node": "node2", "rc": 0, "stdout": "", "stderr": ""},
+  {"t": 1796400040000000000, "src": "driver", "type": "heal", "id": "delay", "node": "node1", "daemon": "pacemaker-attrd", "begun": 1796400040000000000},
+  {"t": 1796400040002000000, "src": "node1/pacemaker-attrd", "type": "log", "pid": 1014, "func": "update_attr_on_host", "sev": "notice", "msg": "Setting a1[node2] in instance_attributes: v1 -> v2 | from node2 with no write delay and node XML ID 2"}
+ ],
+ "snapshot": {
+  "node1": {"daemons": ["pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd"], "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>", "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:00 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>", "attrs": {"a1": [["node1", "1"], ["node2", "2"], ["node3", "3"]]}},
+  "node2": {"daemons": ["pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd"], "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>", "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:01 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>", "attrs": {"a1": [["node1", "1"], ["node2", "2"], ["node3", "3"]]}},
+  "node3": {"daemons": ["pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd"], "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>", "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:02 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>", "attrs": {"a1": [["node1", "1"], ["node2", "2"], ["node3", "3"]]}}
+ },
+ "quiesced": true,
+ "expect": {"sanitizer": true, "crash": true, "bad-news": true, "single-dc": true, "cib-agree": true, "attrd-converge": true, "wait-local": true, "wait-cluster-stable": false, "exclusive": true, "quiesce": true},
+ "counts": {"error_lines": 1, "cib_resyncs": 0}
+}

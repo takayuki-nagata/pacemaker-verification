@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "testbed"
 CORPUS = ROOT / "testbed" / "corpus"
 CHECKS = {"sanitizer", "crash", "bad-news", "single-dc", "cib-agree", "attrd-converge", "wait-local",
-          "exclusive", "quiesce"}
+          "wait-cluster-stable", "exclusive", "quiesce"}
 KEYS = {"description", "corpus", "nodes", "events", "snapshot", "quiesced", "files", "expect",
         "counts"}
 

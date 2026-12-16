@@ -144,6 +144,10 @@ A run is judged by these checks:
 - after the cluster settles, one DC and equal CIBs and attribute values on every node;
 - an `attrd_updater --wait=local` client is answered only while its node applies an update
   of its own (`wait-local`);
+- an `attrd_updater --wait=cluster` client is answered successfully only after every peer
+  of its node's attribute manager has applied the value, judged where those peers did not
+  change, the manager did not restart and no wait for confirmations timed out during the
+  request (`wait-cluster-stable`);
 - no primitive active on two nodes at once.
 
 The last check rests on the test bed's fencing, which really powers the fenced node off.

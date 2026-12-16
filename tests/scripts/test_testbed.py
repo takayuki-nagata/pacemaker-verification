@@ -702,6 +702,21 @@ class CheckDetailsTest(unittest.TestCase):
         off = {"t": 2, "src": "driver", "type": "power", "node": "n3", "state": "off"}
         self.assertEqual(checks.exclusive([ledger(0, "n2", "p1", "stop", "end", 0), ev[0], off]), (True, []))
 
+    def test_cluster_update_reads_the_options(self) -> None:
+        cu = checks.cluster_update
+        self.assertEqual(cu(["attrd_updater", "-n", "a1", "-U", "v", "-W", "cluster"], "node2"), ("a1", "node2", "v"))
+        self.assertEqual(cu(["attrd_updater", "--name=a1", "--node=node3", "--update-both=v", "-d", "2s",
+                             "--wait=cluster"], "node2"), ("a1", "node3", "v"))
+        self.assertEqual(cu(["attrd_updater", "--name", "a1", "-B", "v", "--wait", "cluster"], "n"), ("a1", "n", "v"))
+        for argv in (["attrd_updater", "-n", "a1", "-U", "v", "-W", "local"],
+                     ["attrd_updater", "-n", "a1", "-U", "v"],
+                     ["attrd_updater", "-n", "a1", "-D", "-W", "cluster"],
+                     ["attrd_updater", "-U", "v", "-W", "cluster"],
+                     ["attrd_updater", "-n", "a1", "-U", "v", "-W"],
+                     ["crm_attribute", "-n", "a1", "-U", "v", "-W", "cluster"], []):
+            with self.subTest(argv=argv):
+                self.assertIsNone(cu(argv, "node1"))
+
     def test_run_all_says_when_it_did_not_settle(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(checks.run_all(Path(d), [], [], {}, False)["quiesce"],

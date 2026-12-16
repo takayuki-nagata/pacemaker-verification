@@ -25,6 +25,14 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     update being applied, without checking which node sent it (finding
                     F-0004). Read from the attribute manager's log, in the
                     order of each node's file
+    wait-cluster-stable
+                    a client of attrd_updater --wait=cluster that is answered successfully
+                    is answered only after every peer of its node's attribute manager has
+                    applied the value (finding F-0005: upstream waits only for the peers
+                    whose protocol version it has received since they last joined). Judged
+                    only where the peers did not change, the manager did not restart and no
+                    wait timed out on that node during the request; read from the attribute
+                    managers' logs and the driver's commands
     exclusive       no primitive was active on two nodes at once: a start counts from when
                     it begins until a stop ends successfully or the node is powered off,
                     which the test bed does for real when it fences
@@ -259,6 +267,109 @@ def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     return not found, found[:50]
 
 
+# Lines of the attribute manager (daemons/attrd/attrd_corosync.c, pacemaker-attrd.c,
+# attrd_sync.c) that wait-cluster-stable reads
+SET_VALUE = re.compile(r"^Setting (\S+)\[(\S+)\](?: in \S+)?: .* -> (.*) \| from \S+ with ")
+SAME_VALUE = re.compile(r"^(\S+)\[(\S+)\] from \S+ is unchanged \((.*)\)(?:, forcing write)?$")
+PEER_CHANGE = re.compile(r"^Node (\S+)\[\d+\] is (now|no longer) a peer$")
+NODE_LOST = re.compile(r"^Cluster node (\S+)\[\d+\] is now (?!member\b)")
+CONFIRM_TIMEOUT = re.compile(r"^Timed out waiting for confirmations for client ")
+ATTRD_START = re.compile(r"^Starting Pacemaker node attribute manager\b")
+
+
+def cluster_update(argv: list[str], node: str) -> tuple[str, str, str] | None:
+    """The attribute, the host and the value of an `attrd_updater -U` or `-B` command issued on
+    `node` that waits for the cluster sync point; None for any other command. Recognises the
+    options as the test bed spells them: separate short options and long options with a
+    separate value or `=` (not `-Wcluster`, nor the hidden alias `-v` of `-U`)."""
+    if not argv or argv[0] != "attrd_updater":
+        return None
+    opts: dict[str, str] = {}
+    names = {"-n": "-n", "--name": "-n", "-U": "-U", "--update": "-U", "-B": "-U",
+             "--update-both": "-U", "-N": "-N", "--node": "-N", "-W": "-W", "--wait": "-W"}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        key, eq, val = a.partition("=")
+        if key in names and key.startswith("--") and eq:
+            opts[names[key]] = val
+        elif a in names and i + 1 < len(argv):
+            opts[names[a]] = argv[i + 1]
+            i += 1
+        i += 1
+    if opts.get("-W") != "cluster" or "-n" not in opts or "-U" not in opts:
+        return None
+    return opts["-n"], opts.get("-N", node), opts["-U"]
+
+
+def _processes(evs: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """A node's attribute manager lines, in time order, split by process: a new process begins
+    with its start line, or a line of another pid (a pid may be used again after a reboot)."""
+    out: list[list[dict[str, Any]]] = []
+    for e in sorted(evs, key=lambda e: e["t"]):
+        if not out or ATTRD_START.match(e["msg"]) or e.get("pid") != out[-1][-1].get("pid"):
+            out.append([])
+        out[-1].append(e)
+    return out
+
+
+def wait_cluster(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Clients of attrd_updater --wait=cluster answered successfully before some peer of
+    their node's attribute manager had applied the value.
+
+    The peers are those the manager's current process logged as peers when the request began
+    (`Node X[i] is now a peer`), less those it logged as no longer peers or as no longer
+    members (`Cluster node X[i] is now lost`, or in another state than member). A peer applied
+    the value when it logged `Setting A[H]... -> V` or, at trace level, `A[H] from ... is
+    unchanged (V)`, between the start and the end of the command. Log lines have
+    milliseconds and the driver's events nanoseconds: both ends are taken to the millisecond
+    and included, so a line in the client's last millisecond counts as before its answer.
+
+    Not judged: requests during which the manager logged a change of a peer, or a peer as
+    no longer a member, or restarted, or during which a wait for confirmations timed out on
+    that node (it answers the client then)."""
+    procs: dict[str, list[list[dict[str, Any]]]] = defaultdict(list)
+    by_node: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for ev in events:
+        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd") and "msg" in ev:
+            by_node[ev["src"].split("/")[0]].append(ev)
+    for node, evs in by_node.items():
+        procs[node] = _processes(evs)
+    starts = {ev["op_id"]: ev for ev in events
+              if ev.get("src") == "driver" and ev.get("type") == "op-start"}
+    found = []
+    for end in events:
+        if end.get("src") != "driver" or end.get("type") != "op-end" or end.get("rc") != 0:
+            continue
+        start = starts.get(end["op_id"])
+        if start is None or (want := cluster_update(start.get("argv", []), start["node"])) is None:
+            continue
+        node, lo, hi = start["node"], start["t"] // 1_000_000, end["t"] // 1_000_000
+        current = [p for p in procs[node] if p[0]["t"] // 1_000_000 < lo]
+        if not current or any(lo <= p[0]["t"] // 1_000_000 <= hi for p in procs[node]):
+            continue  # no manager yet, or it restarted during the request
+        peers = {node}
+        for e in (x for x in current[-1] if x["t"] // 1_000_000 < lo):
+            if (m := PEER_CHANGE.match(e["msg"])):
+                (peers.add if m[2] == "now" else peers.discard)(m[1])
+            elif (m := NODE_LOST.match(e["msg"])):
+                peers.discard(m[1])
+        during = [e for e in current[-1] if lo <= e["t"] // 1_000_000 <= hi]
+        if any(PEER_CHANGE.match(e["msg"]) or CONFIRM_TIMEOUT.match(e["msg"])
+               or ((m := NODE_LOST.match(e["msg"])) and m[1] in peers) for e in during):
+            continue
+        late = []
+        for peer in sorted(peers):
+            if not any((m := SET_VALUE.match(e["msg"]) or SAME_VALUE.match(e["msg"]))
+                       and (m[1], m[2], m[3]) == want
+                       for e in by_node[peer] if lo <= e["t"] // 1_000_000 <= hi):
+                late.append(peer)
+        if late:
+            found.append(f"{node}: {' '.join(start['argv'])} answered (op {end['op_id']}) before "
+                         f"{', '.join(late)} applied {want[0]}[{want[1]}]={want[2]}")
+    return not found, found[:50]
+
+
 def _xml(text: str) -> ET.Element | None:
     try:
         return ET.fromstring(text)
@@ -355,6 +466,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
         results[name] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
+    ok, d = wait_cluster(events)
+    results["wait-cluster-stable"] = {"ok": ok, "details": d}
     ok, d = exclusive(events)
     results["exclusive"] = {"ok": ok, "details": d}
     results["quiesce"] = {"ok": quiesced, "details": [] if quiesced else ["did not settle"]}
