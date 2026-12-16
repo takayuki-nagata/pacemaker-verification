@@ -4,8 +4,10 @@
 
 1. **Specification** (`PcmkVerif.Spec`): what Pacemaker should do, stated declaratively
    from its documentation (*Pacemaker Explained* and the man pages of the tools). It is
-   small, readable, and reviewed by a person; `spec.lock` records every statement so that a
-   change cannot pass unnoticed.
+   small and meant to be readable. It is the project's reading of the documentation, and
+   its changes are approved by the maintainer as "Who checks what" below describes, not by
+   Pacemaker's developers; `spec.lock` records every statement so that a change cannot pass
+   unnoticed.
 2. **Model** (`PcmkVerif.Model`): an executable Lean program that follows the C code of
    Pacemaker 2.1.11 function by function, with a reference to the upstream function in each
    docstring.
@@ -20,8 +22,9 @@ it is claimed and checked.
 
 Keeping the specification apart from the model is deliberate: a model copied from the C
 code reproduces the code's bugs, and a proof that "the model does what the model does"
-says nothing. The specification is the independent reading; where the two cannot be
-reconciled, the difference is a finding.
+says nothing. The specification is a reading made independently of the C code, from the
+documentation; where the two cannot be reconciled, the difference is a finding: a suspected
+bug of Pacemaker, of its documentation, or of that reading.
 
 ## What is proved
 
@@ -33,8 +36,9 @@ input. Trusted base:
 - the axioms `propext`, `Classical.choice` and `Quot.sound` (checked by
   `scripts/lean/CheckEnv.lean`; `sorry`, `native_decide`, `implemented_by`, `extern`,
   `unsafe`, `partial` outside the command line and custom axioms are rejected);
-- the statements themselves: a theorem is only as meaningful as its statement, which is why
-  `Spec` changes are reviewed.
+- the statements themselves: a theorem is only as meaningful as its statement. That the
+  statements of `Spec` say what Pacemaker's documentation means is not checked
+  mechanically; it rests on the review described in "Who checks what".
 
 ## What is explored
 
@@ -171,6 +175,31 @@ Two choices make the test bed differ from a usual deployment:
   needs privileges a rootless container lacks. The membership protocol is the same.
 - **The clock.** All nodes share one clock.
 
+## Who checks what
+
+The project is developed with AI coding agents. Agents write the specification, the model,
+the proofs, the test bed, the tools and the findings. Before a change is committed, the
+mechanical checks (`scripts/check_all.sh`) run, and a person or an agent that did not write
+it is to review it (`docs/REVIEWING.md`; no check enforces the review).
+
+The maintainer directs the work and approves changes of `Spec` and the publication of
+findings, on the strength of the agents' explanations. The maintainer has experience
+designing, deploying, operating and troubleshooting Pacemaker clusters, but is not a
+Pacemaker developer, has no standing to decide what Pacemaker is meant to do, and does not
+read or write Lean fluently. An approval means that an explanation seemed sound to the
+maintainer. It is neither an authoritative statement of Pacemaker's intended behaviour nor
+a line-by-line check of the Lean statements.
+
+So, of a claim:
+
+- what the Lean kernel, the explorer, the differential tests, the trace validator and the
+  test bed's checks establish is mechanical, within their trusted bases;
+- whether a statement of `Spec` says what the documentation means, and whether a finding
+  is a bug of Pacemaker rather than a difference from our reading, rest on the agents'
+  work and that review;
+- Pacemaker's developers have reviewed none of it. No finding has been reported to them
+  yet; a finding's `report` records it once one is.
+
 ## Fault model
 
 Claims about distributed behaviour hold relative to this fault model and these
@@ -244,7 +273,7 @@ boundaries of every comparison in the code, the inputs of upstream's unit tests,
 of `strtoll` (white space, signs, trailing text, values beyond `long long`) and random
 requests, with random values for `red`, `yellow` and `green`.
 
-Finding about Pacemaker (`findings/F-0001.md`): `pcmk__add_scores` adds its arguments
+Suspected bug of Pacemaker (`findings/F-0001.md`): `pcmk__add_scores` adds its arguments
 before checking them, so arguments near the limits of `int` (for example `INT_MAX` and 1)
 overflow a signed `int`, which is undefined behaviour in C. UBSan reports the overflow when
 the harness runs against the sanitizer build. The overflowed sum is never returned, and the
@@ -503,7 +532,7 @@ The failures were triaged, and every failure in these sixteen campaigns is accou
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
-- **Findings about Pacemaker:**
+- **Suspected bugs of Pacemaker** (findings, not confirmed by its developers):
   - `findings/F-0002.md`: pacemaker-attrd reads the integer keys of a table as pointers
     and crashes when a peer leaves, on every node where an `attrd_updater --wait=cluster`
     request is pending.

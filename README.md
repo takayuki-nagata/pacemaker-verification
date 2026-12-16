@@ -2,7 +2,10 @@
 
 A Lean 4 specification, executable model and proofs of parts of
 [Pacemaker](https://github.com/ClusterLabs/pacemaker) 2.1.11, checked against the real
-implementation by differential testing.
+implementation by differential testing, trace validation and a multi-node test bed.
+
+This is not a project of ClusterLabs or of Pacemaker's developers, and none of them has
+reviewed it. It is developed with AI coding agents (see "How this project is made").
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
 tested. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
@@ -20,11 +23,32 @@ What the project claims:
   checks, such as no sanitizer report and no resource active on two nodes, in the runs
   that were made; no model is involved.
 
-Suspected bugs of Pacemaker are kept in `findings/`, and the scope of the search and every
-run made in `coverage/`; `uv run --locked --group dev python scripts/inventory report` summarizes both.
+Each claim is limited: a proof is only as meaningful as the statement it proves, an
+exploration says nothing beyond its bounds, and a test or a check is evidence about the
+runs that were made, not proof. Claims about the daemons hold relative to a stated fault
+model. See `docs/METHODOLOGY.md` for the exact meaning of each and for what is not covered.
 
-See `docs/METHODOLOGY.md` for the exact meaning of each, and `AGENTS.md` for the layout and
-the rules of work.
+Suspected bugs of Pacemaker are kept in `findings/`, and the scope of the search and every
+run made in `coverage/`; `uv run --locked --group dev python scripts/inventory report`
+summarizes both. A finding is what this project suspects, with its evidence; Pacemaker's
+developers have not confirmed any of them.
+
+## How this project is made
+
+AI coding agents write the specification, the model, the proofs, the test bed, the tools
+and the findings. Each change is to be reviewed, before it is committed, by a person or an
+agent that did not write it (`docs/REVIEWING.md`); no check enforces this. The maintainer
+directs the work and approves changes of the specification and the publication of
+findings, on the strength of the agents' explanations.
+
+The maintainer has experience designing, deploying, operating and troubleshooting
+Pacemaker clusters, but is not a Pacemaker developer, has no standing to decide what
+Pacemaker is meant to do, and does not read or write Lean fluently. An approval therefore
+means that an explanation seemed sound to the maintainer. It is neither an authoritative
+statement of Pacemaker's intended behaviour nor a line-by-line check of the Lean
+statements. What the Lean kernel, the explorer, the tests and the checks establish is
+mechanical; whether the specification says what Pacemaker's documentation means rests on
+this weaker review.
 
 ## Requirements
 
@@ -36,6 +60,8 @@ the rules of work.
 - [uv](https://docs.astral.sh/uv/), which runs the development tools `uv.lock` pins
   (ruff, mypy, pytest, ...) for the checks, and the libraries of the inventory's tools
 - git
+- for the differential tests and the test bed: podman (or another container engine) and
+  the oracle image (below)
 
 ## Getting started
 
@@ -48,6 +74,59 @@ scripts/check_all.sh        # build and run every check
 
 `upstream/pacemaker` is a shallow submodule pinned to the tag `Pacemaker-2.1.11`; after a
 clone without `--recurse-submodules`, run `git submodule update --init`.
+`scripts/check_all.sh` builds the library, re-checks the proofs and checks the rules of
+`AGENTS.md`; it needs neither Pacemaker nor a container.
+
+## The oracle image
+
+The differential tests and the test bed run Pacemaker 2.1.11 in a container image defined
+by `oracle/` (Ubuntu 24.04, Pacemaker built from the submodule's commit, also with
+AddressSanitizer and UBSan, and the Lean toolchain). Its tag is a hash of its inputs,
+printed by `oracle/image-tag.sh`; each campaign in `coverage/campaigns/` records the tag
+it ran with. `.github/workflows/image.yml` publishes it as
+`ghcr.io/takayuki-nagata/pcmk-verif-ci:<tag>`. To pull and check the one of the current
+tree:
+
+```sh
+image=ghcr.io/takayuki-nagata/pcmk-verif-ci:$(oracle/image-tag.sh | sed -n 's/^tag=//p')
+podman pull "$image"
+podman run --rm -i "$image" bash -s -- "$(cat lean-toolchain)" \
+    "$(git rev-parse HEAD:upstream/pacemaker)" < oracle/smoke.sh
+```
+
+`/usr/share/doc/pcmk-verif-ci/SOURCES.md` in the image points to the corresponding source
+of what it redistributes. The image can also be built locally from `oracle/Containerfile`
+with the build args `oracle/image-tag.sh` prints.
+
+## Reproducing results
+
+Every result a document cites is a campaign in `coverage/campaigns/`, which records the
+commit, the parameters and, where an image was used, its tag. Check out that commit and
+run, in that image (with the work tree mounted, as `testbed/README.md` shows):
+
+- first `lake build pcmk-model`, which the differential tests, the explorer and the trace
+  validator run;
+- a differential test: `oracle/harness/build.sh .lake/harness`, then
+  `python3 -I difftest/run.py scores --harness .lake/harness --seed 0 --count 100000`;
+- an exploration (needs only Lean): `python3 -I explore/run.py attrd --bounds '<bounds>'
+  --properties <properties> --max-states <n>`, with the values the campaign records;
+- test bed runs: `python3 -I testbed/run.py run <scenario> --seed <first seed> --runs <n>`
+  (the container needs the privileges `testbed/README.md` lists);
+- trace validation of such runs: `python3 -I testbed/validate.py <run directories>`.
+
+Each script's docstring lists its options. Test bed runs depend on timing, so a run with
+the same seed need not take the same path. Of the scenarios with fixed steps
+(`testbed/README.md`, "Steps"), `attrd-rejoin-restart` and `attrd-rejoin-fenced` (F-0003,
+`C-0008`, `C-0009`), `attrd-wait-cluster-merge` (F-0005, `C-0062`) and
+`attrd-election-sync` (F-0007, `C-0063`) failed as those findings describe in every
+recorded run, while `attrd-rejoin-hang` failed in 4 of 10 (`C-0061`): where the steps
+cannot set the outcome of the election of the writer, a run may pass.
+
+## Contributions
+
+Issues and pull requests are not accepted. The details of findings are published as
+issues on the maintainer's fork of Pacemaker (`findings/README.md`); reporting a finding to
+upstream is the maintainer's decision.
 
 ## License
 

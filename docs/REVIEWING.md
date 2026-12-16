@@ -48,7 +48,12 @@ these; review them as thoroughly as the question allows.
 - `Spec` follows Pacemaker's documentation (*Pacemaker Explained*), not the C code. Ask
   whether each statement is what the documentation says, and whether a reading that goes
   beyond its words is explained. A change of `Spec` or `spec.lock` needs the maintainer's
-  approval; weakening a statement so that a proof goes through is such a change.
+  approval; weakening a statement so that a proof goes through is such a change. That
+  approval rests on the author's explanation (`AGENTS.md`, "Specification changes"), so
+  the review is the main check that a statement means what the explanation says.
+- A document that presents the maintainer's approval, or a finding's status, as a review
+  by Pacemaker's developers or as an authoritative statement of Pacemaker's intended
+  behaviour overstates a claim.
 - `Model` follows the C code of Pacemaker 2.1.11. Check each definition against the
   function its `upstream:` line names (`CheckEnv.lean` only checks that the name occurs in
   that file): that it is the right function, that an `upstream: none (...)` reason is

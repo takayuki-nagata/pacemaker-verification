@@ -6,6 +6,11 @@ creates one from the template; `uv run --locked --group dev python scripts/inven
 `scripts/check_all.sh`) checks every file: the shapes against the JSON Schema
 `scripts/inventory/schemas/inventory.schema.json`, then the rules below.
 
+A finding is what this project suspects, with its evidence. The analysis is done by AI
+agents and approved by the maintainer on the strength of their explanation
+(`docs/METHODOLOGY.md`, "Who checks what"). Pacemaker's developers have not reviewed the
+findings, and a status, `confirmed` included, is this project's judgement, not theirs.
+
 A file starts with a JSON metadata block and continues in Markdown:
 
 ````
@@ -49,9 +54,9 @@ Body sections: `## Summary` (required), `## Evidence`, `## Reproduction`, `## Up
 | `suspected` | a reason to think Pacemaker or its documentation is wrong, not yet reproduced | none |
 | `reproduced-model` | the problem shows in the model: a failed proof attempt with a counterexample, or a counterexample of an exploration | a `lean` or `campaign` entry |
 | `reproduced-impl` | the problem shows in Pacemaker itself | a `corpus` line, or a `campaign` whose `triage` names this finding |
-| `confirmed` | the problem is established | as for `reproduced-impl`; or, for `undefined-behaviour` only, the `upstream` lines that show it (undefined behaviour need not be observable to be a bug) |
+| `confirmed` | the project considers the problem shown: reproduced on Pacemaker (or, for undefined behaviour, shown by the source) and traced to the code, and the maintainer accepted that explanation; not reviewed by Pacemaker's developers | as for `reproduced-impl`; or, for `undefined-behaviour` only, the `upstream` lines that show it (undefined behaviour need not be observable to be a bug) |
 | `not-a-bug` | on closer reading, not a problem (for example a counterexample that real timing excludes) | none |
-| `intended` | the behaviour is deliberate upstream | none |
+| `intended` | the project judges the behaviour deliberate upstream (for example documented or commented as such) | none |
 | `duplicate` | the same problem as `duplicate_of` | `duplicate_of` |
 | `fixed-upstream` | fixed in upstream's development branch | `upstream_main.result` `fixed` |
 

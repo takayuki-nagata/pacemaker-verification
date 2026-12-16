@@ -87,6 +87,11 @@ class LeaksTest(unittest.TestCase):
                 title, body = fork_issue.issue_text(f)
                 self.assertTrue(title.startswith(f"[{f.id}] "))
                 self.assertEqual(fork_issue.leaks(title + "\n\n" + body), [])
+                # the status is this project's judgement, and the issue says how it was made
+                self.assertTrue(body.startswith(
+                    f"- **Status:** {f.meta['status']} ({f.meta['kind']}, {f.meta['subsystem']}), "
+                    "as this project judges it; not reviewed by Pacemaker's developers\n"))
+                self.assertIn("developed with AI coding agents", body.rsplit("\n---\n", 1)[1])
 
     def test_fork_issue_pattern(self) -> None:
         self.assertTrue(inventory.is_fork_issue(f"https://github.com/{inventory.FORK_REPO}/issues/1"))

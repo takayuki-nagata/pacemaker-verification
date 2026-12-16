@@ -272,6 +272,13 @@ does not make it on its own authority:
 
 Weakening a statement so that a proof goes through is a specification change.
 
+The maintainer is not a Pacemaker developer and does not read Lean fluently: an approval
+means that the explanation seemed sound, not that the statement is authoritative (see "Who
+checks what" in `docs/METHODOLOGY.md`). So the explanation must stand on its own: quote the
+documentation the statement rests on, say in plain words what the statement requires and
+where it goes beyond the documentation's words, and give an example of a run it allows and
+one it forbids. Documents must not present an approval as more than this.
+
 ### Dividing work among agents
 
 - Implementing, proving and fixing stay in one agent: a proof is a tight loop of writing,

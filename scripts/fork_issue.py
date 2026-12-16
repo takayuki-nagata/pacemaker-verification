@@ -78,7 +78,8 @@ def issue_text(finding: inventory.Finding) -> tuple[str, str]:
     m = finding.meta
     title = f"[{m['id']}] {m['title']}"
     facts = [
-        f"- **Status:** {m['status']} ({m['kind']}, {m['subsystem']})",
+        f"- **Status:** {m['status']} ({m['kind']}, {m['subsystem']}), as this project "
+        "judges it; not reviewed by Pacemaker's developers",
         f"- **Version:** Pacemaker {inventory.PACEMAKER} (`{PINNED_TAG}`)",
         f"- **Found by:** {m['discovered']['how']}, {m['discovered']['date']}",
     ]
@@ -92,8 +93,10 @@ def issue_text(finding: inventory.Finding) -> tuple[str, str]:
         if e.get("type") == "upstream":
             facts.append(f"- **Source lines:** {source_link(e)}")
     body = "\n".join(facts) + "\n\n" + finding.body.strip() + "\n\n---\n" + (
-        f"Recorded as `findings/{m['id']}.md` of pacemaker-verification. This issue is on a "
-        "fork; it has not been reported to ClusterLabs/pacemaker.\n")
+        f"Recorded as `findings/{m['id']}.md` of pacemaker-verification, a project developed "
+        "with AI coding agents; the maintainer approved publishing this finding on the strength "
+        "of their explanation. This issue is on a fork; it has not been reported to "
+        "ClusterLabs/pacemaker.\n")
     return title, body
 
 
