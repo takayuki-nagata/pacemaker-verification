@@ -84,7 +84,8 @@ hang, a reboot). A fault or a merge may change nothing for the attribute manager
 may be off already, a booting one runs no manager yet): the validator consumes those without a
 step where it can, and otherwise rejects the trace (`PcmkVerif.Model.Attrd.Trace`). (An asymmetric
 partition, a removal of a node, clearing failures, regular expressions and requests of
-several operations are not modelled: the run is unsupported, with the reason).
+several operations are not modelled: the run is unsupported, with the reason). A `delay` (netem,
+or a pause of a daemon) is left out: for the model it only delays messages and requests.
 
     python3 -I testbed/reduce_attrd.py RUN_DIR
 

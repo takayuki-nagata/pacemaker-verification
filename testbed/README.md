@@ -358,7 +358,8 @@ processed, its peers and its writer, its clients' updates and acknowledgements, 
 that gave up waiting, and its answers to queries; the driver's crashes, hangs and partitions,
 each with the span of time in which it took effect; when a manager stopped by itself; and, from
 corosync's log, when nodes merged again and when a loss was noticed. (A hang or a partition too
-short to be noticed is left out: for the model it only delays messages.) What a query asks for and
+short to be noticed is left out: for the model it only delays messages. So is every `delay`,
+a pause of a daemon included: it only delays messages and requests.) What a query asks for and
 the write delay a request sets are not in those lines and come from the driver's commands. It
 reads only lines of
 fixed format strings of the C code (its module documentation lists them), and declares a

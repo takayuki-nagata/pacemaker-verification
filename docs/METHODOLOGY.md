@@ -107,7 +107,7 @@ the model, of the reducer or of Pacemaker.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
   CPU times is free. In a trial at commit `398fc6d`, one run of each scenario of the trace
-  campaigns below (seed 200) was validated again, intact and with one observation removed
+  campaigns `C-0033` to `C-0039` below (seed 200) was validated again, intact and with one observation removed
   (up to three of each kind) or altered (up to three of each of nine kinds), with a limit of
   200,000 configurations: at that commit, each of the 20 runs of those campaigns is accepted
   within 188,744. The four intact traces were accepted. Of 267 changed traces (200 removals,
@@ -366,6 +366,23 @@ the attribute manager does not notice; no run of these campaigns killed the attr
 manager. The model and the reducer were corrected with other runs of the same scenarios
 until they were accepted. The runs of these campaigns were made after that, with other
 seeds, and were accepted without a further change.
+
+**Tested** also, by trace validation at commit `b7266ab` (image `c3b9afde49ea`), on the
+runs of the campaigns that reproduce F-0005 and F-0007 (`C-0062`, `C-0063`, below), without
+a change to the model or the reducer for these runs:
+
+- `attrd-wait-cluster-merge`: 10 of 10 runs accepted.
+  <!-- inv {"C-0064": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+- `attrd-election-sync`: 10 of 10.
+  <!-- inv {"C-0065": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+
+The pauses that open the windows are not observations: for the model they only delay
+messages and clients' requests, as the reducer leaves out every delay. The observations
+include node2's answer to the client before node1's line setting the value, and on node2 a
+`v2 -> v1` set after its `v1 -> v2` set, followed by its processing of node1's
+synchronization. So the model has runs with these orders of events. The settled values are
+not part of the trace (it ends before the test bed's final queries), and the reducer does
+not record from which node a set line says the value came.
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 

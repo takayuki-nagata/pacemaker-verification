@@ -1,0 +1,46 @@
+{
+  "id": "C-0065",
+  "date": "2026-12-16",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-election-sync"
+  ],
+  "commit": "b7266abb822b5b64ab6790a4a55cb7c428f88538",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-election-sync",
+    "faults": [
+      "daemon-crash",
+      "delay"
+    ],
+    "workload": [
+      "attrd_updater"
+    ],
+    "runs": 10,
+    "seeds": [
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109
+    ],
+    "testbed_commits": [
+      "e280b038951cccd4963806d6c992c0f9c3d6432c"
+    ],
+    "max_configs": 2000000
+  },
+  "result": {
+    "events": 29025,
+    "observations": 960,
+    "accepted": 10,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}

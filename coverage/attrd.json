@@ -92,6 +92,26 @@
       "goal": {"runs": 5}
     },
     {
+      "id": "attrd/trace-wait-cluster-merge",
+      "kind": "trace",
+      "description": "the traces of attrd_updater --wait=cluster just after a node merges again with its attribute manager paused (scenario attrd-wait-cluster-merge, finding F-0005) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_expect_confirmations"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_change_cb"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "attrd/trace-election-sync",
+      "kind": "trace",
+      "description": "the traces of a writer election whose synchronization is ordered after a newer update, opened by pausing the attribute managers (scenario attrd-election-sync, finding F-0007) are behaviours of the model",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_elections.c", "function": "attrd_election_cb"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "update_attr_on_host"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
       "id": "attrd/checks-sound",
       "kind": "proof",
       "description": "each Boolean check that the explorations of attrd use establishes the statement of PcmkVerif.Spec.Attrd it stands for, and an update with its value in a child named attrd_add_value_xml changes nothing (finding F-0003)",

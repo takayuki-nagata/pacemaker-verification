@@ -1,0 +1,46 @@
+{
+  "id": "C-0064",
+  "date": "2026-12-16",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-wait-cluster-merge"
+  ],
+  "commit": "b7266abb822b5b64ab6790a4a55cb7c428f88538",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-wait-cluster-merge",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater"
+    ],
+    "runs": 10,
+    "seeds": [
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109
+    ],
+    "testbed_commits": [
+      "e280b038951cccd4963806d6c992c0f9c3d6432c"
+    ],
+    "max_configs": 2000000
+  },
+  "result": {
+    "events": 66972,
+    "observations": 2517,
+    "accepted": 10,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}
