@@ -115,8 +115,9 @@ not measure wall-clock time: keep the algorithms linear instead.
 
 ## Oracle image
 
-`oracle/` defines the container image the differential tests run Pacemaker in. Remote CI
-tooling only builds, pulls and runs it; its definition lives here.
+`oracle/` defines the container image the differential tests run Pacemaker in. Tooling
+outside the repository that runs jobs in it only builds, pulls and runs it; its definition
+lives here.
 
 - `oracle/Containerfile`: Ubuntu 24.04 (pinned by digest); Pacemaker fetched by the
   submodule's commit, checked, patched with `oracle/patches/*.patch`, built and installed
@@ -207,8 +208,8 @@ CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
 Not part of `check_all.sh`, because it takes about half an hour and memory that the
 machine running the other checks may not have: mutation testing of the core of the tooling
 (the differential tests' comparison, the inventory, the test bed's checks), configured in
-`[tool.mutmut]` of `pyproject.toml`. Run it in the oracle image on the remote CI host, with
-limits on memory and processors: `uv run --locked --group dev mutmut run --max-children 2`,
+`[tool.mutmut]` of `pyproject.toml`. Run it in the oracle image on a host with enough
+memory, with limits on memory and processors: `uv run --locked --group dev mutmut run --max-children 2`,
 then `uv run --locked --group dev python scripts/check_mutants.py`, which requires each
 mutated file to keep the share of killed mutants that `FLOORS` records (raised and lowered
 like the coverage floors). Run it after changing those modules or their tests. mutmut
@@ -301,10 +302,10 @@ refer to local notes, plans or item numbers kept outside the repository.
 
 ## Public safety
 
-The repository is private for now and is meant to become public. Nothing environment-specific
-or private may enter it: no absolute paths of anyone's home directory, host or container
-names, private addresses, credentials or tokens, and no references to notes, plans or other
-files kept only locally. This applies to file contents, file names, commit messages and
+The repository is public, or kept private only until it is first published. Nothing
+environment-specific or private may enter it: no absolute paths of anyone's home
+directory, host or container names, private addresses, credentials or tokens, and no
+references to notes, plans or other files kept only locally. This applies to file contents, file names, commit messages and
 author identities.
 
 `scripts/check_public_safety.py` enforces this with two sets of rules:
