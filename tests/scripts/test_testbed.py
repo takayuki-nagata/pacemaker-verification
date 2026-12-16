@@ -702,6 +702,10 @@ class CheckDetailsTest(unittest.TestCase):
         off = {"t": 2, "src": "driver", "type": "power", "node": "n3", "state": "off"}
         self.assertEqual(checks.exclusive([ledger(0, "n2", "p1", "stop", "end", 0), ev[0], off]), (True, []))
 
+    def test_cluster_update_keeps_an_equals_sign_in_the_value(self) -> None:
+        self.assertEqual(checks.cluster_update(["attrd_updater", "--name=a1", "--update=x=y", "--wait=cluster"],
+                                               "n"), ("a1", "n", "x=y"))
+
     def test_cluster_update_reads_the_options(self) -> None:
         cu = checks.cluster_update
         self.assertEqual(cu(["attrd_updater", "-n", "a1", "-U", "v", "-W", "cluster"], "node2"), ("a1", "node2", "v"))
@@ -721,6 +725,120 @@ class CheckDetailsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(checks.run_all(Path(d), [], [], {}, False)["quiesce"],
                              {"ok": False, "details": ["did not settle"]})
+
+
+class WaitClusterTest(unittest.TestCase):
+    """wait_cluster on small traces: node2 asks, node1 and node3 are its peers."""
+
+    MS = 1_000_000
+
+    def log(self, ms: float, node: str, msg: str, prog: str = "pacemaker-attrd", pid: int = 7) -> dict[str, Any]:
+        return {"t": int(ms * self.MS), "src": f"{node}/{prog}", "type": "log", "pid": pid, "msg": msg}
+
+    def setting(self, ms: float, node: str, value: str = "v2", prog: str = "pacemaker-attrd") -> dict[str, Any]:
+        return self.log(ms, node, f"Setting a1[node2] in instance_attributes: v1 -> {value} | from node2 with "
+                        "no write delay and node XML ID 2", prog=prog)
+
+    def op(self, i: int, lo_ns: int, hi_ns: int, node: str = "node2", value: str = "v2",
+           **end: Any) -> list[dict[str, Any]]:
+        return [{"t": lo_ns, "src": "driver", "type": "op-start", "op_id": i, "node": node,
+                 "argv": ["attrd_updater", "-n", "a1", "-U", value, "-W", "cluster"]},
+                {"t": hi_ns, "src": "driver", "type": "op-end", "op_id": i, "node": node, "rc": 0, **end}]
+
+    def peers(self) -> list[dict[str, Any]]:
+        return [self.log(1, "node2", f"Node {n}[{n[-1]}] is now a peer") for n in ("node1", "node3")]
+
+    def judge(self, *evs: dict[str, Any]) -> tuple[bool, list[str]]:
+        return checks.wait_cluster(sorted([*self.peers(), *evs], key=lambda e: e["t"]))
+
+    def test_the_bounds_are_whole_milliseconds_and_included(self) -> None:
+        lo, hi = 100 * self.MS + 999_999, 200 * self.MS + 999_999  # within milliseconds 100 and 200
+        for ms in (100, 200, 100.5, 200.9):
+            with self.subTest(at=ms):
+                self.assertEqual(self.judge(*self.op(1, lo, hi), self.setting(ms, "node2"), self.setting(ms, "node1"),
+                                            self.setting(ms, "node3")), (True, []))
+        for ms in (99.9, 201):
+            with self.subTest(at=ms):
+                self.assertFalse(self.judge(*self.op(1, lo, hi), self.setting(150, "node2"),
+                                            self.setting(150, "node1"), self.setting(ms, "node3"))[0])
+
+    def test_the_details_name_the_request_and_the_late_peers(self) -> None:
+        ok, details = self.judge(*self.op(4, 100 * self.MS, 200 * self.MS), self.setting(150, "node2"))
+        self.assertFalse(ok)
+        self.assertEqual(details, ["node2: attrd_updater -n a1 -U v2 -W cluster answered (op 4) before "
+                                   "node1, node3 applied a1[node2]=v2"])
+
+    def test_at_most_fifty_details(self) -> None:
+        evs = [e for i in range(51) for e in self.op(i, (100 + i) * self.MS, (100 + i) * self.MS)]
+        ok, details = self.judge(*evs)
+        self.assertEqual((ok, len(details)), (False, 50))
+
+    def test_requests_after_one_that_is_not_judged_are_judged(self) -> None:
+        for skipped in ([self.log(150, "node2", "Node node3[3] is no longer a peer")],     # peers changed
+                        [self.log(150, "node2", "Starting Pacemaker node attribute manager", pid=8)],  # restart
+                        [self.log(150, "node2", "Timed out waiting for confirmations for client c")]):
+            with self.subTest(skipped=skipped[0]["msg"]):
+                ok, details = self.judge(*self.op(1, 100 * self.MS, 200 * self.MS), *skipped,
+                                         *self.op(2, 300 * self.MS, 400 * self.MS, value="v3"))
+                self.assertFalse(ok)
+                self.assertEqual(len(details), 1)
+                self.assertIn("(op 2)", details[0])
+        start, end = self.op(1, 100 * self.MS, 200 * self.MS)
+        local = {**start, "argv": ["attrd_updater", "-n", "a1", "-U", "v2", "-W", "local"]}
+        ok, details = self.judge(local, end, *self.op(2, 300 * self.MS, 400 * self.MS, value="v3"))
+        self.assertFalse(ok)
+        self.assertEqual(len(details), 1)
+        self.assertIn("(op 2)", details[0])
+
+    def test_what_happens_in_the_first_or_last_millisecond_is_during_the_request(self) -> None:
+        lo, hi = 100 * self.MS + 500_000, 200 * self.MS + 500_000
+        for ms in (100, 200):
+            for line in (self.log(ms, "node2", "Starting Pacemaker node attribute manager", pid=8),
+                         self.log(ms, "node2", "Node node3[3] is no longer a peer"),
+                         self.log(ms, "node2", "Cluster node node3[3] is now lost (was member)"),
+                         self.log(ms, "node2", "Timed out waiting for confirmations for client c")):
+                with self.subTest(at=ms, line=line["msg"]):  # nobody applies, but it is not judged
+                    self.assertEqual(self.judge(*self.op(1, lo, hi), line), (True, []))
+
+    def test_the_peers_are_those_of_the_current_process(self) -> None:
+        restarted = [self.log(50, "node2", "Starting Pacemaker node attribute manager", pid=8),
+                     self.log(60, "node2", "Node node1[1] is now a peer", pid=8)]
+        apply = [self.setting(150, "node1"), {**self.setting(150, "node2"), "pid": 8}]
+        self.assertEqual(self.judge(*restarted, *self.op(1, 100 * self.MS, 200 * self.MS), *apply), (True, []))
+
+    def test_a_restart_after_the_request_leaves_it_judged(self) -> None:
+        ok, details = self.judge(*self.op(1, 100 * self.MS, 200 * self.MS),
+                                 self.log(250, "node2", "Starting Pacemaker node attribute manager", pid=8))
+        self.assertEqual((ok, details), (False, ["node2: attrd_updater -n a1 -U v2 -W cluster answered (op 1) "
+                                                 "before node1, node2, node3 applied a1[node2]=v2"]))
+
+    def test_a_node_without_a_manager_is_not_judged_and_others_are(self) -> None:
+        evs = [*self.op(1, 100 * self.MS, 200 * self.MS, node="node4"),
+               *self.op(2, 300 * self.MS, 400 * self.MS)]
+        self.assertEqual([d[:7] for d in self.judge(*evs)[1]], ["node2: "])
+
+    def test_a_peer_no_longer_a_peer_before_is_not_waited_for(self) -> None:
+        self.assertEqual(self.judge(self.log(50, "node2", "Node node3[3] is no longer a peer"),
+                                    *self.op(1, 100 * self.MS, 200 * self.MS), self.setting(150, "node2"),
+                                    self.setting(150, "node1")), (True, []))
+
+    def test_only_lines_of_the_attribute_manager_count(self) -> None:
+        ok, details = self.judge(*self.op(1, 100 * self.MS, 200 * self.MS), self.setting(150, "node2"),
+                                 self.setting(150, "node1"),
+                                 self.setting(150, "node3", prog="pacemaker-controld"),  # not attrd's
+                                 self.log(150, "node3", "Setting a1[node2] for all hosts to v2"),  # no match
+                                 self.setting(150, "node3", value="v9"),  # another value
+                                 {"t": 150 * self.MS, "type": "log", "raw": "a continuation without a program"},
+                                 {"t": 150 * self.MS, "src": "node3/pacemaker-attrd", "type": "log", "raw": "no msg"})
+        self.assertEqual(details, ["node2: attrd_updater -n a1 -U v2 -W cluster answered (op 1) before "
+                                   "node3 applied a1[node2]=v2"])
+        self.assertFalse(ok)
+
+    def test_only_the_driver_s_successful_ends_are_answers(self) -> None:
+        start, end = self.op(1, 100 * self.MS, 200 * self.MS)
+        for other in ({**end, "src": "ledger"}, {**end, "type": "op-start"}, {**end, "rc": 1}):
+            with self.subTest(other=other):
+                self.assertEqual(self.judge(start, other), (True, []))
 
 
 class FakeNode:

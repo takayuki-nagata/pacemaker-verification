@@ -342,19 +342,20 @@ def wait_cluster(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
         if end.get("src") != "driver" or end.get("type") != "op-end" or end.get("rc") != 0:
             continue
         start = starts.get(end["op_id"])
-        if start is None or (want := cluster_update(start.get("argv", []), start["node"])) is None:
+        if start is None or (want := cluster_update(start["argv"], start["node"])) is None:
             continue
         node, lo, hi = start["node"], start["t"] // 1_000_000, end["t"] // 1_000_000
-        current = [p for p in procs[node] if p[0]["t"] // 1_000_000 < lo]
-        if not current or any(lo <= p[0]["t"] // 1_000_000 <= hi for p in procs[node]):
+        began = [p for p in procs[node] if p[0]["t"] // 1_000_000 <= hi]
+        if not began or began[-1][0]["t"] // 1_000_000 >= lo:
             continue  # no manager yet, or it restarted during the request
+        current = began[-1]
         peers = {node}
-        for e in (x for x in current[-1] if x["t"] // 1_000_000 < lo):
+        for e in (x for x in current if x["t"] // 1_000_000 < lo):
             if (m := PEER_CHANGE.match(e["msg"])):
                 (peers.add if m[2] == "now" else peers.discard)(m[1])
             elif (m := NODE_LOST.match(e["msg"])):
                 peers.discard(m[1])
-        during = [e for e in current[-1] if lo <= e["t"] // 1_000_000 <= hi]
+        during = [e for e in current if lo <= e["t"] // 1_000_000 <= hi]
         if any(PEER_CHANGE.match(e["msg"]) or CONFIRM_TIMEOUT.match(e["msg"])
                or ((m := NODE_LOST.match(e["msg"])) and m[1] in peers) for e in during):
             continue
