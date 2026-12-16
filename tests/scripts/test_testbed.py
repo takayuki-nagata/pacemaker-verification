@@ -112,10 +112,60 @@ class ScenarioTest(unittest.TestCase):
             "boolean timeout": self.steps_scenario([{"wait": "settled", "timeout": True}]),
             "attribute of an unknown host": self.steps_scenario([{**self.STEPS[3], "host": "n9"}]),
             "attribute value not a string": self.steps_scenario([{**self.STEPS[3], "value": 1}]),
+            "pause without node": self.steps_scenario([{"fault": {"id": "delay", "daemon": "pacemaker-attrd"}}]),
+            "name not a string": self.steps_scenario([{"fault": {**hang, "name": 1}}]),
+            "same name twice": self.steps_scenario([{"fault": {**hang, "name": "x"}},
+                                                    {"fault": {**self.PAUSE, "name": "x"}}]),
+            "heal by id of a named fault": self.steps_scenario([{"fault": {**hang, "name": "x"}},
+                                                                {"heal": "hang"}]),
+            "background not a boolean": self.steps_scenario([{**cmd, "background": 1}]),
+            "background never waited for": self.steps_scenario([{**cmd, "background": True}]),
+            "wait for a foreground command": self.steps_scenario(
+                [cmd, {"wait": "command", "of": 0, "timeout": 1}]),
+            "wait for a command twice": self.steps_scenario(
+                [{**cmd, "background": True}, {"wait": "command", "of": 0, "timeout": 1},
+                 {"wait": "command", "of": 0, "timeout": 1}]),
+            "wait for a later command": self.steps_scenario(
+                [{"wait": "command", "of": 1, "timeout": 1}, {**cmd, "background": True}]),
+            "log without text": self.steps_scenario([{**self.LOG, "text": ""}]),
+            "log daemon not a string": self.steps_scenario([{**self.LOG, "daemon": None}]),
+            "log of an unknown daemon": self.steps_scenario([{**self.LOG, "daemon": "attrd"}]),
+            "pause of an unknown daemon": self.steps_scenario([{"fault": {**self.PAUSE, "daemon": "sshd"}}]),
+            "the same pause twice": self.steps_scenario([{"fault": {**self.PAUSE, "name": "a"}},
+                                                         {"fault": {**self.PAUSE, "name": "b"}}]),
+            "two netem delays on a node": self.steps_scenario(
+                [{"fault": {"id": "delay", "node": "node1", "ms": 5, "name": "a"}},
+                 {"fault": {"id": "delay", "node": "node1", "ms": 9, "name": "b"}}]),
+            "log without daemon": self.steps_scenario(
+                [{k: v for k, v in self.LOG.items() if k != "daemon"}]),
         }
         for why, s in bad.items():
             with self.subTest(why), self.assertRaises(workload.ScenarioError):
                 workload.check(s, "x")
+
+    PAUSE: dict[str, Any] = {"id": "delay", "node": "node1", "daemon": "pacemaker-attrd"}
+    LOG: dict[str, Any] = {"wait": "log", "node": "node1", "daemon": "pacemaker-attrd",
+                           "text": "Started attrd round", "timeout": 5}
+
+    def test_pauses_background_commands_and_log_waits_are_accepted(self) -> None:
+        cmd = self.STEPS[2]
+        workload.check(self.steps_scenario([
+            {"fault": {**self.PAUSE, "name": "a"}},
+            {"fault": {**self.PAUSE, "node": "node2", "name": "b"}},
+            {**cmd, "background": True},
+            {"heal": "b"},
+            self.LOG,
+            {"wait": "command", "of": 2, "timeout": 30},
+            {"heal": "a"},
+            {"fault": {**self.PAUSE, "name": "a"}},
+            {"heal": "a"},
+            {**cmd, "background": False},
+            {"fault": {**self.PAUSE, "name": "c"}},
+            {"fault": {"id": "delay", "node": "node1", "ms": 5}},  # netem and a pause on one node
+            {"wait": "log", "node": "node2", "daemon": "pacemakerd", "text": "x", "timeout": 1},
+        ]), "x")
+        self.assertEqual(workload.fault_fields(self.PAUSE), {"node", "daemon"})
+        self.assertEqual(workload.fault_fields({"id": "delay"}), {"node", "ms"})
 
     def test_plan_of_steps(self) -> None:
         s = self.steps_scenario()
@@ -805,6 +855,40 @@ class DriverTest(unittest.TestCase):
             inj.inject(fault)
         self.assertEqual((self.fence.mode, self.fence.late_by, fault["node"]), ("pass", 20.0, "@p1"))
 
+    def test_a_pause_stops_and_continues_the_daemon(self) -> None:
+        fl = AnsweringLab(self.lab.ctl)
+        inj = faults.Injector(cast(lab.Lab, fl), cast(trace.Recorder, self.rec), self.fence, netem=False)
+        pause = {"id": "delay", "node": "node2", "daemon": "pacemaker-attrd"}
+        inj.inject(pause)
+        inj.heal(pause)
+        pattern = "libexec/pacemaker/pacemaker-attrd( |$)"
+        self.assertEqual(fl.argvs, [["pkill", "-STOP", "-f", pattern], ["pkill", "-CONT", "-f", pattern]])
+        with self.assertRaisesRegex(lab.LabError, "unknown daemon"):
+            inj.inject({**pause, "daemon": "sshd"})
+
+    def test_heal_all_lets_every_daemon_go_on(self) -> None:
+        fl = AnsweringLab(self.lab.ctl)
+        fl.nodes[0].running = fl.nodes[1].running = True
+        fl.down = {"node2"}
+        fl.thaw = lambda _n: None  # type: ignore[attr-defined]
+        for n in fl.nodes:
+            n.netns = f"ns-{n.name}"  # type: ignore[attr-defined]
+        inj = faults.Injector(cast(lab.Lab, fl), cast(trace.Recorder, self.rec), self.fence, netem=False)
+        with mock.patch.object(faults, "in_net"):
+            inj.heal_all()
+        conts = [a for a in fl.argvs if a[:2] == ["pkill", "-CONT"]]
+        self.assertEqual(conts, [["pkill", "-CONT", "-f", faults.daemon_pattern(d)] for d in faults.DAEMONS])
+        errors = [e for e in self.rec.events if e["type"] == "fault-error"]
+        self.assertEqual(len(errors), len(faults.DAEMONS))  # node2 did not answer; node3 is off
+        self.assertEqual(self.rec.events[-1]["type"], "heal-all")
+
+    def test_a_pause_of_a_daemon_that_does_not_run_fails(self) -> None:
+        fl = AnsweringLab(self.lab.ctl)
+        inj = faults.Injector(cast(lab.Lab, fl), cast(trace.Recorder, self.rec), self.fence, netem=False)
+        with mock.patch.object(fl, "exec", return_value=SimpleNamespace(returncode=1, stdout="", stderr="")), \
+                self.assertRaisesRegex(lab.LabError, "no pacemaker-attrd to stop on node2"):
+            inj.inject({"id": "delay", "node": "node2", "daemon": "pacemaker-attrd"})
+
     def test_fence_failure_heal_restores_the_defaults(self) -> None:
         inj = faults.Injector(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec), self.fence, netem=False)
         fault = {"id": "fence-failure", "mode": "late", "late_by": 5}
@@ -815,9 +899,9 @@ class DriverTest(unittest.TestCase):
 
 
 class StepNode(FakeNode):
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, disk: Path) -> None:
         super().__init__(name)
-        self.running, self.is_frozen = True, False
+        self.running, self.is_frozen, self.disk = True, False, disk
 
     def frozen(self) -> bool:
         return self.is_frozen
@@ -829,7 +913,8 @@ class StepLab(FakeLab):
 
     def __init__(self, ctl: Path) -> None:
         super().__init__(ctl)
-        self.nodes = [StepNode(f"node{i}") for i in (1, 2, 3)]
+        self.nodes = [StepNode(f"node{i}", ctl / f"node{i}") for i in (1, 2, 3)]
+        self.gate = threading.Event()  # what a command "block" waits for
         self.online = {n.name: {"node1", "node2", "node3"} for n in self.nodes}
         self.attrs: dict[str, dict[tuple[str, str], str]] = {n.name: {} for n in self.nodes}
         self.rc = 0
@@ -840,6 +925,8 @@ class StepLab(FakeLab):
 
     def exec(self, n: FakeNode, argv: list[str], timeout: float = 60) -> Any:  # noqa: ARG002
         self.argvs.append((n.name, argv))
+        if argv[0] == "block":
+            self.gate.wait(timeout=10)
         if argv[0] == "attrd_updater":
             name, host = argv[argv.index("-n") + 1], argv[argv.index("-N") + 1]
             value = self.attrs[n.name].get((name, host))
@@ -958,6 +1045,126 @@ class StepsTest(unittest.TestCase):
                         cast(faults.Injector, self.inj), steps)
         self.assertEqual(steps[0]["fault"]["node"], "@p1")
         self.assertEqual(self.inj.done[1], ("heal", {"id": "fence-failure", "mode": "hang", "node": "node3"}))
+
+    @staticmethod
+    def line(daemon: str, msg: str) -> str:
+        """A line as Pacemaker writes its log file (the program padded to 20 columns)."""
+        return f"Dec 16 10:00:00.123 node1 {daemon:<20}[4711] (election_vote@election.c:325) \tdebug: {msg}"
+
+    def log(self, node: str, text: str) -> None:
+        path = tbrun.pacemaker_log(cast(lab.Node, self.lab.node(node)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:
+            f.write(text + "\n")
+
+    def test_a_background_command_runs_while_the_steps_go_on(self) -> None:
+        block = {"command": ["block"], "node": "node2", "background": True, "rc": 0}
+        steps: list[dict[str, Any]] = [
+            block,
+            {"command": ["true"], "node": "node1"},
+            {"wait": "command", "of": 0, "timeout": 5},
+        ]
+        self.lab.gate.set()
+        self.run_steps(steps)
+        self.assertEqual(sorted(a[1][0] for a in self.lab.argvs), ["block", "true"])
+        ends = [e for e in self.rec.events if e["type"] == "op-end"]
+        self.assertEqual(sorted(e["op_id"] for e in ends), [0, 1])
+        self.lab.gate.clear()
+        threading.Timer(0.2, self.lab.gate.set).start()
+        with self.assertRaisesRegex(lab.LabError, "step 1: the command of step 0 did not end within 0.05 s"):
+            self.run_steps([block, {"wait": "command", "of": 0, "timeout": 0.05}])
+        self.lab.rc = 3
+        with self.assertRaisesRegex(lab.LabError, "step 0: block on node2 exited with 3, not 0"):
+            self.run_steps([block, {"wait": "command", "of": 0, "timeout": 5}])
+
+    def test_a_timed_out_wait_still_lets_the_command_end_first(self) -> None:
+        block = {"command": ["block"], "node": "node2", "background": True}
+        threading.Timer(0.3, self.lab.gate.set).start()
+        with self.assertRaisesRegex(lab.LabError, "did not end within 0.05 s"):
+            self.run_steps([block, {"wait": "command", "of": 0, "timeout": 0.05}])
+        self.assertIn("op-end", [e["type"] for e in self.rec.events])
+
+    def test_a_command_whose_thread_fails_has_no_status(self) -> None:
+        with mock.patch.object(tbrun, "issue", side_effect=OSError("no such file")), \
+                self.assertRaisesRegex(lab.LabError, "exited with None, not 0"):
+            self.run_steps([{"command": ["x"], "node": "node1", "background": True},
+                            {"wait": "command", "of": 0, "timeout": 5}])
+
+    def test_a_failed_run_lets_paused_daemons_go_on_before_it_waits(self) -> None:
+        pause = {"id": "delay", "node": "node1", "daemon": "pacemaker-attrd"}
+        block = {"command": ["block"], "node": "node2", "background": True}
+
+        def heal(f: dict[str, Any]) -> None:
+            self.inj.done.append(("heal", f))
+            self.lab.gate.set()  # the command waited for the paused daemon
+            raise lab.LabError("gone")
+
+        with mock.patch.object(self.inj, "heal", side_effect=heal), \
+                mock.patch.object(tbrun, "wait_settled", lambda *_: False), self.assertRaises(lab.LabError):
+            self.run_steps([{"fault": {**pause, "name": "p"}}, {"fault": {"id": "hang", "node": "node3"}},
+                            block, {"wait": "settled", "timeout": 1},
+                            {"wait": "command", "of": 2, "timeout": 5}])
+        self.assertEqual([what for what, _ in self.inj.done], ["inject", "inject", "heal"])
+        types = [e["type"] for e in self.rec.events]
+        self.assertIn("op-end", types)
+        self.assertEqual(types.count("fault-error"), 1)  # the pause only, not the hang
+
+    def test_a_failed_run_lets_its_background_commands_end(self) -> None:
+        block = {"command": ["block"], "node": "node2", "background": True}
+        threading.Timer(0.1, self.lab.gate.set).start()
+        with mock.patch.object(tbrun, "wait_settled", lambda *_: False), self.assertRaises(lab.LabError):
+            self.run_steps([block, {"wait": "settled", "timeout": 1},
+                            {"wait": "command", "of": 0, "timeout": 5}])
+        self.assertTrue(self.lab.gate.is_set())
+        self.assertIn("op-end", [e["type"] for e in self.rec.events])
+
+    def test_a_log_wait_sees_lines_since_the_step_before(self) -> None:
+        wait = {"wait": "log", "node": "node1", "daemon": "pacemaker-attrd", "text": "round 2",
+                "timeout": 0.3}
+        self.log("node1", self.line("pacemaker-attrd", "Started election-attrd round 2"))
+        with self.assertRaisesRegex(lab.LabError, "step 1: wait log"):  # written before the step before
+            self.run_steps([{"command": ["true"], "node": "node1"}, wait])
+        write = {"command": ["write"], "node": "node1"}
+        def write_on_write(_n: Any, argv: list[str], **_k: Any) -> Any:
+            if argv == ["write"]:
+                self.log("node1", self.line("pacemaker-attrd", "Started election-attrd round 2"))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(self.lab, "exec", side_effect=write_on_write), \
+                self.assertRaisesRegex(lab.LabError, "step 2: wait log"):
+            self.run_steps([write, {"command": ["true"], "node": "node1"}, wait])  # two steps before
+
+        def later(text: str) -> None:
+            threading.Timer(0.05, self.log, ("node1", text)).start()
+
+        later(self.line("pacemaker-controld", "round 2"))  # another daemon
+        with self.assertRaises(lab.LabError):
+            self.run_steps([{"command": ["true"], "node": "node1"}, wait])
+        def writes(*_: Any, **__: Any) -> Any:
+            self.log("node1", self.line("pacemaker-attrd", "Started election-attrd round 2"))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(self.lab, "exec", side_effect=writes):
+            self.run_steps([{"command": ["true"], "node": "node1"}, wait])  # the step before wrote it
+
+    def test_a_log_wait_reads_the_message_of_real_lines(self) -> None:
+        self.log("node1", self.line("pacemaker-schedulerd", "round 2"))  # a name of 20 characters
+        self.log("node1", "pacemaker-attrd round 2, not a line of Pacemaker's")
+        self.log("node1", self.line("pacemaker-execd", "x"))
+        self.assertTrue(tbrun.logged(cast(lab.Lab, self.lab), "node1", 0, "pacemaker-schedulerd", "round 2"))
+        self.assertFalse(tbrun.logged(cast(lab.Lab, self.lab), "node1", 0, "pacemaker-attrd", "round 2"))
+        self.assertTrue(tbrun.logged(cast(lab.Lab, self.lab), "node1", 0, "pacemaker-execd", "x"))
+        self.assertFalse(tbrun.logged(cast(lab.Lab, self.lab), "node1", 0, "pacemaker-execd", "election_vote"))
+
+    def test_a_log_wait_on_a_node_without_a_log(self) -> None:
+        self.assertFalse(tbrun.logged(cast(lab.Lab, self.lab), "node3", 0, "pacemaker-attrd", "x"))
+
+    def test_named_faults_are_healed_by_name(self) -> None:
+        pause = {"id": "delay", "node": "node1", "daemon": "pacemaker-attrd"}
+        self.run_steps([{"fault": {**pause, "name": "a"}}, {"fault": {**pause, "node": "node2", "name": "b"}},
+                        {"heal": "a"}, {"heal": "b"}])
+        self.assertEqual([(what, f.get("name")) for what, f in self.inj.done],
+                         [("inject", "a"), ("inject", "b"), ("heal", "a"), ("heal", "b")])
 
     def test_execute_runs_the_steps_of_a_plan(self) -> None:
         injected = tbrun.execute(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec),

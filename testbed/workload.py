@@ -17,18 +17,32 @@ on timing. A step is one of:
 
     {"command": [argv...], "node": N, "rc": 0}  run a command on node N; another exit
                                                  status ends the run with an error
+    {"command": ..., "background": true}         start it and go on; a later wait of kind
+                                                 "command" waits for it and checks "rc"
     {"fault": {"id": ..., ...}}                  inject a fault, given as fault_instance
                                                  makes them (without "at" and "duration";
-                                                 FAULT_FIELDS are required)
-    {"heal": ID}                                 heal the fault with that id
+                                                 the fields of fault_fields are required),
+                                                 with an optional "name"
+    {"heal": NAME}                               heal the fault with that name (its id when
+                                                 it has none)
     {"wait": "node-offline", "node": N, "timeout": s}
     {"wait": "node-online", "node": N, "timeout": s}
     {"wait": "settled", "timeout": s}
     {"wait": "attribute", "node": N, "name": A, "host": H, "value": V, "timeout": s}
+    {"wait": "command", "of": I, "timeout": s}
+    {"wait": "log", "node": N, "daemon": D, "text": T, "timeout": s}
 
 node-offline: every other running, unfrozen node sees N offline; node-online: every node
 sees N online; settled: as after the activity; attribute: the attribute manager of N gives
-A[H] = V. A wait that times out ends the run with an error.
+A[H] = V; command: the background command of step I has ended; log: a line of daemon D
+containing T (as it is, no pattern) was written to N's pacemaker.log since the step before
+this one began (so that a line the previous step causes at once is not missed). A wait that
+times out ends the run with an error.
+
+A delay with a `daemon` pauses that daemon of the node (SIGSTOP) until it is healed
+(SIGCONT): its messages and requests wait meanwhile, as a slow process's would. Keep the
+pause well under half a minute: pacemakerd checks each subdaemon over IPC every few seconds
+and kills one that has not answered five times.
 """
 
 from __future__ import annotations
@@ -38,6 +52,8 @@ import random
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn
+
+from testbed.faults import DAEMONS
 
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
@@ -50,7 +66,7 @@ OPS = (
 )
 WAITS = ("no", "local", "cluster")
 # The fields Injector (testbed/faults.py) reads of each fault, which fault_instance fills in
-# for planned faults and a fault step must give
+# for planned faults and a fault step must give (fault_fields: a delay of a daemon is a pause)
 FAULT_FIELDS = {
     "delay": {"node", "ms"},
     "partition": {"groups"},
@@ -60,11 +76,14 @@ FAULT_FIELDS = {
     "fence-failure": {"mode"},
     "agent-failure": {"rsc", "nodes", "rules"},
 }
+PAUSE_FIELDS = {"node", "daemon"}
 STEP_WAITS = {
     "node-offline": {"node"},
     "node-online": {"node"},
     "settled": set(),
     "attribute": {"node", "name", "host", "value"},
+    "command": {"of"},
+    "log": {"node", "daemon", "text"},
 }
 PRIMITIVES = ("p1", "p2")
 
@@ -104,6 +123,13 @@ def check(s: dict[str, Any], name: str) -> None:
         check_steps(s, name)
 
 
+def fault_fields(f: dict[str, Any]) -> set[str]:
+    """The fields a fault of a step must give: a delay with a daemon is a pause of it."""
+    if f["id"] == "delay" and "daemon" in f:
+        return PAUSE_FIELDS
+    return FAULT_FIELDS[f["id"]]
+
+
 def check_steps(s: dict[str, Any], name: str) -> None:
     """Refuses steps a run could not carry out as written (see the module's docstring)."""
     if s.get("ops") or s.get("faults"):
@@ -112,7 +138,8 @@ def check_steps(s: dict[str, Any], name: str) -> None:
     if not isinstance(steps, list) or not steps:
         raise ScenarioError(f"scenario {name}: 'steps' must be a non-empty list")
     nodes = set(nodes_of(s.get("nodes", 3)))
-    in_effect: set[str] = set()
+    in_effect: dict[str, dict[str, Any]] = {}
+    background: set[int] = set()  # background commands not waited for yet
 
     def bad(i: int, why: str) -> NoReturn:
         raise ScenarioError(f"scenario {name}: step {i}: {why}")
@@ -129,31 +156,45 @@ def check_steps(s: dict[str, Any], name: str) -> None:
             bad(i, "a step needs exactly one of command, fault, heal, wait")
         kind = kinds.pop()
         if kind == "command":
-            allowed = {"command", "node", "rc"}
+            allowed = {"command", "node", "rc", "background"}
             argv = step["command"]
             if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
                 bad(i, "'command' must be a non-empty list of strings")
             node(i, step.get("node"))
             if not isinstance(step.get("rc", 0), int):
                 bad(i, "'rc' must be an integer")
+            if not isinstance(step.get("background", False), bool):
+                bad(i, "'background' must be true or false")
+            if step.get("background"):
+                background.add(i)
         elif kind == "fault":
             allowed = {"fault"}
             f = step["fault"]
             if not isinstance(f, dict) or f.get("id") not in FAULT_FIELDS:
                 bad(i, f"'fault' must be an object with an 'id' of {sorted(FAULT_FIELDS)}")
-            missing = FAULT_FIELDS[f["id"]] - set(f)
+            missing = fault_fields(f) - set(f)
             if missing:
                 bad(i, f"fault {f['id']} needs {sorted(missing)}")
             if "node" in f and not (f["id"] == "fence-failure" and str(f["node"]).startswith("@")):
                 node(i, f["node"])  # fence-failure may name the node of a resource, "@<rsc>"
-            if f["id"] in in_effect:
-                bad(i, f"fault {f['id']} is already in effect")
-            in_effect.add(f["id"])
+            if f["id"] == "delay" and "daemon" in f and f["daemon"] not in DAEMONS:
+                bad(i, f"unknown daemon {f['daemon']!r}")
+            handle = f.get("name", f["id"])
+            if not isinstance(handle, str):
+                bad(i, "a fault's 'name' must be a string")
+            if handle in in_effect:
+                bad(i, f"fault {handle} is already in effect")
+            if f["id"] == "delay" and any(g["id"] == "delay" and g.get("node") == f.get("node")
+                                          and g.get("daemon") == f.get("daemon")
+                                          for g in in_effect.values()):
+                # the heal of one would end both: one qdisc, one process to continue
+                bad(i, f"a delay of the same kind on {f.get('node')} is already in effect")
+            in_effect[handle] = f
         elif kind == "heal":
             allowed = {"heal"}
             if step["heal"] not in in_effect:
                 bad(i, f"no fault {step['heal']!r} in effect to heal")
-            in_effect.discard(step["heal"])
+            del in_effect[step["heal"]]
         else:
             what = step["wait"]
             if what not in STEP_WAITS:
@@ -167,12 +208,24 @@ def check_steps(s: dict[str, Any], name: str) -> None:
                 node(i, step["host"])
                 if not isinstance(step["name"], str) or not isinstance(step["value"], str):
                     bad(i, "'name' and 'value' must be strings")
+            elif what == "command":
+                if step["of"] not in background:
+                    bad(i, f"no background command at step {step['of']!r} left to wait for")
+                background.discard(step["of"])
+            elif what == "log":
+                if step["daemon"] not in ("pacemakerd", *DAEMONS):
+                    bad(i, f"unknown daemon {step['daemon']!r}")
+                if not isinstance(step["text"], str) or not step["text"]:
+                    bad(i, "'text' must be a non-empty string")
             t = step.get("timeout")
             if isinstance(t, bool) or not isinstance(t, int | float) or t <= 0:
                 bad(i, "'timeout' must be a positive number of seconds")
         extra = set(step) - allowed
         if extra:
             bad(i, f"unknown keys {sorted(extra)}")
+    if background:
+        raise ScenarioError(f"scenario {name}: no wait for the background commands of steps "
+                            f"{sorted(background)}")
 
 
 def nodes_of(n: int) -> list[str]:

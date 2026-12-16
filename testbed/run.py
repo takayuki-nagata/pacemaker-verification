@@ -201,11 +201,44 @@ def client(lab: Lab, rec: trace.Recorder, ops: list[tuple[int, dict[str, Any]]],
 
 
 STEP_POLL = 2.0
+LOG_POLL = 0.1  # a log line is cheap to look for, and the steps after it may be in a hurry
 
 
-def step_condition(lab: Lab, step: dict[str, Any]) -> bool:
-    """Whether the condition a wait step waits for holds now (testbed/workload.py)."""
+def pacemaker_log(n: Node) -> Path:
+    """Node n's pacemaker.log, as the driver sees it on the node's disk."""
+    return n.disk / "var-log" / "pacemaker" / "pacemaker.log"
+
+
+def log_sizes(lab: Lab) -> dict[str, int]:
+    """How long each node's pacemaker.log is now (0 when there is none yet)."""
+    sizes = {}
+    for n in lab.nodes:
+        try:
+            sizes[n.name] = pacemaker_log(n).stat().st_size
+        except FileNotFoundError:
+            sizes[n.name] = 0
+    return sizes
+
+
+def logged(lab: Lab, node: str, since: int, daemon: str, text: str) -> bool:
+    """Whether a line of `daemon` whose message contains `text` was written to the node's
+    pacemaker.log after its first `since` bytes (lines read as testbed/trace.py reads them)."""
+    try:
+        with open(pacemaker_log(lab.node(node)), "rb") as f:
+            f.seek(since)
+            new = f.read().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return False
+    return any((m := trace.PCMK_LINE.match(line)) is not None and m["prog"] == daemon
+               and text in m["msg"] for line in new.splitlines())
+
+
+def step_condition(lab: Lab, step: dict[str, Any], since: dict[str, int] | None = None) -> bool:
+    """Whether the condition a wait step waits for holds now (testbed/workload.py); `since`
+    gives the lengths of the logs when the step before began, for a wait of kind log."""
     what = step["wait"]
+    if what == "log":
+        return logged(lab, step["node"], (since or {}).get(step["node"], 0), step["daemon"], step["text"])
     if what == "attribute":
         try:
             got = query_attr(lab, lab.node(step["node"]), step["name"], step["host"])
@@ -227,31 +260,79 @@ def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str
     out, raises LabError: the run cannot reproduce what the steps set up."""
     injected: list[dict[str, Any]] = []
     in_effect: dict[str, dict[str, Any]] = {}
-    for i, step in enumerate(steps):
-        rec.event("driver", "step-start", step=i, **step)
-        if "command" in step:
-            rc = issue(lab, rec, i, step["node"], "step", step["command"])
-            if rc != step.get("rc", 0):
-                raise LabError(f"step {i}: {' '.join(step['command'])} on {step['node']} "
-                               f"exited with {rc}, not {step.get('rc', 0)}")
-        elif "fault" in step:
-            f = dict(step["fault"])
-            inj.inject(f)
-            injected.append(f)
-            in_effect[f["id"]] = f
-        elif "heal" in step:
-            inj.heal(in_effect.pop(step["heal"]))
-        elif step["wait"] == "settled":
-            if not wait_settled(lab, float(step["timeout"])):
-                raise LabError(f"step {i}: the cluster did not settle within {step['timeout']} s")
-        else:
-            deadline = time.monotonic() + float(step["timeout"])
-            while not step_condition(lab, step):
-                if time.monotonic() >= deadline:
-                    raise LabError(f"step {i}: wait {step['wait']} did not hold within {step['timeout']} s")
-                time.sleep(STEP_POLL)
-        rec.event("driver", "step-end", step=i)
+    background: dict[int, tuple[threading.Thread, list[int | None]]] = {}
+    sizes = previous = log_sizes(lab)
+
+    def ended(i: int, cmd: dict[str, Any], rc: int | None) -> None:
+        if rc != cmd.get("rc", 0):
+            raise LabError(f"step {i}: {' '.join(cmd['command'])} on {cmd['node']} "
+                           f"exited with {rc}, not {cmd.get('rc', 0)}")
+
+    try:
+        for i, step in enumerate(steps):
+            previous, sizes = sizes, log_sizes(lab)
+            rec.event("driver", "step-start", step=i, **step)
+            if "command" in step and step.get("background"):
+                result: list[int | None] = []
+                t = threading.Thread(target=in_background, args=(lab, rec, i, step, result), daemon=True)
+                t.start()
+                background[i] = (t, result)
+            elif "command" in step:
+                ended(i, step, issue(lab, rec, i, step["node"], "step", step["command"]))
+            elif "fault" in step:
+                f = dict(step["fault"])
+                inj.inject(f)
+                injected.append(f)
+                in_effect[str(f.get("name", f["id"]))] = f
+            elif "heal" in step:
+                inj.heal(in_effect.pop(step["heal"]))
+            elif step["wait"] == "settled":
+                if not wait_settled(lab, float(step["timeout"])):
+                    raise LabError(f"step {i}: the cluster did not settle within {step['timeout']} s")
+            elif step["wait"] == "command":
+                t, result = background[step["of"]]
+                t.join(timeout=float(step["timeout"]))
+                if t.is_alive():  # left in `background`, for the join below
+                    raise LabError(f"step {i}: the command of step {step['of']} did not end "
+                                   f"within {step['timeout']} s")
+                del background[step["of"]]
+                ended(step["of"], steps[step["of"]], result[0] if result else None)
+            else:
+                wait_for(lab, i, step, previous)
+            rec.event("driver", "step-end", step=i)
+    finally:
+        # A run that failed: let its commands end before the lab goes, first letting paused
+        # daemons go on (a command may wait for one, and pacemakerd would kill it).
+        if background:
+            for f in in_effect.values():
+                if f["id"] == "delay" and "daemon" in f:
+                    try:
+                        inj.heal(f)
+                    except (LabError, OSError, TimeoutExpired) as e:
+                        rec.event("driver", "fault-error", what="heal", fault=f, error=str(e))
+        for t, _ in background.values():
+            t.join(timeout=OP_TIMEOUT + 10)
     return injected
+
+
+def in_background(lab: Lab, rec: trace.Recorder, i: int, step: dict[str, Any],
+                  result: list[int | None]) -> None:
+    """Runs the command of background step i; its exit status goes to `result` (None when
+    it did not end normally)."""
+    try:
+        result.append(issue(lab, rec, i, step["node"], "step", step["command"]))
+    except Exception:  # noqa: BLE001 (any failure of the thread is the command's failure)
+        result.append(None)
+
+
+def wait_for(lab: Lab, i: int, step: dict[str, Any], since: dict[str, int]) -> None:
+    """Polls the condition of wait step i until it holds; LabError when it times out."""
+    deadline = time.monotonic() + float(step["timeout"])
+    poll = LOG_POLL if step["wait"] == "log" else STEP_POLL
+    while not step_condition(lab, step, since):
+        if time.monotonic() >= deadline:
+            raise LabError(f"step {i}: wait {step['wait']} did not hold within {step['timeout']} s")
+        time.sleep(poll)
 
 
 def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any]) -> list[dict[str, Any]]:

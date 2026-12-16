@@ -97,13 +97,19 @@ A scenario may override the cluster properties the driver sets (`PROPERTIES` in
 
 | Fault | Injected by | Healed by |
 |---|---|---|
-| `delay` | netem on the node's interface | removing the qdisc |
+| `delay` | netem on the node's interface; with a `daemon`, a pause of that daemon of the node (SIGSTOP), in steps only | removing the qdisc; SIGCONT |
 | `partition` | nft rules dropping the other group's traffic (one direction only when `asymmetric`, which is stress) | removing the rules |
 | `hang` | freezing the node's cgroup | thawing it |
 | `crash-reboot` | killing the node's cgroup, then booting from its disk (`keep`, `wipe`, or `old`: the CIB of a snapshot taken before the activity) | the boot |
 | `daemon-crash` | SIGKILL of one subdaemon | pacemakerd's respawn |
 | `fence-failure` | the fence service answers `fail`, never (`hang`) or `late`, while one node is frozen so that it gets fenced | answering `pass` again, thawing the node |
 | `agent-failure` | a rule making an action of `Probe` fail, hang or wait | removing the rules |
+
+A pause stands for a slow process: what the kernel delivers to the daemon meanwhile (its
+corosync messages, its clients' requests) waits, and the rest of the node goes on. It is a
+delay in the fault model, not a hang: the node stays in the membership. pacemakerd checks
+each subdaemon over IPC every few seconds and kills one that has failed to answer five
+times, so a pause must stay well under half a minute.
 
 Faults are placed in disjoint windows of a run. After the activity every fault is healed,
 nodes that are off are booted, and the driver waits until the cluster settles.
@@ -117,14 +123,21 @@ boots a fenced node again 5 s after the fencing, whatever the steps do).
 The forms are in `workload.py`:
 
 - `command`: runs a command on a node. An exit status other than the step's `rc` (0 by
-  default) is an error of the run.
-- `fault`: injects a fault, written as the planned faults are.
-- `heal`: heals the fault with that id.
+  default) is an error of the run. With `background`, the command is started and the next
+  step follows at once; a later `wait` for it (`command`, with `of` the command's step)
+  checks its exit status.
+- `fault`: injects a fault, written as the planned faults are, with an optional `name`.
+- `heal`: heals the fault with that name, or with that id when it has none (two faults of
+  one kind in effect at once need names).
 - `wait`, which may wait for:
   - `node-offline`: every other running node that is not frozen sees the node offline;
   - `node-online`: every node sees the node online;
   - `settled`: as after the activity;
-  - `attribute`: a node's attribute manager gives a value of an attribute for a host.
+  - `attribute`: a node's attribute manager gives a value of an attribute for a host;
+  - `command`: a background command has ended;
+  - `log`: a line of a daemon that contains a text (as it is, not a pattern) was written to
+    a node's `pacemaker.log` since the step before began. A line that the step before
+    causes at once is not missed.
 
   A wait that does not hold within its `timeout` is an error of the run.
 

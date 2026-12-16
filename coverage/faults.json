@@ -4,7 +4,7 @@
       "id": "delay",
       "description": "messages between nodes are delayed or reordered with respect to local events",
       "model": "asynchronous interleaving of message delivery with every local step; timers and timeouts fire nondeterministically (an over-approximation of real time)",
-      "inject": "netem on the node's interface in the test bed (needs the kernel's sch_netem module)"
+      "inject": "netem on the node's interface in the test bed (needs the kernel's sch_netem module), or a pause of one daemon of a node (SIGSTOP, then SIGCONT), whose messages and client requests wait meanwhile"
     },
     {
       "id": "partition",

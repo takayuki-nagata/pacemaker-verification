@@ -4,7 +4,8 @@
 Every fault has an injection and a heal; `heal_all` undoes whatever is still in effect.
 The ids are those of coverage/faults.json; an id that is not there is refused.
 
-* delay: netem on the node's interface (only where the kernel has sch_netem; `netem_works`)
+* delay: netem on the node's interface (only where the kernel has sch_netem; `netem_works`),
+  or, with a `daemon`, a pause of that daemon of the node (SIGSTOP, healed by SIGCONT)
 * partition: nft rules in the nodes' network namespaces dropping traffic from the other
   group (one direction only for an asymmetric partition, which is stress, not a fault of
   the model)
@@ -23,15 +24,21 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any
 
-from testbed.lab import IFACE, Lab, LabError, in_net, run
+from testbed.lab import IFACE, Lab, LabError, Node, in_net, run
 from testbed.trace import Recorder
 
 ROOT = Path(__file__).resolve().parents[1]
 DAEMONS = ("pacemaker-attrd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd",
            "pacemaker-fenced", "pacemaker-schedulerd")
 FENCE_MODES = ("pass", "fail", "hang", "late", "lie")
+
+
+def daemon_pattern(daemon: str) -> str:
+    """The pattern of pkill -f that finds a subdaemon's process (not a client or a tail)."""
+    return f"libexec/pacemaker/{daemon}( |$)"
 
 
 def fault_ids() -> set[str]:
@@ -211,6 +218,13 @@ class Injector:
         self.fence.mode, self.fence.late_by = "pass", FenceService.LATE_BY
         for n in self.lab.nodes:
             self.lab.thaw(n)
+            if n.running:  # a paused daemon goes on
+                for d in DAEMONS:
+                    try:
+                        self.lab.exec(n, ["pkill", "-CONT", "-f", daemon_pattern(d)], timeout=10)
+                    except (LabError, TimeoutExpired) as e:
+                        self.rec.event("driver", "fault-error", what="heal-all", error=str(e),
+                                       fault={"id": "delay", "node": n.name, "daemon": d})
             in_net(n.netns, ["nft", "delete", "table", "inet", "testbed"], check=False)
             if self.netem:
                 in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
@@ -231,6 +245,9 @@ class Injector:
 
     def _delay(self, f: dict[str, Any], heal: bool) -> None:
         n = self.lab.node(f["node"])
+        if "daemon" in f:
+            self._pause(n, f["daemon"], heal)
+            return
         if heal:
             in_net(n.netns, ["tc", "qdisc", "del", "dev", IFACE, "root"], check=False)
             return
@@ -240,6 +257,16 @@ class Injector:
         if f.get("jitter_ms"):
             argv += [f"{f['jitter_ms']}ms", "distribution", "normal"]
         in_net(n.netns, argv)
+
+    def _pause(self, n: Node, daemon: str, heal: bool) -> None:
+        """Stops a daemon of the node (SIGSTOP), or lets it go on (SIGCONT). The kernel keeps
+        what is sent to it meanwhile: its messages and its clients' requests wait."""
+        if daemon not in DAEMONS:
+            raise LabError(f"unknown daemon {daemon}")
+        signal = "-CONT" if heal else "-STOP"
+        p = self.lab.exec(n, ["pkill", signal, "-f", daemon_pattern(daemon)], timeout=10)
+        if p.returncode != 0:
+            raise LabError(f"no {daemon} to {'continue' if heal else 'stop'} on {n.name}")
 
     def _partition(self, f: dict[str, Any], heal: bool) -> None:
         groups = f["groups"]
@@ -291,7 +318,7 @@ class Injector:
         n = self.lab.node(f["node"])
         if f["daemon"] not in DAEMONS:
             raise LabError(f"unknown daemon {f['daemon']}")
-        self.lab.exec(n, ["pkill", "-KILL", "-f", f"libexec/pacemaker/{f['daemon']}( |$)"], timeout=10)
+        self.lab.exec(n, ["pkill", "-KILL", "-f", daemon_pattern(f["daemon"])], timeout=10)
 
     def _fence_failure(self, f: dict[str, Any], heal: bool) -> None:
         """Sets the fence service's mode for the window. A fencing request needs a node to
