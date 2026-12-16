@@ -1,0 +1,26 @@
+{
+  "name": "attrd-election-sync",
+  "description": "Two nodes. node2's attribute manager is respawned and votes while node1's is paused; node1 goes on, beats node2's vote and votes itself while node2's is paused; node1 is paused again, node2 goes on, answers node1's vote and then broadcasts a client's update of a1 for node1; node1 goes on, wins and synchronizes. Finding F-0007 expects node2 to apply the synchronization's older value after the update, so that the nodes disagree (fencing disabled)",
+  "target": "cluster/attrd-election-sync",
+  "nodes": 2,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["attrd_updater", "-n", "a1", "-U", "v1", "-W", "cluster"], "node": "node1"},
+    {"wait": "attribute", "node": "node2", "name": "a1", "host": "node1", "value": "v1", "timeout": 30},
+    {"fault": {"id": "delay", "node": "node1", "daemon": "pacemaker-attrd", "name": "pause-a"}},
+    {"fault": {"id": "daemon-crash", "node": "node2", "daemon": "pacemaker-attrd"}},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-attrd", "text": "Started election-attrd round", "timeout": 10},
+    {"fault": {"id": "delay", "node": "node2", "daemon": "pacemaker-attrd", "name": "pause-b"}},
+    {"heal": "pause-a"},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-attrd", "text": "Started election-attrd round", "timeout": 5},
+    {"fault": {"id": "delay", "node": "node1", "daemon": "pacemaker-attrd", "name": "pause-a"}},
+    {"command": ["attrd_updater", "-N", "node1", "-n", "a1", "-U", "v2"], "node": "node2", "background": true},
+    {"heal": "pause-b"},
+    {"wait": "command", "of": 9, "timeout": 8},
+    {"wait": "attribute", "node": "node2", "name": "a1", "host": "node1", "value": "v2", "timeout": 4},
+    {"heal": "pause-a"},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}

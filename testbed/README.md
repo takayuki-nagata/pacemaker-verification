@@ -181,6 +181,44 @@ runs apart is whether node1 logs "Recorded local node as attribute writer" after
   none, or the election times out, node1 may win without an entry, and its peers keep `v1`
   with no "takes priority" line: a path to a stale value other than F-0003.
 
+Two scenarios open a window of the attribute manager that is otherwise a few milliseconds
+wide, by pausing attribute managers (a `delay` with a `daemon`) at chosen points. Both
+disable fencing. The waits inside a pause have short timeouts, so that a slow run ends as an
+error before pacemakerd would kill the paused manager.
+
+- `attrd-wait-cluster-merge` (target `cluster/attrd-wait-cluster-merge`) is written for
+  `findings/F-0005.md`.
+  - node1 is parted from the others. Its attribute manager is paused, the partition heals,
+    and node2's manager logs node1 as a peer again.
+  - node2 then sets `a1` with `--wait=cluster`. node2 has dropped node1's protocol version
+    when node1 left, and node1's paused manager has not sent it again, so node2 expects
+    confirmations only from node2 and node3 (`Callid N now waiting on 2 confirmations`).
+  - The run is expected to fail `wait-cluster-stable`: node1 applies the value only after
+    its manager goes on, after the client was answered.
+  - It shows the mechanism, not a query that returns the old value, and under a pause none
+    can: a query sent to node1 meanwhile waits for its manager, which on going on handles its
+    corosync messages first, the update among them, and answers with the new value.
+  - node1's controller may also wait for its attribute manager while it joins, so the
+    scenario relies on the pause being short.
+- `attrd-election-sync` (target `cluster/attrd-election-sync`) is written for
+  `findings/F-0007.md`. It has two nodes, as the model's run of that finding does.
+  1. node1's manager is paused, and node2's is killed. When node2's respawned manager
+     starts an election (`Started election-attrd round`), it is paused in turn.
+  2. node1's manager goes on: it beats node2's vote and starts a round of its own. Then it is
+     paused again.
+  3. A client on node2 sets `a1` for node1, in the background.
+  4. node2's manager goes on. Its corosync messages come before its clients' requests, so
+     it answers node1's vote with a no-vote first, and only then broadcasts the client's
+     update. The update is thus ordered after the no-vote.
+  5. node1's manager goes on. It wins on that no-vote and synchronizes the values it holds
+     then (the old `a1`), after which it applies the update.
+
+  node2 applies the update and then the synchronization, which does not protect a value of
+  node1. The run is expected to fail `attrd-converge`: node1 holds the new value, node2 the
+  old one. This depends on the election, which compares the managers' CPU time. The sign
+  that a run took the path of F-0007 is node2's line `Setting a1[node1] in
+  instance_attributes: v2 -> v1 | from node1`: the synchronization overwriting the update.
+
 ## Checks
 
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.

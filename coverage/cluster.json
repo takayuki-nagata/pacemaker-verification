@@ -48,6 +48,34 @@
       }
     },
     {
+      "id": "cluster/attrd-wait-cluster-merge",
+      "kind": "testbed",
+      "description": "attrd_updater --wait=cluster right after a node merges again, before that node's attribute manager has processed the merge, is answered only once every peer has applied the value (testbed/scenarios/attrd-wait-cluster-merge.json: parted, its attribute manager paused across the merge, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_sync.c", "function": "attrd_expect_confirmations"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_change_cb"},
+        {"path": "daemons/attrd/attrd_utils.c", "function": "attrd_update_minimum_protocol_ver"},
+        {"path": "daemons/attrd/attrd_utils.c", "function": "attrd_remove_peer_protocol_ver"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/attrd-election-sync",
+      "kind": "testbed",
+      "description": "The values agree after the attribute writer wins an election while an update is on its way, ordered before its synchronization (testbed/scenarios/attrd-election-sync.json: two nodes, a respawned attribute manager, the managers paused in turn, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/attrd/attrd_elections.c", "function": "attrd_election_cb"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "attrd_peer_sync"},
+        {"path": "daemons/attrd/attrd_corosync.c", "function": "update_attr_on_host"},
+        {"path": "lib/cluster/election.c", "function": "election_check"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/attrd-rejoin-hang",
       "kind": "testbed",
       "description": "A node rejoins after a hang, without a restart, while its peers hold a reboot-lifetime value for it that it does not have; whether the values agree again depends on the writer election after the merge (testbed/scenarios/attrd-rejoin-hang.json: hung and thawed, fencing disabled)",
