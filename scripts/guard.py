@@ -53,6 +53,7 @@ SEPARATORS = {";", "&", "&&", "|", "||", "|&", "(", ")", "\n"}
 WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "time", "builtin", "xargs"}
 MENTION = re.compile(r"(?<![\w`.])@[A-Za-z0-9][A-Za-z0-9-]*")
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GH_OPTIONS_WITH_VALUE = {"-R", "--repo"}  # may come before the subcommand
 
 Decision = tuple[str, str]  # ("deny" or "ask", reason)
 
@@ -142,7 +143,7 @@ def check_gh(args: list[str]) -> Decision | None:
         return None
     group = args[0]
     if group in GH_WRITE:
-        at = next((i for i, a in enumerate(args) if i and not a.startswith("-")), len(args))
+        at = subcommand(args)
         sub = args[at] if at < len(args) else None
         if sub not in GH_WRITE[group]:
             return None
@@ -174,6 +175,15 @@ def check_gh(args: list[str]) -> Decision | None:
         if writes and "clusterlabs/" in text.lower():
             return "deny", "gh api write to the upstream repository"
     return None
+
+
+def subcommand(args: list[str]) -> int:
+    """The index of the first word after the group that is neither an option nor the value
+    of one (`gh issue -R <repo> create`), or len(args)."""
+    i = 1
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GH_OPTIONS_WITH_VALUE else 1
+    return min(i, len(args))
 
 
 def option(args: list[str], *names: str) -> str | None:

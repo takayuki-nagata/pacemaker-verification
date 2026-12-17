@@ -60,6 +60,11 @@ DENIED = [
     f"gh repo delete {PROJECT_REPO} --yes",
     f"gh repo rename -R {PROJECT_REPO} other",
     f"gh issue create --repo {PROJECT_REPO} --title x",
+    "gh issue -R ClusterLabs/pacemaker create -t x",
+    "gh pr --repo ClusterLabs/pacemaker create --fill",
+    f"gh issue -R {PROJECT_REPO} create -t x",
+    "gh label -R someone/other create x",
+    "gh issue --repo=ClusterLabs/pacemaker create -t x",
 ]
 
 ASKED = [
@@ -105,6 +110,10 @@ ALLOWED = [
     f"gh repo edit {PROJECT_REPO.upper()} --add-topic x",
     f"gh repo edit {FORK_REPO} --enable-issues",
     "gh repo view ClusterLabs/pacemaker",
+    f"gh issue -R {FORK_REPO} create -t x",
+    "gh issue -R ClusterLabs/pacemaker list",
+    "gh issue --repo ClusterLabs/pacemaker view 3",
+    "gh issue -R",
 ]
 
 
@@ -131,6 +140,7 @@ class GuardTest(unittest.TestCase):
             "git push --no-verify origin main": "--no-verify",
             "git -C sub commit -n -m x": "commit -n",
             "gh issue create --title x": "only write to the fork",
+            "gh issue -R ClusterLabs/pacemaker create -t x": "gh issue create may only write",
             "gh repo edit --description x": "fork or this repository",
             f"gh issue create --repo {FORK_REPO} --body '@someone'": "@mention",
             "gh api repos/ClusterLabs/pacemaker/issues -f title=x": "write to the upstream",
