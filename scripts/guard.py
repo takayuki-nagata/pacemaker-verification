@@ -10,7 +10,8 @@ to the usual permission rules. It denies:
 - rm or mv of something inside a `.git` directory;
 - `gh issue|pr|release|repo|label` subcommands that write, unless --repo/-R names the fork
   (without --repo, gh picks the upstream repository from the submodule or a fork clone),
-  and such writes whose arguments name ClusterLabs or @mention someone;
+  and such writes whose arguments name ClusterLabs or @mention someone; `gh repo edit` may
+  also name the fork or this repository right after `edit` (gh takes it there);
 - `gh api` calls that write to a ClusterLabs path, and GraphQL mutations;
 
 and asks the user before git commands that set `core.hooksPath` (`git config`, `git -c`)
@@ -38,6 +39,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 FORK = "takayuki-nagata/pacemaker"
+PROJECT = "takayuki-nagata/pacemaker-verification"  # this repository
 GH_WRITE = {
     "issue": {"create", "new", "comment", "edit", "close", "reopen", "delete", "lock",
               "unlock", "pin", "unpin", "transfer", "develop"},
@@ -140,11 +142,20 @@ def check_gh(args: list[str]) -> Decision | None:
         return None
     group = args[0]
     if group in GH_WRITE:
-        sub = next((a for a in args[1:] if not a.startswith("-")), None)
+        at = next((i for i, a in enumerate(args) if i and not a.startswith("-")), len(args))
+        sub = args[at] if at < len(args) else None
         if sub not in GH_WRITE[group]:
             return None
-        repo = option(args, "--repo", "-R")
-        if repo is None or repo.lower().removeprefix("https://github.com/").rstrip("/") != FORK:
+        repo, allowed = option(args, "--repo", "-R"), {FORK}
+        if group == "repo" and sub == "edit":
+            allowed.add(PROJECT)
+            if repo is None and at + 1 < len(args) and not args[at + 1].startswith("-"):
+                repo = args[at + 1]  # gh repo edit [<repository>]
+        if repo is None or repo.lower().removeprefix("https://github.com/").rstrip("/") not in allowed:
+            if len(allowed) > 1:
+                return "deny", (f"gh repo edit may only write to the fork or this repository, "
+                                f"named right after edit ({FORK} or {PROJECT}); without it, "
+                                "gh may pick the upstream repository")
             return "deny", (f"gh {group} {sub} may only write to the fork, named with --repo "
                             f"{FORK} (without --repo, gh may pick the upstream repository)")
         text = " ".join(args)

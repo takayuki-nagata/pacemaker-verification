@@ -344,7 +344,8 @@ the maintainer agrees (see `findings/README.md`). These guards back this rule:
 - `.claude/settings.json` denies the GitHub MCP tools (gh is the only way to GitHub).
   `scripts/guard.py`, a PreToolUse hook there, stops obvious slips in shell commands: it
   denies `gh issue`/`gh pr`/`gh release` writes without `--repo` naming the fork (in the
-  submodule or a clone of a fork, gh targets upstream), such writes that name ClusterLabs
+  submodule or a clone of a fork, gh targets upstream; `gh repo edit` may instead name the
+  fork or this repository right after `edit`), such writes that name ClusterLabs
   or `@` mention someone, `gh api` writes to ClusterLabs, `--no-verify` and
   `git commit -n`, and removing or moving files inside `.git`; it asks before setting
   `core.hooksPath` and `git commit-tree`. It reads the command as words, not as a shell

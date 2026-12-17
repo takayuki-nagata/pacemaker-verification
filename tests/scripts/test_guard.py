@@ -13,6 +13,7 @@ from unittest import mock
 from scripts import guard
 
 FORK_REPO = "takayuki-nagata/pacemaker"
+PROJECT_REPO = "takayuki-nagata/pacemaker-verification"
 
 
 def bash(command: str) -> dict[str, Any]:
@@ -49,6 +50,16 @@ DENIED = [
     "git commit -m fix#12 && git commit -n",
     "git commit \\\n  -n -m x",
     "cat > f <<'EOF'\nIt doesn't work\nEOF\ngit commit -n -m x",
+    "gh repo edit --description x",
+    f"gh repo edit --description x {PROJECT_REPO}",
+    "gh repo edit ClusterLabs/pacemaker --description x",
+    "gh repo edit someone/other --add-topic x",
+    f"gh repo edit {PROJECT_REPO}-old --add-topic x",
+    f"gh repo edit --repo {PROJECT_REPO}x --add-topic x",
+    f"gh repo edit {PROJECT_REPO} --description 'a model of ClusterLabs code'",
+    f"gh repo delete {PROJECT_REPO} --yes",
+    f"gh repo rename -R {PROJECT_REPO} other",
+    f"gh issue create --repo {PROJECT_REPO} --title x",
 ]
 
 ASKED = [
@@ -89,6 +100,11 @@ ALLOWED = [
     "gh api -X GET search/issues -f q='repo:ClusterLabs/pacemaker crm_simulate'",
     "gh api --method GET repos/ClusterLabs/pacemaker/pulls -F per_page=100",
     f"gh issue create \\\n  --repo {FORK_REPO} --title x --body-file f",
+    f"gh repo edit {PROJECT_REPO} --add-topic lean4 --description x",
+    f"gh repo edit https://github.com/{PROJECT_REPO}/ --homepage x",
+    f"gh repo edit {PROJECT_REPO.upper()} --add-topic x",
+    f"gh repo edit {FORK_REPO} --enable-issues",
+    "gh repo view ClusterLabs/pacemaker",
 ]
 
 
@@ -115,6 +131,7 @@ class GuardTest(unittest.TestCase):
             "git push --no-verify origin main": "--no-verify",
             "git -C sub commit -n -m x": "commit -n",
             "gh issue create --title x": "only write to the fork",
+            "gh repo edit --description x": "fork or this repository",
             f"gh issue create --repo {FORK_REPO} --body '@someone'": "@mention",
             "gh api repos/ClusterLabs/pacemaker/issues -f title=x": "write to the upstream",
             "git -c core.hooksPath=/dev/null commit -m x": "core.hooksPath",
