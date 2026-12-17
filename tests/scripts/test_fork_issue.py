@@ -80,6 +80,12 @@ class LeaksTest(unittest.TestCase):
             "[`lib/common/scores.c:pcmk__add_scores`](https://github.com/ClusterLabs/pacemaker/"
             "blob/Pacemaker-2.1.11/lib/common/scores.c#L167-L191)")
 
+    def test_finding_link(self) -> None:
+        link = fork_issue.finding_link("F-0003")
+        self.assertEqual(link, "[`findings/F-0003.md`](https://github.com/takayuki-nagata/"
+                               "pacemaker-verification/blob/main/findings/F-0003.md)")
+        self.assertEqual(fork_issue.leaks(link), [])
+
     def test_committed_findings_make_clean_issues(self) -> None:
         inv = inventory.check(ROOT, None)
         for f in inv.findings:
@@ -92,6 +98,7 @@ class LeaksTest(unittest.TestCase):
                     f"- **Status:** {f.meta['status']} ({f.meta['kind']}, {f.meta['subsystem']}), "
                     "as this project judges it; not reviewed by Pacemaker's developers\n"))
                 self.assertIn("developed with AI coding agents", body.rsplit("\n---\n", 1)[1])
+                self.assertIn(fork_issue.finding_link(f.id), body.rsplit("\n---\n", 1)[1])
 
     def test_fork_issue_pattern(self) -> None:
         self.assertTrue(inventory.is_fork_issue(f"https://github.com/{inventory.FORK_REPO}/issues/1"))

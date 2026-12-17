@@ -28,7 +28,9 @@ and that it has issues enabled. It refuses:
   showing or updating it;
 - anything while the inventory check reports a problem.
 
-The issue's body is the finding's Markdown, with links to the pinned source. After posting,
+The issue's body is the finding's Markdown, with links to the pinned source, and closes
+with a note that links to the finding's file on this repository's main branch (which
+resolves once the finding is pushed). After posting,
 the URL is written to the finding's `fork_issue` (its metadata is rewritten as JSON), which
 is then committed like any other change of the finding. After an update, the script reads
 the issue back and fails if it does not match. A closed issue is shown as closed and still
@@ -53,6 +55,7 @@ from scripts.inventory import markdown, schema  # noqa: E402
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_REPO = "ClusterLabs/pacemaker"
+PROJECT_REPO = "takayuki-nagata/pacemaker-verification"  # this repository, where findings live
 PINNED_TAG = f"Pacemaker-{inventory.PACEMAKER}"
 # characters that may not come right before an @ that mentions someone (as in user@host)
 NOT_BEFORE_MENTION = frozenset("_.`")
@@ -74,6 +77,14 @@ def source_link(ref: dict[str, Any]) -> str:
     return f"[`{ref['path']}:{ref['function']}`]({url})"
 
 
+def finding_link(finding_id: str) -> str:
+    """A link to the finding's file on this repository's main branch, which the issue is
+    kept in step with by `--update` (a commit's permalink would change with every commit of
+    the finding)."""
+    return (f"[`findings/{finding_id}.md`](https://github.com/{PROJECT_REPO}/blob/main/"
+            f"findings/{finding_id}.md)")
+
+
 def issue_text(finding: inventory.Finding) -> tuple[str, str]:
     m = finding.meta
     title = f"[{m['id']}] {m['title']}"
@@ -93,7 +104,7 @@ def issue_text(finding: inventory.Finding) -> tuple[str, str]:
         if e.get("type") == "upstream":
             facts.append(f"- **Source lines:** {source_link(e)}")
     body = "\n".join(facts) + "\n\n" + finding.body.strip() + "\n\n---\n" + (
-        f"Recorded as `findings/{m['id']}.md` of pacemaker-verification, a project developed "
+        f"Recorded as {finding_link(m['id'])} of pacemaker-verification, a project developed "
         "with AI coding agents; the maintainer approved publishing this finding on the strength "
         "of their explanation. This issue is on a fork; it has not been reported to "
         "ClusterLabs/pacemaker.\n")
