@@ -38,6 +38,10 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     which the test bed does for real when it fences
     quiesce         the cluster settled (S_IDLE, all nodes online) after the faults healed
 
+The lines of the attribute manager that wait-local and wait-cluster-stable read are those of
+the calls testbed/logcat.py lists, read by their call; the words bad-news and crash look for
+may come from any call and are matched in the text.
+
 `error:` lines are counted in the summary but are not a failure by themselves: several are
 expected under injected faults.
 
@@ -55,6 +59,8 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from testbed import logcat
 
 DAEMONS = ("pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-controld",
            "pacemaker-execd", "pacemaker-fenced", "pacemaker-schedulerd")
@@ -232,9 +238,13 @@ def bad_news(events: list[dict[str, Any]]) -> tuple[bool, list[str], int, int]:
     return not found, found[:50], errors, resyncs
 
 
-APPLIED = re.compile(r"^Setting \S+\[\S+\].* \| from (\S+) with |^\S+\[\S+\] from (\S+) is unchanged")
-PROCESSED = re.compile(r"^Processed \S+ request from ")
-LOCAL_ACK = re.compile(r"^Alerting client (\S+) for reached local sync point")
+def _line(ev: dict[str, Any]) -> logcat.Line | None:
+    """The line of the log event `ev` as testbed/logcat.py reads it, or None for one of a call it
+    does not list. A line that does not fit its call's format is not read either."""
+    try:
+        return logcat.parse(ev)
+    except logcat.LogFormatError:
+        return None
 
 
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
@@ -254,27 +264,37 @@ def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
         senders: list[str] = []
         pid = None
         for ev in sorted(evs, key=lambda e: e.get("seq", 0)):
-            msg = ev["msg"]
+            line = _line(ev)
             if ev.get("pid") != pid:  # a new process: what the old one applied is gone
                 pid, senders = ev.get("pid"), []
-            if (m := APPLIED.search(msg)):
-                senders.append(m.group(1) or m.group(2))
-            elif PROCESSED.search(msg):
+            if line is None:
+                continue
+            if line.kind in ("set", "same"):
+                senders.append(line.fields["peer"])
+            elif line.kind == "request":
                 senders = []
-            elif (m := LOCAL_ACK.search(msg)) and senders and node not in senders:
-                found.append(f"{node}: client {m.group(1)} answered while applying an update "
-                             f"from {', '.join(sorted(set(senders)))}")
+            elif (line.kind == "alert" and line.fields["wait"] == "local" and senders
+                  and node not in senders):
+                found.append(f"{node}: client {line.fields['client']} answered while applying an "
+                             f"update from {', '.join(sorted(set(senders)))}")
     return not found, found[:50]
 
 
-# Lines of the attribute manager (daemons/attrd/attrd_corosync.c, pacemaker-attrd.c,
-# attrd_sync.c) that wait-cluster-stable reads
-SET_VALUE = re.compile(r"^Setting (\S+)\[(\S+)\](?: in \S+)?: .* -> (.*) \| from \S+ with ")
-SAME_VALUE = re.compile(r"^(\S+)\[(\S+)\] from \S+ is unchanged \((.*)\)(?:, forcing write)?$")
-PEER_CHANGE = re.compile(r"^Node (\S+)\[\d+\] is (now|no longer) a peer$")
-NODE_LOST = re.compile(r"^Cluster node (\S+)\[\d+\] is now (?!member\b)")
-CONFIRM_TIMEOUT = re.compile(r"^Timed out waiting for confirmations for client ")
-ATTRD_START = re.compile(r"^Starting Pacemaker node attribute manager\b")
+def _applied(ev: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The attribute, the host and the value of a line that applies a value (`set`, `same`)."""
+    line = _line(ev)
+    if line is None or line.kind not in ("set", "same"):
+        return None
+    f = line.fields
+    return f["attr"], f["host"], f["new"] if line.kind == "set" else f["value"]
+
+
+def _node_lost(line: logcat.Line | None) -> str | None:
+    """The cluster node a `node-state` line says is no longer a member."""
+    if (line is None or line.kind != "node-state" or line.fields["type"] != "Cluster"
+            or line.fields["state"] == "member"):
+        return None
+    return line.fields["node"]
 
 
 def cluster_update(argv: list[str], node: str) -> tuple[str, str, str] | None:
@@ -307,7 +327,8 @@ def _processes(evs: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     with its start line, or a line of another pid (a pid may be used again after a reboot)."""
     out: list[list[dict[str, Any]]] = []
     for e in sorted(evs, key=lambda e: e["t"]):
-        if not out or ATTRD_START.match(e["msg"]) or e.get("pid") != out[-1][-1].get("pid"):
+        if (not out or ((line := _line(e)) is not None and line.kind == "start")
+                or e.get("pid") != out[-1][-1].get("pid")):
             out.append([])
         out[-1].append(e)
     return out
@@ -351,18 +372,18 @@ def wait_cluster(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
         current = began[-1]
         peers = {node}
         for e in (x for x in current if x["t"] // 1_000_000 < lo):
-            if (m := PEER_CHANGE.match(e["msg"])):
-                (peers.add if m[2] == "now" else peers.discard)(m[1])
-            elif (m := NODE_LOST.match(e["msg"])):
-                peers.discard(m[1])
-        during = [e for e in current if lo <= e["t"] // 1_000_000 <= hi]
-        if any(PEER_CHANGE.match(e["msg"]) or CONFIRM_TIMEOUT.match(e["msg"])
-               or ((m := NODE_LOST.match(e["msg"])) and m[1] in peers) for e in during):
+            line = _line(e)
+            if line is not None and line.kind == "peer":
+                (peers.add if line.fields["change"] == "now" else peers.discard)(line.fields["node"])
+            elif (lost := _node_lost(line)) is not None:
+                peers.discard(lost)
+        during = [_line(e) for e in current if lo <= e["t"] // 1_000_000 <= hi]
+        if any((x is not None and x.kind in ("peer", "timed-out")) or _node_lost(x) in peers
+               for x in during):
             continue
         late = []
         for peer in sorted(peers):
-            if not any((m := SET_VALUE.match(e["msg"]) or SAME_VALUE.match(e["msg"]))
-                       and (m[1], m[2], m[3]) == want
+            if not any(_applied(e) == want
                        for e in by_node[peer] if lo <= e["t"] // 1_000_000 <= hi):
                 late.append(peer)
         if late:

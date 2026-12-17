@@ -23,8 +23,9 @@ from types import SimpleNamespace
 from typing import Any, NoReturn, cast
 from unittest import mock
 
-from testbed import checks, faults, lab, trace, workload
+from testbed import checks, faults, lab, logcat, trace, workload
 from testbed import run as tbrun
+from tests.scripts import logsite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -449,7 +450,7 @@ class ChecksTest(unittest.TestCase):
     def test_wait_local(self) -> None:
         def log(node: str, seq: int, msg: str) -> dict[str, Any]:
             return {"t": seq, "seq": seq, "src": f"{node}/pacemaker-attrd", "type": "log",
-                    "sev": "notice", "msg": msg}
+                    "sev": "notice", "msg": msg, **logsite.stamp(msg)}
         ack = "Alerting client c1 for reached local sync point"
         unchanged_peer = "a1[node2] from node1 is unchanged (v1)"
         unchanged_own = "a1[node2] from node2 is unchanged (v1)"
@@ -660,11 +661,26 @@ class CheckDetailsTest(unittest.TestCase):
 
     def test_wait_local_names_every_sender(self) -> None:
         def log(seq: int, msg: str) -> dict[str, Any]:
-            return {"seq": seq, "src": "node3/pacemaker-attrd", "type": "log", "msg": msg}
-        events = [log(1, "Setting a1[node1] in x | from node2 with y"), log(2, "a1[node1] from node1 is unchanged"),
+            return {"seq": seq, "src": "node3/pacemaker-attrd", "type": "log", "msg": msg,
+                    **logsite.stamp(msg)}
+        events = [log(1, "Setting a1[node1] in x: v0 -> v1 | from node2 with no write delay and node XML ID 1"),
+                  log(2, "a1[node1] from node1 is unchanged (v1)"),
                   log(3, "Alerting client c9 for reached local sync point")]
         self.assertEqual(checks.wait_local(events),
                          (False, ["node3: client c9 answered while applying an update from node1, node2"]))
+        # read by the call that logged it: not a line of another call, nor one that does not fit
+        for msg, lost, loc in (("Cluster node node1[1] is now lost (was member)", "node1", "attrd_corosync.c:190"),
+                               ("Cluster node node1[1] is now member (was lost)", None, "attrd_corosync.c:190"),
+                               ("Remote node r1[5] is now lost (was member)", None, "attrd_corosync.c:190"),
+                               ("Cluster node node1[1] is now in unknown state", "node1", "attrd_corosync.c:174"),
+                               ("Cluster node node1[1] is now member", None, "attrd_corosync.c:174")):
+            with self.subTest(msg=msg):
+                stamped = {"msg": msg, **logsite.stamp(msg)}
+                self.assertEqual(stamped["loc"], loc)
+                self.assertEqual(checks._node_lost(logcat.parse(stamped)), lost)
+        other = dict(events[0], func="attrd_peer_update", loc="attrd_corosync.c:290")
+        unfit = dict(events[0], msg="Setting a1[node1]")
+        self.assertEqual(checks.wait_local([other, unfit, events[2]]), (True, []))
 
     def test_sanitizer_quotes_the_first_lines(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -733,7 +749,8 @@ class WaitClusterTest(unittest.TestCase):
     MS = 1_000_000
 
     def log(self, ms: float, node: str, msg: str, prog: str = "pacemaker-attrd", pid: int = 7) -> dict[str, Any]:
-        return {"t": int(ms * self.MS), "src": f"{node}/{prog}", "type": "log", "pid": pid, "msg": msg}
+        return {"t": int(ms * self.MS), "src": f"{node}/{prog}", "type": "log", "pid": pid, "msg": msg,
+                **logsite.stamp(msg)}
 
     def setting(self, ms: float, node: str, value: str = "v2", prog: str = "pacemaker-attrd") -> dict[str, Any]:
         return self.log(ms, node, f"Setting a1[node2] in instance_attributes: v1 -> {value} | from node2 with "

@@ -8,14 +8,16 @@ from testbed import logcat
 
 
 def stamp(msg: str, func: str | None = None) -> dict[str, str]:
-    """The `func` and `loc` of the first listed call (of function `func`, if given) whose format
-    fits `msg`. When none does: a call of no listed site if `func` is given (the line is then
-    not read), else an error, so that a mistyped message does not go unread unnoticed."""
-    for s in logcat.SITES:
-        if func in (None, s.func) and (s.xml or logcat.pattern(s).fullmatch(msg)):
-            if s.xml and not msg.startswith(s.fmt + " "):
-                continue
-            return {"func": s.func, "loc": f"{logcat.basename(s.file)}:{s.line}"}
+    """The `func` and `loc` of the listed call (of function `func`, if given) whose format fits
+    `msg` most closely: of those that fit, the one with the most literal text, and of those, the
+    last listed (a request that succeeded rather than failed). When none fits: a call of no
+    listed site if `func` is given (the line is then not read), else an error, so that a
+    mistyped message does not go unread unnoticed."""
+    fits = [s for s in logcat.SITES if func in (None, s.func)
+            and (msg.startswith(s.fmt + " ") if s.xml else logcat.pattern(s).fullmatch(msg))]
+    if fits:
+        best = max(enumerate(fits), key=lambda x: (len(logcat.CONVERSION.sub("", x[1].fmt)), x[0]))[1]
+        return {"func": best.func, "loc": f"{logcat.basename(best.file)}:{best.line}"}
     if func is None:
         raise ValueError(f"no listed call logs {msg!r}: give the function of an unlisted one")
     return {"func": func, "loc": "f.c:1"}

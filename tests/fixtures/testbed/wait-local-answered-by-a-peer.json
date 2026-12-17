@@ -99,6 +99,7 @@
    "pid": 1004,
    "func": "attrd_add_client_to_waitlist",
    "sev": "trace",
+   "loc": "attrd_sync.c:166",
    "msg": "Added client c1 to waitlist for local sync point"
   },
   {
@@ -109,6 +110,7 @@
    "pid": 1004,
    "func": "attrd_client_update",
    "sev": "debug",
+   "loc": "attrd_ipc.c:470",
    "msg": "Broadcasting a3[node2]=v9"
   },
   {
@@ -119,6 +121,7 @@
    "pid": 1004,
    "func": "attrd_handle_request",
    "sev": "debug",
+   "loc": "attrd_messages.c:308",
    "msg": "Processed update request from client c1: complete"
   },
   {
@@ -129,6 +132,7 @@
    "pid": 1004,
    "func": "update_attr_on_host",
    "sev": "notice",
+   "loc": "attrd_corosync.c:282",
    "msg": "Setting a3[node1] in instance_attributes: v1 -> v2 | from node1 with no write delay and node XML ID 1"
   },
   {
@@ -149,6 +153,7 @@
    "pid": 1004,
    "func": "attrd_ack_waitlist_clients",
    "sev": "notice",
+   "loc": "attrd_sync.c:257",
    "msg": "Alerting client c1 for reached local sync point"
   },
   {
@@ -159,6 +164,7 @@
    "pid": 1004,
    "func": "attrd_handle_request",
    "sev": "debug",
+   "loc": "attrd_messages.c:308",
    "msg": "Processed update request from peer node1: complete"
   },
   {
@@ -169,6 +175,7 @@
    "pid": 1004,
    "func": "update_attr_on_host",
    "sev": "notice",
+   "loc": "attrd_corosync.c:282",
    "msg": "Setting a3[node2] in instance_attributes: v8 -> v9 | from node2 with no write delay and node XML ID 2"
   }
  ],
