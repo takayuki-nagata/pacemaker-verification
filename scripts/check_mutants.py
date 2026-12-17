@@ -30,7 +30,10 @@ if __package__ in (None, ""):  # run as a file: import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # measured on 2026-12-13 (3,512 mutants, about 28 minutes on 2 CPUs), rounded down, with the
-# two mutants that timed out (of difftest/scores.py) not counted as killed
+# two mutants that timed out (of difftest/scores.py) not counted as killed; testbed/logcat.py
+# measured on 2026-12-17 (99 of 108 killed; the 9 left give the same result: other defaults
+# of `func` and `loc`, other splits of a path that give the same last part, and `partition`
+# for `rpartition`, the same as long as no listed file name holds ":")
 FLOORS: dict[str, int] = {
     "difftest/driver.py": 95,
     "difftest/scores.py": 96,
@@ -42,6 +45,7 @@ FLOORS: dict[str, int] = {
     "scripts/inventory/report.py": 95,
     "scripts/inventory/schema.py": 97,
     "testbed/checks.py": 94,
+    "testbed/logcat.py": 91,
 }
 
 KILLED = frozenset({"killed", "timeout", "caught by type check"})

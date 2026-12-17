@@ -83,7 +83,8 @@ skip_empty = true
 # list the Lean declarations with lake). test_fork_issue.py is among them because only
 # scripts/fork_issue.py uses some functions of the inventory.
 [tool.mutmut]
-source_paths = ["difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py"]
+source_paths = ["difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
+                "testbed/logcat.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds
 # mutated files is harmless: mutmut regenerates them)
@@ -91,9 +92,14 @@ also_copy = ["scripts/", "difftest/", "testbed/", "coverage/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
-    "tests/scripts/test_testbed_fixtures.py", "tests/properties/",
+    "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py", "tests/properties/",
 ]
 pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",
     "--deselect", "tests/scripts/test_fork_issue.py::LeaksTest::test_committed_findings_make_clean_issues",
+    # the checks of the catalog against the submodule, which is not copied
+    "--deselect", "tests/scripts/test_logcat.py::Catalog::test_every_site_is_upstream",
+    "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_wrong_site_is_found",
+    "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_call_that_does_not_log_is_refused",
+    "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_shared_file_name_is_refused",
 ]

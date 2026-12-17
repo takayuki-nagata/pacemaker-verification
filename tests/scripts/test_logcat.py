@@ -301,6 +301,13 @@ class Parse(unittest.TestCase):
         self.assertIsNone(logcat.parse({"func": s.func, "loc": "attrd_corosync.c", "msg": msg}))
         self.assertIsNone(logcat.parse({"func": s.func, "loc": "attrd_corosync.c:x", "msg": msg}))
         self.assertIsNone(logcat.parse({"func": s.func, "loc": ":282", "msg": msg}))
+        self.assertIsNone(logcat.parse({"func": s.func, "loc": "attrd_corosync.c:²", "msg": msg}))
+        self.assertEqual(logcat.basename("attrd_corosync.c"), "attrd_corosync.c")
+        for listed, error in ((s, f"update_attr_on_host@attrd_corosync.c:282: '' does not fit {s.fmt!r}"),
+                              (site("reply"), "not a line of an XML dump 'Reply': ''")):
+            with self.subTest(site=listed.kind), self.assertRaises(logcat.LogFormatError) as cm:
+                logcat.parse({"func": listed.func, "loc": f"{logcat.basename(listed.file)}:{listed.line}"})
+            self.assertEqual(str(cm.exception), error)
         with self.assertRaises(logcat.LogFormatError) as cm:
             logcat.parse(ev(s, "Setting a1"))
         self.assertIn("update_attr_on_host@attrd_corosync.c:282", str(cm.exception))
@@ -317,10 +324,11 @@ class Parse(unittest.TestCase):
         for msg, fields in cases.items():
             line = logcat.parse(ev(x, msg))
             assert line is not None
-            self.assertEqual(line.fields, fields)
+            self.assertEqual((line.site, line.kind, line.fields), (x, "reply", fields))
         for msg in ("Reply", "Replying <a/>", "Reply a", "Reply <a", "Reply <a b>", "Reply <a/"):
-            with self.subTest(msg=msg), self.assertRaises(logcat.LogFormatError):
+            with self.subTest(msg=msg), self.assertRaises(logcat.LogFormatError) as cm:
                 logcat.parse(ev(x, msg))
+            self.assertEqual(str(cm.exception), f"not a line of an XML dump 'Reply': {msg!r}")
 
     def test_patterns(self) -> None:
         s = Site("k", "f.c", "f", 1, "%d%% of %s", ("n", "what"))

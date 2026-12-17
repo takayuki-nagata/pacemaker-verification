@@ -67,6 +67,10 @@ class Site(NamedTuple):
     xml: bool = False
 
 
+# The table is not mutated: it is built when the module is imported, where mutmut sees no
+# test reach it, and tests/scripts/test_logcat.py checks every entry against the upstream
+# source instead (which the mutation runs do not copy).
+# pragma: no mutate start
 def _sites() -> list[Site]:
     corosync = "daemons/attrd/attrd_corosync.c"
     messages = "daemons/attrd/attrd_messages.c"
@@ -169,6 +173,7 @@ def _sites() -> list[Site]:
         Site("exit", "lib/common/results.c", "crm_exit", 947, "Exiting %s | with status %d (%s: %s)",
              ("name", "status", "text", "desc")),
     ]
+# pragma: no mutate end
 
 
 SITES = _sites()
@@ -233,7 +238,7 @@ def _pattern(fmt: str, fields: tuple[str, ...], values: tuple[tuple[str, tuple[s
 def site_of(ev: dict[str, Any]) -> Site | None:
     """The listed call that logged the event `ev` (a log line of testbed/trace.py), if any."""
     file, _, line = str(ev.get("loc", "")).rpartition(":")
-    if not file or not line.isdigit():
+    if not file or not (line.isascii() and line.isdigit()):
         return None
     return _index().get((str(ev.get("func", "")), file, int(line)))
 
