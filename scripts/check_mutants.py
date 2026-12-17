@@ -32,7 +32,7 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # measured on 2026-12-13 (3,512 mutants, about 28 minutes on 2 CPUs), rounded down, with the
 # two mutants that timed out (of difftest/scores.py) not counted as killed
 FLOORS: dict[str, int] = {
-    "difftest/driver.py": 94,
+    "difftest/driver.py": 95,
     "difftest/scores.py": 96,
     "scripts/inventory/checks.py": 95,
     "scripts/inventory/cli.py": 83,

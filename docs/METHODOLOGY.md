@@ -93,7 +93,11 @@ compare them. So far the only differential test is of score arithmetic, through
 `oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
 upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
 restricted to the modeled subset; the model answers `unsupported` outside it, and those
-cases are skipped, not counted as agreement.
+cases are skipped, not counted as agreement, and not given to the oracle. An input on which
+the harness, run on that input alone, crashes, gives no answer or more than one, or writes
+to standard error (for example a sanitizer's report) is counted as a disagreement; a run
+that goes wrong when no input does on its own fails the differential test without a
+campaign being recorded.
 
 Agreement on the tested inputs is evidence that the model follows the implementation; it is
 not a proof. Each disagreement is kept as a regression input and classified as a bug of the

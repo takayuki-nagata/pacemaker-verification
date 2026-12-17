@@ -119,8 +119,9 @@ def encode_str(s: str | None) -> str:
 
 
 def to_oracle(req: dict[str, Any]) -> str:
-    """The harness line for a request. A request pcmk-model refuses still gets a line (the
-    harness may answer it with an error); its answers are not compared."""
+    """The harness line for a request. The driver asks only for requests pcmk-model does not
+    answer `unsupported`; one it answers with an error still gets a line (the harness may
+    answer it with an error too), and counts as a disagreement."""
     op, inp = req["op"], req["input"]
     h = inp.get("health", {})
     if not isinstance(h, dict):

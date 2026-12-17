@@ -6,10 +6,14 @@ Run with the other tests (see AGENTS.md, "Checks").
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any
 
@@ -53,8 +57,14 @@ class CompareTest(unittest.TestCase):
                                    "b": {"agree": 0, "disagree": 1, "skipped": 0}})
 
     def test_count_mismatch_is_an_error(self) -> None:
-        with self.assertRaises(ValueError):
-            driver.compare([{}], [], [{}])
+        message = "^answer counts differ: 1 requests, 0 from the model, 2 from the oracle$"
+        with self.assertRaisesRegex(ValueError, message):
+            driver.compare([{}], [], [{}, {}])
+
+    def test_a_request_that_is_not_an_object_has_no_operation(self) -> None:
+        s = driver.compare([1],  # type: ignore[list-item]  # what a corpus line may hold
+                           [{"ok": 1}], [{"ok": 1}])
+        self.assertEqual(s.by_op, {"None": {"agree": 1, "disagree": 0, "skipped": 0}})
 
     def test_run_batches(self) -> None:
         reqs = [{"op": "add_scores", "input": {"a": i, "b": 0}} for i in range(7)]
@@ -62,6 +72,26 @@ class CompareTest(unittest.TestCase):
                        scores.to_oracle, batch=3)
         # batches of 3, 3 and 1: the oracle's answer alternates within each batch
         self.assertEqual((s.agree, len(s.disagreements)), (5, 2))
+
+    def test_compare_wants_ok_alone_from_the_oracle(self) -> None:
+        s = driver.compare([{"op": "x"}], [{"ok": 1}], [{"ok": 1, "more": 2}])
+        self.assertEqual((s.agree, len(s.disagreements)), (0, 1))
+
+    def test_normalize(self) -> None:
+        reqs = [{"op": "x", "input": 0}, {"op": "y", "input": 1}]
+        model: list[object] = [{"ok": [1, 2]}, {"ok": [1, 2]}]
+        oracle: list[object] = [{"ok": [2, 1]}, {"ok": [2, 1]}]
+        seen: list[tuple[str, object]] = []
+
+        def sort_x(op: str, v: object) -> object:
+            seen.append((op, v))
+            return sorted(v) if op == "x" and isinstance(v, list) else v
+
+        self.assertEqual(driver.compare(reqs, model, oracle).agree, 0)
+        s = driver.compare(reqs, model, oracle, sort_x)
+        self.assertEqual(s.agree, 1)
+        self.assertEqual(s.disagreements, [driver.Disagreement(reqs[1], {"ok": [1, 2]}, {"ok": [2, 1]})])
+        self.assertEqual(seen, [("x", [1, 2]), ("x", [2, 1]), ("y", [1, 2]), ("y", [2, 1])])
 
     def test_run_fails_on_exit_status(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "exited with 3: why$") as cm:
@@ -73,11 +103,195 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(driver.run_lines(echo, ['{"ok": 1}', "oops", "[2]"]),
                          [{"ok": 1}, {"unparsable": "oops"}, [2]])
 
+    def test_the_model_gets_the_request_as_compact_json(self) -> None:
+        echo = [PY, "-I", "-c",
+                "import json, sys\nfor line in sys.stdin: print(json.dumps({'ok': line.rstrip('\\n')}))"]
+        reqs = [{"op": "x", "input": {"a": [1, 2]}}]
+        s = driver.run(echo, echo, reqs, lambda _: '{"op":"x","input":{"a":[1,2]}}')
+        self.assertEqual((s.agree, s.disagreements), (1, []))
+
+    def test_run_passes_normalize_on(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["a"]), lambda _: "b",
+                       normalize=lambda op, _: op)
+        self.assertEqual((s.agree, s.disagreements), (1, []))
+
     def test_the_model_gets_the_request_as_json(self) -> None:
         wrap = [PY, "-I", "-c", "import json, sys\nfor line in sys.stdin: print(json.dumps({'ok': json.loads(line)}))"]
         reqs = [{"op": "add_scores", "input": {"a": i, "b": 0}} for i in range(3)]
         s = driver.run(wrap, wrap, reqs, json.dumps)
         self.assertEqual((s.agree, s.disagreements), (3, []))
+
+
+# pcmk-model's stand-in: answers {"ok": input}, or unsupported for the input "skip".
+MODEL = [PY, "-I", "-c", (
+    "import json, sys\n"
+    "for line in sys.stdin:\n"
+    "    r = json.loads(line)\n"
+    "    print(json.dumps({'unsupported': 'r'} if r['input'] == 'skip' else {'ok': r['input']}))\n"
+)]
+
+# The oracle's stand-in: answers {"ok": line}, but goes wrong on some lines.
+ORACLE = [PY, "-I", "-c", (
+    "import json, os, sys\n"
+    "seen = set()\n"
+    "for line in sys.stdin:\n"
+    "    s = line.strip()\n"
+    "    if s == 'skip': sys.exit(7)\n"
+    "    if s == 'abort': sys.stdout.flush(); os.abort()\n"
+    "    if s == 'exit': sys.exit(3)\n"
+    "    if s == 'twice': print(json.dumps({'ok': s}))\n"
+    "    if s == 'silent': continue\n"
+    "    if s == 'garbage': print('garbage'); continue\n"
+    "    if s == 'stderr': print('runtime error: ' + 'x' * 3000, file=sys.stderr)\n"
+    "    if s == 'env': s = os.environ.get('HARNESS_TEST', '')\n"
+    "    if s == 'needenv' and 'HARNESS_TEST' not in os.environ: sys.exit(9)\n"
+    "    print(json.dumps({'ok': s}), flush=True)\n"
+    "    if s == 'late': sys.exit(1)\n"
+    "    seen.add(s)\n"
+    "if {'pair1', 'pair2'} <= seen: sys.exit(5)\n"
+)]
+
+
+def requests_of(inputs: list[str]) -> list[dict[str, Any]]:
+    return [{"op": "x", "input": i} for i in inputs]
+
+
+def line_of(req: dict[str, Any]) -> str:
+    return str(req["input"])
+
+
+class OracleTest(unittest.TestCase):
+    def test_unsupported_requests_never_reach_the_oracle(self) -> None:
+        def to_oracle(req: dict[str, Any]) -> str:
+            self.assertNotEqual(req["input"], "skip")
+            return line_of(req)
+
+        s = driver.run(MODEL, ORACLE, requests_of(["a", "skip", "b", "skip"]), to_oracle)
+        self.assertEqual((s.agree, s.skipped, s.disagreements), (2, 2, []))
+        self.assertEqual(s.by_op, {"x": {"agree": 2, "disagree": 0, "skipped": 2}})
+
+    def test_a_batch_of_unsupported_requests_runs_no_oracle(self) -> None:
+        s = driver.run(MODEL, ["/nonexistent/oracle"], requests_of(["skip", "skip"]), line_of)
+        self.assertEqual((s.skipped, s.compared), (2, 0))
+
+    def test_each_line_that_goes_wrong_alone_is_found(self) -> None:
+        # "twice" and "silent" in one run would cancel out in the count (see the driver's
+        # docstring): they stay in different runs at every batch size here.
+        bad = ["abort", "twice", "exit", "garbage", "silent", "stderr", "late"]
+        inputs = [f"ok{i}" for i in range(20)]
+        for k, b in enumerate(bad):
+            inputs.insert(3 * k + 1, b)
+        for batch in (1, 7, 100):
+            with self.subTest(batch=batch):
+                s = driver.run(MODEL, ORACLE, requests_of(inputs), line_of, batch=batch)
+                self.assertEqual(s.agree, 20)
+                self.assertEqual([d.request["input"] for d in s.disagreements], bad)
+                for d in s.disagreements:
+                    self.assertEqual(d.model, {"ok": d.request["input"]})
+                    self.assertIsInstance(d.oracle, dict)
+                    assert isinstance(d.oracle, dict)
+                    self.assertEqual(set(d.oracle), {"fault"})
+                faults = {d.request["input"]: d.oracle["fault"] for d in s.disagreements
+                          if isinstance(d.oracle, dict)}
+                self.assertEqual(faults["exit"], {"returncode": 3, "stdout": "", "stderr": ""})
+                self.assertEqual(faults["abort"]["returncode"], -6)
+                self.assertEqual(faults["twice"]["stdout"], '{"ok": "twice"}\n' * 2)
+                self.assertEqual(faults["silent"], {"returncode": 0, "stdout": "", "stderr": ""})
+                self.assertEqual(faults["garbage"]["stdout"], "garbage\n")
+                self.assertEqual(faults["late"], {"returncode": 1, "stdout": '{"ok": "late"}\n', "stderr": ""})
+                self.assertEqual(s.unattributed, [])
+                err = faults["stderr"]
+                self.assertEqual((err["returncode"], err["stdout"]), (0, '{"ok": "stderr"}\n'))
+                self.assertEqual(err["stderr"], ("x" * 3000 + "\n")[-driver.FAULT_TEXT:])
+
+    def test_a_run_that_goes_wrong_with_no_line_to_blame_is_kept(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["a", "pair1", "b", "pair2", "c"]), line_of)
+        self.assertEqual((s.agree, s.disagreements), (5, []))
+        self.assertEqual(s.unattributed, [{"fault": {"returncode": 5, "stderr": "", "stdout": "".join(
+            f'{{"ok": "{x}"}}\n' for x in ["a", "pair1", "b", "pair2", "c"])}}])
+        total = driver.Summary()
+        total.add(s)
+        total.add(s)
+        self.assertEqual(len(total.unattributed), 2)
+
+    def test_a_line_to_blame_does_not_hide_another_failure(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["pair1", "exit", "pair2"]), line_of)
+        self.assertEqual([d.request["input"] for d in s.disagreements], ["exit"])
+        self.assertEqual(s.unattributed, [{"fault": {"returncode": 5, "stderr": "",
+                                                     "stdout": '{"ok": "pair1"}\n{"ok": "pair2"}\n'}}])
+
+    def test_a_failure_is_kept_once_per_batch(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["pair1", "pair2", "a", "b"]), line_of)
+        self.assertEqual((s.agree, len(s.unattributed)), (4, 1))
+
+    def test_oracle_lines_of_nothing_runs_nothing(self) -> None:
+        self.assertEqual(driver.oracle_lines(["/nonexistent/oracle"], []), [])
+
+    def test_oracle_lines_answers_each_line(self) -> None:
+        self.assertEqual(driver.oracle_lines(ORACLE, ["a", "exit", "b"])[::2], [{"ok": "a"}, {"ok": "b"}])
+
+    def test_the_oracle_gets_the_environment_when_it_bisects(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["needenv", "exit", "env"]), line_of,
+                       oracle_env={"HARNESS_TEST": "env"})
+        self.assertEqual((s.agree, [d.request["input"] for d in s.disagreements], s.unattributed),
+                         (2, ["exit"], []))
+
+    def test_the_oracle_gets_the_environment(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["env"]), line_of,
+                       oracle_env={"HARNESS_TEST": "env"})
+        self.assertEqual(s.agree, 1)
+
+    def test_a_model_answering_too_few_lines_is_an_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "2 requests, 1 from the model"):
+            one_answer = [PY, "-I", "-c", "import sys; sys.stdin.read(); print('{}')"]
+            driver.run(one_answer, ORACLE, requests_of(["a", "b"]), line_of)
+
+    def test_output_that_is_not_utf8_is_kept(self) -> None:
+        out = driver.execute([PY, "-I", "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\xfe\\n')"], [])
+        self.assertEqual(out.stdout, "\udcff\udcfe\n")
+
+    def test_oracle_env_turns_leak_detection_off_unless_set(self) -> None:
+        with unittest.mock.patch.dict("os.environ", {"KEEP": "1"}, clear=True):
+            self.assertEqual(run.oracle_env(), {"KEEP": "1", "ASAN_OPTIONS": "detect_leaks=0"})
+        with unittest.mock.patch.dict("os.environ", {"ASAN_OPTIONS": "x=1"}, clear=True):
+            self.assertEqual(run.oracle_env(), {"ASAN_OPTIONS": "x=1"})
+
+
+class MainTest(unittest.TestCase):
+    """run.main with stand-ins for pcmk-model and the score harness."""
+
+    def stand_in(self, d: Path, name: str, body: str) -> Path:
+        path = d / name
+        path.write_text(f"#!{PY} -I\nimport json, sys\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def main(self, harness_body: str) -> tuple[int, Path]:
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        model = self.stand_in(d, "model", "for line in sys.stdin: print(json.dumps({'ok': 0}))\n")
+        self.stand_in(d, "scores", harness_body)
+        record = d / "campaign.json"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = run.main(["scores", "--harness", str(d), "--model", str(model), "--count", "0",
+                           "--campaign", str(record), "--commit", "f" * 40])
+        return rc, record
+
+    def test_a_clean_run(self) -> None:
+        with unittest.mock.patch.object(run, "head_commit", side_effect=OSError):
+            rc, record = self.main("for line in sys.stdin: print(json.dumps({'ok': 0}))\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["result"]["disagree"], 0)
+
+    def test_a_run_with_no_request_to_blame_fails_without_a_campaign(self) -> None:
+        body = ("seen = set()\n"
+                "for line in sys.stdin:\n"
+                "    seen.add(line.strip())\n"
+                "    print(json.dumps({'ok': 0}))\n"
+                "sys.exit(5 if {'readable 0', 'readable 1'} <= seen else 0)\n")
+        with unittest.mock.patch.object(run, "head_commit", side_effect=OSError):
+            rc, record = self.main(body)
+        self.assertEqual(rc, 1)
+        self.assertFalse(record.exists())
 
 
 class CampaignTest(unittest.TestCase):

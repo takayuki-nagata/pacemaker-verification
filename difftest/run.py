@@ -6,9 +6,11 @@
                                       [--campaign FILE [--commit SHA] [--image TAG]]
 
 `--harness` is the output directory of oracle/harness/build.sh (inside the oracle image).
+The harness runs with `ASAN_OPTIONS=detect_leaks=0` unless ASAN_OPTIONS is set.
 The requests are the regression corpus (difftest/corpus/<subsystem>/*.jsonl), the generator's
 boundary cases and `--count` random requests of each operation from `--seed`. Exit status:
-0 when every compared request agrees, 1 on a disagreement, 2 on a usage or setup error.
+0 when every compared request agrees, 1 on a disagreement or a run of the harness that went
+wrong with no request to blame (then no campaign is written), 2 on a usage or setup error.
 
 `--campaign FILE` also writes the run as a campaign record (coverage/README.md) without an
 id, for `scripts/inventory add-campaign`. It names the commit that ran, which must be
@@ -23,6 +25,7 @@ import argparse
 import datetime
 import itertools
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -103,6 +106,14 @@ def campaign(subsystem: str, summary: driver.Summary, seed: int, count: int, com
     return record
 
 
+def oracle_env() -> dict[str, str]:
+    """The oracle's environment: this one, with LeakSanitizer off unless ASAN_OPTIONS is set
+    (in a container it cannot trace the process, and fails at exit)."""
+    env = dict(os.environ)
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+    return env
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("subsystem", choices=sorted(SUBSYSTEMS))
@@ -132,26 +143,34 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     requests = itertools.chain(corpus(args.subsystem), module.requests(args.seed, args.count))
-    summary = driver.run([args.model], [str(harness)], requests, module.to_oracle)
+    summary = driver.run([args.model], [str(harness)], requests, module.to_oracle,
+                         normalize=getattr(module, "normalize", None), oracle_env=oracle_env())
 
     print(
         f"difftest {args.subsystem}: seed {args.seed}, count {args.count}: "
         f"{summary.compared} compared, {summary.agree} agree, "
         f"{len(summary.disagreements)} disagree, {summary.skipped} unsupported (skipped)"
     )
+    if summary.unattributed:
+        print(f"difftest: {len(summary.unattributed)} runs of the harness went wrong although no "
+              "request does on its own; the first:", file=sys.stderr)
+        print(json.dumps(summary.unattributed[0]), file=sys.stderr)
     for d in summary.disagreements[: args.show]:
         print(json.dumps({"request": d.request, "model": d.model, "oracle": d.oracle}))
     if args.report:
         with args.report.open("w", encoding="utf-8") as f:
             for d in summary.disagreements:
                 f.write(json.dumps({"request": d.request, "model": d.model, "oracle": d.oracle}) + "\n")
+    if args.campaign and summary.unattributed:
+        print("difftest: --campaign: not written, the run is not clean", file=sys.stderr)
+        return 1
     if args.campaign:
         record = campaign(args.subsystem, summary, args.seed, args.count, commit, args.image)
         args.campaign.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if summary.compared == 0:
         print("difftest: nothing was compared", file=sys.stderr)
         return 1
-    return 1 if summary.disagreements else 0
+    return 1 if summary.disagreements or summary.unattributed else 0
 
 
 if __name__ == "__main__":
