@@ -1,0 +1,349 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of testbed/logcat.py: every listed call is in the pinned upstream source as listed,
+and lines parse into their fields."""
+
+from __future__ import annotations
+
+import codecs
+import unittest
+from functools import cache
+from pathlib import Path
+
+from tree_sitter import Node
+
+from scripts.inventory.refs import _parser, c_functions
+from testbed import logcat
+from testbed.logcat import Site
+
+ROOT = Path(__file__).resolve().parents[2]
+# the macros that log a line (include/crm/common/logging.h)
+LOGGING = {"crm_trace", "crm_debug", "crm_info", "crm_notice", "crm_warn", "crm_err", "crm_crit",
+           "do_crm_log", "do_crm_log_unlikely"}
+UPSTREAM = ROOT / "upstream" / "pacemaker"
+
+
+@cache
+def _source(rel: str) -> tuple[Node, dict[str, list[tuple[int, int]]]] | None:
+    path = UPSTREAM / rel
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    return _parser().parse(data).root_node, c_functions(data)
+
+
+@cache
+def _basenames() -> dict[str, int]:
+    out: dict[str, int] = {}
+    for p in UPSTREAM.rglob("*.c"):
+        out[p.name] = out.get(p.name, 0) + 1
+    return out
+
+
+def _calls(root: Node, line: int) -> list[Node]:
+    """The calls that begin on `line` (from 1)."""
+    out, stack = [], [root]
+    while stack:
+        node = stack.pop()
+        if node.start_point[0] + 1 > line or node.end_point[0] + 1 < line:
+            continue
+        if node.type == "call_expression" and node.start_point[0] + 1 == line:
+            out.append(node)  # not the calls in its arguments
+        else:
+            stack.extend(node.children)
+    return out
+
+
+def _string(node: Node) -> str | None:
+    """The text of a string literal, or of literals and macros next to each other (MACROS);
+    None for anything else, or a macro that is not listed. A macro read as a field stands
+    for no argument of the call."""
+    if node.type == "string_literal":
+        raw = (node.text or b"").decode()
+        return codecs.decode(raw[1:-1], "unicode_escape")
+    if node.type == "concatenated_string":
+        parts = []
+        for child in node.named_children:
+            if child.type == "identifier":
+                name = (child.text or b"").decode()
+                if name not in logcat.MACROS:
+                    return None
+                parts.append(logcat.MACROS[name])
+            else:
+                text = _string(child)
+                if text is None:
+                    return None
+                parts.append(text)
+        return "".join(parts)
+    return None
+
+
+def _format(call: Node) -> tuple[str | None, int]:
+    """The first argument of a call that is a string, and the number of conversions the
+    arguments after it fill: one each, and one for each macro in the string that is read as a
+    field."""
+    args = call.child_by_field_name("arguments")
+    named = args.named_children if args is not None else []
+    for i, a in enumerate(named):
+        if (text := _string(a)) is not None:
+            macros = [c for c in a.named_children if c.type == "identifier"
+                      and _conversions(logcat.MACROS.get((c.text or b"").decode(), ""))]
+            return text, len([x for x in named[i + 1:] if x.type != "comment"]) + len(macros)
+    return None, 0
+
+
+def _assigned(call: Node) -> str | None:
+    """The variable a call's result is assigned to."""
+    parent = call.parent
+    if parent is None or parent.type != "assignment_expression":
+        return None
+    left = parent.child_by_field_name("left")
+    return (left.text or b"").decode() if left is not None else None
+
+
+def _logged(call: Node) -> str | None:
+    """The variable a call logs with `"%s"`."""
+    args = call.child_by_field_name("arguments")
+    named = [] if args is None else [a for a in args.named_children if a.type != "comment"]
+    return (named[-1].text or b"").decode() if named and named[-1].type == "identifier" else None
+
+
+def _callee(call: Node) -> str:
+    f = call.child_by_field_name("function")
+    return (f.text or b"").decode() if f is not None else ""
+
+
+def _conversions(fmt: str) -> int:
+    return sum(1 for m in logcat.CONVERSION.finditer(fmt) if m[0] != "%%")
+
+
+def site_errors(site: Site) -> list[str]:
+    """What is wrong with a listed call, compared with the upstream source."""
+    src = _source(site.file)
+    if src is None:
+        return [f"no file {site.file}"]
+    root, functions = src
+    if _basenames().get(logcat.basename(site.file)) != 1:
+        return [f"{logcat.basename(site.file)} names more than one file of upstream"]
+    if not any(a <= site.line <= b for a, b in functions.get(site.func, [])):
+        return [f"line {site.line} is not in a definition of {site.func}"]
+    calls = _calls(root, site.line)
+    if len(calls) != 1:
+        return [f"{len(calls)} calls begin on line {site.line}"]
+    fmt, args = _format(calls[0])
+    callee = _callee(calls[0])
+    if site.xml != callee.startswith("crm_log_xml_"):
+        return [f"the call {callee} is {'not ' if site.xml else ''}a dump of XML"]
+    if not site.xml and callee not in LOGGING:
+        return [f"the call on line {site.line} is {callee}, which does not log"]
+    if site.xml:
+        return [] if fmt == site.fmt and not args else [f"the call dumps {fmt!r}, not {site.fmt!r}"]
+    if site.built is not None:
+        if fmt != "%s" or args != 1:
+            return [f"the call on line {site.line} does not log a message made before"]
+        if not any(a <= site.built <= b for a, b in functions[site.func]):
+            return [f"line {site.built} is not in a definition of {site.func}"]
+        made = _calls(root, site.built)
+        if len(made) != 1:
+            return [f"{len(made)} calls begin on line {site.built}"]
+        if _callee(made[0]) != "crm_strdup_printf" or _assigned(made[0]) != _logged(calls[0]):
+            return [f"line {site.built} does not make the message that line {site.line} logs"]
+        fmt, args = _format(made[0])
+    errors = []
+    if fmt != site.fmt:
+        errors.append(f"the call's format is {fmt!r}, not {site.fmt!r}")
+    elif args != _conversions(fmt):
+        errors.append(f"{args} arguments for {_conversions(fmt)} conversions")
+    try:
+        logcat.pattern(site)
+    except (ValueError, KeyError) as e:
+        errors.append(f"{e!r}")
+    errors += [f"values of {k}, not a field" for k in site.values if k not in site.fields]
+    return errors
+
+
+def ev(site: Site, msg: str, func: str | None = None, loc: str | None = None) -> dict[str, object]:
+    return {"func": func or site.func, "loc": loc or f"{logcat.basename(site.file)}:{site.line}",
+            "msg": msg}
+
+
+def site(kind: str, line: int | None = None) -> Site:
+    return next(s for s in logcat.SITES if s.kind == kind and line in (None, s.line))
+
+
+class Catalog(unittest.TestCase):
+    def test_every_site_is_upstream(self) -> None:
+        for s in logcat.SITES:
+            with self.subTest(site=f"{s.kind} {s.file}:{s.line}"):
+                self.assertEqual(site_errors(s), [])
+
+    def test_sites_differ(self) -> None:
+        self.assertEqual(len(logcat._index()), len(logcat.SITES))
+
+    def test_a_wrong_site_is_found(self) -> None:
+        s = site("set")
+        wrong = [s._replace(line=s.line + 1), s._replace(func="attrd_peer_sync"),
+                 s._replace(fmt=s.fmt.replace("Setting", "Set")), s._replace(file="daemons/attrd/x.c"),
+                 s._replace(file="daemons/attrd/attrd_ipc.c"),
+                 s._replace(fields=s.fields[:-1]), s._replace(values={"no": ("a",)})]
+        for w in wrong:
+            with self.subTest(site=w):
+                self.assertNotEqual(site_errors(w), [])
+        r = site("request", 308)
+        for w in (r._replace(built=298), r._replace(built=None), r._replace(built=200)):
+            with self.subTest(site=w):
+                self.assertNotEqual(site_errors(w), [])
+        x = site("reply")
+        for w in (x._replace(fmt="Request"), x._replace(xml=False)):
+            with self.subTest(site=w):
+                self.assertNotEqual(site_errors(w), [])
+
+    def test_a_call_that_does_not_log_is_refused(self) -> None:
+        s = Site("x", "daemons/attrd/attrd_ipc.c", "attrd_client_update", 465,
+                 "Attribute %s does not exist", ("attr",))
+        self.assertEqual(site_errors(s), ["the call on line 465 is pcmk__format_result, which does not log"])
+        r = site("request", 308)
+        self.assertEqual(site_errors(r._replace(built=296)), ["0 calls begin on line 296"])
+
+    def test_real_lines(self) -> None:
+        """Lines of the test bed's runs, one for each call with fields of fixed values: the
+        fields are named in the order of the call's arguments."""
+        lines = {
+            ("set", 282): ("Setting #attrd-protocol[node1] in instance_attributes: (unset) -> 6 | "
+                           "from node1 with no write delay and node XML ID 1",
+                           {"attr": "#attrd-protocol", "host": "node1", "peer": "node1", "new": "6"}),
+            ("peer", 184): ("Node node2[2] is now a peer", {"node": "node2", "id": "2", "change": "now"}),
+            ("node-state", 174): ("Cluster node node1[1] is now in unknown state",
+                                  {"type": "Cluster", "node": "node1", "state": "in unknown state"}),
+            ("node-state", 190): ("Cluster node node1[1] is now member (was in unknown state)",
+                                  {"node": "node1", "state": "member", "was": "in unknown state"}),
+            ("request", 306): ("Processed update-delay request from client 15ef6ebd: Error (Attribute "
+                               "a1 does not exist)", {"op": "update-delay", "origin_type": "client",
+                                                      "origin": "15ef6ebd", "status": "Error",
+                                                      "reason": "Attribute a1 does not exist"}),
+            ("request", 308): ("Processed update request from peer node2: complete",
+                               {"origin_type": "peer", "origin": "node2", "status": "complete"}),
+            ("broadcast", 470): ("Broadcasting a1[node2]=v1 (writer)",
+                                 {"attr": "a1", "host": "node2", "value": "v1", "writer": " (writer)"}),
+        }
+        for (kind, n), (msg, want) in lines.items():
+            line = logcat.parse(ev(site(kind, n), msg))
+            assert line is not None
+            self.assertEqual({k: line.fields[k] for k in want}, want)
+        self.assertEqual({(s.kind, s.line) for s in logcat.SITES if s.values}, set(lines))
+
+    def test_a_shared_file_name_is_refused(self) -> None:
+        s = site("set")._replace(file="lib/common/utils.c", func="pcmk__daemon_can_write", line=1)
+        self.assertEqual(site_errors(s), ["utils.c names more than one file of upstream"])
+
+
+class Parse(unittest.TestCase):
+    def test_fields(self) -> None:
+        s = site("set")
+        line = logcat.parse(ev(s, "Setting a1[node2] in instance_attributes: (unset) -> v1 | from "
+                                  "node1 with no write delay and node XML ID 2"))
+        assert line is not None
+        self.assertEqual(line.kind, "set")
+        self.assertEqual(line.fields, {"attr": "a1", "host": "node2", "in": " in ",
+                                       "set_type": "instance_attributes", "old": "(unset)",
+                                       "new": "v1", "peer": "node1", "delay": "no", "xml_id": "2"})
+        line = logcat.parse(ev(s, "Setting a1[node2]: x -> y | from node1 with 5s write delay and "
+                                  "node XML ID 2"))
+        assert line is not None
+        self.assertEqual((line.fields["in"], line.fields["set_type"], line.fields["delay"]),
+                         ("", "", "5s"))
+
+    def test_shortest_split(self) -> None:
+        line = logcat.parse(ev(site("set"), "Setting a[h]: x -> y -> z | from p with no write "
+                                            "delay and node XML ID 1"))
+        assert line is not None
+        self.assertEqual((line.fields["old"], line.fields["new"]), ("x", "y -> z"))
+
+    def test_values(self) -> None:
+        b = site("broadcast")
+        for msg, value, writer in (("Broadcasting a[h]=v (writer)", "v", " (writer)"),
+                                   ("Broadcasting a[h]=v", "v", ""),
+                                   ("Broadcasting a[h]=", "", "")):
+            line = logcat.parse(ev(b, msg))
+            assert line is not None
+            self.assertEqual((line.fields["value"], line.fields["writer"]), (value, writer))
+        r = site("request", 308)
+        line = logcat.parse(ev(r, "Processed update request from client c1: complete"))
+        assert line is not None
+        self.assertEqual(line.fields, {"op": "update", "origin_type": "client", "origin": "c1",
+                                       "status": "complete", "open": "", "reason": "", "close": ""})
+        line = logcat.parse(ev(r, "Processed update-delay request from client c1: Error (Attribute "
+                                  "a1 does not exist)"))
+        assert line is not None
+        self.assertEqual((line.fields["status"], line.fields["reason"]),
+                         ("Error", "Attribute a1 does not exist"))
+        with self.assertRaises(logcat.LogFormatError):
+            logcat.parse(ev(r, "Processed update request from user c1: complete"))
+
+    def test_numbers(self) -> None:
+        line = logcat.parse(ev(site("votes-missing"), "election-attrd still waiting on 2 of 3 votes"))
+        assert line is not None
+        self.assertEqual(line.fields, {"name": "election-attrd", "missing": "2", "members": "3"})
+        with self.assertRaises(logcat.LogFormatError):
+            logcat.parse(ev(site("votes-missing"), "election-attrd still waiting on x of 3 votes"))
+        with self.assertRaises(logcat.LogFormatError):
+            logcat.parse(ev(site("peer"), "Node node2[-2] is now a peer"))
+        line = logcat.parse(ev(site("vote-started"), "Started election-attrd round -1"))
+        assert line is not None
+        self.assertEqual(line.fields["round"], "-1")
+
+    def test_not_listed(self) -> None:
+        s = site("set")
+        msg = "Setting a1[node2]: x -> y | from n with no write delay and node XML ID 2"
+        self.assertIsNone(logcat.parse(ev(s, msg, func="other")))
+        self.assertIsNone(logcat.parse(ev(s, msg, loc="attrd_corosync.c:283")))
+        self.assertIsNone(logcat.parse(ev(s, msg, loc="attrd_ipc.c:282")))
+        self.assertIsNone(logcat.parse({"func": s.func, "msg": msg}))
+        self.assertIsNone(logcat.parse({"func": s.func, "loc": "attrd_corosync.c", "msg": msg}))
+        self.assertIsNone(logcat.parse({"func": s.func, "loc": "attrd_corosync.c:x", "msg": msg}))
+        self.assertIsNone(logcat.parse({"func": s.func, "loc": ":282", "msg": msg}))
+        with self.assertRaises(logcat.LogFormatError) as cm:
+            logcat.parse(ev(s, "Setting a1"))
+        self.assertIn("update_attr_on_host@attrd_corosync.c:282", str(cm.exception))
+
+    def test_xml(self) -> None:
+        x = site("reply")
+        cases = {
+            'Reply   <build_query_reply t="attrd" attr_name="a&amp;1">':
+                {"element": "build_query_reply", "t": "attrd", "attr_name": "a&1"},
+            'Reply     <node attr_host="node2" attr_value="v1"/>':
+                {"element": "node", "attr_host": "node2", "attr_value": "v1"},
+            "Reply   </build_query_reply>": {"element": ""},
+        }
+        for msg, fields in cases.items():
+            line = logcat.parse(ev(x, msg))
+            assert line is not None
+            self.assertEqual(line.fields, fields)
+        for msg in ("Reply", "Replying <a/>", "Reply a", "Reply <a", "Reply <a b>", "Reply <a/"):
+            with self.subTest(msg=msg), self.assertRaises(logcat.LogFormatError):
+                logcat.parse(ev(x, msg))
+
+    def test_patterns(self) -> None:
+        s = Site("k", "f.c", "f", 1, "%d%% of %s", ("n", "what"))
+        self.assertEqual(logcat.pattern(s).fullmatch("50% of all")["what"], "all")  # type: ignore[index]
+        self.assertIsNotNone(logcat.pattern(s._replace(fmt="%llu %.20s %zu %lu", fields=("a", "b", "c", "d")))
+                             .fullmatch("1 x 2 3"))
+        with self.assertRaises(ValueError):
+            logcat.pattern(s._replace(fields=("n",)))
+        with self.assertRaises(ValueError):
+            logcat.pattern(s._replace(fields=("n", "what", "more")))
+        self.assertIsNone(logcat.pattern(s._replace(fmt="a.b", fields=())).fullmatch("axb"))
+
+    def test_index_refuses_twins(self) -> None:
+        s = site("set")
+        logcat._index.cache_clear()
+        try:
+            logcat.SITES.append(s._replace(kind="other"))
+            with self.assertRaises(ValueError):
+                logcat._index()
+        finally:
+            logcat.SITES.pop()
+            logcat._index.cache_clear()
+
+
+if __name__ == "__main__":
+    unittest.main()
