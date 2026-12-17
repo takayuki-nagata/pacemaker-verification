@@ -15,6 +15,7 @@ from typing import Any
 
 from testbed import reduce_attrd
 from testbed.reduce_attrd import UnsupportedError, reduce
+from tests.scripts import logsite
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-4"
@@ -29,11 +30,12 @@ class Events:
         self.seq: dict[str, int] = {}
 
     def log(self, host: str, msg: str, t: int, pid: int = 10, sev: str = "debug",
-            func: str = "f") -> Events:
+            func: str | None = None) -> Events:
         seq = self.seq.get(host, 0)
         self.seq[host] = seq + 1
-        self.events.append({"type": "log", "src": f"{host}/pacemaker-attrd", "host": host, "func": func,
-                            "msg": msg, "t": t * MS, "pid": pid, "seq": seq, "sev": sev})
+        self.events.append({"type": "log", "src": f"{host}/pacemaker-attrd", "host": host,
+                            **logsite.stamp(msg, func), "msg": msg, "t": t * MS, "pid": pid,
+                            "seq": seq, "sev": sev})
         return self
 
     def ring(self, t: int, ring: str, change: str, *hosts: str) -> Events:
@@ -90,7 +92,8 @@ class Lines(unittest.TestCase):
             "Update attribute r-a1 to remove delay",
             "Something else entirely",
         ]):
-            ev.log("node1", msg, 100 + i)
+            unlisted = msg.startswith(("Syncing r-a1", "Something"))
+            ev.log("node1", msg, 100 + i, func="other" if unlisted else None)
         trace = reduce(ev.events)
         self.assertEqual((trace["nodes"], trace["attrs"], trace["protocol"]), (2, 1, "6"))
         self.assertEqual(trace["attributes"], ["#attrd-protocol", "r-a1"])
@@ -146,7 +149,8 @@ class Lines(unittest.TestCase):
             "Unsetting writer (was node2) and starting new election",
             "Started election-other round 1",
         ]):
-            ev.log("node1", msg, i)
+            unlisted = msg.startswith(("Ignoring", "election-attrd won", "Unsetting"))
+            ev.log("node1", msg, i, func="other" if unlisted else None)
 
         def counted(peer: int, n: int, no_vote: bool, result: str) -> dict[str, Any]:
             return {"kind": "counted", "peer": peer, "round": n, "no_vote": no_vote,
@@ -174,7 +178,7 @@ class Lines(unittest.TestCase):
         ev.log("node1", "Processed update request from client c1: complete", 3)
         ev.log("node1", "Broadcasting r-a1[node1]=(null)", 4)
         ev.log("node1", "Processed update-delay request from client c2: complete", 5)
-        ev.log("node1", "Processed update-delay request from client c3: error (Attribute r-a2 "
+        ev.log("node1", "Processed update-delay request from client c3: Error (Attribute r-a2 "
                "does not exist)", 6, sev="warning")
         ev.log("node1", "Alerting client c1 for reached local sync point", 7, sev="notice")
         ev.log("node1", "Timed out waiting for confirmations for client c2", 8, sev="trace")
@@ -351,7 +355,8 @@ class Lines(unittest.TestCase):
             (["Processed update request from client c1: complete"], "without a broadcast"),
             (["Broadcasting r-a1[node1]=v1"], "without the line of its request"),
             (["Alerting client c9 for reached local sync point"], "of no request"),
-            (["Setting r-a1[node9]: (unset) -> v1 | from node1 with "], "unknown node node9"),
+            (["Setting r-a1[node9]: (unset) -> v1 | from node1 with no write delay and node XML ID 9"],
+             "unknown node node9"),
             (["Update attribute a delay to 1500ms (1.5s)"], "a write delay of 1500 ms"),
             (["Setting ^fail-count-.* to (null)"], "an update by regular expression"),
             (["Broadcasting r-a1[node1]=(unset)"], "a client's value (unset)"),
@@ -366,6 +371,21 @@ class Lines(unittest.TestCase):
                 self.assertIn(reason, str(cm.exception))
         with self.assertRaises(UnsupportedError):
             reduce([])
+
+    def test_a_line_that_does_not_fit_its_call(self) -> None:
+        ev = Events().nodes("node1")
+        ev.log("node1", "Setting r-a1[node1]", 1, func="update_attr_on_host")
+        ev.events[-1]["loc"] = "attrd_corosync.c:282"
+        with self.assertRaises(UnsupportedError) as cm:
+            reduce(ev.events)
+        self.assertIn("does not fit", str(cm.exception))
+
+    def test_lines_of_other_calls(self) -> None:
+        """Only the listed calls are read, whatever a line of another call says."""
+        ev = Events().nodes("node1")
+        ev.log("node1", "Setting ^fail-count-.* to (null)", 1, func="pcmk__set_env_option")
+        ev.events[-1]["loc"] = "options.c:1178"
+        self.assertEqual(reduce(ev.events)["sequences"][0], [])
 
 
 class Driver(unittest.TestCase):
@@ -492,12 +512,13 @@ class Driver(unittest.TestCase):
         """A manager that stops by itself leaves as its process ends, after its last line: when a
         peer first says so. The next manager may have the same PID."""
         ev = Events().nodes("node1", "node2", "node3")
-        ev.log("node2", "Lost connection to the CIB manager, shutting down", 4)
+        ev.log("node2", "Lost connection to the CIB manager, shutting down", 4, func="attrd_cib_destroy_cb")
         ev.log("node2", "Shutting down attribute manager", 5)
-        ev.log("node2", "Exiting pacemaker-attrd | with status 0", 9)
+        ev.log("node2", "Exiting pacemaker-attrd | with status 0 (CRM_EX_OK: OK)", 9)
+        ev.log("node2", "Disconnected", 12, func="qb_ipcs_disconnect")  # after its exit line
         ev.log("node2", "Changed active directory to /", 4999)
         ev.log("node2", "Starting Pacemaker node attribute manager", 5000)
-        ev.log("node2", "Connecting", 5001)
+        ev.log("node2", "Connecting", 5001, func="other")
         self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 4}])
         ev.log("node1", "Node node3[3] is no longer a peer", 10)
         ev.log("node1", "Node node2[2] is no longer a peer", 15)
@@ -510,10 +531,10 @@ class Driver(unittest.TestCase):
         for pid in (10, 11):
             ev = Events().nodes("node1")
             ev.log("node1", "Shutting down attribute manager", 5)
-            ev.log("node1", "Bye", 7)
+            ev.log("node1", "Bye", 7, func="other")
             ev.log("node1", "Changed active directory to /", 4999, pid=pid)
             ev.log("node1", "Starting Pacemaker node attribute manager", 5000, pid=pid)
-            ev.log("node1", "Connecting", 5001, pid=pid)
+            ev.log("node1", "Connecting", 5001, pid=pid, func="other")
             self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2}])
 
     def test_kill_noticed(self) -> None:

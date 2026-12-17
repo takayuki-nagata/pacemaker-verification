@@ -3,45 +3,40 @@
 `pcmk-model validate --model attrd` reads (the form is in PcmkVerif/Cli/AttrdTrace.lean).
 
 For every node, the lines of pacemaker-attrd in the order of the node's log become
-observations; only lines from the format strings of Pacemaker 2.1.11 named below are read,
+observations; only lines of the calls testbed/logcat.py lists are read, by their kind there,
 and every other line is left out. The driver's faults become one more sequence. Times are
 cut to milliseconds. The trace ends where the driver's activity ends (`activity-end`, or
 `heal-all` in a run without it): what follows (healing every fault, the end of the run, the
 shutdown) is not modelled.
 
-    Setting A[H]: OLD -> NEW | from P ...           set       (attrd_corosync.c:update_attr_on_host)
-    A[H] from P is unchanged (V)                    same
-    A[H]: local value 'X' takes priority over 'Y'   kept
-    Processed T request from peer P: ...            processed (attrd_messages.c:attrd_handle_request)
-    Node P[ID] is now / no longer a peer            peer      (attrd_corosync.c:attrd_peer_change_cb)
-    Broadcasting A[H]=V[ (writer)]                  client    (attrd_ipc.c:attrd_client_update),
-        with the client's ID from the next `Processed T request from client C` and the sync
-        point from `Added client C to waitlist for S sync point` (attrd_sync.c) before it
-    Alerting client C for reached S sync point      alert     (attrd_sync.c)
-    Timed out waiting for confirmations for client C  timed-out
-    N clients now on waitlist                       gave-up: a waiting client closed its
-        connection (from attrd_remove_client_from_waitlist only)
-    Recorded local node as attribute writer         won       (attrd_elections.c)
-    Recorded new attribute writer: P                new-writer
-    Detected another attribute writer (P)           other-writer
-    Lost attribute writer P                         lost-writer
-    Starting an election to determine the writer    election-started
-    Started election-attrd round N                  vote-started (lib/cluster/election.c)
-    Processed election-attrd round N OP ... from P (Recorded | Peer is not part of our cluster),
-    Not counting election-attrd round N OP from P,
-    election-attrd round N (...) pass: / lost: OP from P   counted
-    election-attrd still waiting on K of M votes    waiting
-    election-attrd timed out                        election-timed-out
-    Election lost, presuming P is writer            presumed  (attrd_elections.c)
-    Syncing values to P | all peers                 sync-to   (attrd_corosync.c:attrd_peer_sync)
-    Sending / Broadcasting attrd protocol version   protocol-to (attrd_messages.c:attrd_send_protocol)
-    Update attribute A delay to / to remove delay   delay     (attrd_attributes.c)
-    Query arrived from C, then the reply's lines    query     (attrd_ipc.c, attrd_messages.c)
-    Shutting down attribute manager                 daemon-crash, in the driver's sequence
-        (pacemaker-attrd.c:main): the manager stops by itself when it loses the CIB manager or
-        when pacemakerd stops it, and leaves its process group as its process ends
+    kind of line (testbed/logcat.py)    observation
+    set, same, kept                     set, same, kept
+    request, from a peer                processed (the tasks of TASKS)
+    peer                                peer
+    broadcast                           client, with the client's ID from the next `request`
+        from a client and the sync point from that client's `waitlist` line before it
+    alert, timed-out                    alert, timed-out
+    client-left                         gave-up: a waiting client closed its connection
+    won, new-writer, other-writer,      the same
+        lost-writer, election-started,
+        presumed
+    vote-started                        vote-started (this and the next four only of the
+                                            election election-attrd)
+    vote-done (Recorded | Peer is not part of our cluster), vote-ignored,
+        vote-pass, vote-lost (of a vote, not a no-vote)    counted
+    votes-missing                       waiting
+    election-timed-out                  election-timed-out
+    sync-to                             sync-to
+    protocol-to, protocol-all           protocol-to
+    delay, no-delay                     delay
+    query, then the reply's lines       query
+    shutdown                            daemon-crash, in the driver's sequence: the manager
+        stops by itself when it loses the CIB manager or when pacemakerd stops it, and
+        leaves its process group as its process ends (at its `exit` line, or its last
+        line before the next manager's `dir-changed` or `start`)
 
-and from corosync's log, also in the driver's sequence:
+A line of a listed call whose message does not fit the call's format makes the run
+unsupported. From corosync's log (whose lines name no call), also in the driver's sequence:
 
     A new membership (RING) was formed. Members joined: ...    merge
 
@@ -96,7 +91,6 @@ reason, when the run is not supported.
 from __future__ import annotations
 
 import argparse
-import html
 import itertools
 import json
 import re
@@ -107,61 +101,24 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from testbed import logcat  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 PROTOCOL_ATTR = "#attrd-protocol"
 NO_VALUE = {"(unset)", "unset", "(null)"}
 
-SET = re.compile(r"^Setting (\S+)\[(\S+)\](?: in \S+)?: (.*) -> (.*) \| from \S+ with ")
-SAME = re.compile(r"^(\S+)\[(\S+)\] from \S+ is unchanged \((.*)\)(?:, forcing write)?$")
-KEPT = re.compile(r"^(\S+)\[(\S+)\]: local value '(.*)' takes priority over '(.*)' from \S+$")
-PEER_REQUEST = re.compile(r"^Processed (\S+) request from peer (\S+): ")
-CLIENT_REQUEST = re.compile(r"^Processed (\S+) request from client (\S+): (\S+)(?: \((.*)\))?$")
-PEER = re.compile(r"^Node (\S+)\[\d+\] is (now|no longer) a peer$")
-PROTOCOL_TO = re.compile(r"^Sending attrd protocol version \S+ for node \S+ to node ([^\s\[]+)\[")
-PROTOCOL_ALL = re.compile(r"^Broadcasting attrd protocol version (\S+) for node ")
-BROADCAST = re.compile(r"^Broadcasting (\S+)\[(\S+)\]=(.*?)( \(writer\))?$")
-WAITLIST = re.compile(r"^Added client (\S+) to waitlist for (\S+) sync point$")
-ALERT = re.compile(r"^Alerting client (\S+) for reached (\S+) sync point$")
-TIMED_OUT = re.compile(r"^Timed out waiting for confirmations for client (\S+)$")
-WAITING = re.compile(r"^(\d+) clients now on waitlist$")
-WON = re.compile(r"^Recorded local node as attribute writer ")
-NEW_WRITER = re.compile(r"^Recorded new attribute writer: (\S+) \(was ")
-OTHER_WRITER = re.compile(r"^Detected another attribute writer \((\S+)\)")
-LOST_WRITER = re.compile(r"^Lost attribute writer (\S+)$")
-ELECTION = re.compile(r"^Starting an election to determine the writer$")
-VOTE_STARTED = re.compile(r"^Started election-attrd round (\d+)$")
-VOTE_DONE = re.compile(r"^Processed election-attrd round (\d+) (vote|no-vote) "
-                       r"\(current round \d+\) from (\S+) "
-                       r"\((Recorded|Peer is not part of our cluster)\)$")
-VOTE_IGNORED = re.compile(r"^Not counting election-attrd round (\d+) (vote|no-vote) from (\S+) "
-                          r"because no election in progress$")
-VOTE_COMPARED = re.compile(r"^election-attrd round (\d+) \(owner node ID \S+\) (pass|lost): "
-                           r"(vote) from (\S+) ")
-VOTES_MISSING = re.compile(r"^election-attrd still waiting on (\d+) of (\d+) votes$")
-ELECTION_TIMED_OUT = re.compile(r"^election-attrd timed out")
-PRESUMED = re.compile(r"^Election lost, presuming (\S+) is writer for now$")
-REGEX = re.compile(r"^Setting (\S+) to (.*)$")
-SYNC_TO = re.compile(r"^Syncing values to (.+)$")
-DELAY = re.compile(r"^Update attribute (\S+) (?:delay to (\d+)ms |to remove delay$)")
-QUERY = re.compile(r"^Query arrived from ")
-# The first lines of a manager.
-START = re.compile(r"^(Changed active directory to |Starting Pacemaker node attribute manager\b)")
-EXIT = re.compile(r"^Exiting pacemaker-attrd\b")
-SHUTDOWN = re.compile(r"^Shutting down attribute manager$")
 MEMBERSHIP = re.compile(r"^A new membership \((\S+)\) was formed\. Members"
                         r"(?: joined:((?: \d+)+))?(?: left:((?: \d+)+))?")
 # The faults that can take a node out of the membership, besides a power-off.
 PARTING = ("crash-reboot", "hang", "partition", "fence-failure")
 # How long (ms) after the end of an attribute manager a peer's line about it still tells when.
 NOTICE = 1000
-REPLY_ATTR = re.compile(r"^Reply\s+<build_query_reply\b(.*?)/?>$")
-REPLY_NODE = re.compile(r"^Reply\s+<node\b(.*?)/>$")
-XML_ATTR = re.compile(r'(\w+)="([^"]*)"')
 UNSUPPORTED_TASKS = {"peer-remove", "clear-failure", "refresh", "flush"}
 TASKS = {"update": "update", "update-both": "update-both", "update-delay": "update-delay",
          "sync-response": "sync-response", "confirm": "confirm"}
 CLIENT_TASKS = {"update", "update-both", "update-delay"}
+ELECTION = "election-attrd"  # the name of the attribute managers' election
+VOTE_RESULTS = {"Recorded": "recorded", "Peer is not part of our cluster": "foreign"}
 
 
 class UnsupportedError(Exception):
@@ -213,6 +170,15 @@ def delay_args(argv: list[str]) -> tuple[str, str | None, int] | None:
     if "-n" not in opts or delay is None or only == ("-B" in opts):
         raise UnsupportedError(f"a write delay the reducer cannot read: {' '.join(argv)}")
     return opts["-n"], opts.get("-B"), delay
+
+
+def parsed(ev: dict[str, Any]) -> logcat.Line | None:
+    """The line of the log event `ev` as testbed/logcat.py reads it, or None for a call it does
+    not list. Raises UnsupportedError for a line of a listed call that does not fit its format."""
+    try:
+        return logcat.parse(ev)
+    except logcat.LogFormatError as e:
+        raise UnsupportedError(str(e)) from e
 
 
 def value(text: str) -> str | None:
@@ -281,12 +247,10 @@ class Reducer:
                 if pending is not None:
                     raise UnsupportedError(f"{me}: a broadcast without the line of its request")
                 pid, pending, waits, clients, query = ev.get("pid"), None, {}, {}, None
-            msg, t = ev["msg"], ev["t"] // 1_000_000
-            if query is not None and not msg.startswith("Reply"):
+            line, t = parsed(ev), ev["t"] // 1_000_000
+            if query is not None and (line is None or line.kind != "reply"):
                 query = None
-            obs = self.line(me, msg, t)
-            if ev.get("func") == "attrd_remove_client_from_waitlist" and (m := WAITING.match(msg)):
-                obs = {"t": t, "kind": "gave-up", "left": int(m[1])}
+            obs = None if line is None else self.line(me, line, t)
             if obs is None:
                 pass
             elif obs["kind"] == "client-line":
@@ -372,100 +336,101 @@ class Reducer:
         attr, host = found.pop()
         return attr, None if host is None else self.node(host)
 
-    def line(self, me: str, msg: str, t: int) -> dict[str, Any] | None:
+    def line(self, me: str, line: logcat.Line, t: int) -> dict[str, Any] | None:
         """The observation of one line, or a piece of one."""
-        if m := SET.match(msg):
-            return {"t": t, "kind": "set", "attr": self.attr(m[1]), "host": self.node(m[2]),
-                    "old": value(m[3]), "new": value(m[4])}
-        if m := SAME.match(msg):
-            return {"t": t, "kind": "same", "attr": self.attr(m[1]), "host": self.node(m[2]),
-                    "value": value(m[3])}
-        if m := KEPT.match(msg):
-            return {"t": t, "kind": "kept", "attr": self.attr(m[1]), "host": self.node(m[2]),
-                    "mine": value(m[3]), "theirs": value(m[4])}
-        if m := PEER_REQUEST.match(msg):
-            if m[1] in UNSUPPORTED_TASKS:
-                raise UnsupportedError(f"{me}: a request {m[1]} from a peer")
-            if m[1] not in TASKS:
+        f, kind = line.fields, line.kind
+        if kind == "set":
+            return {"t": t, "kind": "set", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
+                    "old": value(f["old"]), "new": value(f["new"])}
+        if kind == "same":
+            return {"t": t, "kind": "same", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
+                    "value": value(f["value"])}
+        if kind == "kept":
+            return {"t": t, "kind": "kept", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
+                    "mine": value(f["mine"]), "theirs": value(f["theirs"])}
+        if kind == "request":
+            return self.request_line(me, f, t)
+        if kind == "peer":
+            if f["node"] == me:
                 return None
-            return {"t": t, "kind": "processed", "task": TASKS[m[1]], "peer": self.node(m[2])}
-        if m := CLIENT_REQUEST.match(msg):
-            return {"kind": "client-request", "task": m[1], "client": m[2], "reason": m[4]}
-        if m := PEER.match(msg):
-            if m[1] == me:
-                return None
-            return {"t": t, "kind": "peer", "node": self.node(m[1]), "joined": m[2] == "now"}
-        if m := PROTOCOL_TO.match(msg):
-            return {"t": t, "kind": "protocol-to", "peer": self.node(m[1])}
-        if m := PROTOCOL_ALL.match(msg):
-            self.protocol = m[1]
+            return {"t": t, "kind": "peer", "node": self.node(f["node"]), "joined": f["change"] == "now"}
+        if kind == "protocol-to":
+            return {"t": t, "kind": "protocol-to", "peer": self.node(f["peer"])}
+        if kind == "protocol-all":
+            self.protocol = f["version"]
             return {"t": t, "kind": "protocol-to", "peer": None}
-        if m := BROADCAST.match(msg):
-            if m[3] in ("unset", "(unset)"):
-                raise UnsupportedError(f"{me}: a client's value {m[3]}")
-            return {"kind": "client-line", "attr": self.attr(m[1]), "host": self.node(m[2]),
-                    "value": value(m[3]), "writer": m[4] is not None}
-        if m := WAITLIST.match(msg):
-            return {"kind": "waitlist", "client": m[1], "wait": m[2]}
-        if m := ALERT.match(msg):
-            return {"t": t, "kind": "alert", "client": m[1], "wait": m[2]}
-        if m := TIMED_OUT.match(msg):
-            return {"t": t, "kind": "timed-out", "client": m[1]}
-        if WON.match(msg):
-            return {"t": t, "kind": "won"}
-        if m := NEW_WRITER.match(msg):
-            return {"t": t, "kind": "new-writer", "peer": self.node(m[1])}
-        if m := OTHER_WRITER.match(msg):
-            return {"t": t, "kind": "other-writer", "peer": self.node(m[1])}
-        if m := LOST_WRITER.match(msg):
-            return {"t": t, "kind": "lost-writer", "peer": self.node(m[1])}
-        if ELECTION.match(msg):
-            return {"t": t, "kind": "election-started"}
-        if (o := self.election_line(msg, t)) is not None:
+        if kind == "broadcast":
+            if f["value"] in ("unset", "(unset)"):
+                raise UnsupportedError(f"{me}: a client's value {f['value']}")
+            return {"kind": "client-line", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
+                    "value": value(f["value"]), "writer": f["writer"] != ""}
+        if kind == "waitlist":
+            return {"kind": "waitlist", "client": f["client"], "wait": f["wait"]}
+        if kind == "alert":
+            return {"t": t, "kind": "alert", "client": f["client"], "wait": f["wait"]}
+        if kind == "timed-out":
+            return {"t": t, "kind": "timed-out", "client": f["client"]}
+        if kind == "client-left":
+            return {"t": t, "kind": "gave-up", "left": int(f["count"])}
+        if kind in ("won", "election-started"):
+            return {"t": t, "kind": kind}
+        if kind in ("new-writer", "other-writer", "lost-writer", "presumed"):
+            return {"t": t, "kind": kind, "peer": self.node(f["peer"])}
+        if f.get("name") == ELECTION and (o := self.election_line(line, t)) is not None:
             return o
-        if m := SYNC_TO.match(msg):
-            peer = None if m[1] == "all peers" else self.node(m[1])
+        if kind == "sync-to":
+            peer = None if f["peer"] == "all peers" else self.node(f["peer"])
             return {"t": t, "kind": "sync-to", "peer": peer}
-        if m := DELAY.match(msg):
-            if m[2] is not None and int(m[2]) % 1000:
-                raise UnsupportedError(f"{me}: a write delay of {m[2]} ms")
-            return {"t": t, "kind": "delay", "attr": self.attr(m[1]),
-                    "delay": int(m[2] or 0) // 1000}
-        if QUERY.match(msg):
+        if kind == "delay":
+            if int(f["ms"]) % 1000:
+                raise UnsupportedError(f"{me}: a write delay of {f['ms']} ms")
+            return {"t": t, "kind": "delay", "attr": self.attr(f["attr"]), "delay": int(f["ms"]) // 1000}
+        if kind == "no-delay":
+            return {"t": t, "kind": "delay", "attr": self.attr(f["attr"]), "delay": 0}
+        if kind == "query":
             return {"t": t, "kind": "query", "values": []}
-        if m := REPLY_ATTR.match(msg):
-            fields = dict(XML_ATTR.findall(m[1]))
-            name = fields.get("attr_name")
-            return {"kind": "reply-attr", "attr": None if name is None else html.unescape(name)}
-        if m := REPLY_NODE.match(msg):
-            fields = dict(XML_ATTR.findall(m[1]))
-            v = fields.get("attr_value")
-            return {"kind": "reply-node", "host": self.node(html.unescape(fields["attr_host"])),
-                    "value": None if v is None else html.unescape(v)}
-        if REGEX.match(msg):  # what expand_regexes logs; a value's own line matched SET above
+        if kind == "reply" and f["element"] == "build_query_reply":
+            return {"kind": "reply-attr", "attr": f.get("attr_name")}
+        if kind == "reply" and f["element"] == "node":
+            return {"kind": "reply-node", "host": self.node(f["attr_host"]), "value": f.get("attr_value")}
+        if kind == "regex":
             raise UnsupportedError(f"{me}: an update by regular expression")
         return None
 
-    def election_line(self, msg: str, t: int) -> dict[str, Any] | None:
-        """The observation of a line of the election (lib/cluster/election.c)."""
-        def counted(peer: str, n: str, op: str, result: str) -> dict[str, Any]:
-            return {"t": t, "kind": "counted", "peer": self.node(peer), "round": int(n),
-                    "no_vote": op == "no-vote", "result": result}
+    def request_line(self, me: str, f: dict[str, str], t: int) -> dict[str, Any] | None:
+        """The observation of the line of a processed request (a piece of one from a client)."""
+        task = f["op"]
+        if f["origin_type"] == "client":
+            return {"kind": "client-request", "task": task, "client": f["origin"],
+                    "reason": f["reason"] if f["open"] else None}
+        if f["origin_type"] != "peer":
+            return None
+        if task in UNSUPPORTED_TASKS:
+            raise UnsupportedError(f"{me}: a request {task} from a peer")
+        if task not in TASKS:
+            return None
+        return {"t": t, "kind": "processed", "task": TASKS[task], "peer": self.node(f["origin"])}
 
-        if m := VOTE_STARTED.match(msg):
-            return {"t": t, "kind": "vote-started", "round": int(m[1])}
-        if m := VOTE_DONE.match(msg):
-            return counted(m[3], m[1], m[2], "recorded" if m[4] == "Recorded" else "foreign")
-        if m := VOTE_IGNORED.match(msg):
-            return counted(m[3], m[1], m[2], "ignored")
-        if m := VOTE_COMPARED.match(msg):
-            return counted(m[4], m[1], m[3], m[2])
-        if m := VOTES_MISSING.match(msg):
-            return {"t": t, "kind": "waiting", "missing": int(m[1]), "members": int(m[2])}
-        if ELECTION_TIMED_OUT.match(msg):
+    def election_line(self, line: logcat.Line, t: int) -> dict[str, Any] | None:
+        """The observation of a line of the attribute managers' election (lib/cluster/election.c)."""
+        f, kind = line.fields, line.kind
+
+        def counted(result: str) -> dict[str, Any]:
+            return {"t": t, "kind": "counted", "peer": self.node(f["peer"]), "round": int(f["round"]),
+                    "no_vote": f["op"] == "no-vote", "result": result}
+
+        if kind == "vote-started":
+            return {"t": t, "kind": "vote-started", "round": int(f["round"])}
+        if kind == "vote-done" and f["op"] in ("vote", "no-vote") and f["reason"] in VOTE_RESULTS:
+            return counted(VOTE_RESULTS[f["reason"]])
+        if kind == "vote-ignored" and f["op"] in ("vote", "no-vote"):
+            return counted("ignored")
+        if kind in ("vote-pass", "vote-lost") and f["op"] == "vote":
+            return counted(kind.removeprefix("vote-"))
+        if kind == "votes-missing":
+            return {"t": t, "kind": "waiting", "missing": int(f["missing"]), "members": int(f["members"])}
+        if kind == "election-timed-out":
             return {"t": t, "kind": "election-timed-out"}
-        if m := PRESUMED.match(msg):
-            return {"t": t, "kind": "presumed", "peer": self.node(m[1])}
         return None
 
     def driver_sequence(self, events: list[dict[str, Any]], run: Run) -> list[dict[str, Any]]:
@@ -532,17 +497,27 @@ class Reducer:
         leaves its process group as its process ends, after its last line."""
         out = []
         for i, ev in enumerate(lines):
-            if SHUTDOWN.match(ev["msg"]):
+            if (line := parsed(ev)) is not None and line.kind == "shutdown":
                 # Without the line of its exit, the manager's last line is the one before the next
                 # manager's, which the PID alone does not tell: after a reboot it may be the same.
                 pid = ev["pid"]
                 own = list(itertools.takewhile(
-                    lambda x, pid=pid: x["pid"] == pid and not START.match(x["msg"]),  # type: ignore[misc]
+                    lambda x, pid=pid: x["pid"] == pid and not started(x),  # type: ignore[misc]
                     lines[i:]))
-                end = next((x for x in own if EXIT.match(x["msg"])), own[-1])
+                end = next((x for x in own if exited(x)), own[-1])
                 t, last = ev["t"] // 1_000_000, end["t"] // 1_000_000
                 out.append(spanned(t, run.end(me, t, last), kind="daemon-crash", node=self.node(me)))
         return out
+
+
+def started(ev: dict[str, Any]) -> bool:
+    """Whether `ev` is one of the first lines of an attribute manager."""
+    return (line := parsed(ev)) is not None and line.kind in ("dir-changed", "start")
+
+
+def exited(ev: dict[str, Any]) -> bool:
+    """Whether `ev` is the line of an attribute manager's exit."""
+    return (line := parsed(ev)) is not None and line.kind == "exit" and line.fields["name"] == "pacemaker-attrd"
 
 
 def spanned(t: int, until: int, **obs: Any) -> dict[str, Any]:
@@ -563,9 +538,10 @@ class Run:
         self.consensus = (3000 + 650 * max(0, len(nodes) - 2)) * 6 // 5 + 100
         self.driver = [ev for ev in events if ev.get("src") == "driver"]
         # when (ms) a manager logged that a peer's had left, and the peer
-        self.leaves = sorted((ev["t"] // 1_000_000, m[1]) for ev in events
+        self.leaves = sorted((ev["t"] // 1_000_000, line.fields["node"]) for ev in events
                              if str(ev.get("src")).endswith("/pacemaker-attrd")
-                             and (m := PEER.match(ev.get("msg", ""))) and m[2] != "now")
+                             and (line := parsed(ev)) is not None and line.kind == "peer"
+                             and line.fields["change"] != "now")
 
     def healed(self, fault: dict[str, Any]) -> int | None:
         """Until when (ms) corosync may notice a loss that the driver's event `fault` caused: some
