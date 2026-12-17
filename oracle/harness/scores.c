@@ -17,6 +17,8 @@
  * The difftest driver (difftest/) translates pcmk-model's JSON requests into these lines.
  */
 
+#include "harness.h"
+
 #include <crm/common/scores.h>  // pcmk_parse_score(), pcmk_readable_score(), char2score()
 
 #include <errno.h>
@@ -31,90 +33,14 @@ extern int pcmk__score_red;
 extern int pcmk__score_yellow;
 extern int pcmk__score_green;
 
-#define MAX_LINE (1 << 20)
-
-static char line[MAX_LINE];
-static char decoded[MAX_LINE / 2 + 1];
-
-static void
-reply_error(const char *msg)
-{
-    printf("{\"error\":\"harness: %s\"}\n", msg);
-}
-
-static int
-parse_int(const char *tok, int *out)
-{
-    char *end = NULL;
-    long long v;
-
-    if (tok == NULL) {
-        return -1;
-    }
-    errno = 0;
-    v = strtoll(tok, &end, 10);
-    if ((errno != 0) || (end == tok) || (*end != '\0') || (v < -2147483648LL)
-        || (v > 2147483647LL)) {
-        return -1;
-    }
-    *out = (int) v;
-    return 0;
-}
-
-static int
-hexval(char c)
-{
-    if ((c >= '0') && (c <= '9')) {
-        return c - '0';
-    }
-    if ((c >= 'a') && (c <= 'f')) {
-        return c - 'a' + 10;
-    }
-    return -1;
-}
-
-/* Decode "null" to NULL and "x<hex>" to the bytes; returns -1 on a malformed token. */
-static int
-parse_str(const char *tok, const char **out)
-{
-    size_t n, i;
-
-    if (tok == NULL) {
-        return -1;
-    }
-    if (strcmp(tok, "null") == 0) {
-        *out = NULL;
-        return 0;
-    }
-    if (tok[0] != 'x') {
-        return -1;
-    }
-    tok++;
-    n = strlen(tok);
-    if ((n % 2) != 0) {
-        return -1;
-    }
-    for (i = 0; i < n / 2; i++) {
-        int hi = hexval(tok[2 * i]);
-        int lo = hexval(tok[2 * i + 1]);
-
-        if ((hi < 0) || (lo < 0) || ((hi == 0) && (lo == 0))) {
-            return -1;  // malformed, or an embedded NUL the C string could not carry
-        }
-        decoded[i] = (char) ((hi << 4) | lo);
-    }
-    decoded[n / 2] = '\0';
-    *out = decoded;
-    return 0;
-}
-
 static int
 parse_health(void)
 {
     int r, y, g;
 
-    if ((parse_int(strtok(NULL, " "), &r) != 0) || (parse_int(strtok(NULL, " "), &y) != 0)
-        || (parse_int(strtok(NULL, " "), &g) != 0)) {
+    if ((harness_parse_int(strtok(NULL, " "), &r) != 0)
+        || (harness_parse_int(strtok(NULL, " "), &y) != 0)
+        || (harness_parse_int(strtok(NULL, " "), &g) != 0)) {
         return -1;
     }
     pcmk__score_red = r;
@@ -135,14 +61,14 @@ handle(char *req)
     const char *op = strtok(req, " ");
 
     if (op == NULL) {
-        reply_error("empty request");
+        harness_reply_error("empty request");
 
     } else if (strcmp(op, "add") == 0) {
         int a, b;
 
-        if ((parse_int(strtok(NULL, " "), &a) != 0) || (parse_int(strtok(NULL, " "), &b) != 0)
-            || !no_more_tokens()) {
-            reply_error("usage: add <a> <b>");
+        if ((harness_parse_int(strtok(NULL, " "), &a) != 0)
+            || (harness_parse_int(strtok(NULL, " "), &b) != 0) || !no_more_tokens()) {
+            harness_reply_error("usage: add <a> <b>");
             return;
         }
         printf("{\"ok\":%d}\n", pcmk__add_scores(a, b));
@@ -150,8 +76,8 @@ handle(char *req)
     } else if (strcmp(op, "readable") == 0) {
         int s;
 
-        if ((parse_int(strtok(NULL, " "), &s) != 0) || !no_more_tokens()) {
-            reply_error("usage: readable <score>");
+        if ((harness_parse_int(strtok(NULL, " "), &s) != 0) || !no_more_tokens()) {
+            harness_reply_error("usage: readable <score>");
             return;
         }
         // The result is INFINITY, -INFINITY or a decimal integer: nothing to escape.
@@ -160,9 +86,9 @@ handle(char *req)
     } else if (strcmp(op, "char2score") == 0) {
         const char *s;
 
-        if ((parse_str(strtok(NULL, " "), &s) != 0) || (parse_health() != 0)
+        if ((harness_parse_str(strtok(NULL, " "), &s) != 0) || (parse_health() != 0)
             || !no_more_tokens()) {
-            reply_error("usage: char2score <hex|null> <red> <yellow> <green>");
+            harness_reply_error("usage: char2score <hex|null> <red> <yellow> <green>");
             return;
         }
         printf("{\"ok\":%d}\n", char2score(s));
@@ -171,9 +97,10 @@ handle(char *req)
         const char *s;
         int def, score = 0, rc;
 
-        if ((parse_str(strtok(NULL, " "), &s) != 0) || (parse_int(strtok(NULL, " "), &def) != 0)
+        if ((harness_parse_str(strtok(NULL, " "), &s) != 0)
+            || (harness_parse_int(strtok(NULL, " "), &def) != 0)
             || (parse_health() != 0) || !no_more_tokens()) {
-            reply_error("usage: parse <hex|null> <default> <red> <yellow> <green>");
+            harness_reply_error("usage: parse <hex|null> <default> <red> <yellow> <green>");
             return;
         }
         rc = pcmk_parse_score(s, &score, def);
@@ -186,27 +113,29 @@ handle(char *req)
         }
 
     } else {
-        reply_error("unknown operation");
+        harness_reply_error("unknown operation");
     }
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
-    while (fgets(line, sizeof(line), stdin) != NULL) {
-        size_t n = strlen(line);
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n;
 
-        if ((n > 0) && (line[n - 1] == '\n')) {
-            line[--n] = '\0';
-        } else if (!feof(stdin)) {
-            reply_error("line too long");
-            return 1;
-        }
+    harness_init(argc, argv);
+    while ((n = harness_read_line(&line, &cap)) >= 0) {
         if (n == 0) {
             continue;
         }
-        handle(line);
+        if (strlen(line) != (size_t) n) {
+            harness_reply_error("NUL byte in request");
+        } else {
+            handle(line);
+        }
         fflush(stdout);
     }
+    free(line);
     return 0;
 }
