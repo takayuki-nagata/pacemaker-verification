@@ -65,6 +65,24 @@ DENIED = [
     f"gh issue -R {PROJECT_REPO} create -t x",
     "gh label -R someone/other create x",
     "gh issue --repo=ClusterLabs/pacemaker create -t x",
+    f"gh issue -R {FORK_REPO} -R someone/other create -t x",
+    f"gh issue create --repo {FORK_REPO} --repo=someone/other -t x",
+    f"gh issue create -R {FORK_REPO} -Rsomeone/other -t x",
+    f"gh issue create -R {FORK_REPO} -R=someone/other -t x",
+    f"gh issue create -R {FORK_REPO} -R {FORK_REPO} -t x",
+    f"gh repo edit {PROJECT_REPO} --repo someone/other --add-topic x",
+    "gh issue create -Rsomeone/other -t x",
+    "gh api -X GET -X POST repos/ClusterLabs/pacemaker/issues -f title=x",
+    "gh api --method=GET -XPOST repos/ClusterLabs/pacemaker/issues/1/comments",
+    f"gh pr merge 1 -R {FORK_REPO} -sR someone/other",
+    f"gh issue comment 1 -R {FORK_REPO} -eRsomeone/other",
+    "gh api -iX POST repos/ClusterLabs/pacemaker/issues/1/lock",
+    "gh api -X GET -iXPOST repos/ClusterLabs/pacemaker/issues/1/lock",
+    "gh api repos/ClusterLabs/pacemaker/issues -ftitle=x",
+    "gh api repos/ClusterLabs/pacemaker/issues -iFtitle=x",
+    "gh api -X POST repos/{owner}/{repo}/issues -f title=x",
+    "gh api repos/{owner}/{repo}/issues -f title=x",
+    "gh issue create -t x -R",
 ]
 
 ASKED = [
@@ -114,6 +132,13 @@ ALLOWED = [
     "gh issue -R ClusterLabs/pacemaker list",
     "gh issue --repo ClusterLabs/pacemaker view 3",
     "gh issue -R",
+    f"gh issue create -R{FORK_REPO} -t x",
+    "gh api -XGET repos/ClusterLabs/pacemaker/pulls -F per_page=100",
+    "gh api repos/{owner}/{repo}/pulls",
+    f"gh api -X PATCH repos/{FORK_REPO} --field=has_wiki=false",
+    f"gh pr merge 1 -sR {FORK_REPO}",
+    "gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,"
+    "$name:String!){repository(owner:$owner,name:$name){id}}'",
 ]
 
 
@@ -142,8 +167,10 @@ class GuardTest(unittest.TestCase):
             "gh issue create --title x": "only write to the fork",
             "gh issue -R ClusterLabs/pacemaker create -t x": "gh issue create may only write",
             "gh repo edit --description x": "fork or this repository",
+            f"gh issue -R {FORK_REPO} -R someone/other create -t x": "more than once",
             f"gh issue create --repo {FORK_REPO} --body '@someone'": "@mention",
             "gh api repos/ClusterLabs/pacemaker/issues -f title=x": "write to the upstream",
+            "gh api repos/{owner}/{repo}/issues -f title=x": "{owner}/{repo}",
             "git -c core.hooksPath=/dev/null commit -m x": "core.hooksPath",
             "git config core.hooksPath /dev/null": "core.hooksPath",
         }

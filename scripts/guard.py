@@ -11,8 +11,11 @@ to the usual permission rules. It denies:
 - `gh issue|pr|release|repo|label` subcommands that write, unless --repo/-R names the fork
   (without --repo, gh picks the upstream repository from the submodule or a fork clone),
   and such writes whose arguments name ClusterLabs or @mention someone; `gh repo edit` may
-  also name the fork or this repository right after `edit` (gh takes it there);
-- `gh api` calls that write to a ClusterLabs path, and GraphQL mutations;
+  also name the fork or this repository right after `edit` (gh takes it there); --repo/-R
+  given more than once (gh would use the last value);
+- `gh api` calls that write to a ClusterLabs path or to a path with `{owner}`/`{repo}`
+  (gh fills them in from the current repository, which may be upstream; any --method/-X
+  other than GET is a write; a GraphQL query may use them), and GraphQL mutations;
 
 and asks the user before git commands that set `core.hooksPath` (`git config`, `git -c`)
 or write commits by hand (`commit-tree`). An error of its own also makes it ask: it never
@@ -147,7 +150,11 @@ def check_gh(args: list[str]) -> Decision | None:
         sub = args[at] if at < len(args) else None
         if sub not in GH_WRITE[group]:
             return None
-        repo, allowed = option(args, "--repo", "-R"), {FORK}
+        repos, allowed = values(args, "--repo", "-R"), {FORK}
+        if len(repos) > 1:
+            return "deny", (f"gh {group} {sub}: --repo/-R given more than once (gh uses the "
+                            "last value); name the repository once")
+        repo = repos[0] if repos else None
         if group == "repo" and sub == "edit":
             allowed.add(PROJECT)
             if repo is None and at + 1 < len(args) and not args[at + 1].startswith("-"):
@@ -165,15 +172,19 @@ def check_gh(args: list[str]) -> Decision | None:
                             "reach upstream; use scripts/fork_issue.py")
         return None
     if group == "api":
-        method = option(args, "--method", "-X")
-        fields = any(a in ("-f", "-F", "--field", "--raw-field", "--input")
-                     or a.startswith(("--field=", "--raw-field=", "--input=")) for a in args)
-        writes = method.upper() != "GET" if method else fields  # fields alone make it a POST
+        methods = values(args, "--method", "-X")
+        fields = bool(values(args, "-f", "-F", "--field", "--raw-field", "--input")) or any(
+            a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args)
+        # fields alone make it a POST; gh uses the last --method, but any other than GET counts
+        writes = any(m.upper() != "GET" for m in methods) if methods else fields
         text = " ".join(args)
         if "graphql" in args and "mutation" in text:
             return "deny", "gh api GraphQL mutation (use gh issue create --repo for the fork)"
         if writes and "clusterlabs/" in text.lower():
             return "deny", "gh api write to the upstream repository"
+        if writes and "graphql" not in args and ("{owner}" in text or "{repo}" in text):
+            return "deny", ("gh api write through {owner}/{repo}, which gh fills in from the "
+                            "current repository (perhaps upstream); name the repository")
     return None
 
 
@@ -186,14 +197,33 @@ def subcommand(args: list[str]) -> int:
     return min(i, len(args))
 
 
-def option(args: list[str], *names: str) -> str | None:
+def values(args: list[str], *names: str) -> list[str]:
+    """Every value given to the options `names` (long `--opt` or short `-o`), in order: `--opt
+    v`, `--opt=v`, `-o v`, `-ov`, `-o=v`, and short options bundled after others (`-so v`,
+    `-sov`); gh, like other cobra programs, keeps only the last one. A bundle is read up to
+    the first of `names`, so letters that belong to another option's value may be taken for
+    one of them (`-ftext`): that only makes the guard stricter."""
+    longs = {n for n in names if n.startswith("--")}
+    shorts = {n[1:] for n in names if not n.startswith("--")}
+    found = []
     for i, a in enumerate(args):
-        for n in names:
-            if a == n and i + 1 < len(args):
-                return args[i + 1]
-            if n.startswith("--") and a.startswith(n + "="):
-                return a[len(n) + 1:]
-    return None
+        rest = None
+        if a.startswith("--"):
+            name, eq, value = a.partition("=")
+            if name in longs:
+                rest = value if eq else ""
+        elif a.startswith("-"):
+            for j, c in enumerate(a[1:], start=2):
+                if c in shorts:
+                    rest = a[j:].removeprefix("=")
+                    break
+                if not c.isalpha():
+                    break
+        if rest == "" and i + 1 < len(args) and not (a.startswith("--") and "=" in a):
+            found.append(args[i + 1])
+        elif rest:
+            found.append(rest)
+    return found
 
 
 def decide(payload: dict[str, Any]) -> Decision | None:
