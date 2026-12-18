@@ -1,0 +1,38 @@
+{
+  "id": "C-0071",
+  "date": "2026-12-19",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-wait-local"
+  ],
+  "commit": "4a1e178e43dae018eff5ea98a3a6111751501bcc",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-wait-local",
+    "faults": [],
+    "workload": [
+      "attrd-update"
+    ],
+    "runs": 5,
+    "seeds": [
+      400,
+      401,
+      402,
+      403,
+      404
+    ],
+    "testbed_commits": [
+      "4a1e178e43dae018eff5ea98a3a6111751501bcc"
+    ],
+    "max_configs": 2000000
+  },
+  "result": {
+    "events": 869347,
+    "observations": 87221,
+    "accepted": 5,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}

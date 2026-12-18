@@ -132,6 +132,20 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   its node's power-off); or a waiting client giving up, when its attribute manager stopped
   soon after through F-0002 and dropped the client anyway. The trial is not a campaign: it
   judges the validator, not Pacemaker.
+- Since commit `deed42f`, a trace also has the messages each attribute manager queued for
+  its process group and those it received, with their kind (the test bed traces
+  `lib/cluster/cpg.c`). The runs of the trace campaigns before `C-0070` were made without
+  these lines, and the reducer now finds them unsupported: their results hold at their
+  commits. A trial like the one above, with the reducer and model of commit `80323e7` (and
+  the log catalog of `fe2669f`) and with those of `deed42f`, on runs of `attrd-basic`,
+  `attrd-wait-local` and `attrd-faults` made with these lines (seed 200, limit 200,000),
+  gave the same verdict at both commits to the 3 intact traces and to each of the 99 changes
+  of the earlier kinds that were made the same way at both. Of the 90 changes of the earlier
+  kinds to the run with faults at each commit, 52 reached the limit; 26 of them were made
+  the same way at both and stayed without a verdict: the messages do not shorten the search
+  (the intact trace of that run needed 176,634 configurations before and 197,615 after). Of
+  45 traces with a `sent` or `delivered` observation removed or altered, 42 were rejected
+  and 3 reached the limit.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 ## What is checked
@@ -419,12 +433,31 @@ synchronization. So the model has runs with these orders of events. The settled 
 not part of the trace (it ends before the test bed's final queries), and the reducer does
 not record from which node a set line says the value came.
 
+**Tested** also at commit `4a1e178` (image `c3b9afde49ea`), with the messages in the traces,
+on runs made at that commit with seeds not used before:
+
+- `attrd-basic`: 5 of 5 runs accepted.
+  <!-- inv {"C-0070": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-wait-local`: 5 of 5.
+  <!-- inv {"C-0071": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-wait-cluster-merge`: 10 of 10.
+  <!-- inv {"C-0072": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+- `attrd-election-sync`: 10 of 10.
+  <!-- inv {"C-0073": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+
+The trace validation of the `attrd-faults` runs made with them is not recorded: the search
+for one of them reached its limit without a verdict, at 300,000 configurations and again at
+1,000,000 (the campaigns above allow 2,000,000). Runs made earlier at commit `deed42f`, with
+other seeds, showed that the reducer could not tell which process of a restarted attribute
+manager had sent a message; they were used to correct it (commit `4a1e178`) and are not
+recorded either.
+
 **Checked** on the test bed: see "The cluster on the test bed" below.
 
 ### The cluster on the test bed (`testbed/`)
 
-**Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038` and `C-0040` in
-`coverage/campaigns/`). No model is
+**Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
+`C-0061` to `C-0063` and `C-0066` to `C-0069` in `coverage/campaigns/`). No model is
 involved: these runs are judged only by the external checks, as they were at the campaigns'
 commits.
 
@@ -534,7 +567,23 @@ Campaigns `C-0034`, `C-0036`, `C-0038` and `C-0040` (commit `3690eb6`, image
 - `attrd-faults`: 4 failed, 2 only `attrd-converge` (F-0003) and 2 only `wait-local`
   (F-0004). <!-- inv {"C-0040": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
 
-The failures were triaged, and every failure in these sixteen campaigns is accounted for:
+Campaigns `C-0066` to `C-0069` (commit `4a1e178`, image `c3b9afde49ea`) are the external
+checks of the runs of the trace campaigns `C-0070`, `C-0071` and `C-0073` (above), and of
+the `attrd-faults` runs made with them:
+
+- `attrd-basic`: 1 failed, only `wait-local` (F-0004; the scenario's commands include
+  `--wait=local`). <!-- inv {"C-0066": {"params.runs": 5, "result.passed": 4, "result.failed": 1}} -->
+- `attrd-wait-local`: 2 failed, each only `wait-local` (F-0004).
+  <!-- inv {"C-0067": {"params.runs": 5, "result.passed": 3, "result.failed": 2}} -->
+- `attrd-faults`: 3 failed, each only `wait-local` (F-0004).
+  <!-- inv {"C-0068": {"params.runs": 5, "result.passed": 2, "result.failed": 3}} -->
+- `attrd-election-sync`: all failed, each only `attrd-converge` (F-0007).
+  <!-- inv {"C-0069": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
+The external checks of the runs of `C-0072` are not recorded yet: besides
+`wait-cluster-stable` (F-0005), some of them failed `cib-agree`, which has not been triaged.
+
+The failures were triaged, and every failure in these twenty campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -554,20 +603,21 @@ The failures were triaged, and every failure in these sixteen campaigns is accou
   - `findings/F-0007.md`: the writer's synchronization after it wins an election can
     overwrite, on the other nodes, a newer value whose update was ordered before it.
 
-`cluster/attrd-workload` has reached its goal of 20 runs without failures, with 25 runs:
-20 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`).
-`cluster/fencing` has reached its goal: its only failures, in `C-0005`, were problems of
-the test bed. `cluster/faults` has more runs than its goal of 20, but fails on F-0003 and
-F-0004. `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
-`cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`). `cluster/attrd-rejoin` fails on
-F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003 (`C-0061`).
-`cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`), and
-`cluster/attrd-election-sync` on F-0007 (`C-0063`). Among the test bed's campaigns, the
-faults `hang`, `fence-failure` and `agent-failure` have a campaign without failures.
-`delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign
-that used them (`C-0004`, `C-0006`, `C-0040`, for `crash-reboot` also `C-0008`, for
-`partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062` and `C-0063`, and for
-`daemon-crash` `C-0063`) failed on a finding.
+`cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20
+under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails
+on F-0004 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached
+its goal: its only failures, in `C-0005`, were problems of the test bed. `cluster/faults`
+has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`).
+`cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
+`cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`). `cluster/attrd-rejoin`
+fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003
+(`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`), and
+`cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). Among the test bed's
+campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
+failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every
+campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, for `crash-reboot` also
+`C-0008`, for `partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062`, `C-0063`
+and `C-0069`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
 
 ## What is not covered
 
