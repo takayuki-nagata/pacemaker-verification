@@ -58,8 +58,13 @@ PATH = f"{PREFIX}/sbin:{PREFIX}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 # matches attrd_corosync.c traces, and the minimum protocol version, constant here).
 # Library files whose names are substrings of the list trace too (lib/common/cib.c and
 # messages.c, lib/cluster/corosync.c: about fifteen call sites); alerts.c and nodes.c do not.
+# cpg.c (lib/cluster/cpg.c, the only file of that name) logs each message a process queues
+# for its process group, with its number for it, and each one a process receives (addressed to
+# it or to all, once the library has checked it), with the sender's number, which lets trace
+# validation pair them. It traces in every daemon, about a quarter
+# of the lines of a run.
 TRACE_FILES = ("attrd_attributes.c,attrd_cib.c,attrd_corosync.c,attrd_ipc.c,attrd_messages.c,"
-               "attrd_sync.c")
+               "attrd_sync.c,cpg.c")
 
 # The sanitizers write one file per process under the node's /var/log/sanitizer; leak
 # detection needs ptrace and is off.

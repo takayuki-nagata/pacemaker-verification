@@ -224,6 +224,11 @@ class Catalog(unittest.TestCase):
                                {"origin_type": "peer", "origin": "node2", "status": "complete"}),
             ("broadcast", 470): ("Broadcasting a1[node2]=v1 (writer)",
                                  {"attr": "a1", "host": "node2", "value": "v1", "writer": " (writer)"}),
+            ("cpg-deliver", 405): ("Verified 754-byte CPG message 12 from attrd[31]@node2 to "
+                                   "attrd@<all>",
+                                   {"bytes": "754", "compressed": "", "id": "12",
+                                    "sender_type": "attrd", "pid": "31", "sender": "node2",
+                                    "host_type": "attrd", "host": "<all>"}),
         }
         for (kind, n), (msg, want) in lines.items():
             line = logcat.parse(ev(site(kind, n), msg))

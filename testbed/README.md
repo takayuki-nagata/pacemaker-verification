@@ -344,7 +344,12 @@ except the one for alerts and `attrd_utils.c` (its name would match the much bus
 `utils.c` of the libraries). Its dampening timers, the waitlist of `--wait` and its timeout,
 updates that change nothing, and the replies it sends appear only at trace level. Pacemaker
 matches the file names as substrings, so a few library files trace too, in every process of
-a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/cluster/corosync.c`). The main
+a node (`lib/common/cib.c`, `lib/common/messages.c`, `lib/cluster/corosync.c`). The list also
+names `lib/cluster/cpg.c`, which logs every message a daemon queues for its process group,
+with the sender's number for it and the start of its payload, and every message addressed to
+a daemon (or to all) that it receives and that passes the library's checks, with the sender's
+node, process and number; it traces in every daemon, about a
+quarter of a run's lines. The main
 loop's timer functions are not traced, because they serve every daemon. A timer's expiry
 shows in `attrd_cib.c`.
 

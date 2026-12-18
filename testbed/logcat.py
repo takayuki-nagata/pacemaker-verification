@@ -79,6 +79,7 @@ def _sites() -> list[Site]:
     elections = "daemons/attrd/attrd_elections.c"
     election = "lib/cluster/election.c"
     attrd = "daemons/attrd/pacemaker-attrd.c"
+    cpg = "lib/cluster/cpg.c"
     request = ("Processed %s request from %s %s: %s%s%s%s",
                ("op", "origin_type", "origin", "status", "open", "reason", "close"),
                {"origin_type": ("client", "peer", "originator"), "status": EXEC_STATUSES,
@@ -164,6 +165,18 @@ def _sites() -> list[Site]:
         Site("vote-lost", election, "election_count_vote", 708,
              "%s round %d (owner node ID %s) lost: %s from %s (%s)",
              ("name", "round", "owner", "op", "peer", "reason")),
+        # messages of the process group (lib/cluster/cpg.c): one sent, with the sender's number
+        # for it (counted per process), and one that passed the checks of a receiver it was for
+        Site("cpg-send", cpg, "send_cpg_text", 1061,
+             "Queueing CPG message %u to %s (%llu bytes, %d bytes compressed payload): %.200s",
+             ("id", "target", "bytes", "size", "payload")),
+        Site("cpg-send", cpg, "send_cpg_text", 1066,
+             "Queueing CPG message %u to %s (%llu bytes, %d bytes payload): %.200s",
+             ("id", "target", "bytes", "size", "payload")),
+        Site("cpg-deliver", cpg, "check_message_sanity", 405,
+             "Verified %d-byte %sCPG message %d from %s[%u]@%s to %s@%s",
+             ("bytes", "compressed", "id", "sender_type", "pid", "sender", "host_type", "host"),
+             {"compressed": ("compressed ", "")}),
         # the process
         Site("dir-changed", "lib/common/logging.c", "crm_log_init", 1002,
              "Changed active directory to %s", ("dir",)),
