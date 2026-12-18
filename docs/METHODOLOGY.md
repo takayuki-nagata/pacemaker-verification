@@ -580,10 +580,14 @@ the `attrd-faults` runs made with them:
 - `attrd-election-sync`: all failed, each only `attrd-converge` (F-0007).
   <!-- inv {"C-0069": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
-The external checks of the runs of `C-0072` are not recorded yet: besides
-`wait-cluster-stable` (F-0005), some of them failed `cib-agree`, which has not been triaged.
+Campaign `C-0074` (same commit and image) is the external checks of the runs of `C-0072`:
 
-The failures were triaged, and every failure in these twenty campaigns is accounted for:
+- `attrd-wait-cluster-merge`: all failed `wait-cluster-stable` (F-0005), and 2 also
+  `cib-agree` (F-0010): node1, the DC after the merge, applied a CIB sync that lacked updates
+  ordered before it, and its peers rejected the CIB it sent back.
+  <!-- inv {"C-0074": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
+The failures were triaged, and every failure in these twenty-one campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -602,6 +606,10 @@ The failures were triaged, and every failure in these twenty campaigns is accoun
     wait for a peer that has joined again but not yet sent it.
   - `findings/F-0007.md`: the writer's synchronization after it wins an election can
     overwrite, on the other nodes, a newer value whose update was ordered before it.
+  - `findings/F-0010.md`: after a merge, the DC can apply a CIB sync that lacks updates
+    ordered before it, as the sync is a snapshot taken before its place in corosync's
+    order. Its peers then reject the CIB it sends back, as their version is greater, so
+    the DC's CIB differs from theirs until a later join or configuration change.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20
 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails
@@ -611,13 +619,14 @@ has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
 `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`). `cluster/attrd-rejoin`
 fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003
-(`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`), and
+(`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`) and F-0010
+(`C-0074`), and
 `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). Among the test bed's
 campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every
 campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, for `crash-reboot` also
-`C-0008`, for `partition` `C-0002`, `C-0038` and `C-0062`, for `delay` `C-0062`, `C-0063`
-and `C-0069`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
+`C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062` and `C-0074`, for `delay` `C-0062`,
+`C-0063`, `C-0069` and `C-0074`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
 
 ## What is not covered
 

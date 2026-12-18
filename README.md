@@ -114,7 +114,7 @@ run, in that image (with the work tree mounted, as `testbed/README.md` shows):
 Each script's docstring lists its options. Test bed runs depend on timing, so a run with
 the same seed need not take the same path. Of the scenarios with fixed steps
 (`testbed/README.md`, "Steps"), `attrd-rejoin-restart` and `attrd-rejoin-fenced` (F-0003,
-`C-0008`, `C-0009`), `attrd-wait-cluster-merge` (F-0005, `C-0062`) and
+`C-0008`, `C-0009`), `attrd-wait-cluster-merge` (F-0005, `C-0062`, `C-0074`) and
 `attrd-election-sync` (F-0007, `C-0063`, `C-0069`) failed as those findings describe in every
 recorded run, while `attrd-rejoin-hang` failed in 4 of 10 (`C-0061`): where the steps
 cannot set the outcome of the election of the writer, a run may pass.

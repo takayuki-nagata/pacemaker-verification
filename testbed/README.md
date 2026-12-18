@@ -238,7 +238,8 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   or `I_ERROR`. Some lines are counted in the summary instead of failing the check:
   - `error:` lines, because several are expected under faults;
   - CIB digest mismatches ("Local CIB ... differs"). The CIB manager repairs them by
-    resending its CIB; `cib-agree` checks the result.
+    resending its CIB, unless its peers' version is greater (F-0010); `cib-agree` checks
+    the result.
 
   In the window after a daemon is killed, lines on that node that follow from the kill are
   allowed: `crit` lines about lost connections, and the controller's `I_ERROR` on losing
