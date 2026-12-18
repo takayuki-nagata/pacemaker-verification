@@ -380,6 +380,29 @@ class Lines(unittest.TestCase):
             reduce(ev.events)
         self.assertIn("does not fit", str(cm.exception))
 
+    def test_a_line_that_names_no_call(self) -> None:
+        """A line of pacemaker-attrd without its call, or one that did not parse, may be one of
+        the listed calls: the run is not reduced."""
+        for change in ({"loc": None}, {"func": ""}, {"msg": None, "raw": "Setting a1[node1]"}):
+            with self.subTest(change=change):
+                ev = Events().nodes("node1")
+                ev.log("node1", "Setting a1[node1]", 1, func="update_attr_on_host")
+                line = ev.events[-1]
+                for k, v in change.items():
+                    if v is None:
+                        del line[k]
+                    else:
+                        line[k] = v
+                with self.assertRaises(UnsupportedError) as cm:
+                    reduce(ev.events)
+                self.assertEqual(str(cm.exception),
+                                 "a line of pacemaker-attrd on node1 names no call: 'Setting a1[node1]'")
+        # another daemon's line, and corosync's, are not looked at
+        ev = Events().nodes("node1").ring(1, "1.2", ": 1", "node1")
+        ev.events.append({"type": "log", "src": "node1/pacemaker-controld", "host": "node1", "t": MS,
+                          "seq": 0, "raw": "x"})
+        self.assertEqual(reduce(ev.events)["sequences"][0], [])
+
     def test_lines_of_other_calls(self) -> None:
         """Only the listed calls are read, whatever a line of another call says."""
         ev = Events().nodes("node1")

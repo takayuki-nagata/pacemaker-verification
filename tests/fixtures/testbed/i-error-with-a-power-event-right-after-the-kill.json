@@ -10,7 +10,7 @@
   {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "begin", "rc": null},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "end", "rc": 0},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "end", "rc": 0},
-  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
+  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "loc": "attrd_cib.c:240", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
   {"t": 1796400010000000000, "mono": 5010000000000, "src": "driver", "type": "fault", "id": "daemon-crash", "at": 10.0, "node": "node3", "daemon": "pacemaker-based", "duration": 8.0},
   {"t": 1796400010020000000, "src": "node3/pacemaker-controld", "type": "log", "pid": 1006, "func": "handle_cib_disconnect", "sev": "crit", "msg": "Lost connection to the CIB manager, shutting down"},
   {"t": 1796400010021000000, "src": "node3/pacemaker-controld", "type": "log", "pid": 1006, "func": "do_log", "sev": "error", "msg": "Input I_ERROR received in state S_IDLE from handle_cib_disconnect"},

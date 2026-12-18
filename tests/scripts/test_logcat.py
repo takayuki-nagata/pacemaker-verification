@@ -291,6 +291,15 @@ class Parse(unittest.TestCase):
         assert line is not None
         self.assertEqual(line.fields["round"], "-1")
 
+    def test_names_call(self) -> None:
+        named = {"func": "f", "loc": "f.c:1", "msg": ""}
+        self.assertTrue(logcat.names_call(named))
+        for gone in ("func", "loc", "msg"):
+            with self.subTest(gone=gone):
+                self.assertFalse(logcat.names_call({k: v for k, v in named.items() if k != gone}))
+                if gone != "msg":
+                    self.assertFalse(logcat.names_call({**named, gone: ""}))
+
     def test_not_listed(self) -> None:
         s = site("set")
         msg = "Setting a1[node2]: x -> y | from n with no write delay and node XML ID 2"

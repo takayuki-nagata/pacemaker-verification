@@ -10,7 +10,7 @@
   {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "begin", "rc": null},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "end", "rc": 0},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "end", "rc": 0},
-  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
+  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "loc": "attrd_cib.c:240", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
   {"t": 1796400010000000000, "src": "node1/pacemaker-attrd", "type": "log", "pid": 1014, "func": "attrd_peer_change_cb", "sev": "debug", "loc": "attrd_corosync.c:184", "msg": "Node node2[2] is now a peer"},
   {"t": 1796400010000000000, "src": "node1/pacemaker-attrd", "type": "log", "pid": 1014, "func": "attrd_peer_change_cb", "sev": "debug", "loc": "attrd_corosync.c:184", "msg": "Node node3[3] is now a peer"},
   {"t": 1796400010000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "attrd_peer_change_cb", "sev": "debug", "loc": "attrd_corosync.c:184", "msg": "Node node1[1] is now a peer"},
@@ -53,7 +53,7 @@
   {"t": 1796400071010000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1034, "func": "update_attr_on_host", "sev": "notice", "loc": "attrd_corosync.c:282", "msg": "Setting a3[node3] in instance_attributes: (unset) -> v5 | from node3 with no write delay and node XML ID 3"},
   {"t": 1796400071011000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 1024, "func": "update_attr_on_host", "sev": "notice", "loc": "attrd_corosync.c:282", "msg": "Setting a3[node3] in instance_attributes: v4 -> v5 | from node3 with no write delay and node XML ID 3"},
   {"t": 1796400071050000000, "src": "driver", "type": "op-end", "op_id": 11, "node": "node3", "rc": 0, "stdout": "", "stderr": ""},
-  {"t": 1796400080000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 2024, "func": "main", "sev": "info", "msg": "Started a new process without its first line"},
+  {"t": 1796400080000000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 2024, "func": "main", "loc": "pacemaker-attrd.c:98", "sev": "info", "msg": "Started a new process without its first line"},
   {"t": 1796400081000000000, "src": "driver", "type": "op-start", "op_id": 12, "node": "node2", "op": "step", "argv": ["attrd_updater", "-n", "a1", "-U", "v10", "-W", "cluster"]},
   {"t": 1796400081010000000, "src": "node2/pacemaker-attrd", "type": "log", "pid": 2024, "func": "update_attr_on_host", "sev": "notice", "loc": "attrd_corosync.c:282", "msg": "Setting a1[node2] in instance_attributes: v6 -> v10 | from node2 with no write delay and node XML ID 2"},
   {"t": 1796400081050000000, "src": "driver", "type": "op-end", "op_id": 12, "node": "node2", "rc": 0, "stdout": "", "stderr": ""}

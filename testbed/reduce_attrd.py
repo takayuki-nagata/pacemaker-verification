@@ -4,8 +4,9 @@
 
 For every node, the lines of pacemaker-attrd in the order of the node's log become
 observations; only lines of the calls testbed/logcat.py lists are read, by their kind there,
-and every other line is left out. The driver's faults become one more sequence. Times are
-cut to milliseconds. The trace ends where the driver's activity ends (`activity-end`, or
+and every other line is left out. A line that names no call (logcat.names_call) makes the
+run one the reducer cannot read: it might be one of those calls. The driver's faults become
+one more sequence. Times are cut to milliseconds. The trace ends where the driver's activity ends (`activity-end`, or
 `heal-all` in a run without it): what follows (healing every fault, the end of the run, the
 shutdown) is not modelled.
 
@@ -631,7 +632,10 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     faults: list[dict[str, Any]] = []
     for n in nodes:
         lines = [ev for ev in events
-                 if ev.get("type") == "log" and ev.get("src") == f"{n}/pacemaker-attrd" and "msg" in ev]
+                 if ev.get("type") == "log" and ev.get("src") == f"{n}/pacemaker-attrd"]
+        if (bad := next((ev for ev in lines if not logcat.names_call(ev)), None)) is not None:
+            text = bad.get("msg", bad.get("raw", ""))
+            raise UnsupportedError(f"a line of pacemaker-attrd on {n} names no call: {text[:200]!r}")
         lines.sort(key=lambda ev: ev["seq"])
         seqs.append(r.node_sequence(n, lines))
         faults += r.stops(n, lines, run)

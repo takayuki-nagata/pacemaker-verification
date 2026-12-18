@@ -11,7 +11,7 @@
   {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "begin", "rc": null},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "end", "rc": 0},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "end", "rc": 0},
-  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
+  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "loc": "attrd_cib.c:240", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
   {"t": 1796400010000000000, "mono": 5010000000000, "src": "driver", "type": "fault", "id": "partition", "at": 10.0, "groups": [["node1"], ["node2", "node3"]], "duration": 10.0},
   {"t": 1796400020000000000, "mono": 5020000000000, "src": "driver", "type": "heal", "id": "partition", "at": 10.0, "groups": [["node1"], ["node2", "node3"]], "duration": 10.0},
   {"t": 1796400021000000000, "src": "node2/pacemaker-based", "type": "log", "pid": 1001, "func": "process_ping_reply", "sev": "notice", "msg": "Local CIB 0.7.803.c2 differs from node1: 0.7.801.d7 0x50c0"}

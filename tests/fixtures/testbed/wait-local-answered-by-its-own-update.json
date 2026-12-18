@@ -88,6 +88,7 @@
    "type": "log",
    "pid": 1004,
    "func": "attrd_cib_callback",
+   "loc": "attrd_cib.c:240",
    "sev": "error",
    "msg": "Failed to update attribute: an error line, counted and not failed"
   },
@@ -142,6 +143,7 @@
    "type": "log",
    "pid": 1004,
    "func": "attrd_peer_update",
+   "loc": "attrd_corosync.c:599",
    "sev": "trace",
    "msg": "Hit local sync point for attribute update"
   },

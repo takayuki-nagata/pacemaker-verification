@@ -235,6 +235,14 @@ def _pattern(fmt: str, fields: tuple[str, ...], values: tuple[tuple[str, tuple[s
     return re.compile("".join(parts), re.DOTALL)
 
 
+def names_call(ev: dict[str, Any]) -> bool:
+    """Whether the log event `ev` names the call that logged it, as every line of a Pacemaker
+    daemon does: a line that does not (a log format without `(func@file.c:line)`, or one
+    testbed/trace.py could not take apart) cannot be looked up here, so a reader that
+    skipped it would miss it without a sign."""
+    return "msg" in ev and bool(ev.get("func")) and bool(ev.get("loc"))
+
+
 def site_of(ev: dict[str, Any]) -> Site | None:
     """The listed call that logged the event `ev` (a log line of testbed/trace.py), if any."""
     file, _, line = str(ev.get("loc", "")).rpartition(":")

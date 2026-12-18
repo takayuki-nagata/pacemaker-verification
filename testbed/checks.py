@@ -39,8 +39,9 @@ snapshot the driver took after every fault had healed and the cluster had settle
     quiesce         the cluster settled (S_IDLE, all nodes online) after the faults healed
 
 The lines of the attribute manager that wait-local and wait-cluster-stable read are those of
-the calls testbed/logcat.py lists, read by their call; the words bad-news and crash look for
-may come from any call and are matched in the text.
+the calls testbed/logcat.py lists, read by their call; a line of the attribute manager that
+names no call fails both checks, since it may be one of those calls. The words bad-news and
+crash look for may come from any call and are matched in the text.
 
 `error:` lines are counted in the summary but are not a failure by themselves: several are
 expected under injected faults.
@@ -247,6 +248,21 @@ def _line(ev: dict[str, Any]) -> logcat.Line | None:
         return None
 
 
+def _attrd_lines(events: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    """The log lines of the attribute managers by node, and a problem for every node with lines
+    that name no call (logcat.names_call): those would be skipped without a sign."""
+    by_node: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    unnamed: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for ev in events:
+        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd"):
+            node = ev["src"].split("/")[0]
+            (by_node if logcat.names_call(ev) else unnamed)[node].append(ev)
+    problems = [f"{node}: {len(evs)} lines of pacemaker-attrd name no call, the first: "
+                f"{evs[0].get('msg', evs[0].get('raw', ''))[:200]!r}"
+                for node, evs in sorted(unnamed.items())]
+    return by_node, problems
+
+
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Clients waiting for the local sync point answered while their node applied an update
     from another node. The attribute manager logs each value it applies (`Setting ...` or,
@@ -255,11 +271,7 @@ def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     all came from other nodes, since the last request processed, was answered by another
     node's update. An answer after no applied value (an update of the delay only) is not
     judged. A new process of the attribute manager starts afresh."""
-    by_node: dict[str, list[dict[str, Any]]] = {}
-    for ev in events:
-        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd") and "msg" in ev:
-            by_node.setdefault(ev["src"].split("/")[0], []).append(ev)
-    found = []
+    by_node, found = _attrd_lines(events)
     for node, evs in sorted(by_node.items()):
         senders: list[str] = []
         pid = None
@@ -350,15 +362,11 @@ def wait_cluster(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     no longer a member, or restarted, or during which a wait for confirmations timed out on
     that node (it answers the client then)."""
     procs: dict[str, list[list[dict[str, Any]]]] = defaultdict(list)
-    by_node: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for ev in events:
-        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd") and "msg" in ev:
-            by_node[ev["src"].split("/")[0]].append(ev)
+    by_node, found = _attrd_lines(events)
     for node, evs in by_node.items():
         procs[node] = _processes(evs)
     starts = {ev["op_id"]: ev for ev in events
               if ev.get("src") == "driver" and ev.get("type") == "op-start"}
-    found = []
     for end in events:
         if end.get("src") != "driver" or end.get("type") != "op-end" or end.get("rc") != 0:
             continue

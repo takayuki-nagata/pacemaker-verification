@@ -10,7 +10,7 @@
   {"t": 1796400002000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "begin", "rc": null},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node1", "rsc": "p1", "op": "start", "phase": "end", "rc": 0},
   {"t": 1796400003000000000, "src": "ledger", "type": "ledger", "node": "node2", "rsc": "p2", "op": "start", "phase": "end", "rc": 0},
-  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
+  {"t": 1796400004000000000, "src": "node3/pacemaker-attrd", "type": "log", "pid": 1004, "func": "attrd_cib_callback", "loc": "attrd_cib.c:240", "sev": "error", "msg": "Failed to update attribute: an error line, counted and not failed"},
   {"t": 1796400010000000000, "mono": 5010000000000, "src": "driver", "type": "fault", "id": "daemon-crash", "at": 10.0, "node": "node2", "daemon": "pacemaker-attrd", "duration": 8.0},
   {"t": 1796400131000000000, "src": "node2/pacemakerd", "type": "log", "pid": 1000, "func": "pcmk_process_exit", "sev": "notice", "msg": "Respawning pacemaker-attrd subdaemon after unexpected exit"}
  ],

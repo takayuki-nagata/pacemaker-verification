@@ -829,6 +829,27 @@ class WaitClusterTest(unittest.TestCase):
         self.assertEqual((ok, details), (False, ["node2: attrd_updater -n a1 -U v2 -W cluster answered (op 1) "
                                                  "before node1, node2, node3 applied a1[node2]=v2"]))
 
+    def test_lines_that_name_no_call_fail_both_checks(self) -> None:
+        """A line of an attribute manager without its call may be one the checks read: it fails
+        wait-cluster and wait-local, with the count per node and the first such line."""
+        good = [*self.op(1, 100 * self.MS, 200 * self.MS),
+                *(self.setting(150, n) for n in ("node1", "node2", "node3"))]
+        self.assertEqual(self.judge(*good), (True, []))
+        bare = {"t": 150 * self.MS, "src": "node3/pacemaker-attrd", "type": "log", "pid": 7,
+                "msg": "Setting a1[node2] in instance_attributes: v1 -> v2", "func": "update_attr_on_host",
+                "loc": "attrd_corosync.c:282"}
+        unnamed = [dict(bare, loc=""), {k: v for k, v in bare.items() if k != "func"},
+                   {"t": 160 * self.MS, "src": "node3/pacemaker-attrd", "type": "log", "raw": "no msg"}]
+        want = ["node3: 3 lines of pacemaker-attrd name no call, the first: "
+                "'Setting a1[node2] in instance_attributes: v1 -> v2'"]
+        self.assertEqual(self.judge(*good, *unnamed), (False, want))
+        self.assertEqual(checks.wait_local(sorted([*self.peers(), *good, *unnamed], key=lambda e: e["t"])),
+                         (False, want))
+        # those of other programs are not the managers'
+        other = [dict(e, src="node3/pacemaker-controld") for e in unnamed]
+        self.assertEqual(self.judge(*good, *other), (True, []))
+        self.assertEqual(checks.wait_local(other), (True, []))
+
     def test_a_node_without_a_manager_is_not_judged_and_others_are(self) -> None:
         evs = [*self.op(1, 100 * self.MS, 200 * self.MS, node="node4"),
                *self.op(2, 300 * self.MS, 400 * self.MS)]
@@ -845,8 +866,7 @@ class WaitClusterTest(unittest.TestCase):
                                  self.setting(150, "node3", prog="pacemaker-controld"),  # not attrd's
                                  self.log(150, "node3", "Setting a1[node2] for all hosts to v2"),  # no match
                                  self.setting(150, "node3", value="v9"),  # another value
-                                 {"t": 150 * self.MS, "type": "log", "raw": "a continuation without a program"},
-                                 {"t": 150 * self.MS, "src": "node3/pacemaker-attrd", "type": "log", "raw": "no msg"})
+                                 {"t": 150 * self.MS, "type": "log", "raw": "a continuation without a program"})
         self.assertEqual(details, ["node2: attrd_updater -n a1 -U v2 -W cluster answered (op 1) before "
                                    "node3 applied a1[node2]=v2"])
         self.assertFalse(ok)
