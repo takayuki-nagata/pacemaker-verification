@@ -173,9 +173,10 @@ class Lines(unittest.TestCase):
             # queued for another node
             ((lambda ev: ev.send("node2", 1, "node2", '<x task="update"/>', 0),
               lambda ev: ev.deliver("node1", "node2", 1, 1, to="node2")), "no line of its sender"),
-            # queued by a process the receiver has since seen leave: the message received is one
-            # of a later process whose line is missing
-            ((update(), lambda ev: ev.log("node1", "Node node2[2] is no longer a peer", 3),
+            # queued by a process that had ended when the receiver last saw the sender's manager
+            # join: the message received is one of a later process, whose line is missing
+            ((update(), lambda ev: ev.log("node2", "Starting Pacemaker node attribute manager", 2),
+              lambda ev: ev.log("node1", "Node node2[2] is now a peer", 3),
               lambda ev: ev.deliver("node1", "node2", 1, 5)), "no line of its sender"),
             # a request from a peer without the message's line, or from another peer
             ((lambda ev: ev.log("node1", "Processed update request from peer node2: complete", 1),),
@@ -207,27 +208,58 @@ class Lines(unittest.TestCase):
 
     def test_messages_of_processes(self) -> None:
         """A node's manager may have the same process ID after a reboot: a message received is
-        the latest queued before, once the receiver had logged that the older process left."""
+        one of the process that had begun when the receiver last logged that it joined."""
+        def run(join: int | None) -> list[dict[str, Any]]:
+            ev = Events().nodes("node1", "node2")
+            ev.log("node2", "Starting Pacemaker node attribute manager", 0)
+            ev.send("node2", 1, "all", '<x task="update"/>', 1)
+            ev.log("node2", "Starting Pacemaker node attribute manager", 8)
+            ev.send("node2", 1, "all", '<x task="confirm"/>', 10)
+            if join is not None and join <= 11:
+                ev.log("node1", "Node node2[2] is now a peer", join)
+            ev.deliver("node1", "node2", 1, 11)
+            if join is not None and join > 11:
+                ev.log("node1", "Node node2[2] is now a peer", join)
+            return obs(reduce(ev.events), 0)
+
+        for join, msg in [(9, "confirm"), (11, "confirm"), (8, "confirm"), (5, "update"),
+                          (1, "update")]:
+            with self.subTest(join=join):
+                self.assertEqual(run(join)[-1], {"kind": "delivered", "peer": 1, "msg": msg})
+        # a join logged after the receipt does not count; without one, either process may be it
+        for late in (None, 12):
+            with self.subTest(join=late), self.assertRaisesRegex(UnsupportedError,
+                                                                  "processes of the same ID"):
+                run(late)
+        # The receiver's lines count in their order in its log, not by their times: a paused
+        # receiver may log, in the same ms, a message of the earlier process, its leave, the
+        # later process's join and a message of that one.
         ev = Events().nodes("node1", "node2")
+        ev.log("node2", "Changed active directory to /var/lib/pacemaker/cores", 0)
+        ev.log("node2", "Starting Pacemaker node attribute manager", 0)
+        ev.log("node1", "Node node2[2] is now a peer", 0)
         ev.send("node2", 1, "all", '<x task="update"/>', 0)
-        ev.log("node1", "Node node2[2] is no longer a peer", 5)
+        ev.log("node2", "Changed active directory to /var/lib/pacemaker/cores", 8)
+        ev.log("node2", "Starting Pacemaker node attribute manager", 9)
+        ev.send("node2", 1, "all", '<x task="confirm"/>', 9)
+        ev.deliver("node1", "node2", 1, 20)
+        ev.log("node1", "Node node2[2] is no longer a peer", 20)
+        ev.log("node1", "Node node2[2] is now a peer", 20)
+        ev.deliver("node1", "node2", 1, 20)
+        self.assertEqual([o["msg"] for o in obs(reduce(ev.events), 0) if o["kind"] == "delivered"],
+                         ["update", "confirm"])
+        # A message the earlier process queued while apart from the receiver (it had logged
+        # the leave), then a later process of the same ID that joins and queues one.
+        ev = Events().nodes("node1", "node2")
+        ev.log("node2", "Starting Pacemaker node attribute manager", 0)
+        ev.log("node1", "Node node2[2] is now a peer", 1)
+        ev.log("node1", "Node node2[2] is no longer a peer", 2)
+        ev.send("node2", 1, "all", '<x task="update"/>', 3)
         ev.log("node2", "Starting Pacemaker node attribute manager", 8)
+        ev.log("node1", "Node node2[2] is now a peer", 9)
         ev.send("node2", 1, "all", '<x task="confirm"/>', 10)
-        ev.deliver("node1", "node2", 1, 11)
+        ev.deliver("node1", "node2", 1, 10)
         self.assertEqual(obs(reduce(ev.events), 0)[-1], {"kind": "delivered", "peer": 1, "msg": "confirm"})
-        # without that line, the older one may still have been under way
-        ev.events = [e for e in ev.events if "no longer" not in e.get("msg", "")]
-        with self.assertRaisesRegex(UnsupportedError, "processes of the same ID"):
-            reduce(ev.events)
-        # nor does a line before the older message, or after the receipt, rule it out
-        for t in (0, 11, 12):
-            with self.subTest(t=t):
-                e2 = Events().nodes("node1", "node2")
-                e2.events = list(ev.events)
-                e2.log("node1", "Node node2[2] is no longer a peer", t)
-                e2.events.sort(key=lambda e: e["t"])
-                with self.assertRaisesRegex(UnsupportedError, "processes of the same ID"):
-                    reduce(e2.events)
         # A manager receives its own messages only in the process that queued them.
         ev = Events().nodes("node1")
         ev.send("node1", 1, "all", '<x task="update"/>', 0)

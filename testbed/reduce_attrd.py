@@ -219,46 +219,62 @@ def message_kind(me: str, payload: str) -> str:
 
 class Messages:
     """The messages the attribute managers queued for their process group, by the sender's node
-    and process and its number for them, and when each manager logged that a peer's had left: to
-    tell what kind of message a manager received, and from whom.
+    and process and its number for them, and when each manager began: to tell what kind of
+    message a manager received, and from whom.
 
     A process numbers its messages from 1; after a reboot, its node's manager may have the same
     process ID (each node has its own PID namespace), so the same number may name messages of
-    several processes. A message received is one queued before, for the receiver or for all, by
-    a process whose leave the receiver had not logged since (CPG delivers a member's messages
-    before its leave); when there is no such line, or more than one, the reducer cannot read the
-    run. A manager receives its own messages only in the process that sent them. (The leaves are
-    not told apart by process: two reboots of a node within the time a peer needs to notice the
-    first could pass a leave of the first process for one of the second.)"""
+    several processes. CPG delivers a process's messages to a member only after the member has
+    seen it join, so a message a manager received from a peer is one queued, for the receiver or
+    for all, by the latest of the peer's managers to begin by when the receiver had last logged,
+    earlier in its log, that the peer's manager joined (`Node ... is now a peer`), before the
+    peer's next manager began. This relies on a receiver seeing an earlier manager of the peer
+    leave before a later one joins: the library logs a join only when the peer's process group
+    flag was clear. A manager logs the join of every member as it connects, so only an
+    incomplete log lacks the line; then every process of the peer counts. When no line fits, or
+    more than one, the reducer cannot read the run. A manager receives its own messages only in
+    the process that sent them."""
 
     def __init__(self, lines: dict[str, list[dict[str, Any]]]) -> None:
         # (node, pid, number) -> [(ns, kind, target)], by time
         self.sent: dict[tuple[str, int, int], list[tuple[int, str, str]]] = {}
-        # (receiver, sender) -> [ns when the receiver logged that the sender's manager left]
-        self.left: dict[tuple[str, str], list[int]] = {}
+        # node -> [ns of the first lines of a manager of it (a process may have two)], by time
+        self.began: dict[str, list[int]] = {}
         for me, evs in lines.items():
             for ev in evs:
                 line = parsed(ev)
                 if line is None:
                     continue
-                f = line.fields
-                if line.kind == "cpg-send":
+                if started(ev):
+                    self.began.setdefault(me, []).append(ev["t"])
+                elif line.kind == "cpg-send":
+                    f = line.fields
                     key = (me, int(ev.get("pid", 0)), int(f["id"]))
                     self.sent.setdefault(key, []).append(
                         (ev["t"], message_kind(me, f["payload"]), f["target"]))
-                elif line.kind == "peer" and f["change"] != "now":
-                    self.left.setdefault((me, f["node"]), []).append(ev["t"])
         for v in self.sent.values():
             v.sort()
+        for w in self.began.values():
+            w.sort()
 
-    def received(self, me: str, t: int, since: int, f: dict[str, str]) -> tuple[str, str]:
+    def process(self, sender: str, join: int | None) -> tuple[int, int | None]:
+        """When the manager of `sender` began that was the latest to begin at or before `join`
+        (ns), and when the next one did (None: none yet); (0, None) without a join."""
+        if join is None:
+            return 0, None
+        began = self.began.get(sender, [])
+        begin = max((b for b in began if b <= join), default=0)
+        return begin, next((b for b in began if b > begin), None)
+
+    def received(self, me: str, t: int, since: int, joined: dict[str, int],
+                 f: dict[str, str]) -> tuple[str, str]:
         """The sender and the kind of the message of the line `cpg-deliver` with fields `f` that
-        node `me` logged at `t` (ns), in a process that began at `since`."""
+        node `me` logged at `t` (ns), in a process that began at `since` and had logged by then
+        that the managers of the peers in `joined` joined, last at those times (ns)."""
         sender, key = f["sender"], (f["sender"], int(f["pid"]), int(f["id"]))
-        left = [] if sender == me else self.left.get((me, sender), [])
+        begin, end = (since, None) if sender == me else self.process(sender, joined.get(sender))
         found = [k for x, k, to in self.sent.get(key, [])
-                 if x <= t and to in ("all", me) and (sender != me or x >= since)
-                 and not any(x < y < t for y in left)]
+                 if begin <= x <= t and (end is None or x < end) and to in ("all", me)]
         if not found:
             raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which no "
                                    "line of its sender queued")
@@ -321,15 +337,18 @@ class Reducer:
         pid, began = None, 0  # `began`: when the pending request was logged, in ns
         since = 0  # when the process began, in ns
         received: int | None = None  # the sender of the message received last, if not processed
+        joined: dict[str, int] = {}  # peer -> when this process last logged that it joined, in ns
         for ev in lines:
             if ev.get("pid") != pid:
                 if pending is not None:
                     raise UnsupportedError(f"{me}: a broadcast without the line of its request")
                 pid, pending, waits, clients, query = ev.get("pid"), None, {}, {}, None
-                since, received = ev["t"], None
+                since, received, joined = ev["t"], None, {}
             if started(ev):
-                since, received = ev["t"], None
+                since, received, joined = ev["t"], None, {}
             line, t = parsed(ev), ev["t"] // 1_000_000
+            if line is not None and line.kind == "peer" and line.fields["change"] == "now":
+                joined[line.fields["node"]] = ev["t"]
             if query is not None and (line is None or line.kind != "reply"):
                 query = None
             obs = None if line is None else self.line(me, line, t)
@@ -337,7 +356,8 @@ class Reducer:
                 pass
             elif obs["kind"] == "delivered":
                 assert line is not None
-                sender, obs["msg"] = self.messages.received(me, ev["t"], since, line.fields)
+                sender, obs["msg"] = self.messages.received(me, ev["t"], since, joined,
+                                                            line.fields)
                 obs["peer"] = received = self.node(sender)
                 out.append(obs)
             elif obs["kind"] == "processed":

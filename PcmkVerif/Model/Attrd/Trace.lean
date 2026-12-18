@@ -62,11 +62,13 @@ rather than accepted wrongly:
 * the line of a client's request does not show the write delay it sets: the reducer takes it
   from the driver's command;
 * the line of a message's arrival does not show its kind: the reducer takes it from the
-  sender's line of the message, by the sender's node, process and number for it (the one such
-  line before the arrival, for the receiver or for all, of a process whose leave the receiver
-  had not logged since, as a node's attribute manager may have the same process ID
-  after a reboot); an arrival that no such line explains, or more than one, makes the run
-  unsupported, and so does a `Processed` line from a peer without the arrival before it;
+  sender's line of the message, by the sender's node, process and number for it. A node's
+  attribute manager may have the same process ID after a reboot, so the line must be one
+  queued before the arrival, for the receiver or for all, by the sender's process that began
+  last by the receiver's latest line, before the arrival, saying that the sender's manager
+  joined, and before the sender's next process began (without such a line, by any process).
+  An arrival that no such line explains, or more than one, makes the run unsupported, and so
+  does a `Processed` line from a peer without the arrival before it;
 * a manager that is shutting down receives updates without processing them (no `Processed`
   line), and the log does not show when it began to shut down: such a trace is rejected.
 -/
