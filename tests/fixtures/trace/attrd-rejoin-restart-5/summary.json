@@ -1,10 +1,8 @@
 {
  "scenario": "attrd-rejoin-restart",
- "seed": 4,
+ "seed": 5,
  "target": "cluster/attrd-rejoin",
- "started": "2026-12-11T10:40:07.278845+00:00",
- "commit": "b448aaeb01badd062335af4058a914ee41d659dc",
- "image": "b4559eedd19a",
+ "started": "2026-12-18T11:48:17.297939+00:00",
  "nodes": [
   "node1",
   "node2",
@@ -13,6 +11,6 @@
  "faults": [
   "crash-reboot"
  ],
- "events": 6268,
+ "events": 9163,
  "passed": false
 }

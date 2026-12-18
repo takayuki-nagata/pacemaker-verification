@@ -44,6 +44,8 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .partition g => .partition g
   | .merge => .merge
   | .query a h vs => .query a h (vs.map fun (h, v) => (h, v.map label))
+  | .sent d k => .sent d k
+  | .delivered p k => .delivered p k
 
 /-- Let corosync order every message sent (the outbox of the least node first).
 
@@ -138,9 +140,9 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
   (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..))) == ("rejected", false)
 #guard (tr2.seqs.getD 1 []).zip ((tr2.seqs.getD 1 []).drop 1) |>.any fun (a, b) =>
   (a.obs matches .newWriter _) && (b.obs matches .set .. | .same ..) && a.t == b.t
--- The log may stop before the run does, after a whole step: node 0's last one (two lines) is
--- not needed.
-#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 2)) == ("accepted", true)
+-- The log may stop before the run does, after a whole step: node 0's last one (three lines)
+-- is not needed.
+#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 3)) == ("accepted", true)
 #guard verdict (withSeq tr2 0 fun os => os.dropLast) == ("rejected", false)
 -- An observation no run makes: node 1 also says it won.
 #guard verdict (withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .won }]) == ("rejected", false)
@@ -157,7 +159,7 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
 -- from 180 to 200 ms, while node 0 applies it from 190 to 210 ms.
 def slow (t₀ u₀ t₁ u₁ : Nat) : Trace :=
   let last (t u : Nat) (os : List Timed) : List Timed :=
-    (os.take (os.length - 2)) ++ (os.drop (os.length - 2)).zipWith (fun o t => { o with t }) [t, u]
+    (os.take (os.length - 3)) ++ (os.drop (os.length - 3)).zipWith (fun o t => { o with t }) [t, u, u]
   withSeq (withSeq tr2 0 (last t₀ u₀)) 1 (last t₁ u₁)
 #guard verdict (slow 190 210 180 200) == ("accepted", true)
 #guard verdict (slow 180 210 190 200) == ("accepted", true)
@@ -169,6 +171,39 @@ def slow (t₀ u₀ t₁ u₁ : Nat) : Trace :=
   | .client r _ h v w d wr => { o with obs := .client r 2 h v w d wr }
   | _ => o) == ("rejected", false)
 
+-- Every message's delivery shows its sender and kind, and every message sent its destination
+-- and kind: each is compared, and none may be left out.
+#guard (tr2.seqs.getD 0 []).any (·.obs == .delivered 1 .update)
+#guard verdict (withSeq tr2 0 fun os => os.map fun o =>
+  if o.obs == .delivered 1 .update then { o with obs := .delivered 0 .update } else o)
+  == ("rejected", false)
+#guard verdict (withSeq tr2 0 fun os => os.map fun o =>
+  if o.obs == .delivered 1 .update then { o with obs := .delivered 1 .updateBoth } else o)
+  == ("rejected", false)
+#guard verdict (withSeq tr2 0 fun os => os.filter (·.obs != .delivered 1 .update))
+  == ("rejected", false)
+#guard (tr2.seqs.getD 1 []).any (·.obs == .sent none .update)
+#guard verdict (withSeq tr2 1 fun os => os.map fun o =>
+  if o.obs == .sent none .update then { o with obs := .sent (some 0) .update } else o)
+  == ("rejected", false)
+#guard verdict (withSeq tr2 1 fun os => os.filter (·.obs != .sent none .update))
+  == ("rejected", false)
+
+-- A message that asks for a confirmation is processed, then confirmed: `Processed` comes
+-- before the confirmation's queueing (attrd_peer_message), not after the handler's last note.
+def confirming : State := (initial { nodes := 2 }).setNode 0
+  { (initial { nodes := 2 }).node 0 with
+    inbox := [.msg 1 (.update (.single { attr := 1, host := 1, value := some 7 }) (some 3)
+      (some .cluster) true false) false] }
+#guard ((gen { nodes := 2 } confirming (.deliver 0)).map fun (e, _) =>
+    project 2 confirming e) ==
+  [[(0, .delivered 1 .update), (0, .set 1 1 none (some 7)), (0, .processed .update 1),
+    (0, .sent (some 1) .confirm)]]
+-- A confirmation itself asks for none.
+#guard ((gen { nodes := 2 } (confirming.setNode 0 { confirming.node 0 with
+    inbox := [.msg 1 (.confirm 3 false) true] }) (.deliver 0)).map fun (e, _) =>
+    (project 2 confirming e).getLast?) == [some (0, .processed .confirm 1)]
+
 -- A query is checked against the node's values, without a step.
 #guard verdict (withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .query 1 none [(0, some "v1")] }])
   == ("accepted", true)
@@ -179,8 +214,8 @@ def slow (t₀ u₀ t₁ u₁ : Nat) : Trace :=
 #guard verdict (withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .query 1 none [] }])
   == ("rejected", false)
 -- Node 0 holds no value of attribute 1 before it processes the update.
-#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 2) ++
-  [{ t := 175, obs := .query 1 none [] }] ++ os.drop (os.length - 2)) == ("accepted", true)
+#guard verdict (withSeq tr2 0 fun os => os.take (os.length - 3) ++
+  [{ t := 175, obs := .query 1 none [] }] ++ os.drop (os.length - 3)) == ("accepted", true)
 
 -- The limit on configurations makes the result inconclusive.
 #guard (verdict tr2 3).1 == "inconclusive"
@@ -359,7 +394,8 @@ def run7 : List (List (Nat × Obs (Option Val))) := followAt b7 (initialDown b7)
 def tr7 : Trace := traceOf b7 run7
 
 #guard run7.length == 23
-#guard run7.getLast? == some [(0, .counted 1 2 true .recorded), (0, .won), (0, .syncTo none)]
+#guard run7.getLast? == some [(0, .delivered 1 .noVote), (0, .counted 1 2 true .recorded),
+  (0, .won), (0, .syncTo none), (0, .sent none .syncResponse)]
 #guard verdict tr7 == ("accepted", true)
 /-- Change every observation of sequence `j` that `f` gives another for. -/
 def alter (j : Nat) (f : Obs (Option String) → Option (Obs (Option String))) : Trace :=
@@ -401,15 +437,18 @@ def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingSt
   | .rejected .. => ("rejected", false)
   | .inconclusive .. => ("inconclusive", false)
 -- The election's timeout makes it the winner; it cannot win without saying so.
-#guard timeoutVerdict [.electionTimedOut, .won, .syncTo none] == ("accepted", true)
+#guard timeoutVerdict [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse]
+  == ("accepted", true)
 #guard timeoutVerdict [.won, .syncTo none] == ("rejected", false)
 #guard timeoutVerdict [.electionTimedOut, .syncTo none] == ("rejected", false)
 
 -- The end of a write delay starts an election on a node that knows no writer.
 def dampened : State := waitingState.setNode 0
   { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
-#guard timeoutVerdict [.electionStarted, .voteStarted 1] dampened == ("accepted", true)
-#guard timeoutVerdict [.electionStarted, .voteStarted 1] waitingState == ("rejected", false)
+#guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] dampened
+  == ("accepted", true)
+#guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] waitingState
+  == ("rejected", false)
 
 /-- Node 0 waits for node 1's confirmation, and node 1, the writer, has left (finding F-0002). -/
 def abandoned : State :=
@@ -422,7 +461,7 @@ def abandoned : State :=
 -- The step that crashes the manager shows what it logged before that, and nothing after: not
 -- the removal of the peer's values, nor a second round of the same.
 def lastLines : List (Obs (Option String)) :=
-  [.peer 1 false, .lostWriter 1, .electionStarted, .voteStarted 1]
+  [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote, .voteStarted 1]
 #guard timeoutVerdict lastLines abandoned == ("accepted", true)
 #guard timeoutVerdict (lastLines.take 1) abandoned == ("rejected", false)
 #guard timeoutVerdict (lastLines ++ [.set 1 1 (some "v7") none]) abandoned == ("rejected", false)

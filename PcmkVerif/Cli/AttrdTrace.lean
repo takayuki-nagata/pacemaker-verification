@@ -29,12 +29,13 @@ milliseconds after `t` within which it happened (for the driver's faults), and i
     crash (node)    daemon-crash (node)    hang (node)    resume (node)
     partition (groups)    merge
     query (attr, host, values: [[host, value], ...])
+    sent (to, msg)    delivered (peer, msg)
 
 Values are strings or `null` (no value); `task` is one of `update`, `update-both`, `update-delay`,
 `sync-response` and `confirm`; `wait` is `no`, `local` or `cluster`; `writer` is a boolean,
 or `null` when nothing was broadcast; `result` is one of `recorded`, `foreign`, `ignored`,
-`pass` and `lost`; `peer` of `sync-to` and `protocol-to`, and `host` of
-`query`, are `null` for all.
+`pass` and `lost`; `msg` is a task or `vote` or `no-vote`; `peer` of `sync-to` and
+`protocol-to`, `to` of `sent`, and `host` of `query`, are `null` for all.
 -/
 
 namespace PcmkVerif.Cli.AttrdTrace
@@ -52,6 +53,17 @@ def parseTask : String → Except String Task
   | "update-both" => pure .updateBoth
   | "sync-response" => pure .syncResponse | "confirm" => pure .confirm
   | t => throw s!"unknown task {t}"
+
+def msgKindName : MsgKind → String
+  | .update => "update" | .updateDelay => "update-delay" | .updateBoth => "update-both"
+  | .syncResponse => "sync-response" | .confirm => "confirm" | .vote => "vote"
+  | .noVote => "no-vote"
+
+def parseMsgKind : String → Except String MsgKind
+  | "update" => pure .update | "update-delay" => pure .updateDelay
+  | "update-both" => pure .updateBoth | "sync-response" => pure .syncResponse
+  | "confirm" => pure .confirm | "vote" => pure .vote | "no-vote" => pure .noVote
+  | t => throw s!"unknown kind of message {t}"
 
 def opJson : ClientOp → String × Json
   | .update => ("update", Json.null) | .both d => ("update-both", toJson d)
@@ -117,6 +129,9 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .merge => Json.mkObj [("kind", "merge")]
   | .query a h vs => Json.mkObj [("kind", "query"), ("attr", toJson a), ("host", toJson h),
       ("values", Json.arr (vs.map fun (h, v) => Json.arr #[toJson h, val v]).toArray)]
+  | .sent d k => Json.mkObj [("kind", "sent"), ("to", toJson d), ("msg", Json.str (msgKindName k))]
+  | .delivered p k => Json.mkObj [("kind", "delivered"), ("peer", toJson p),
+      ("msg", Json.str (msgKindName k))]
 
 /-- A field of an object. -/
 def field {α : Type} [FromJson α] (j : Json) (k : String) : Except String α :=
@@ -165,6 +180,8 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "resume" => return .resume (← n "node")
     | "partition" => return .partition (← field j "groups")
     | "merge" => return .merge
+    | "sent" => return .sent (← field j "to") (← parseMsgKind (← field j "msg"))
+    | "delivered" => return .delivered (← n "peer") (← parseMsgKind (← field j "msg"))
     | "query" =>
       let vs : List Json ← field j "values"
       let vs ← vs.mapM fun p => do

@@ -12,7 +12,13 @@ shutdown) is not modelled.
 
     kind of line (testbed/logcat.py)    observation
     set, same, kept                     set, same, kept
-    request, from a peer                processed (the tasks of TASKS)
+    cpg-send                            sent: to the node of its target, or to all, and the
+        kind of message, the task its payload shows (MESSAGES; the payload is cut at 200
+        characters, but the task is on its first element)
+    cpg-deliver                         delivered: from the sender's node, and the kind of the
+        message, from the sender's line `cpg-send` of it (Messages)
+    request, from a peer                processed (the tasks of TASKS), after the line
+        `cpg-deliver` of a message from that peer
     peer                                peer
     broadcast                           client, with the client's ID from the next `request`
         from a client and the sync point from that client's `waitlist` line before it
@@ -37,7 +43,9 @@ shutdown) is not modelled.
         line before the next manager's `dir-changed` or `start`)
 
 A line of a listed call whose message does not fit the call's format makes the run
-unsupported. From corosync's log (whose lines name no call), also in the driver's sequence:
+unsupported, and so do a message received that no line queued, a request from a peer whose
+message no line shows received (as in a log without the trace of lib/cluster/cpg.c), and a
+message of another task. From corosync's log (whose lines name no call), also in the driver's sequence:
 
     A new membership (RING) was formed. Members joined: ...    merge
 
@@ -120,6 +128,9 @@ TASKS = {"update": "update", "update-both": "update-both", "update-delay": "upda
 CLIENT_TASKS = {"update", "update-both", "update-delay"}
 ELECTION = "election-attrd"  # the name of the attribute managers' election
 VOTE_RESULTS = {"Recorded": "recorded", "Peer is not part of our cluster": "foreign"}
+# the kinds of messages between attribute managers (their payload's task)
+MESSAGES = {"update", "update-both", "update-delay", "sync-response", "confirm", "vote", "no-vote"}
+TASK = re.compile(r'\s(?:crm_)?task="([^"]*)"')
 
 
 class UnsupportedError(Exception):
@@ -193,11 +204,76 @@ def running(start: int, end: int | None, t: int) -> bool:
     return start // 1_000_000 <= ms and (end is None or ms <= end // 1_000_000)
 
 
+def message_kind(me: str, payload: str) -> str:
+    """The kind of a message that node `me` queued, from the start of its payload: the task
+    on its first element (`crm_task` for the election's)."""
+    m = TASK.search(payload.split(">", 1)[0])
+    if m is None:
+        raise UnsupportedError(f"{me}: a message whose payload shows no task: {payload[:80]!r}")
+    if m[1] in UNSUPPORTED_TASKS:
+        raise UnsupportedError(f"{me}: a request {m[1]} to peers")
+    if m[1] not in MESSAGES:
+        raise UnsupportedError(f"{me}: a message of task {m[1]}")
+    return m[1]
+
+
+class Messages:
+    """The messages the attribute managers queued for their process group, by the sender's node
+    and process and its number for them, and when each manager logged that a peer's had left: to
+    tell what kind of message a manager received, and from whom.
+
+    A process numbers its messages from 1; after a reboot, its node's manager may have the same
+    process ID (each node has its own PID namespace), so the same number may name messages of
+    several processes. A message received is one queued before, for the receiver or for all, by
+    a process whose leave the receiver had not logged since (CPG delivers a member's messages
+    before its leave); when there is no such line, or more than one, the reducer cannot read the
+    run. A manager receives its own messages only in the process that sent them. (The leaves are
+    not told apart by process: two reboots of a node within the time a peer needs to notice the
+    first could pass a leave of the first process for one of the second.)"""
+
+    def __init__(self, lines: dict[str, list[dict[str, Any]]]) -> None:
+        # (node, pid, number) -> [(ns, kind, target)], by time
+        self.sent: dict[tuple[str, int, int], list[tuple[int, str, str]]] = {}
+        # (receiver, sender) -> [ns when the receiver logged that the sender's manager left]
+        self.left: dict[tuple[str, str], list[int]] = {}
+        for me, evs in lines.items():
+            for ev in evs:
+                line = parsed(ev)
+                if line is None:
+                    continue
+                f = line.fields
+                if line.kind == "cpg-send":
+                    key = (me, int(ev.get("pid", 0)), int(f["id"]))
+                    self.sent.setdefault(key, []).append(
+                        (ev["t"], message_kind(me, f["payload"]), f["target"]))
+                elif line.kind == "peer" and f["change"] != "now":
+                    self.left.setdefault((me, f["node"]), []).append(ev["t"])
+        for v in self.sent.values():
+            v.sort()
+
+    def received(self, me: str, t: int, since: int, f: dict[str, str]) -> tuple[str, str]:
+        """The sender and the kind of the message of the line `cpg-deliver` with fields `f` that
+        node `me` logged at `t` (ns), in a process that began at `since`."""
+        sender, key = f["sender"], (f["sender"], int(f["pid"]), int(f["id"]))
+        left = [] if sender == me else self.left.get((me, sender), [])
+        found = [k for x, k, to in self.sent.get(key, [])
+                 if x <= t and to in ("all", me) and (sender != me or x >= since)
+                 and not any(x < y < t for y in left)]
+        if not found:
+            raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which no "
+                                   "line of its sender queued")
+        if len(found) > 1:
+            raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which "
+                                   "processes of the same ID queued")
+        return sender, found[0]
+
+
 class Reducer:
     """Collects the observations of every node, then numbers the attributes."""
 
-    def __init__(self, nodes: list[str]) -> None:
+    def __init__(self, nodes: list[str], messages: Messages | None = None) -> None:
         self.nodes = nodes
+        self.messages = messages if messages is not None else Messages({})
         self.index = {n: i for i, n in enumerate(nodes)}
         self.attrs: set[str] = set()
         self.protocol: str | None = None
@@ -243,17 +319,34 @@ class Reducer:
         clients: dict[str, int] = {}  # client of this process -> the trace's request
         query: dict[str, Any] | None = None
         pid, began = None, 0  # `began`: when the pending request was logged, in ns
+        since = 0  # when the process began, in ns
+        received: int | None = None  # the sender of the message received last, if not processed
         for ev in lines:
             if ev.get("pid") != pid:
                 if pending is not None:
                     raise UnsupportedError(f"{me}: a broadcast without the line of its request")
                 pid, pending, waits, clients, query = ev.get("pid"), None, {}, {}, None
+                since, received = ev["t"], None
+            if started(ev):
+                since, received = ev["t"], None
             line, t = parsed(ev), ev["t"] // 1_000_000
             if query is not None and (line is None or line.kind != "reply"):
                 query = None
             obs = None if line is None else self.line(me, line, t)
             if obs is None:
                 pass
+            elif obs["kind"] == "delivered":
+                assert line is not None
+                sender, obs["msg"] = self.messages.received(me, ev["t"], since, line.fields)
+                obs["peer"] = received = self.node(sender)
+                out.append(obs)
+            elif obs["kind"] == "processed":
+                if received != obs["peer"]:
+                    raise UnsupportedError(f"{me}: a request from peer {self.nodes[obs['peer']]} "
+                                           "whose message no line shows received (a log without "
+                                           "the trace of lib/cluster/cpg.c)")
+                received = None
+                out.append(obs)
             elif obs["kind"] == "client-line":
                 began = ev["t"]
                 pending = {"t": t, "kind": "client", "attr": obs["attr"], "host": obs["host"],
@@ -396,6 +489,11 @@ class Reducer:
             return {"kind": "reply-node", "host": self.node(f["attr_host"]), "value": f.get("attr_value")}
         if kind == "regex":
             raise UnsupportedError(f"{me}: an update by regular expression")
+        if kind == "cpg-send":
+            to = None if f["target"] == "all" else self.node(f["target"])
+            return {"t": t, "kind": "sent", "to": to, "msg": message_kind(me, f["payload"])}
+        if kind == "cpg-deliver":
+            return {"t": t, "kind": "delivered"}
         return None
 
     def request_line(self, me: str, f: dict[str, str], t: int) -> dict[str, Any] | None:
@@ -626,10 +724,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                    | {ev["host"] for ev in events if ev.get("type") == "log" and "host" in ev})
     if not nodes:
         raise UnsupportedError("no nodes")
-    r = Reducer(nodes)
-    r.driver_commands(driver)
-    seqs: list[list[dict[str, Any]]] = []
-    faults: list[dict[str, Any]] = []
+    logs: dict[str, list[dict[str, Any]]] = {}
     for n in nodes:
         lines = [ev for ev in events
                  if ev.get("type") == "log" and ev.get("src") == f"{n}/pacemaker-attrd"]
@@ -637,8 +732,14 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             text = bad.get("msg", bad.get("raw", ""))
             raise UnsupportedError(f"a line of pacemaker-attrd on {n} names no call: {text[:200]!r}")
         lines.sort(key=lambda ev: ev["seq"])
-        seqs.append(r.node_sequence(n, lines))
-        faults += r.stops(n, lines, run)
+        logs[n] = lines
+    r = Reducer(nodes, Messages(logs))
+    r.driver_commands(driver)
+    seqs: list[list[dict[str, Any]]] = []
+    faults: list[dict[str, Any]] = []
+    for n in nodes:
+        seqs.append(r.node_sequence(n, logs[n]))
+        faults += r.stops(n, logs[n], run)
     faults += r.driver_sequence(driver, run) + merges(memberships(events))
     # a fault is timed when it began, and may be recorded after a later event
     seqs.append(sorted(faults, key=lambda o: (o["t"], o["kind"])))

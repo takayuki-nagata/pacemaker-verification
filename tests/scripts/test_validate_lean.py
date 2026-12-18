@@ -28,13 +28,19 @@ def validate(trace: object, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def one_node(new: str = "5") -> dict[str, Any]:
-    """One node starts: it connects, broadcasts its protocol version and processes both."""
+    """One node starts: it connects, sending its protocol version to itself, broadcasts it, and
+    processes both, starting an election."""
     return {"nodes": 1, "attrs": 1, "protocol": "5", "sequences": [[
         {"t": 0, "kind": "protocol-to", "peer": 0},
+        {"t": 0, "kind": "sent", "to": 0, "msg": "update"},
         {"t": 1, "kind": "protocol-to", "peer": None},
+        {"t": 1, "kind": "sent", "to": None, "msg": "update"},
+        {"t": 2, "kind": "delivered", "peer": 0, "msg": "update"},
         {"t": 2, "kind": "processed", "task": "update", "peer": 0},
+        {"t": 3, "kind": "delivered", "peer": 0, "msg": "update"},
         {"t": 3, "kind": "set", "attr": 0, "host": 0, "old": None, "new": new},
         {"t": 3, "kind": "election-started"},
+        {"t": 3, "kind": "sent", "to": None, "msg": "vote"},
         {"t": 3, "kind": "vote-started", "round": 1},
         {"t": 3, "kind": "processed", "task": "update", "peer": 0},
     ], []]}
@@ -59,7 +65,7 @@ class Validate(unittest.TestCase):
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "accepted")
         self.assertTrue(out["replayed"])
-        self.assertEqual((out["observations"], out["consumed"]), (7, 7))
+        self.assertEqual((out["observations"], out["consumed"]), (12, 12))
         self.assertEqual([e["event"] for e in out["events"]],
                          ["boot", "connect", "start", "order", "deliver", "order", "deliver"])
         self.assertEqual(len(out["witness"]), 7)
@@ -71,8 +77,8 @@ class Validate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "rejected")
-        self.assertEqual((out["consumed"], out["positions"]), (3, [3, 0]))
-        self.assertEqual(out["next"][0]["kind"], "set")
+        self.assertEqual((out["consumed"], out["positions"]), (6, [6, 0]))
+        self.assertEqual(out["next"][0]["kind"], "delivered")
         self.assertIsNone(out["next"][1])
         self.assertEqual([e["event"] for e in out["enabled"]], ["order"])
         self.assertEqual(out["state"]["nodes"][0]["status"], "running")
@@ -87,7 +93,7 @@ class Validate(unittest.TestCase):
         result = validate(trace, "--model", "attrd")
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
-        self.assertEqual((out["result"], out["consumed"]), ("rejected", 7))
+        self.assertEqual((out["result"], out["consumed"]), ("rejected", 12))
         self.assertEqual(out["next"][0]["kind"], "client")
         self.assertEqual([(e["event"], e.get("value"), e.get("wait")) for e in out["enabled"]],
                          [("order", None, None), ("update", 1, "no")])
@@ -123,6 +129,10 @@ class Validate(unittest.TestCase):
             {"kind": "processed", "task": "confirm", "peer": 1},
             {"kind": "vote-started", "round": 1}, {"kind": "election-timed-out"},
             {"kind": "waiting", "missing": 1, "members": 2}, {"kind": "presumed", "peer": 1},
+            *({"kind": "sent", "to": to, "msg": m} for to, m in
+              [(None, "update"), (1, "update-both"), (1, "update-delay"), (None, "sync-response"),
+               (1, "confirm"), (None, "vote"), (1, "no-vote")]),
+            {"kind": "delivered", "peer": 1, "msg": "no-vote"},
             *({"kind": "counted", "peer": 1, "round": 1, "no_vote": nv, "result": r}
               for nv, r in [(True, "recorded"), (True, "foreign"), (False, "ignored"),
                             (False, "pass"), (False, "lost")]),
@@ -157,6 +167,8 @@ class Validate(unittest.TestCase):
              "unknown kind bogus"),
             (dict(good, sequences=[[{"t": 0, "kind": "processed", "task": "x", "peer": 0}], []]),
              ["--model", "attrd"], "unknown task x"),
+            (dict(good, sequences=[[{"t": 0, "kind": "sent", "to": None, "msg": "x"}], []]),
+             ["--model", "attrd"], "unknown kind of message x"),
             (dict(good, sequences=[[{"t": 0, "kind": "client", "request": 1, "attr": 1, "host": 0,
                                      "value": "x", "wait": "no", "task": "update", "delay": 1,
                                      "writer": True}], []]),

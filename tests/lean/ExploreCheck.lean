@@ -344,11 +344,11 @@ def stuck : State := lostBehind.setNode 1 { election := .lost }
 def knows (delays : List (AttrId × Nat)) (timers : List AttrId := []) : Node :=
   { attrs := [1], delays, timers, peers := [0] }
 /-- After an update from node 1: the delays, the timers, whether an election started, and
-what was logged but for the election's lines. -/
+what was logged but for the election's lines (with the vote's queueing). -/
 def updated (n : Node) (m : Msg) : List (AttrId × Nat) × List AttrId × Bool × List Note :=
   let (n, out) := runOn 0 n (peerMessage 1 m)
   (n.delays, n.timers, n.election == .inProgress, out.notes.filter fun
-    | .electionStarted | .voteStarted _ => false | _ => true)
+    | .electionStarted | .voteStarted _ | .sent _ .vote => false | _ => true)
 def upd (b : Body) : Msg := .update b none none false false
 def val (v : Option Val) (delay : Nat := 0) : ValueXml :=
   { attr := 1, host := 1, value := v, delay }

@@ -144,6 +144,36 @@ inductive Msg where
   | noVote (round : Nat)
   deriving BEq, Hashable, Repr
 
+/-- What kind of message a message is, as the log line of its sending shows it: the task in
+its payload (`task`, one of the attribute manager's commands `PCMK__ATTRD_CMD_*` of
+include/crm_internal.h, or `crm_task`, `CRM_OP_VOTE` or `CRM_OP_NOVOTE`, for the election's),
+`update` with any body but those of `updateBoth` (an update with a write delay) and
+`updateDelay` (a write delay only).
+
+upstream: lib/cluster/cpg.c:send_cpg_text @ Pacemaker-2.1.11 (its line `Queueing CPG
+message`, which shows the start of the payload) -/
+inductive MsgKind where
+  | update
+  | updateBoth
+  | updateDelay
+  | syncResponse
+  | confirm
+  | vote
+  | noVote
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The kind of a message.
+
+upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
+def Msg.kind : Msg → MsgKind
+  | .update (.delay ..) .. => .updateDelay
+  | .update (.both ..) .. => .updateBoth
+  | .update .. => .update
+  | .syncResponse .. => .syncResponse
+  | .confirm .. => .confirm
+  | .vote _ => .vote
+  | .noVote _ => .noVote
+
 /-- What corosync delivers to a node's attribute manager, in order: a message from a node
 (`direct` when it was sent to this node only, as CPG sends a message to one node: a
 multicast in the total order that only that node delivers), or a change of a peer's

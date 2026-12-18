@@ -18,7 +18,7 @@ from unittest import mock
 from testbed import validate
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-4"
+FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-5"
 MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
 
 
@@ -32,7 +32,10 @@ class Validate(unittest.TestCase):
         d = self.dir / name
         shutil.copytree(FIXTURE, d)
         summary = json.loads((d / "summary.json").read_text())
-        (d / "summary.json").write_text(json.dumps({**summary, "seed": seed, "scenario": scenario}))
+        # the fixture's run was made on a tree that was not committed, so its summary names no
+        # commit
+        (d / "summary.json").write_text(json.dumps({**summary, "seed": seed, "scenario": scenario,
+                                                    "commit": "c" * 40}))
         return d
 
     def fake(self, answer: dict[str, Any] | None, status: int = 0) -> Path:
@@ -113,8 +116,8 @@ class Validate(unittest.TestCase):
         self.assertEqual(record["params"], {
             "model": "attrd", "scenario": "attrd-rejoin-restart", "faults": ["crash-reboot"],
             "workload": ["crm_attribute"], "runs": 2, "seeds": [0, 1],
-            "testbed_commits": ["b448aaeb01badd062335af4058a914ee41d659dc"], "max_configs": 99})
-        self.assertEqual(record["result"], {"events": 2 * 6268, "observations": 294,
+            "testbed_commits": ["c" * 40], "max_configs": 99})
+        self.assertEqual(record["result"], {"events": 2 * 9163, "observations": 294,
                                             "accepted": 2, "rejected": 0})
 
     def test_no_campaign_without_verdicts(self) -> None:
@@ -141,7 +144,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         verdict = json.loads((d / "validation.json").read_text())
         self.assertEqual((verdict["result"], verdict["consumed"], verdict["observations"]),
-                         ("accepted", 162, 162))
+                         ("accepted", 246, 246))
 
 
 if __name__ == "__main__":

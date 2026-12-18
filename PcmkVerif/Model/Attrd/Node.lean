@@ -54,6 +54,9 @@ log call that the model follows, with the model's values.
 * `timedOut`: confirmations for a request were awaited in vain (`Timed out waiting for
   confirmations for client`);
 * `won`: `Recorded local node as attribute writer`;
+* `sent`: a message was queued for the process group, to one node or to all (`Queueing CPG
+  message <id> to <target>`, at trace level, with the start of the payload, which shows its
+  kind; lib/cluster/cpg.c:send_cpg_text);
 * of the election (`lib/cluster/election.c`): `voteStarted`, a vote was sent (`Started
   election-attrd round ...`); `counted`, what came of a vote or a no-vote from a node
   (`Count`); `waiting`, how many of how many votes are missing (`still waiting on ... of
@@ -83,6 +86,7 @@ inductive Note where
   | timedOut (request : Nat)
   | gaveUp (left : Nat)
   | won
+  | sent (dest : Option NodeId) (kind : MsgKind)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a node's handlers emit: messages (`dest = none` broadcasts, `some p` sends to `p`
@@ -140,18 +144,19 @@ def setEntry (attr : AttrId) (host : NodeId) (v : Value) : List Entry → List E
     else if attr = e.attr && host = e.host then { attr, host, value := v } :: es
     else e :: setEntry attr host v es
 
-/-- Emit a message.
-
-upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
-def send (dest : Option NodeId) (m : Msg) : M Unit :=
-  modify fun c => { c with out.sends := c.out.sends ++ [(dest, m)] }
-
 /-- Log a note, unless undefined behaviour (`Out.ub`) came before: what would follow it is
 not known, and the step ends the daemon (`State.run`).
 
 upstream: none (the model's record of the log calls it follows) -/
 def note (n : Note) : M Unit :=
   modify fun c => if c.out.ub then c else { c with out.notes := c.out.notes ++ [n] }
+
+/-- Emit a message, logging that it was queued (`Note.sent`).
+
+upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
+def send (dest : Option NodeId) (m : Msg) : M Unit := do
+  modify fun c => { c with out.sends := c.out.sends ++ [(dest, m)] }
+  note (.sent dest m.kind)
 
 /-- Change the node's values.
 

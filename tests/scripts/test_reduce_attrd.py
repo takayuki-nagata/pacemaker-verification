@@ -18,7 +18,7 @@ from testbed.reduce_attrd import UnsupportedError, reduce
 from tests.scripts import logsite
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-4"
+FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-5"
 MS = 1_000_000
 
 
@@ -49,6 +49,17 @@ class Events:
         self.events.append({"src": "driver", "type": type, "t": t * MS, **fields})
         return self
 
+    def send(self, host: str, n: int, target: str, payload: str, t: int, pid: int = 10) -> Events:
+        """`host`'s attribute manager queues its message `n` for `target` (a node or all)."""
+        return self.log(host, f"Queueing CPG message {n} to {target} (700 bytes, {len(payload)} "
+                        f"bytes payload): {payload[:200]}", t, pid, sev="trace")
+
+    def deliver(self, host: str, sender: str, n: int, t: int, pid: int = 10,
+                sender_pid: int = 10, to: str = "<all>") -> Events:
+        """`host`'s attribute manager receives message `n` of `sender`'s."""
+        return self.log(host, f"Verified 700-byte CPG message {n} from attrd[{sender_pid}]@{sender} "
+                        f"to attrd@{to}", t, pid, sev="trace")
+
     def nodes(self, *names: str) -> Events:
         for n in names:
             self.driver("power", 0, node=n, state="on", reason="start")
@@ -69,11 +80,6 @@ class Lines(unittest.TestCase):
             "r-a1[node1] from node2 is unchanged (unset)",
             "#attrd-protocol[node2] from node2 is unchanged (6), forcing write",
             "r-a1[node1]: local value '(unset)' takes priority over 'v1' from node2",
-            "Processed update request from peer node2: complete",
-            "Processed update-both request from peer node2: complete",
-            "Processed update-delay request from peer node2: complete",
-            "Processed sync-response request from peer node2: complete",
-            "Processed confirm request from peer node2: complete",
             "Processed election-attrd request from peer node2: complete",
             "Node node2[2] is now a peer",
             "Node node2[2] is no longer a peer",
@@ -104,11 +110,6 @@ class Lines(unittest.TestCase):
             {"kind": "same", "attr": 1, "host": 0, "value": None},
             {"kind": "same", "attr": 0, "host": 1, "value": "6"},
             {"kind": "kept", "attr": 1, "host": 0, "mine": None, "theirs": "v1"},
-            {"kind": "processed", "task": "update", "peer": 1},
-            {"kind": "processed", "task": "update-both", "peer": 1},
-            {"kind": "processed", "task": "update-delay", "peer": 1},
-            {"kind": "processed", "task": "sync-response", "peer": 1},
-            {"kind": "processed", "task": "confirm", "peer": 1},
             {"kind": "peer", "node": 1, "joined": True},
             {"kind": "peer", "node": 1, "joined": False},
             {"kind": "protocol-to", "peer": 1},
@@ -126,6 +127,120 @@ class Lines(unittest.TestCase):
         self.assertEqual(trace["sequences"][0][0]["t"], 100)
         self.assertEqual(obs(trace, 1), [])
         self.assertEqual(obs(trace, 2), [])
+
+    def test_messages(self) -> None:
+        """Messages queued, received and processed: the kind of a message received is that of
+        the sender's line of it."""
+        ev = Events().nodes("node1", "node2")
+        tasks = ["update", "update-both", "update-delay", "sync-response", "confirm"]
+        for i, task in enumerate(tasks):
+            ev.send("node2", i + 1, "all" if i % 2 else "node1",
+                    f'<x t="attrd" task="{task}" attr_name="a"/>', 10 * i)
+            ev.deliver("node1", "node2", i + 1, 10 * i + 1, to="node1" if i % 2 == 0 else "<all>")
+            ev.log("node1", f"Processed {task} request from peer node2: complete", 10 * i + 2)
+        ev.send("node1", 1, "all", '<create_request_adv crm_task="vote" t="crmd"/>', 60)
+        ev.deliver("node1", "node1", 1, 61)
+        ev.send("node1", 2, "node2", '<create_request_adv t="crmd" crm_task="no-vote" x="y"', 70)
+        trace = reduce(ev.events)
+        want: list[dict[str, Any]] = []
+        for task in tasks:
+            want += [{"kind": "delivered", "peer": 1, "msg": task},
+                     {"kind": "processed", "task": task, "peer": 1}]
+        want += [{"kind": "sent", "to": None, "msg": "vote"},
+                 {"kind": "delivered", "peer": 0, "msg": "vote"},
+                 {"kind": "sent", "to": 1, "msg": "no-vote"}]
+        self.assertEqual(obs(trace, 0), want)
+        self.assertEqual([o["to"] for o in obs(trace, 1)], [0, None, 0, None, 0])
+        self.assertEqual({o["kind"] for o in obs(trace, 1)}, {"sent"})
+
+    def test_messages_unexplained(self) -> None:
+        def run(*steps: Any) -> None:
+            ev = Events().nodes("node1", "node2")
+            for s in steps:
+                s(ev)
+            reduce(ev.events)
+
+        def update(n: int = 1, t: int = 0, pid: int = 10) -> Any:
+            return lambda ev: ev.send("node2", n, "all", '<x task="update"/>', t, pid)
+
+        run(update(), lambda ev: ev.deliver("node1", "node2", 1, 1))
+        for steps, reason in [
+            # received before it was queued, or never queued (another process, another number)
+            ((lambda ev: ev.deliver("node1", "node2", 1, 1), update(t=5)), "no line of its sender"),
+            ((update(), lambda ev: ev.deliver("node1", "node2", 1, 1, sender_pid=11)),
+             "no line of its sender"),
+            ((update(), lambda ev: ev.deliver("node1", "node2", 2, 1)), "no line of its sender"),
+            # queued for another node
+            ((lambda ev: ev.send("node2", 1, "node2", '<x task="update"/>', 0),
+              lambda ev: ev.deliver("node1", "node2", 1, 1, to="node2")), "no line of its sender"),
+            # queued by a process the receiver has since seen leave: the message received is one
+            # of a later process whose line is missing
+            ((update(), lambda ev: ev.log("node1", "Node node2[2] is no longer a peer", 3),
+              lambda ev: ev.deliver("node1", "node2", 1, 5)), "no line of its sender"),
+            # a request from a peer without the message's line, or from another peer
+            ((lambda ev: ev.log("node1", "Processed update request from peer node2: complete", 1),),
+             "no line shows received"),
+            ((update(), lambda ev: ev.deliver("node1", "node2", 1, 1),
+              lambda ev: ev.log("node1", "Processed update request from peer node1: complete", 2)),
+             "no line shows received"),
+            ((update(), lambda ev: ev.deliver("node1", "node2", 1, 1),
+              lambda ev: ev.log("node1", "Processed update request from peer node2: complete", 2),
+              lambda ev: ev.log("node1", "Processed update request from peer node2: complete", 3)),
+             "no line shows received"),
+            # received by a process that ended; a new one, of the same ID, processes a request
+            ((update(), lambda ev: ev.deliver("node1", "node2", 1, 1),
+              lambda ev: ev.log("node1", "Starting Pacemaker node attribute manager", 2),
+              lambda ev: ev.log("node1", "Processed update request from peer node2: complete", 3)),
+             "no line shows received"),
+            # payloads that show no task, or one the model does not have
+            ((lambda ev: ev.send("node2", 1, "all", '<x t="attrd"/>', 0),), "shows no task"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x a="b"> task="update"', 0),), "shows no task"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x attr_task="update"/>', 0),), "shows no task"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x task="peer-remove"/>', 0),),
+             "a request peer-remove to peers"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x task="flush"/>', 0),), "request flush"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x task="sync"/>', 0),), "task sync"),
+            ((lambda ev: ev.send("node2", 1, "2", '<x task="update"/>', 0),), "unknown node 2"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(UnsupportedError, reason):
+                run(*steps)
+
+    def test_messages_of_processes(self) -> None:
+        """A node's manager may have the same process ID after a reboot: a message received is
+        the latest queued before, once the receiver had logged that the older process left."""
+        ev = Events().nodes("node1", "node2")
+        ev.send("node2", 1, "all", '<x task="update"/>', 0)
+        ev.log("node1", "Node node2[2] is no longer a peer", 5)
+        ev.log("node2", "Starting Pacemaker node attribute manager", 8)
+        ev.send("node2", 1, "all", '<x task="confirm"/>', 10)
+        ev.deliver("node1", "node2", 1, 11)
+        self.assertEqual(obs(reduce(ev.events), 0)[-1], {"kind": "delivered", "peer": 1, "msg": "confirm"})
+        # without that line, the older one may still have been under way
+        ev.events = [e for e in ev.events if "no longer" not in e.get("msg", "")]
+        with self.assertRaisesRegex(UnsupportedError, "processes of the same ID"):
+            reduce(ev.events)
+        # nor does a line before the older message, or after the receipt, rule it out
+        for t in (0, 11, 12):
+            with self.subTest(t=t):
+                e2 = Events().nodes("node1", "node2")
+                e2.events = list(ev.events)
+                e2.log("node1", "Node node2[2] is no longer a peer", t)
+                e2.events.sort(key=lambda e: e["t"])
+                with self.assertRaisesRegex(UnsupportedError, "processes of the same ID"):
+                    reduce(e2.events)
+        # A manager receives its own messages only in the process that queued them.
+        ev = Events().nodes("node1")
+        ev.send("node1", 1, "all", '<x task="update"/>', 0)
+        ev.log("node1", "Starting Pacemaker node attribute manager", 8)
+        ev.send("node1", 1, "all", '<x task="confirm"/>', 10)
+        ev.deliver("node1", "node1", 1, 11)
+        self.assertEqual(obs(reduce(ev.events), 0)[-1], {"kind": "delivered", "peer": 0, "msg": "confirm"})
+        ev = Events().nodes("node1")
+        ev.send("node1", 1, "all", '<x task="update"/>', 0)
+        ev.log("node1", "Starting Pacemaker node attribute manager", 8)
+        ev.deliver("node1", "node1", 1, 11)
+        with self.assertRaisesRegex(UnsupportedError, "no line of its sender"):
+            reduce(ev.events)
 
     def test_election_messages(self) -> None:
         """The lines of lib/cluster/election.c and what comes of them (attrd_elections.c)."""
@@ -602,12 +717,16 @@ class RealRun(unittest.TestCase):
         trace = reduce(read_jsonl(FIXTURE / "events.jsonl"))
         self.assertEqual((trace["nodes"], trace["attrs"], trace["protocol"]), (3, 2, "6"))
         self.assertEqual(trace["attributes"], ["#attrd-protocol", "#feature-set", "r-a1"])
-        self.assertEqual([len(s) for s in trace["sequences"]][-1], 1)
-        self.assertEqual(sum(len(s) for s in trace["sequences"]), 162)
+        self.assertEqual([o["kind"] for o in trace["sequences"][-1]],
+                         ["merge", "merge", "crash", "merge"])
+        self.assertEqual(sum(len(s) for s in trace["sequences"]), 246)
         kinds = {o["kind"] for s in trace["sequences"] for o in s}
         self.assertTrue({"set", "same", "processed", "peer", "client", "won", "query",
                          "crash", "sync-to", "protocol-to", "vote-started", "counted", "waiting",
-                         "presumed"} <= kinds)
+                         "presumed", "sent", "delivered"} <= kinds)
+        msgs = {(o["kind"], o["msg"]) for s in trace["sequences"] for o in s if "msg" in o}
+        self.assertTrue({("sent", "vote"), ("delivered", "vote"), ("sent", "sync-response"),
+                         ("delivered", "update")} <= msgs)
 
 
 class Main(unittest.TestCase):

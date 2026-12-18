@@ -13,11 +13,12 @@ time in which it took effect (`Timed.span`): the driver needs a moment to inject
 nodes that stay together go on exchanging messages until corosync notices the loss.
 
 A transition of the model makes the observations of `project`: the notes its handler logged
-(`Note`), the delivery it processed (`Processed <task> request from peer`, or a peer that
-joined or left the process group), the client request it took, or the fault it is. Some
-transitions make none (corosync ordering a message, a node joining the process group, a vote or
-no-vote of a former round, unless it makes the node vote, presume a writer or say how many
-votes are missing): the trace does not constrain them. A query (`Query arrived from`, with the
+(`Note`, among them every message it queued for the process group), the delivery it processed
+(the message's arrival, `Verified ... CPG message`, then `Processed <task> request from peer`
+unless it is a vote or a no-vote; or a peer that joined or left the process group), the client
+request it took, or the fault it is. Some transitions make none (corosync ordering a message,
+a node joining the process group): the trace does not constrain them, but the order in which
+corosync ordered the messages shows in the order of their arrivals. A query (`Query arrived from`, with the
 reply) is not a transition: it is checked against the values the node holds.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
@@ -30,12 +31,10 @@ had taken effect by then. The later
 observations of a step are not compared: a handler may take several milliseconds, while other
 nodes take steps of their own. The steps of a run, ordered by when they began, are a run, as
 what a step receives was sent by a step that began before it. (This takes the first line of a
-step for its beginning. Two handlers may send before their first line: the vote of a node that
-has taken part in no election yet, when a vote or no-vote of a former round reaches it, and a
-writer's sync response without values. A trace would be rejected wrongly only if the receiver
-logged that more than a millisecond before the sender's line.) The order is looser than the
-real one: a message may seem to be received before the line that shows it was sent, though not
-before that step began. The trace's values are strings: the model's clients set the numbers of
+step for its beginning: a delivery begins with the message's arrival, and the queueing of a
+message is a line of the step that sends it, so no step sends before its first line.) The order
+is looser than the real one: a message may seem to be received before the line that shows it
+was sent, though not before that step began. The trace's values are strings: the model's clients set the numbers of
 those strings (`Trace.labels`, ignoring case, as
 Pacemaker compares values), and the monitor compares values through that table. This is
 looser than Pacemaker for the answers to queries: an unchanged value keeps the case it was
@@ -57,11 +56,19 @@ rather than accepted wrongly:
   would be accepted, though the node was dead or frozen;
 * after a confirmation timeout, the model's client closes its connection in the same step: lines
   that the node logs between the two make the trace rejected;
-* a step with undefined behaviour (`Out.ub`) logs what came before that, and sends nothing,
-  though Pacemaker may have sent what came before it: traces where a peer received that are
-  rejected;
+* a step with undefined behaviour (`Out.ub`) logs what came before that, the queueing of
+  messages included, and sends nothing, though Pacemaker may have sent what came before it:
+  traces where a peer received that are rejected;
 * the line of a client's request does not show the write delay it sets: the reducer takes it
-  from the driver's command.
+  from the driver's command;
+* the line of a message's arrival does not show its kind: the reducer takes it from the
+  sender's line of the message, by the sender's node, process and number for it (the one such
+  line before the arrival, for the receiver or for all, of a process whose leave the receiver
+  had not logged since, as a node's attribute manager may have the same process ID
+  after a reboot); an arrival that no such line explains, or more than one, makes the run
+  unsupported, and so does a `Processed` line from a peer without the arrival before it;
+* a manager that is shutting down receives updates without processing them (no `Processed`
+  line), and the log does not show when it began to shut down: such a trace is rejected.
 -/
 
 namespace PcmkVerif.Model.Attrd
@@ -103,7 +110,12 @@ from a trace) and the numbers of requests (the model's, or those the trace gives
   a delay, for an unknown attribute);
 * `crash`, `daemonCrash`, `hang`, `resume`, `partition`, `merge`: the driver's faults (the
   groups of a partition, each sorted, sorted by their first node);
-* `query`: a query's reply, of the values of `attr` (on `host` only, if given).
+* `query`: a query's reply, of the values of `attr` (on `host` only, if given);
+* `sent`: the node queued a message of that kind for its process group, to one node or to all
+  (a note, `Note.sent`);
+* `delivered`: a message of that kind from `src` (the node itself included) reached the node
+  and passed the library's checks (`Verified ... CPG message <id> from ...`): the reducer
+  learns its kind from the sender's line of it, by the sender's number for the message.
 
 upstream: none (the observations trace validation compares; the notes are traced) -/
 inductive Obs (V : Type) where
@@ -137,6 +149,8 @@ inductive Obs (V : Type) where
   | partition (groups : List (List NodeId))
   | merge
   | query (attr : AttrId) (host : Option NodeId) (values : List (NodeId × V))
+  | sent (dest : Option NodeId) (kind : MsgKind)
+  | delivered (src : NodeId) (kind : MsgKind)
   deriving BEq, Hashable, Repr
 
 /-- An observation with the time it was logged, in milliseconds. What it shows happened
@@ -229,18 +243,31 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .timedOut r => some (.timedOut r)
   | .gaveUp k => some (.gaveUp k)
   | .won => some .won
+  | .sent d k => some (.sent d k)
   | .broadcast _ => none
 
 /-- What a transition from `s` makes observable, with the sequence of each observation
-(the driver's is `driver`).
+(the driver's is `driver`). A delivery of a message shows its arrival first; its `Processed`
+line follows the handler's notes, but comes before the confirmation the handler sends last
+(`attrd_peer_message` confirms after `attrd_handle_request` has logged it).
 
-upstream: none (the observations trace validation compares) -/
+upstream: none (the observations trace validation compares; the order of the confirmation:
+daemons/attrd/attrd_corosync.c:attrd_peer_message @ Pacemaker-2.1.11) -/
 def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Val)) :=
   let notes (n : NodeId) := e.notes.filterMap fun x => x.obs.map (n, ·)
   let writer : Option Bool := e.notes.findSome? fun | .broadcast w => some w | _ => none
   let id := s.requests.length + 1
   match e.action with
-  | .deliver n (.msg src m _) => notes n ++ ((m.task.map fun t => (n, .processed t src)).toList)
+  | .deliver n (.msg src m _) =>
+    let processed := (m.task.map fun t => (n, .processed t src)).toList
+    -- `Processed` is logged when the request has been handled, before it is confirmed
+    let ns := notes n
+    let body := match ns.getLast? with
+      -- as in C, only a message other than a confirmation is confirmed, and to its sender
+      | some (_, .sent (some p) .confirm) => if p == src && m.task != some .confirm
+          then ns.dropLast ++ processed ++ ns.getLast?.toList else ns ++ processed
+      | _ => ns ++ processed
+    (n, .delivered src m.kind) :: body
   | .deliver n (.joined p) => (n, .peer p true) :: notes n
   | .deliver n (.lost p) => (n, .peer p false) :: notes n
   | .update n a h v w => (n, .client id a h v w .update writer) :: notes n
@@ -313,6 +340,8 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .delay a d, .delay a' d' => if a == a' && d == d' then some c else none
   | .syncTo p, .syncTo p' | .protocolTo p, .protocolTo p' => if p == p' then some c else none
   | .partition g, .partition g' => if g == g' then some c else none
+  | .sent d k, .sent d' k' => if d == d' && k == k' then some c else none
+  | .delivered p k, .delivered p' k' => if p == p' && k == k' then some c else none
   | _, _ => none
 
 /-- The next observation of sequence `j`.
@@ -331,16 +360,17 @@ def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
     | none => true
 
 /-- Whether an observation may be logged out of the model's order within a run of values
-(`set`, `same`, `kept`, `delay`, `electionStarted` and `voteStarted`): a transition that
+(`set`, `same`, `kept`, `delay`, `electionStarted`, `voteStarted` and `sent`): a transition that
 handles several values logs them in the order of a hash table (the sender's, for a sync
-response), which the model does not follow, and an election starts at the first value that
-changed in that order. This is looser than C: an election may also match before every value of
-its run, though C logs it after the first value that changed, and the change of an attribute's
-delay may match after its values.
+response), which the model does not follow, and an election starts, sending a vote, at the
+first value that changed in that order, as a value of the node itself that is kept is broadcast
+where it comes. This is looser than C: an election may also match before every value of its
+run, though C logs it after the first value that changed, the change of an attribute's delay
+may match after its values, and a message may match anywhere within the run it is in.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.floats {V : Type} : Obs V → Bool
-  | .set .. | .same .. | .kept .. | .delay .. | .electionStarted | .voteStarted _ => true
+  | .set .. | .same .. | .kept .. | .delay .. | .electionStarted | .voteStarted _ | .sent .. => true
   | _ => false
 
 /-- Match `mine` with `theirs` as multisets.
