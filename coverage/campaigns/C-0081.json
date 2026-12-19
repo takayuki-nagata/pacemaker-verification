@@ -1,0 +1,37 @@
+{
+  "id": "C-0081",
+  "date": "2026-12-19",
+  "kind": "difftest",
+  "area": "cib",
+  "targets": [
+    "cib/cib_apply_patchset",
+    "cib/cib_replace"
+  ],
+  "commit": "e945c8a93018f597a3930cd7d51b92c01a83f628",
+  "pacemaker": "2.1.11",
+  "params": {
+    "seed": 0,
+    "count": 100000
+  },
+  "result": {
+    "compared": 195812,
+    "agree": 195812,
+    "disagree": 0,
+    "skipped": 8451,
+    "by_target": {
+      "cib/cib_apply_patchset": {
+        "compared": 94909,
+        "agree": 94909,
+        "disagree": 0,
+        "skipped": 8451
+      },
+      "cib/cib_replace": {
+        "compared": 100903,
+        "agree": 100903,
+        "disagree": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "image": "c3b9afde49ea"
+}

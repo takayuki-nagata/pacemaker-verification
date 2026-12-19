@@ -8,7 +8,10 @@ This is not a project of ClusterLabs or of Pacemaker's developers, and none of t
 reviewed it. It is developed with AI coding agents (see "How this project is made").
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
-tested. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
+tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epoch`,
+`num_updates`) is modeled, specified, proved for fields within a C `int` and tested; the
+version check of a patchset is modeled and tested, with proved properties beyond the
+documentation. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
 small bounds, and tested by validating the traces of test bed runs. The cluster's daemons
 are checked in the scenarios of a multi-node test bed (`testbed/README.md`). See "Current
 claims" in `docs/METHODOLOGY.md`.
@@ -104,7 +107,7 @@ run, in that image (with the work tree mounted, as `testbed/README.md` shows):
 - first `lake build pcmk-model`, which the differential tests, the explorer and the trace
   validator run;
 - a differential test: `oracle/harness/build.sh .lake/harness`, then
-  `python3 -I difftest/run.py scores --harness .lake/harness --seed 0 --count 100000`;
+  `python3 -I difftest/run.py <scores|cib> --harness .lake/harness --seed 0 --count 100000`;
 - an exploration (needs only Lean): `python3 -I explore/run.py attrd --bounds '<bounds>'
   --properties <properties> --max-states <n>`, with the values the campaign records;
 - test bed runs: `python3 -I testbed/run.py run <scenario> --seed <first seed> --runs <n>`

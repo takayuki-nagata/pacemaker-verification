@@ -1,0 +1,56 @@
+{
+  "area": "cib",
+  "targets": [
+    {
+      "id": "cib/cib_replace",
+      "kind": "difftest",
+      "description": "the version check of a replacement of the whole CIB without a digest: version attributes absent, invalid, negative, beyond int and long long, and versions that differ in one field",
+      "upstream": [
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "lib/cib/cib_utils.c", "function": "cib_version_details"},
+        {"path": "lib/common/nvpair.c", "function": "crm_element_value_int"},
+        {"path": "lib/common/strings.c", "function": "pcmk__scan_ll"}
+      ],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "cib/cib_apply_patchset",
+      "kind": "difftest",
+      "description": "the version check of a patchset without changes or digest, over its formats and the elements its versions are read from",
+      "upstream": [
+        {"path": "lib/common/patchset.c", "function": "xml_apply_patchset"},
+        {"path": "lib/common/patchset.c", "function": "xml_patch_version_check"},
+        {"path": "lib/common/patchset.c", "function": "xml_patch_versions"},
+        {"path": "lib/common/patchset.c", "function": "find_patch_xml_node"},
+        {"path": "lib/common/nvpair.c", "function": "crm_element_value_int"},
+        {"path": "lib/common/strings.c", "function": "pcmk__scan_ll"}
+      ],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "cib/proofs",
+      "kind": "proof",
+      "description": "the replacement check satisfies the documented reading of the highest version for fields within a C int, and what the check of a patchset's version accepts",
+      "upstream": [],
+      "goal": {
+        "theorems": [
+          "PcmkVerif.Proofs.replaceCheck_spec",
+          "PcmkVerif.Proofs.processReplace_spec",
+          "PcmkVerif.Proofs.replaceCheck_same",
+          "PcmkVerif.Proofs.patchVersionCheck_ok_iff",
+          "PcmkVerif.Proofs.patchVersionCheck_overflow"
+        ]
+      }
+    }
+  ],
+  "fault_model": [],
+  "out_of_scope": [
+    "digests of replacements and patchsets, and the body of a patchset (its changes)",
+    "format 1 patchsets that pass the version check (applying their body)",
+    "xml_apply_patchset without the version check",
+    "num_updates at INT_MAX in the check of a patchset: the C code overflows a signed int (the model answers unsupported)",
+    "strings that are not ASCII or contain NUL (the model answers unsupported)",
+    "replacing a section of the CIB or by XPath",
+    "how the CIB manager uses the checks among nodes (synchronisation, joins, partitions)"
+  ]
+}

@@ -89,8 +89,9 @@ Which method a property gets depends on its kind:
 The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: small C
 harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools such as
 `crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
-compare them. So far the only differential test is of score arithmetic, through
-`oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
+compare them. So far there are two differential tests: of score arithmetic, through
+`oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them,
+and of the version checks of the CIB, through `oracle/harness/cib.c`, with generated inputs;
 upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
 restricted to the modeled subset; the model answers `unsupported` outside it, and those
 cases are skipped, not counted as agreement, and not given to the oracle. An input on which
@@ -321,6 +322,65 @@ tests agree on such inputs with the build in the oracle image.
 Not covered (as `out_of_scope` in `coverage/scores.json`): how the scheduler sets `red`,
 `yellow` and `green` from the node health options (they are inputs here), strings that are
 not ASCII or contain NUL, and integers beyond a C `int`.
+
+### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
+
+Modeled (`PcmkVerif.Model.Cib.Version`): how the CIB manager reads the version attributes
+`admin_epoch`, `epoch` and `num_updates` (`crm_element_value_int`, `cib_version_details`),
+the version check of `cib_process_replace` on a replacement of the whole CIB, and the
+version check of `xml_patch_version_check` as `xml_apply_patchset` makes it on a patchset
+without changes. Not modeled: digests, the body of a patchset, replacing a section or by
+XPath, and how the CIB manager uses these checks among nodes.
+
+**Specified** (`PcmkVerif.Spec.Cib`, from *Pacemaker Explained*, "CIB Properties": "the
+cluster asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to
+replace the configuration on all the nodes"). Our reading, which the maintainer approved on
+the strength of its explanation (see "Who checks what"): versions are ordered
+lexicographically in that order, and the check of a replacement, by version alone, takes
+every higher version and refuses every lower one. The documentation says nothing of the
+same version, and neither does the specification.
+
+**Proved** (`PcmkVerif.Proofs.Cib`):
+
+- `replaceCheck_spec`: the comparison of `cib_process_replace` satisfies the specification
+  (`PcmkVerif.Spec.IsReplaceCheck`);
+- `processReplace_spec`: so does the whole check, from the attributes written in decimal,
+  for replacements without a digest, when every field of both versions lies within a C
+  `int`. Beyond it the model follows the C code and disagrees with the specification: a
+  field above `INT_MAX` reads as -1, so that a node at (0, 0, 0) refuses a replacement at
+  (0, 2147483648, 0). This is not proved but tested: the differential tests include such
+  cases, and Pacemaker agrees with the model on them;
+- beyond the documentation: a replacement with the same version is applied
+  (`replaceCheck_same`); when `num_updates` of the current version is not `INT_MAX`, a
+  patchset passes the version check exactly when its version of deletions is the current
+  version and some field of its version of additions is greater than that of deletions
+  (`patchVersionCheck_ok_iff`). The current version reads absent and negative fields as 0,
+  an absent version of deletions is the current version, and an absent version of
+  additions is the current version with `num_updates` one higher. This is not the
+  lexicographic order: a patchset that lowers `epoch` from 5 to 4 and raises `num_updates`
+  passes. When `num_updates` is `INT_MAX` the model gives no answer
+  (`patchVersionCheck_overflow`), because the C code computes `num_updates + 1` in a
+  signed `int` on every check.
+
+**Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
+Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count
+100000`, 195,812 requests compared, all in agreement; 8,451 requests skipped, all of the
+check of a patchset (the overflow at `INT_MAX`, and format 1 patchsets that pass the check,
+whose body is not modeled). <!-- inv {"C-0081": {"params.seed": 0, "params.count": 100000,
+"result.compared": 195812, "result.disagree": 0, "result.skipped": 8451}} --> The requests
+cover every pair of versions of a replacement with fields from 0 to 2, attribute values
+around what `crm_element_value_int` reads (absent, empty, negative, the bounds of `int` and
+`long long`, trailing text, no digits) in every field, patchsets of every format (absent,
+1, 2, unknown, invalid) with their versions absent or present, and random versions that
+differ in one field, often by one. The harness puts the versions where Pacemaker looks for
+them, so which element of a patchset Pacemaker reads them from is not compared, only what
+it reads; and since format 1 patchsets that pass the check are skipped, the comparison
+cannot tell format 1 from format 2 among the patchsets that pass.
+
+Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
+format 1 patchsets that pass the check, patchsets applied without the version check,
+`num_updates` at `INT_MAX` in the check of a patchset, strings that are not ASCII or contain
+NUL, replacing a section or by XPath, and the use of the checks among nodes.
 
 ### The attribute manager (`daemons/attrd/`)
 
