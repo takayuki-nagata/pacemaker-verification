@@ -14,7 +14,17 @@ line that goes wrong on its own is found; that line gets the answer `{"fault": .
 the lines of the batch that did not fault are run together once more; if that run goes
 wrong as well (state shared between lines, a fault at exit), or if no line faulted at all
 (also a flaky failure), the batch's failure is kept in `Summary.unattributed`: it is not a
-disagreement of any request, but a run with one is not a clean run. Not caught at all: a
+disagreement of any request, but a run with one is not a clean run. A run of the oracle
+that does not end within the timeout (one for the whole run, whatever its number of lines)
+is killed with what it started and has gone wrong like any other (its fault says
+`"timeout"`). When a run goes wrong before any has gone right, the oracle is first run with
+no lines at all; if that goes wrong too, the oracle fails whatever it is given (a wrong
+ASAN_OPTIONS, a harness that does not start or hangs), and the driver stops with
+`OracleBrokenError` instead of bisecting every line at two runs each. An oracle that starts
+and ends cleanly but goes wrong on every line is still bisected to the end. Only the first
+`FAULT_BODIES` faults keep what
+the oracle wrote; later ones keep the exit status alone, with `"elided": true`, so that an
+implementation bug hit by thousands of requests does not fill the report. Not caught at all: a
 line that answers twice in a run with one that does not answer. The count comes out right
 and the answers in between are shifted, which shows as disagreements on the wrong requests
 unless the shifted answers happen to be equal.
@@ -31,12 +41,17 @@ Outcome of a request:
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 BATCH = 10000
+ORACLE_TIMEOUT = 60.0  # seconds a run of the oracle may take
+FAULT_BODIES = 100  # faults that keep what the oracle wrote
+KILL_GRACE = 10.0  # seconds to collect the output of a run killed for its timeout
 
 
 @dataclass
@@ -111,20 +126,39 @@ class Output:
     returncode: int
     stdout: str
     stderr: str
+    timeout: float | None = None  # the timeout, where the run was killed for exceeding it
 
 
-def execute(cmd: Sequence[str], lines: Sequence[str], env: Mapping[str, str] | None = None) -> Output:
-    """Feed lines to a program and collect what it wrote."""
-    proc = subprocess.run(
+def execute(cmd: Sequence[str], lines: Sequence[str], env: Mapping[str, str] | None = None,
+            timeout: float | None = None) -> Output:
+    """Feed lines to a program and collect what it wrote; a run that exceeds `timeout`
+    seconds is killed, with the processes it started (its own session), and keeps what it
+    wrote until then."""
+    with subprocess.Popen(
         list(cmd),
-        input="".join(line + "\n" for line in lines),
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         errors="surrogateescape",
-        check=False,
         env=None if env is None else dict(env),
-    )
-    return Output(proc.returncode, proc.stdout, proc.stderr)
+        start_new_session=True,
+    ) as proc:
+        data = "".join(line + "\n" for line in lines)
+        try:
+            stdout, stderr = proc.communicate(data, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                stdout, stderr = proc.communicate(timeout=KILL_GRACE)
+            except subprocess.TimeoutExpired:  # a process that left the session holds the pipes
+                proc.wait()
+                stdout, stderr = "", ""
+            return Output(proc.returncode, stdout, stderr, timeout)
+        except BaseException:  # an interrupt (the session no longer gets the terminal's)
+            os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    return Output(proc.returncode, stdout, stderr)
 
 
 def parse(stdout: str) -> list[object]:
@@ -150,10 +184,31 @@ def run_lines(cmd: Sequence[str], lines: Sequence[str]) -> list[object]:
 FAULT_TEXT = 2000  # characters kept of each stream of a fault
 
 
-def fault(out: Output) -> dict[str, object]:
-    """The answer of a line that went wrong on its own."""
-    return {"fault": {"returncode": out.returncode, "stdout": out.stdout[-FAULT_TEXT:],
-                      "stderr": out.stderr[-FAULT_TEXT:]}}
+class OracleBrokenError(Exception):
+    """The oracle went wrong with no lines to answer (see the module's docstring)."""
+
+    def __init__(self, first: dict[str, object]) -> None:
+        super().__init__(f"the oracle goes wrong even with no lines to answer: {first}")
+        self.first = first
+
+
+@dataclass
+class OracleRuns:
+    """What the driver keeps across the oracle's runs of one differential test."""
+    clean: int = 0  # runs that went right
+    faults: int = 0  # faults made, of lines and unattributed
+
+    def fault(self, out: Output) -> dict[str, object]:
+        """The fault of a run that went wrong."""
+        body: dict[str, object] = {"returncode": out.returncode}
+        if out.timeout is not None:
+            body["timeout"] = out.timeout
+        if self.faults < FAULT_BODIES:
+            body.update(stdout=out.stdout[-FAULT_TEXT:], stderr=out.stderr[-FAULT_TEXT:])
+        else:
+            body["elided"] = True
+        self.faults += 1
+        return {"fault": body}
 
 
 def is_fault(answer: object) -> bool:
@@ -164,47 +219,63 @@ def clean_answers(out: Output, count: int) -> list[object] | None:
     """The answers of a run that went right (exit status 0, nothing on standard error, one
     JSON answer per line), or None."""
     answers = parse(out.stdout)
-    if (out.returncode == 0 and not out.stderr and len(answers) == count
+    if (out.returncode == 0 and out.timeout is None and not out.stderr and len(answers) == count
             and not any(isinstance(a, dict) and set(a) == {"unparsable"} for a in answers)):
         return answers
     return None
 
 
+def _clean(runs: OracleRuns, out: Output, count: int) -> list[object] | None:
+    answers = clean_answers(out, count)
+    if answers is not None:
+        runs.clean += 1
+    return answers
+
+
 def bisect(cmd: Sequence[str], lines: Sequence[str], env: Mapping[str, str] | None,
-           out: Output) -> list[object]:
+           out: Output, timeout: float | None = None, runs: OracleRuns | None = None) -> list[object]:
     """The answers to lines whose run `out` went wrong, with a fault for each line that goes
     wrong on its own."""
+    runs = OracleRuns() if runs is None else runs
     if len(lines) == 1:
-        return [fault(out)]
+        return [runs.fault(out)]
     answers: list[object] = []
     for half in (lines[: len(lines) // 2], lines[len(lines) // 2:]):
-        half_out = execute(cmd, half, env)
-        ok = clean_answers(half_out, len(half))
-        answers += ok if ok is not None else bisect(cmd, half, env, half_out)
+        half_out = execute(cmd, half, env, timeout)
+        ok = _clean(runs, half_out, len(half))
+        answers += ok if ok is not None else bisect(cmd, half, env, half_out, timeout, runs)
     return answers
 
 
 def oracle_lines(cmd: Sequence[str], lines: Sequence[str], env: Mapping[str, str] | None = None,
-                 unattributed: list[dict[str, object]] | None = None) -> list[object]:
+                 unattributed: list[dict[str, object]] | None = None,
+                 timeout: float | None = ORACLE_TIMEOUT,
+                 runs: OracleRuns | None = None) -> list[object]:
     """The oracle's answer to each line, with `{"fault": ...}` for each line whose run went
     wrong on its own (see the module's docstring). Always one answer per line. When the run
     went wrong, the lines that did not fault are run once more together; if that run goes
-    wrong too (or no line faulted), it is appended to `unattributed` as a fault."""
+    wrong too (or no line faulted), it is appended to `unattributed` as a fault. `runs`
+    carries the counts of earlier calls of the same test. Raises OracleBrokenError."""
     if not lines:
         return []
-    out = execute(cmd, lines, env)
-    ok = clean_answers(out, len(lines))
+    runs = OracleRuns() if runs is None else runs
+    out = execute(cmd, lines, env, timeout)
+    ok = _clean(runs, out, len(lines))
     if ok is not None:
         return ok
-    answers = bisect(cmd, lines, env, out)
+    if runs.clean == 0:
+        empty = execute(cmd, [], env, timeout)
+        if _clean(runs, empty, 0) is None:
+            raise OracleBrokenError(runs.fault(empty))
+    answers = bisect(cmd, lines, env, out, timeout, runs)
     if unattributed is not None:
         rest = [line for line, a in zip(lines, answers, strict=True) if not is_fault(a)]
         if len(rest) == len(lines):
-            unattributed.append(fault(out))
+            unattributed.append(runs.fault(out))
         elif rest:
-            again = execute(cmd, rest, env)
-            if clean_answers(again, len(rest)) is None:
-                unattributed.append(fault(again))
+            again = execute(cmd, rest, env, timeout)
+            if _clean(runs, again, len(rest)) is None:
+                unattributed.append(runs.fault(again))
     return answers
 
 
@@ -216,10 +287,12 @@ def run(
     batch: int = BATCH,
     normalize: Normalize | None = None,
     oracle_env: Mapping[str, str] | None = None,
+    oracle_timeout: float | None = ORACLE_TIMEOUT,
 ) -> Summary:
     """Run the requests through both programs in batches and compare the answers: the
-    model first, then the oracle on the requests the model supports."""
+    model first, then the oracle on the requests the model supports. Raises OracleBrokenError."""
     summary = Summary()
+    runs = OracleRuns()
     pending: list[dict[str, Any]] = []
 
     def flush() -> None:
@@ -231,7 +304,7 @@ def run(
         supported = [i for i, m in enumerate(model) if not (isinstance(m, dict) and set(m) == {"unsupported"})]
         unattributed: list[dict[str, object]] = []
         answers = oracle_lines(oracle_cmd, [to_oracle(pending[i]) for i in supported], oracle_env,
-                               unattributed)
+                               unattributed, oracle_timeout, runs)
         oracle: list[object] = [None] * len(pending)  # what the oracle never saw is skipped
         for i, a in zip(supported, answers, strict=True):
             oracle[i] = a

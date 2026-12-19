@@ -9,7 +9,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -224,6 +227,102 @@ class OracleTest(unittest.TestCase):
         s = driver.run(MODEL, ORACLE, requests_of(["pair1", "pair2", "a", "b"]), line_of)
         self.assertEqual((s.agree, len(s.unattributed)), (4, 1))
 
+    def test_a_run_that_does_not_end_in_time_faults(self) -> None:
+        real = driver.execute
+
+        def execute(cmd: list[str], lines: list[str], env: Any = None,
+                    timeout: float | None = None) -> driver.Output:
+            if cmd == ORACLE:
+                self.assertEqual(timeout, 1.5)
+            if "hang" in lines:
+                return driver.Output(-9, "partial\n", "", timeout)
+            return real(cmd, lines, env)
+
+        with unittest.mock.patch.object(driver, "execute", side_effect=execute):
+            s = driver.run(MODEL, ORACLE, requests_of(["a", "hang", "b"]), line_of,
+                           oracle_timeout=1.5)
+        self.assertEqual((s.agree, [d.request["input"] for d in s.disagreements], s.unattributed),
+                         (2, ["hang"], []))
+        self.assertEqual(s.disagreements[0].oracle, {"fault": {
+            "returncode": -9, "timeout": 1.5, "stdout": "partial\n", "stderr": ""}})
+
+    def test_execute_kills_a_run_that_does_not_end_in_time_with_what_it_started(self) -> None:
+        # The child keeps the output pipe open: killing only the oracle would leave
+        # communicate() waiting for it. The timeout only bounds how long the test takes.
+        hang = [PY, "-I", "-c", (
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'])\n"
+            "print('part\\r\\nial', flush=True)\n"
+            "time.sleep(3600)\n")]
+        out = driver.execute(hang, [], timeout=5.0)
+        self.assertEqual((out.returncode, out.stdout, out.timeout), (-9, "part\nial\n", 5.0))
+        self.assertIsNone(driver.execute(ORACLE, ["a"]).timeout)
+
+    def test_execute_gives_up_on_the_output_of_a_process_that_left_the_session(self) -> None:
+        hang = [PY, "-I", "-c", (
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'],\n"
+            "                 start_new_session=True)\n"
+            "time.sleep(3600)\n")]
+        with unittest.mock.patch.object(driver, "KILL_GRACE", 0.5):
+            out = driver.execute(hang, [], timeout=3.0)
+        self.assertEqual((out.returncode, out.stdout, out.stderr, out.timeout), (-9, "", "", 3.0))
+
+    def test_execute_kills_the_oracle_when_interrupted(self) -> None:
+        with (unittest.mock.patch.object(subprocess.Popen, "communicate",
+                                         side_effect=KeyboardInterrupt),
+              unittest.mock.patch.object(os, "killpg") as killpg,
+              self.assertRaises(KeyboardInterrupt)):
+            driver.execute(ORACLE, ["a"])
+        self.assertEqual(killpg.call_args.args[1], signal.SIGKILL)
+
+    def test_an_oracle_that_goes_wrong_with_no_lines_stops_the_test(self) -> None:
+        broken = [PY, "-I", "-c", "import sys; sys.stdin.read(); sys.exit('bad ASAN_OPTIONS')"]
+        with self.assertRaises(driver.OracleBrokenError) as cm:
+            driver.run(MODEL, broken, requests_of([f"x{i}" for i in range(10)]), line_of)
+        self.assertEqual(cm.exception.first, {"fault": {
+            "returncode": 1, "stdout": "", "stderr": "bad ASAN_OPTIONS\n"}})
+        self.assertIn("no lines to answer", str(cm.exception))
+        talks = [PY, "-I", "-c", "import sys; sys.stdin.read(); print('hello')"]
+        with self.assertRaises(driver.OracleBrokenError):  # exit 0 is not enough
+            driver.run(MODEL, talks, requests_of(["x"]), line_of)
+
+    def test_an_oracle_that_goes_wrong_on_every_line_is_bisected(self) -> None:
+        s = driver.run(MODEL, ORACLE, requests_of(["exit"] * 5), line_of)
+        self.assertEqual((s.agree, len(s.disagreements), s.unattributed), (0, 5, []))
+
+    def test_the_oracle_is_tried_with_no_lines_once(self) -> None:
+        real = driver.execute
+        calls: list[list[str]] = []
+
+        def execute(cmd: list[str], lines: list[str], env: Any = None,
+                    timeout: float | None = None) -> driver.Output:
+            calls.append(list(lines))
+            return real(cmd, lines, env, timeout)
+
+        with unittest.mock.patch.object(driver, "execute", side_effect=execute):
+            driver.run(MODEL, ORACLE, requests_of(["exit", "exit", "a", "exit"]), line_of, batch=1)
+            self.assertEqual(calls.count([]), 1)  # the first run went wrong, none right yet
+            calls.clear()
+            driver.run(MODEL, ORACLE, requests_of(["a", "exit"]), line_of, batch=1)
+            self.assertEqual(calls.count([]), 0)  # a run went right first
+
+    def test_only_the_first_faults_keep_what_the_oracle_wrote(self) -> None:
+        with unittest.mock.patch.object(driver, "FAULT_BODIES", 2):
+            s = driver.run(MODEL, ORACLE, requests_of(["a", "exit", "exit", "exit", "b"]), line_of,
+                           batch=1)
+        self.assertEqual([d.oracle for d in s.disagreements], [
+            {"fault": {"returncode": 3, "stdout": "", "stderr": ""}},
+            {"fault": {"returncode": 3, "stdout": "", "stderr": ""}},
+            {"fault": {"returncode": 3, "elided": True}}])
+
+    def test_unattributed_faults_count_towards_the_bodies_kept(self) -> None:
+        with unittest.mock.patch.object(driver, "FAULT_BODIES", 1):
+            s = driver.run(MODEL, ORACLE, requests_of(["pair1", "pair2", "exit"]), line_of)
+        self.assertEqual(s.disagreements[0].oracle, {"fault": {"returncode": 3, "stdout": "",
+                                                               "stderr": ""}})
+        self.assertEqual(s.unattributed, [{"fault": {"returncode": 5, "elided": True}}])
+
     def test_oracle_lines_of_nothing_runs_nothing(self) -> None:
         self.assertEqual(driver.oracle_lines(["/nonexistent/oracle"], []), [])
 
@@ -292,6 +391,23 @@ class MainTest(unittest.TestCase):
             rc, record = self.main(body)
         self.assertEqual(rc, 1)
         self.assertFalse(record.exists())
+
+
+    def test_a_harness_that_never_goes_right_is_a_setup_error(self) -> None:
+        with unittest.mock.patch.object(run, "head_commit", side_effect=OSError):
+            rc, record = self.main("sys.stdin.read(); sys.exit(4)\n")
+        self.assertEqual(rc, 2)
+        self.assertFalse(record.exists())
+
+    def test_the_harness_timeout_reaches_the_driver(self) -> None:
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("model", "scores"):
+            self.stand_in(d, name, "for line in sys.stdin: print(json.dumps({'ok': 0}))\n")
+        with (unittest.mock.patch.object(driver, "run", wraps=driver.run) as spy,
+              contextlib.redirect_stdout(io.StringIO())):
+            rc = run.main(["scores", "--harness", str(d), "--model", str(d / "model"),
+                           "--count", "0", "--oracle-timeout", "7.5"])
+        self.assertEqual((rc, spy.call_args.kwargs["oracle_timeout"]), (0, 7.5))
 
 
 class CampaignTest(unittest.TestCase):

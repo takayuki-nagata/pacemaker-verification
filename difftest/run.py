@@ -3,14 +3,17 @@
 """Run a differential test of pcmk-model against Pacemaker.
 
     python3 -I difftest/run.py scores --harness <dir> [--seed N] [--count N] [--report FILE]
+                                      [--oracle-timeout S]
                                       [--campaign FILE [--commit SHA] [--image TAG]]
 
 `--harness` is the output directory of oracle/harness/build.sh (inside the oracle image).
-The harness runs with `ASAN_OPTIONS=detect_leaks=0` unless ASAN_OPTIONS is set.
+The harness runs with `ASAN_OPTIONS=detect_leaks=0` unless ASAN_OPTIONS is set; a run of it
+that takes longer than `--oracle-timeout` seconds is killed and goes wrong.
 The requests are the regression corpus (difftest/corpus/<subsystem>/*.jsonl), the generator's
 boundary cases and `--count` random requests of each operation from `--seed`. Exit status:
 0 when every compared request agrees, 1 on a disagreement or a run of the harness that went
-wrong with no request to blame (then no campaign is written), 2 on a usage or setup error.
+wrong with no request to blame (then no campaign is written), 2 on a usage or setup error
+(a harness that goes wrong on every run is one).
 
 `--campaign FILE` also writes the run as a campaign record (coverage/README.md) without an
 id, for `scripts/inventory add-campaign`. It names the commit that ran, which must be
@@ -123,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--count", type=int, default=1000, help="random requests per operation")
     ap.add_argument("--report", type=Path, help="write the disagreements here as JSON lines")
     ap.add_argument("--show", type=int, default=10, help="disagreements to print")
+    ap.add_argument("--oracle-timeout", type=float, default=driver.ORACLE_TIMEOUT,
+                    help="seconds a run of the harness may take (one run answers up to "
+                    f"{driver.BATCH} requests)")
     ap.add_argument("--campaign", type=Path, help="write a campaign record of the run here")
     ap.add_argument("--commit", help="commit that runs, where git cannot tell (with --campaign)")
     ap.add_argument("--image", help="oracle image tag to record (with --campaign)")
@@ -143,8 +149,13 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     requests = itertools.chain(corpus(args.subsystem), module.requests(args.seed, args.count))
-    summary = driver.run([args.model], [str(harness)], requests, module.to_oracle,
-                         normalize=getattr(module, "normalize", None), oracle_env=oracle_env())
+    try:
+        summary = driver.run([args.model], [str(harness)], requests, module.to_oracle,
+                             normalize=getattr(module, "normalize", None), oracle_env=oracle_env(),
+                             oracle_timeout=args.oracle_timeout)
+    except driver.OracleBrokenError as e:
+        print(f"difftest: {e}", file=sys.stderr)
+        return 2
 
     print(
         f"difftest {args.subsystem}: seed {args.seed}, count {args.count}: "
