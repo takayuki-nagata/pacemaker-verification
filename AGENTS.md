@@ -51,7 +51,8 @@ PcmkVerif/Proofs/   theorems: Model satisfies Spec
 PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
 PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
 spec.lock           pretty-printed statements of every Spec declaration
-scripts/            checks and setup (see "Checks")
+scripts/            checks and setup (see "Checks"), and development tools: the inventory,
+                    fork_issue.py, spacetime.py (a test bed run as a space-time diagram)
 scripts/lean/       Lean meta-programs: CheckEnv.lean, SpecLock.lean
 tests/scripts/      unit tests of the Python checks, the difftest driver and the test bed
 tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests,
@@ -98,6 +99,8 @@ level of the work tree, and their caches are under `.lake/`. The inventory
 (`scripts/inventory/`) and `scripts/fork_issue.py` are development tools too: they read
 structured input with libraries of that group (jsonschema, markdown-it-py, tree-sitter)
 rather than with regular expressions, and run as `uv run --locked --group dev python ...`.
+So is `scripts/spacetime.py`, which draws a run of the test bed as a space-time diagram for
+triage with Plotly; no code of the test bed, the difftest driver or the hooks imports it.
 
 The Python of `scripts/`, `difftest/`, `explore/`, `testbed/` and `tests/` is one set of
 packages rooted at the top level of the repository: modules import each other as `from

@@ -36,6 +36,7 @@ FLOORS = {
     "scripts/inventory/refs.py": 96,
     "scripts/inventory/report.py": 100,
     "scripts/inventory/schema.py": 100,
+    "scripts/spacetime.py": 97,
     "testbed/checks.py": 99,
     "testbed/logcat.py": 100,
     "testbed/reduce_attrd.py": 97,

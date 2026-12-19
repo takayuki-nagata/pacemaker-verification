@@ -16,6 +16,7 @@ ENTRY_POINTS = [
     "scripts/check_mutants.py",
     "scripts/fork_issue.py",
     "scripts/inventory",  # a package with __main__.py
+    "scripts/spacetime.py",
     "difftest/run.py",
     "explore/run.py",
     "testbed/run.py",

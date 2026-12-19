@@ -21,6 +21,7 @@ dev = [
     "markdown-it-py>=4.3.0",
     "mutmut>=3.3",
     "mypy>=1.18",
+    "plotly>=7.2.0",
     "pytest>=8.4",
     "ruff>=0.14",
     "shellcheck-py>=0.11.0.1",
@@ -55,6 +56,11 @@ strict = true
 files = ["scripts", "difftest", "explore", "testbed", "tests"]
 cache_dir = ".lake/mypy-cache"
 exclude = ["^upstream/", "^\\.lake/", "^mutants/"]
+
+# Plotly ships no type information (no py.typed, no stubs): scripts/spacetime.py uses it as Any.
+[[tool.mypy.overrides]]
+module = ["plotly", "plotly.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

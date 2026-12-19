@@ -379,6 +379,15 @@ more, across nodes; it accepts only with a run of the model that a replay checke
 `--campaign` the runs are recorded as a `trace` campaign (coverage/README.md). A rejected
 run is either a finding or an error of the model (`trace/corpus/`).
 
+To triage a run, `uv run --locked --group dev python scripts/spacetime.py RUN_DIR` draws it
+as a space-time diagram (`spacetime.html` in the run's directory, one file that opens
+offline): a column per node, the observations of the trace, an arrow for every message from
+the line that queued it to each line that received it, and the faults as bands. For a
+rejected or inconclusive run it marks where the validator stopped (from `validate.out.json`)
+and sums up the model's state there, provided `trace.json` equals the trace the reducer makes
+now; otherwise it marks nothing and says why. It is a development tool (Plotly, from the
+`dev` group) and does not run the validator.
+
 ## Layout
 
 - `run.py`: the driver.

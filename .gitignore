@@ -7,6 +7,8 @@ __pycache__/
 # tools' caches are under .lake/
 /.venv/
 /mutants/
+# scripts/spacetime.py's diagram, written into a run's directory by default
+spacetime.html
 # Editors and OS
 *~
 *.swp
