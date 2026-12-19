@@ -526,6 +526,51 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
   | .deliver _ | .order _ | .boot .. | .update .. | .updateBoth .. | .updateDelay .. => true
 
+/-- The `k`-th (from 0) delivery among `os`: an observation of a message's arrival
+(`delivered`) or of a peer that joined or left (`peer`).
+
+upstream: none (the monitor of trace validation) -/
+def nthDelivery : Nat → List Timed → Option (Obs (Option String))
+  | _, [] => none
+  | k, o :: os =>
+    if o.obs matches .delivered .. || o.obs matches .peer .. then
+      match k with
+      | 0 => some o.obs
+      | k + 1 => nthDelivery k os
+    else nthDelivery k os
+
+/-- The `k`-th (from 0) delivery of sequence `j` that the monitor has not consumed yet
+(`nthDelivery`).
+
+upstream: none (the monitor of trace validation) -/
+def Config.delivery (tr : Trace) (c : Config) (j k : Nat) : Option (Obs (Option String)) :=
+  nthDelivery k ((tr.seqs.getD j []).drop (c.pos.getD j 0))
+
+/-- How much the search should prefer the transition `e` from `s` to `t` (`Validator.rank`):
+corosync ordering a message (`order`) that, for every node whose inbox it reaches, is the
+delivery the trace shows that node making next after those already in its inbox ranks 2, one
+that is not for some node 0, and any other transition 1. A node whose trace shows no further
+delivery does not count against an ordering, and one that reaches no inbox (a message to a
+node outside the sender's part) ranks 2. The trace does not show when a message was ordered,
+only where it arrives; ordering first the message that some node shows arriving later than
+another one sends the search far down a path the trace refutes only when that node takes the
+delivery. This is a guess, as a message may also be lost at a change of membership before
+the node takes it: the rank only orders the search.
+
+upstream: none (the monitor of trace validation) -/
+def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
+  match e.action with
+  | .order _ =>
+    let fits := (List.range tr.nodes).all fun j =>
+      let k := (s.node j).inbox.length
+      if (t.node j).inbox.length ≤ k then true
+      else match (t.node j).inbox.getLast?, c.delivery tr j k with
+        | some (.msg src m _), some (.delivered p kind) => p == src && kind == m.kind
+        | some (.msg ..), some _ => false
+        | _, _ => true
+    if fits then 2 else 0
+  | _ => 1
+
 /-- The cluster within bounds `b` (`next`), monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
@@ -538,6 +583,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   skip c s := c.queries tr s ++ c.idleFaults tr s
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
   progress c := c.pos.foldl (· + ·) 0
+  rank c s e t := c.rank tr s e t
 
 /-- The validator of a trace: the cluster within the trace's bounds (computed once, as they
 read the whole trace), monitored.

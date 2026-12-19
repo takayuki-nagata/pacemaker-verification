@@ -483,3 +483,55 @@ def gone (o : List (Obs (Option String))) : String × Bool :=
 -- A client that gave up got no answer; one whose timer expired got a failure.
 #guard (gen b7 unconfirmed (.giveUp 0 1)).map (·.1.acks) == [[]]
 #guard (gen b7 unconfirmed (.timeout 0 1)).map (·.1.acks) == [[(1, false)]]
+
+-- The rank of the search: of two votes waiting to be ordered, the one that every node shows
+-- arriving next ranks 2, the other 0; a transition that is not an ordering ranks 1.
+def twoVotes : State :=
+  let s := initial { nodes := 2 }
+  (s.setNode 0 { s.node 0 with outbox := [(none, .vote 1)] }).setNode 1
+    { s.node 1 with outbox := [(none, .vote 1)] }
+def votesTrace : Trace :=
+  { nodes := 2, attrs := 0, protocol := "5",
+    seqs := [[{ t := 1, obs := .delivered 1 .vote }, { t := 2, obs := .delivered 0 .vote }],
+             [{ t := 1, obs := .delivered 1 .vote }, { t := 2, obs := .delivered 0 .vote }], []] }
+def rankOf (s : State) (k : Kind) : List Nat :=
+  (gen { nodes := 2 } s k).map fun (e, t) => votesTrace.start.2.rank votesTrace s e t
+#guard rankOf twoVotes (.order 1) == [2]
+#guard rankOf twoVotes (.order 0) == [0]
+-- Once node 1's vote is in the inboxes, node 0's comes next.
+#guard rankOf (twoVotes.order 1) (.order 0) == [2]
+#guard (rankOf (twoVotes.order 1) (.deliver 0)).all (· == 1)
+#guard !(rankOf (twoVotes.order 1) (.deliver 0)).isEmpty
+-- The validator ranks with it.
+#guard (gen { nodes := 2 } twoVotes (.order 1) ++ gen { nodes := 2 } twoVotes (.order 0)).map
+  (fun (e, t) => (validator votesTrace).rank votesTrace.start.2 twoVotes e t) == [2, 0]
+-- A peer's change that comes first in a node's trace is not a message: ordering ranks 0.
+def peerTrace : Trace :=
+  withSeq votesTrace 1 fun os => { t := 0, obs := .peer 0 true } :: os
+#guard (gen { nodes := 2 } twoVotes (.order 1)).map
+  (fun (e, t) => peerTrace.start.2.rank peerTrace twoVotes e t) == [0]
+-- A message to node 1 that node 1 does not show arriving next ranks 0, and one to a node
+-- outside the part, which reaches no inbox, ranks 2.
+def direct (dest : NodeId) : State :=
+  twoVotes.setNode 0 { twoVotes.node 0 with outbox := [(some dest, .vote 1)] }
+#guard (gen { nodes := 2 } (direct 1) (.order 0)).map
+  (fun (e, t) => votesTrace.start.2.rank votesTrace (direct 1) e t) == [0]
+#guard (gen { nodes := 2 } { direct 1 with parts := [[0], [1]] } (.order 0)).map
+  (fun (e, t) => votesTrace.start.2.rank votesTrace { direct 1 with parts := [[0], [1]] } e t)
+  == [2]
+-- The rank orders the search only: the verdicts are those of a search that ranks every
+-- transition alike.
+def verdictUnranked (tr : Trace) : String :=
+  let (s, c) := tr.start
+  match search { validator tr with rank := fun _ _ _ _ => 0 } s c 100000 with
+  | .accepted .. => "accepted"
+  | .rejected .. => "rejected"
+  | .inconclusive .. => "inconclusive"
+def rankCases : List Trace :=
+  [tr2, tr3, tr4, tr5, tr6, tr7, tr8,
+   withSeq tr6 0 (fun os => os.filter (·.obs != .delay 1 3)),
+   withSeq tr7 0 (fun os => os.reverse)]
+#guard rankCases.all fun tr => (verdict tr).1 == verdictUnranked tr
+#guard (rankCases.map fun tr => (verdict tr).1) ==
+  ["accepted", "accepted", "accepted", "accepted", "accepted", "accepted", "accepted",
+   "rejected", "rejected"]
