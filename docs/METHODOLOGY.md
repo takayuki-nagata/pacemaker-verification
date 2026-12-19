@@ -122,8 +122,9 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   CPU times is free. An attribute manager that is killed, or whose node crashes, in the
   middle of a step logs only the first lines of it: when such a kill or crash follows within
   a second, the monitor lets the trace stop after any of the step's lines but the last (after
-  the first, at least), though the model's step still sends all it would have sent. In a trial at commit `398fc6d`, one run of each scenario of the trace
-  campaigns `C-0033` to `C-0039` below (seed 200) was validated again, intact and with one observation removed
+  the first, at least), and then takes no line of that node until the kill or crash, though
+  the model's step still sends all it would have sent. In a trial at commit `398fc6d`, one
+  run of each scenario of the trace campaigns `C-0033` to `C-0039` below (seed 200) was validated again, intact and with one observation removed
   (up to three of each kind) or altered (up to three of each of nine kinds), with a limit of
   200,000 configurations: at that commit, each of the 20 runs of those campaigns is accepted
   within 188,744. The four intact traces were accepted. Of 267 changed traces (200 removals,
@@ -467,19 +468,42 @@ within 5,463 configurations. Of five new runs at that commit (seeds 500 to 504, 
 four were accepted within 5,303 configurations, and the search for the fifth reached its limit of
 300,000 without a verdict: there, an attribute manager was fenced after it logged that it was
 sending its protocol version to itself and before it queued the message, while the model takes the
-two as one step (the protocol note and the send together), so it is not expected to have a run that
-matches. So no trace validation of `attrd-faults` with the messages is recorded yet. These trial
-validations are not campaigns: they judge the search and the model, not Pacemaker. Runs made earlier
+two as one step (the protocol note and the send together), so it was not expected to have a run that
+matches. These trial validations are not campaigns: they judge the search and the model, not
+Pacemaker. Runs made earlier
 at commit `deed42f`, with other seeds, showed that the reducer could not tell which process of a
 restarted attribute manager had sent a message; they were used to correct it (commit `4a1e178`) and
 are not recorded either.
+
+Two changes followed. A step with undefined behaviour (F-0002) no longer stops the attribute
+manager at once: its process stays in the group until it exits in a later step (commit
+`5b076e7`). A run of `attrd-wait-cluster` with the messages, made only to tune the model,
+needed it: an attribute manager lived on for a few hundred milliseconds after F-0002, and a
+node whose manager started meanwhile saw it join and leave. And the monitor lets a crash or
+a kill cut off the step it interrupts (commit `77d2c73`; see the trusted base above), and
+with it the search for that fifth run accepted it within 5,008 configurations. With both
+changes, the trial of altered traces above, on the runs of `attrd-basic` and `attrd-faults`
+(172 traces, with the limit of 200,000 configurations), gave each the same verdict as
+before. Neither run is recorded.
+
+**Tested** also at commit `77d2c73` (image `c3b9afde49ea`), with the messages in the traces,
+on runs made at that commit with seeds not used before (505 to 509):
+
+- `attrd-faults`: 5 of 5 runs accepted, within 5,418 configurations.
+  <!-- inv {"C-0078": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `attrd-wait-cluster`: 5 of 5, within 18,764.
+  <!-- inv {"C-0079": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+
+Every run of `attrd-wait-cluster` had attribute managers that crashed by F-0002 and started
+again; two also had a client answered before a peer rebooted after fencing had the value
+(F-0005).
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 
 ### The cluster on the test bed (`testbed/`)
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
-`C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` and `C-0075` in
+`C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -617,7 +641,23 @@ Campaign `C-0075` (commit `291c437`, same image) is the external checks of the
   and the other nodes kept those (by F-0003, they ignore node1's broadcast of its own).
   <!-- inv {"C-0075": {"params.runs": 5, "result.passed": 2, "result.failed": 3}} -->
 
-The failures were triaged, and every failure in these twenty-two campaigns is accounted for:
+Campaigns `C-0076` and `C-0077` (commit `77d2c73`, same image) are the external checks of the
+runs of `C-0078` and `C-0079`:
+
+- `attrd-faults`: 2 failed, each only `attrd-converge` (F-0003): on node3, its own value of a
+  reboot attribute stayed empty while the other nodes held one (`local value '(unset)' takes
+  priority`).
+  <!-- inv {"C-0076": {"params.runs": 5, "result.passed": 3, "result.failed": 2}} -->
+- `attrd-wait-cluster`: all failed `crash` and `sanitizer` (F-0002), and 2 also
+  `wait-cluster-stable` (F-0005): a node answered a client before it had the protocol version
+  of a peer rebooted after fencing. 3 also failed `bad-news`: in each, a controller that had
+  become the DC could not reach its crashed attribute manager and exited, and pacemakerd
+  stopped its node, as F-0002 describes. In two of them the test bed fenced that node and it
+  came back; in the third, the same happened to both nodes of the part that kept quorum,
+  which failed also `attrd-converge`, `cib-agree`, `quiesce` and `single-dc`.
+  <!-- inv {"C-0077": {"params.runs": 5, "result.passed": 0, "result.failed": 5}} -->
+
+The failures were triaged, and every failure in these twenty-four campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -645,8 +685,9 @@ The failures were triaged, and every failure in these twenty-two campaigns is ac
 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails
 on F-0004 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached
 its goal: its only failures, in `C-0005`, were problems of the test bed. `cluster/faults`
-has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`).
-`cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
+has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`,
+`C-0076`). `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`, `C-0077`) and
+F-0005 (`C-0077`), and
 `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`). `cluster/attrd-rejoin`
 fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003
 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`) and F-0010
@@ -654,8 +695,9 @@ fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-000
 `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). Among the test bed's
 campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every
-campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, for `crash-reboot` also
-`C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062` and `C-0074`, for `delay` `C-0062`,
+campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, for
+`crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074` and
+`C-0077`, for `delay` `C-0062`,
 `C-0063`, `C-0069` and `C-0074`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
 
 ## What is not covered

@@ -1,0 +1,43 @@
+{
+  "id": "C-0077",
+  "date": "2026-12-19",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/attrd-wait-cluster"
+  ],
+  "commit": "77d2c735212ae724d53e479066feff1d44ae9674",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "attrd-wait-cluster",
+    "faults": [
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-update"
+    ],
+    "runs": 5,
+    "seeds": [
+      505,
+      506,
+      507,
+      508,
+      509
+    ]
+  },
+  "result": {
+    "events": 601180,
+    "passed": 0,
+    "failed": 5
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0002"
+    },
+    {
+      "finding": "F-0005"
+    }
+  ]
+}

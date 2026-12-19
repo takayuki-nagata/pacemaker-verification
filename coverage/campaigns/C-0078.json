@@ -1,0 +1,50 @@
+{
+  "id": "C-0078",
+  "date": "2026-12-19",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-faults"
+  ],
+  "commit": "77d2c735212ae724d53e479066feff1d44ae9674",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 5,
+    "seeds": [
+      505,
+      506,
+      507,
+      508,
+      509
+    ],
+    "testbed_commits": [
+      "77d2c735212ae724d53e479066feff1d44ae9674"
+    ],
+    "max_configs": 2000000
+  },
+  "result": {
+    "events": 336129,
+    "observations": 34335,
+    "accepted": 5,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}
