@@ -535,3 +535,30 @@ def rankCases : List Trace :=
 #guard (rankCases.map fun tr => (verdict tr).1) ==
   ["accepted", "accepted", "accepted", "accepted", "accepted", "accepted", "accepted",
    "rejected", "rejected"]
+
+/-- A step with undefined behaviour (F-0002): node 1's client waits for the cluster sync point,
+node 0's manager is killed before it confirms, and node 1 fails as it processes the loss. Its
+process stays in the group while node 0's manager starts again, which sees node 1 join, then
+leave as the failed process exits. -/
+def b9 : Bounds := { nodes := 2, clientOps := 1, daemonCrash := 1 }
+def run9 : List (List (Nat × Obs (Option Val))) := follow b9 (initialDown b9)
+  (aloneSteps ++ joinSteps ++
+   [(· matches .update 1 1 1 (some _) (some .cluster)), (· matches .deliver 1),
+    (· matches .daemonCrash 0), (· matches .deliver 1), (· matches .deliver 1),
+    (· matches .boot 0 [1]), (· matches .exit 1), (· matches .connect 0), (· matches .start 0),
+    (· matches .deliver 0), (· matches .deliver 0)])
+def tr9 : Trace := traceOf b9 run9
+
+#guard run9.length == 28
+#guard (tr9.seqs.getD 1 []).getLast?.map (·.obs) == some (.voteStarted 1)
+#guard (((tr9.seqs.getD 0 []).filter (·.obs matches .peer 1 _)).map (·.obs)).reverse.take 2 ==
+  [.peer 1 false, .peer 1 true]
+#guard (tr9.seqs.getD 0 []).any fun o => o.obs == .peer 1 true && o.t ≥ 200
+#guard verdict tr9 == ("accepted", true)
+-- The failed manager takes no further step: nothing it logs after it is explained.
+#guard verdict (withSeq tr9 1 fun os => os ++ [{ t := 1000, obs := .peer 0 true }])
+  == ("rejected", false)
+-- Node 0's new manager, which starts with node 1 in the group, cannot see it leave without
+-- seeing it join first.
+#guard verdict (withSeq tr9 0 fun os => os.filter fun o => !(o.obs == .peer 1 true && o.t ≥ 200))
+  == ("rejected", false)

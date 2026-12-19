@@ -237,6 +237,7 @@ def kindJson : Kind → Json
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
   | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
   | .daemonCrash n => Json.mkObj [("event", "daemon-crash"), ("node", toJson n)]
+  | .exit n => Json.mkObj [("event", "exit"), ("node", toJson n)]
 
 /-- The events of the run a witness replays with the validator `v` (without checking it). -/
 def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json

@@ -276,7 +276,7 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .updateBoth n a h v d w => (n, .client id a h v w (.both d) writer) :: notes n
   | .updateDelay n a h d w => (n, .client id a h none w (.delay d) writer) :: notes n
   | .timeout n _ | .giveUp n _ | .electionTimeout n | .dampen n _ | .connect n | .start n => notes n
-  | .order _ | .boot .. => []
+  | .order _ | .boot .. | .exit _ => []
   | .crash n => [(driver, .crash n)]
   | .daemonCrash n => [(driver, .daemonCrash n)]
   | .hang n => [(driver, .hang n)]
@@ -524,7 +524,7 @@ def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
   | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
   | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
-  | .deliver _ | .order _ | .boot .. | .update .. | .updateBoth .. | .updateDelay .. => true
+  | .deliver _ | .order _ | .boot .. | .exit _ | .update .. | .updateBoth .. | .updateDelay .. => true
 
 /-- The `k`-th (from 0) delivery among `os`: an observation of a message's arrival
 (`delivered`) or of a peer that joined or left (`peer`).

@@ -220,7 +220,9 @@ structure Expected where
 state), or is down; or whether its attribute manager is starting: it has joined the process
 group (`joining`), and has then sent its protocol version to itself (`connected`), but does
 not process deliveries yet (its main loop has not started), while the members may already
-send to it.
+send to it; or whether its attribute manager has met undefined behaviour and is ending
+(`failed`): it has lost its state and takes no step, but its process is still a member of the
+group until it exits.
 
 upstream: none (the fault model of docs/METHODOLOGY.md) -/
 inductive Status where
@@ -229,6 +231,7 @@ inductive Status where
   | down
   | joining
   | connected
+  | failed
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The state of one node's attribute manager, and what corosync has delivered to it but

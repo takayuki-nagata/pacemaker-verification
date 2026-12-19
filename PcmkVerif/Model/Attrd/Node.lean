@@ -279,8 +279,8 @@ are integers stored as pointers (`GINT_TO_POINTER`): whenever the table is not e
 dereferences a call ID as an address, which is undefined behaviour (finding F-0002). The
 model records that (`Out.ub`) and, for completeness of this function, goes on as the code
 means to, with the call IDs themselves; but the cluster (`State.run`) discards what the node
-did in that step, except for what it logged before, and stops its daemon instead (to start
-again later), as the crash this most likely is. -/
+did in that step, except for what it logged before, and its daemon fails instead
+(`Status.failed`, to exit and start again later), as the crash this most likely is. -/
 def doNotExpectFromPeer (host : NodeId) : M Unit := do
   let callids := (← get).node.expected.map (·.callid)
   unless callids.isEmpty do modify fun c => { c with out.ub := true }

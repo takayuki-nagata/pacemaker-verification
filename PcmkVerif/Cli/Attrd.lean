@@ -85,6 +85,7 @@ def actionJson : Action → Json
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
   | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
   | .daemonCrash n => Json.mkObj [("event", "daemon-crash"), ("node", toJson n)]
+  | .exit n => Json.mkObj [("event", "exit"), ("node", toJson n)]
 
 instance : ToJson Event where
   toJson e := (actionJson e.action).mergeObj (Json.mkObj ([("answers", Json.arr (e.acks.map
@@ -98,7 +99,7 @@ def electionName : Election → String
 
 def statusName : Status → String
   | .running => "running" | .hung => "hung" | .down => "down" | .joining => "joining"
-  | .connected => "connected"
+  | .connected => "connected" | .failed => "failed"
 
 instance : ToJson State where
   toJson s := Json.mkObj [

@@ -36,7 +36,8 @@ them (`handleElectionOp`). Which of two candidates beats the other is a choice o
 that counts the vote (`Event.choice`, see `Ctx`), so the model has the runs of every
 comparison, and more. An election in which a vote stays away ends with its timeout (120 s):
 in the model (`electionTimeout`), only when the running nodes have nothing left to process
-or to order and no node is starting, which assumes that they need less time than that. Left
+or to order and no node is starting or failed, which assumes that they need less time than
+that. Left
 out: a timeout just after a message was sent that is still under way (the states this leads
 to are mostly those of taking the timeout first, but a trace of such a run is rejected).
 
@@ -53,11 +54,15 @@ direct message to itself that `connect` sends and the broadcast of `start` may c
 the members' answers to its joining, and until it starts it processes nothing. Joining any
 part over-approximates: after a crash of its attribute manager alone, its node is still in
 corosync, and it can only join the part of its node. Left out: a node that hangs while its
-attribute manager starts. A node hangs and resumes (`hang`, `resume`: while hung it takes no
+attribute manager starts or has failed. A node hangs and resumes (`hang`, `resume`: while hung it takes no
 step and leaves the membership; it resumes alone, with what it had not processed still in
 its inbox, and learns that the others are lost only from its inbox), a part splits
 (`partition`), parts merge (`merge`, always possible). A step with undefined behaviour
-(finding F-0002) is taken to crash the attribute manager, outside the budget.
+(finding F-0002) is taken to crash the attribute manager, outside the budget: it loses its
+state at once and takes no further step, but its process stays in the group until it exits
+in a later step (`exit`), as the process lives on for a while (to write a sanitizer's report,
+say; the model does not bound how long): meanwhile a node that starts may see it join, and
+then leave.
 
 **Clients** send updates to running nodes (`update`): set or delete one attribute for one
 node, waiting for nothing, the local or the cluster sync point; with a write delay for the
@@ -163,6 +168,7 @@ inductive Action where
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
   | daemonCrash (node : NodeId)
+  | exit (node : NodeId)
   deriving Repr
 
 /-- An event with the answers to clients it gave: the request and whether it succeeded.
@@ -270,13 +276,14 @@ def State.stop (s : State) (n : NodeId) : State :=
 /-- Run a handler on node `n` and carry out what it emitted; returns the answers to clients.
 A step with undefined behaviour (finding F-0002) is taken to crash the daemon before it
 answers or sends anything: what the handler did is discarded but for what it logged before
-(`note`), the behaviour recorded, and the daemon stopped, to start again later (`boot`).
+(`note`), the behaviour recorded, and the daemon has failed (`Status.failed`): it keeps its
+place in the membership until it exits (`exit`), to start again later (`boot`).
 
 upstream: none (one step of one node) -/
 def State.run (s : State) (n : NodeId) (h : M Unit) (choice := false) :
     State × List (Nat × Bool) × List Note :=
   let (node, out) := runOn n (s.node n) h choice
-  if out.ub then ({ s with ub := true }.stop n, [], out.notes)
+  if out.ub then ({ s with ub := true }.setNode n { status := .failed }, [], out.notes)
   else ((s.setNode n node).emit n out, out.acks, out.notes)
 
 /-- The nodes `0 .. count - 1`.
@@ -398,6 +405,7 @@ inductive Kind where
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
   | daemonCrash (node : NodeId)
+  | exit (node : NodeId)
   deriving Hashable, Repr, DecidableEq
 
 /-- The values a client's request may set in `s`, or none to delete.
@@ -440,7 +448,7 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let gone := if s.budget.giveUps = 0 then [] else
     running.flatMap fun n => (s.node n).waitlist.map fun w => Kind.giveUp n w.request
   let idle := (running.all fun n => (s.node n).inbox.isEmpty && (s.node n).outbox.isEmpty) &&
-    s.nodes.all fun n => n.status != .joining && n.status != .connected
+    s.nodes.all fun n => n.status != .joining && n.status != .connected && n.status != .failed
   let elections := if !idle then [] else
     running.filter (fun n => (s.node n).election = .inProgress) |>.map .electionTimeout
   let dampens := running.flatMap fun n => (s.node n).electingTimers.map (Kind.dampen n)
@@ -459,8 +467,9 @@ def kindsWith (clients : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let daemonCrashes := if s.budget.daemonCrash = 0 then [] else
     ids.filter (fun n => (s.node n).status != .down && (s.node n).status != .hung) |>.map
       .daemonCrash
+  let exits := ids.filter (fun n => (s.node n).status = .failed) |>.map .exit
   delivers ++ orders ++ clients ++ timeouts ++ gone ++ elections ++ dampens ++ crashes ++ boots ++
-    connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes
+    connects ++ starts ++ hangs ++ resumes ++ partitions ++ merges ++ daemonCrashes ++ exits
 
 /-- The kinds of events enabled in `s` (each of which `gen` may still find without
 transitions).
@@ -603,6 +612,7 @@ def gen (_bounds : Bounds) (s : State) : Kind → List (Event × State)
       let t := t.stop n
       ({ action := .daemonCrash n, acks := [], dropped := d },
        { t with budget := { t.budget with daemonCrash := t.budget.daemonCrash - 1 } })
+  | .exit n => [({ action := .exit n, acks := [] }, s.stop n)]
 
 /-- Every event enabled in `s`, with the state it leads to.
 
