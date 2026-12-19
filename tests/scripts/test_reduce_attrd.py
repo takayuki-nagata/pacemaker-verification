@@ -152,6 +152,10 @@ class Lines(unittest.TestCase):
         self.assertEqual(obs(trace, 0), want)
         self.assertEqual([o["to"] for o in obs(trace, 1)], [0, None, 0, None, 0])
         self.assertEqual({o["kind"] for o in obs(trace, 1)}, {"sent"})
+        # every message received maps to the observation of the line that queued it
+        links: dict[tuple[int, int], tuple[int, int]] = {}
+        self.assertEqual(reduce(ev.events, links), trace)
+        self.assertEqual(links, {**{(0, 2 * i): (1, i) for i in range(5)}, (0, 11): (0, 10)})
 
     def test_messages_unexplained(self) -> None:
         def run(*steps: Any) -> None:
@@ -246,8 +250,12 @@ class Lines(unittest.TestCase):
         ev.log("node1", "Node node2[2] is no longer a peer", 20)
         ev.log("node1", "Node node2[2] is now a peer", 20)
         ev.deliver("node1", "node2", 1, 20)
-        self.assertEqual([o["msg"] for o in obs(reduce(ev.events), 0) if o["kind"] == "delivered"],
+        links: dict[tuple[int, int], tuple[int, int]] = {}
+        trace = reduce(ev.events, links)
+        self.assertEqual([o["msg"] for o in obs(trace, 0) if o["kind"] == "delivered"],
                          ["update", "confirm"])
+        # each receipt links to the send of its own process, though the numbers are the same
+        self.assertEqual(links, {(0, 1): (1, 0), (0, 4): (1, 1)})
         # A message the earlier process queued while apart from the receiver (it had logged
         # the leave), then a later process of the same ID that joins and queues one.
         ev = Events().nodes("node1", "node2")
@@ -266,7 +274,10 @@ class Lines(unittest.TestCase):
         ev.log("node1", "Starting Pacemaker node attribute manager", 8)
         ev.send("node1", 1, "all", '<x task="confirm"/>', 10)
         ev.deliver("node1", "node1", 1, 11)
-        self.assertEqual(obs(reduce(ev.events), 0)[-1], {"kind": "delivered", "peer": 0, "msg": "confirm"})
+        links = {}
+        self.assertEqual(obs(reduce(ev.events, links), 0)[-1],
+                         {"kind": "delivered", "peer": 0, "msg": "confirm"})
+        self.assertEqual(links, {(0, 2): (0, 1)})  # the later process's message, not the first
         ev = Events().nodes("node1")
         ev.send("node1", 1, "all", '<x task="update"/>', 0)
         ev.log("node1", "Starting Pacemaker node attribute manager", 8)
@@ -759,6 +770,16 @@ class RealRun(unittest.TestCase):
         msgs = {(o["kind"], o["msg"]) for s in trace["sequences"] for o in s if "msg" in o}
         self.assertTrue({("sent", "vote"), ("delivered", "vote"), ("sent", "sync-response"),
                          ("delivered", "update")} <= msgs)
+        links: dict[tuple[int, int], tuple[int, int]] = {}
+        self.assertEqual(reduce(read_jsonl(FIXTURE / "events.jsonl"), links), trace)
+        seqs = trace["sequences"]
+        self.assertEqual(len(links), sum(o["kind"] == "delivered" for s in seqs for o in s))
+        for (j, i), (k, m) in links.items():
+            got, sent = seqs[j][i], seqs[k][m]
+            self.assertEqual((got["kind"], sent["kind"], got["msg"], got["peer"]),
+                             ("delivered", "sent", sent["msg"], k))
+            self.assertIn(sent["to"], (None, j))
+            self.assertLessEqual(sent["t"], got["t"])
 
 
 class Main(unittest.TestCase):

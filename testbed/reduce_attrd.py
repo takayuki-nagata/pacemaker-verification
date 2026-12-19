@@ -267,13 +267,14 @@ class Messages:
         return begin, next((b for b in began if b > begin), None)
 
     def received(self, me: str, t: int, since: int, joined: dict[str, int],
-                 f: dict[str, str]) -> tuple[str, str]:
+                 f: dict[str, str]) -> tuple[str, str, tuple[str, int, int, int]]:
         """The sender and the kind of the message of the line `cpg-deliver` with fields `f` that
         node `me` logged at `t` (ns), in a process that began at `since` and had logged by then
-        that the managers of the peers in `joined` joined, last at those times (ns)."""
+        that the managers of the peers in `joined` joined, last at those times (ns); and the
+        line that queued it, as (node, pid, number, ns)."""
         sender, key = f["sender"], (f["sender"], int(f["pid"]), int(f["id"]))
         begin, end = (since, None) if sender == me else self.process(sender, joined.get(sender))
-        found = [k for x, k, to in self.sent.get(key, [])
+        found = [(x, k) for x, k, to in self.sent.get(key, [])
                  if begin <= x <= t and (end is None or x < end) and to in ("all", me)]
         if not found:
             raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which no "
@@ -281,7 +282,8 @@ class Messages:
         if len(found) > 1:
             raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which "
                                    "processes of the same ID queued")
-        return sender, found[0]
+        x, kind = found[0]
+        return sender, kind, (*key, x)
 
 
 class Reducer:
@@ -298,6 +300,10 @@ class Reducer:
         self.queries: list[tuple[str, int, int | None, str, str | None]] = []
         # (node, start, end or None, attribute, value or None, seconds): its write delays
         self.delays: list[tuple[str, int, int | None, str, str | None, int]] = []
+        # the line queueing a message, (node, pid, number, ns) -> its observation `sent`, as
+        # (sequence, position); and every observation `delivered` with the line it came from
+        self.sent_obs: dict[tuple[str, int, int, int], tuple[int, int]] = {}
+        self.delivered_obs: list[tuple[tuple[int, int], tuple[str, int, int, int]]] = []
 
     def driver_commands(self, events: list[dict[str, Any]]) -> None:
         """Collect when the driver was querying which attribute on which node, and setting
@@ -356,9 +362,15 @@ class Reducer:
                 pass
             elif obs["kind"] == "delivered":
                 assert line is not None
-                sender, obs["msg"] = self.messages.received(me, ev["t"], since, joined,
-                                                            line.fields)
+                sender, obs["msg"], queued = self.messages.received(me, ev["t"], since, joined,
+                                                                    line.fields)
                 obs["peer"] = received = self.node(sender)
+                self.delivered_obs.append(((self.index[me], len(out)), queued))
+                out.append(obs)
+            elif obs["kind"] == "sent":
+                assert line is not None
+                key = (me, int(ev.get("pid", 0)), int(line.fields["id"]), ev["t"])
+                self.sent_obs[key] = (self.index[me], len(out))
                 out.append(obs)
             elif obs["kind"] == "processed":
                 if received != obs["peer"]:
@@ -732,8 +744,12 @@ def merges(rings: list[Ring]) -> list[dict[str, Any]]:
     return out
 
 
-def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """The trace of a run's events (events.jsonl)."""
+def reduce(events: list[dict[str, Any]],
+           links: dict[tuple[int, int], tuple[int, int]] | None = None) -> dict[str, Any]:
+    """The trace of a run's events (events.jsonl). Given `links`, also fills it with the
+    message every observation `delivered` received: its position (sequence, index in it) maps
+    to that of the observation `sent` that queued the message. (Kept out of the trace, whose
+    form PcmkVerif/Cli/AttrdTrace.lean reads.)"""
     driver = [ev for ev in events if ev.get("src") == "driver"]
     run = Run(events)
     cut = next((ev["t"] for ev in driver if ev.get("type") == "activity-end"),
@@ -762,6 +778,9 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
         seqs.append(r.node_sequence(n, logs[n]))
         faults += r.stops(n, logs[n], run)
     faults += r.driver_sequence(driver, run) + merges(memberships(events))
+    if links is not None:
+        for at, queued in r.delivered_obs:
+            links[at] = r.sent_obs[queued]
     # a fault is timed when it began, and may be recorded after a later event
     seqs.append(sorted(faults, key=lambda o: (o["t"], o["kind"])))
     others = sorted(r.attrs - {PROTOCOL_ATTR})
