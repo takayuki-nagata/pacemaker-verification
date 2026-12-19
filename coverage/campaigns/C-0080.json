@@ -1,0 +1,50 @@
+{
+  "id": "C-0080",
+  "date": "2026-12-19",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/cib-merge-sync-stop"
+  ],
+  "commit": "fcda6d9a9349c64a1d71a20a35d9bd5395146133",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "cib-merge-sync-stop",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater",
+      "cibadmin",
+      "sh"
+    ],
+    "runs": 10,
+    "seeds": [
+      630,
+      631,
+      632,
+      633,
+      634,
+      635,
+      636,
+      637,
+      638,
+      639
+    ],
+    "bpftrace": [
+      "bpftrace v0.26.0"
+    ]
+  },
+  "result": {
+    "events": 181107,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0010"
+    }
+  ]
+}

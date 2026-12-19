@@ -507,7 +507,7 @@ again; two also had a client answered before a peer rebooted after fencing had t
 ### The cluster on the test bed (`testbed/`)
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
-`C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077` in
+`C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -661,7 +661,17 @@ runs of `C-0078` and `C-0079`:
   which failed also `attrd-converge`, `cib-agree`, `quiesce` and `single-dc`.
   <!-- inv {"C-0077": {"params.runs": 5, "result.passed": 0, "result.failed": 5}} -->
 
-The failures were triaged, and every failure in these twenty-four campaigns is accounted for:
+Campaign `C-0080` (commit `fcda6d9`, same image) is the external checks of 10 runs of
+`cib-merge-sync-stop`, which opens the window of F-0010 by fixed steps with a stop at a
+point of code:
+
+- `cib-merge-sync-stop`: all failed, each only `cib-replace-split` (F-0010): node1, behind
+  its peers, applied a CIB sync that lacked its own update, ordered between the sync request
+  and the sync, while node2 and node3 rejected it. In every run another sync soon repaired
+  node1, so `cib-agree` passed.
+  <!-- inv {"C-0080": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
+The failures were triaged, and every failure in these twenty-five campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -696,13 +706,14 @@ F-0005 (`C-0077`), and
 fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003
 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`) and F-0010
 (`C-0074`), and
-`cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). Among the test bed's
+`cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). `cluster/cib-merge-sync-stop`
+fails on F-0010 (`C-0080`). Among the test bed's
 campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every
 campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, for
-`crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074` and
-`C-0077`, for `delay` `C-0062`,
-`C-0063`, `C-0069` and `C-0074`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
+`crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`,
+`C-0077` and `C-0080`, for `delay` `C-0062`,
+`C-0063`, `C-0069`, `C-0074` and `C-0080`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
 
 ## What is not covered
 
