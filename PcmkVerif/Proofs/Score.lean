@@ -74,7 +74,7 @@ private theorem scanDigits_toDigits (negative : Bool) (m : Nat) (hm : (m : Int) 
     split <;> first | rfl | omega
 
 /-- The decimal digits of a natural number scan as that number. -/
-private theorem scanLL_digits (m : Nat) (hm : (m : Int) ≤ 2 ^ 63 - 1) :
+theorem scanLL_digits (m : Nat) (hm : (m : Int) ≤ 2 ^ 63 - 1) :
     scanLL (Nat.toDigits 10 m) = .ok m := by
   obtain ⟨c, rest, hcr⟩ : ∃ c rest, Nat.toDigits 10 m = c :: rest := by
     cases h : Nat.toDigits 10 m with
