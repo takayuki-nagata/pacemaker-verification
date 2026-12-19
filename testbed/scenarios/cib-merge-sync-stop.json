@@ -1,0 +1,22 @@
+{
+  "name": "cib-merge-sync-stop",
+  "description": "node1 is parted from node2 and node3; node2 updates its CIB 30 times, so that node2's and node3's CIBs are well ahead of node1's when the partition heals. The CIB manager of whichever of node2 and node3 first processes a request to sync its CIB after the merge is stopped where it begins (cib_process_sync), node1 updates its CIB, and the stop is healed. Finding F-0010 expects the sync, a snapshot taken without node1's update but ordered after it, to be applied by node1 and rejected by node2 and node3 (fencing disabled)",
+  "target": "cluster/cib-merge-sync-stop",
+  "nodes": 3,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"fault": {"id": "partition", "groups": [["node1"], ["node2", "node3"]]}},
+    {"wait": "node-offline", "node": "node1", "timeout": 60},
+    {"command": ["attrd_updater", "-n", "a1", "-U", "v1"], "node": "node2"},
+    {"wait": "attribute", "node": "node3", "name": "a1", "host": "node2", "value": "v1", "timeout": 30},
+    {"command": ["sh", "-c", "for i in $(seq 30); do cibadmin -M -o status -X \"<node_state id='2' uname='node2'><transient_attributes id='2'><instance_attributes id='status-2'><nvpair id='status-2-w' name='w' value='$i'/></instance_attributes></transient_attributes></node_state>\" || exit 1; done"], "node": "node2"},
+    {"fault": {"id": "delay", "name": "sync", "daemon": "pacemaker-based", "point": {"function": "cib_process_sync"}, "nodes": ["node2", "node3"]}},
+    {"heal": "partition"},
+    {"wait": "stopped", "stop": "sync", "timeout": 120},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-m1\" name=\"m1\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"heal": "sync"},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}

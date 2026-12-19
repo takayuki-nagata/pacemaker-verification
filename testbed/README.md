@@ -211,6 +211,30 @@ error of the run too; the helper counts its 600 s from the attach, so the steps 
 fault and its wait take from that time. A probe acts on every process that maps the file, the test bed's
 containers on the same host included: run one test bed at a time on a host with the helper.
 
+`cib-merge-sync-stop` (target `cluster/cib-merge-sync-stop`) uses such a stop to reproduce
+`findings/F-0010.md`, with fencing disabled.
+1. node1 is parted from node2 and node3. node2 sets `a1`, and the step waits until node3
+   has it. node2 then updates its CIB 30 times (`cibadmin -M` of a transient attribute), so
+   that node2's and node3's `num_updates` are well ahead of node1's when the partition
+   heals. node1's controller, the DC of node1's own partition, also updates node1's CIB
+   meanwhile; were node1's CIB the newer one, it would reject the sync like the others.
+2. A stop is armed on the CIB managers of node2 and node3 at `cib_process_sync`, and the
+   partition heals. After the merge, the DC asks the node with the best CIB, node2 or node3
+   (or itself, when it is one of them), to sync it to all; that node's CIB manager stops as
+   it begins processing the request, before it takes its CIB.
+3. node1 updates its CIB (`cibadmin -M`). The CIB manager forwards the update to all and
+   applies it when corosync delivers it, so it is ordered after the request (in time, when
+   the DC syncs its own CIB and the request is local) and before the sync, which the
+   stopped manager has not sent yet.
+4. The stop is healed: the manager takes its CIB, without node1's update, as the sync and
+   broadcasts it. node2 and node3 have counted node1's update and reject the sync; node1 is
+   behind it and applies it, losing its own update.
+
+The run is expected to fail `cib-replace-split`. It can also fail `cib-agree`, normally only
+when node1 is the DC after the merge (F-0010: the DC's ping does not repair a DC that is
+behind its peers) and no later sync repairs it; which node wins the election, the steps
+cannot set. A node1 that is not the DC is repaired by the DC's next ping.
+
 `attrd-rejoin-restart` and `attrd-rejoin-fenced` are such scenarios, written to reproduce
 `findings/F-0003.md`. In each, the other nodes hold a reboot-lifetime value for node1 that
 node1 does not have, and node1 rejoins after a restart:

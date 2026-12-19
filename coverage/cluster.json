@@ -76,6 +76,21 @@
       }
     },
     {
+      "id": "cluster/cib-merge-sync-stop",
+      "kind": "testbed",
+      "description": "After a merge, no CIB manager applies a sync of the CIB that another rejects as older, when an update is ordered between the sync request and the sync (testbed/scenarios/cib-merge-sync-stop.json: one node parted and behind, the syncing CIB manager stopped where it begins processing the request, an update meanwhile, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/based/based_messages.c", "function": "cib_process_sync"},
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "daemons/based/based_callbacks.c", "function": "parse_local_options_v2"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/attrd-rejoin-hang",
       "kind": "testbed",
       "description": "A node rejoins after a hang, without a restart, while its peers hold a reboot-lifetime value for it that it does not have; whether the values agree again depends on the writer election after the merge (testbed/scenarios/attrd-rejoin-hang.json: hung and thawed, fencing disabled)",
