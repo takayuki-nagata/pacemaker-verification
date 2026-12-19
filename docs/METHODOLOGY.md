@@ -146,6 +146,17 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   (the intact trace of that run needed 176,634 configurations before and 197,615 after). Of
   45 traces with a `sent` or `delivered` observation removed or altered, 42 were rejected
   and 3 reached the limit.
+- Since commit `291c437`, the search tries first the orderings of messages that every node they
+  reach shows arriving next (`Validator.rank`): when the trace refuted a wrong ordering only at the
+  delivery, often hundreds of observations later, the search could not get back within its limit.
+  The rank changes only the order of the search: an acceptance is still replayed, and a rejection
+  still means that the search saw every configuration it can reach. The trial above was repeated
+  with it (the code of `291c437` before changes in its review that keep what it does) on the same
+  traces of the runs of `attrd-basic` and `attrd-faults`, and on 10 of `attrd-wait-local` (the host
+  that ran it had too little memory for the others), with the limit of 200,000: each of the 182
+  traces got the verdict it got at `deed42f`. The intact trace of the run with faults was accepted
+  within 5,275 configurations instead of 197,615, but the 55 of its changes that reached the limit
+  at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 ## What is checked
@@ -445,21 +456,29 @@ on runs made at that commit with seeds not used before:
 - `attrd-election-sync`: 10 of 10.
   <!-- inv {"C-0073": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
 
-The trace validation of the `attrd-faults` runs made with them is not recorded: the search
-for one of them reached its limit without a verdict, at 300,000 configurations and again at
-1,000,000 (the campaigns above allow 2,000,000). Runs made earlier at commit `deed42f`, with
-other seeds, showed that the reducer could not tell which process of a restarted attribute
-manager had sent a message; they were used to correct it (commit `4a1e178`) and are not
-recorded either.
+The trace validation of the `attrd-faults` runs made with them is not recorded: the search for one
+of them reached its limit without a verdict, at 300,000 configurations and again at 1,000,000 (the
+campaigns above allow 2,000,000). These runs served to find why, and the search was changed (commit
+`291c437`, above); with that change (the same code as for the trial above), the five were accepted
+within 5,463 configurations. Of five new runs at that commit (seeds 500 to 504, `C-0075` below),
+four were accepted within 5,303 configurations, and the search for the fifth reached its limit of
+300,000 without a verdict: there, an attribute manager was fenced after it logged that it was
+sending its protocol version to itself and before it queued the message, while the model takes the
+two as one step (the protocol note and the send together), so it is not expected to have a run that
+matches. So no trace validation of `attrd-faults` with the messages is recorded yet. These trial
+validations are not campaigns: they judge the search and the model, not Pacemaker. Runs made earlier
+at commit `deed42f`, with other seeds, showed that the reducer could not tell which process of a
+restarted attribute manager had sent a message; they were used to correct it (commit `4a1e178`) and
+are not recorded either.
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 
 ### The cluster on the test bed (`testbed/`)
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
-`C-0061` to `C-0063` and `C-0066` to `C-0069` in `coverage/campaigns/`). No model is
-involved: these runs are judged only by the external checks, as they were at the campaigns'
-commits.
+`C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` and `C-0075` in
+`coverage/campaigns/`). No model is involved: these runs are judged only by the external
+checks, as they were at the campaigns' commits.
 
 The first campaigns, `C-0002` to `C-0005` (image `f62c6583f451`), were made with earlier
 checks. The checks have changed since, and those campaigns have not been run again, so
@@ -587,7 +606,15 @@ Campaign `C-0074` (same commit and image) is the external checks of the runs of 
   ordered before it, and its peers rejected the CIB it sent back.
   <!-- inv {"C-0074": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
-The failures were triaged, and every failure in these twenty-one campaigns is accounted for:
+Campaign `C-0075` (commit `291c437`, same image) is the external checks of the
+`attrd-faults` runs of seeds 500 to 504 at that commit:
+
+- `attrd-faults`: 3 failed `wait-local` (F-0004), and 1 also `attrd-converge` (F-0003): after
+  a partition, node1 kept its own values over ones that the other part had set for it later,
+  and the other nodes kept those (by F-0003, they ignore node1's broadcast of its own).
+  <!-- inv {"C-0075": {"params.runs": 5, "result.passed": 2, "result.failed": 3}} -->
+
+The failures were triaged, and every failure in these twenty-two campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -615,7 +642,7 @@ The failures were triaged, and every failure in these twenty-one campaigns is ac
 under the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails
 on F-0004 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached
 its goal: its only failures, in `C-0005`, were problems of the test bed. `cluster/faults`
-has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`).
+has more runs than its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`).
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`), and
 `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`). `cluster/attrd-rejoin`
 fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-0003
@@ -624,7 +651,7 @@ fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails on F-000
 `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`). Among the test bed's
 campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every
-campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, for `crash-reboot` also
+campaign that used them (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, for `crash-reboot` also
 `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062` and `C-0074`, for `delay` `C-0062`,
 `C-0063`, `C-0069` and `C-0074`, and for `daemon-crash` `C-0063` and `C-0069`) failed on a finding.
 
