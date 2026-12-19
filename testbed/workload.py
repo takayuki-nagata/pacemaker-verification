@@ -25,24 +25,35 @@ on timing. A step is one of:
                                                  with an optional "name"
     {"heal": NAME}                               heal the fault with that name (its id when
                                                  it has none)
+    {"fault": {"id": "delay", "daemon": D, "point": {"function": F}, "nodes": [N...]}}
+                                                 stop D of one of the nodes N when it enters
+                                                 function F ("return": true: returns from
+                                                 it; "object": a library of testbed/probe.py
+                                                 OBJECTS that has F), through the host's
+                                                 helper (testbed/host-probe.sh)
     {"wait": "node-offline", "node": N, "timeout": s}
     {"wait": "node-online", "node": N, "timeout": s}
     {"wait": "settled", "timeout": s}
     {"wait": "attribute", "node": N, "name": A, "host": H, "value": V, "timeout": s}
     {"wait": "command", "of": I, "timeout": s}
     {"wait": "log", "node": N, "daemon": D, "text": T, "timeout": s}
+    {"wait": "stopped", "stop": NAME, "timeout": s}
 
 node-offline: every other running, unfrozen node sees N offline; node-online: every node
 sees N online; settled: as after the activity; attribute: the attribute manager of N gives
 A[H] = V; command: the background command of step I has ended; log: a line of daemon D
 containing T (as it is, no pattern) was written to N's pacemaker.log since the step before
-this one began (so that a line the previous step causes at once is not missed). A wait that
-times out ends the run with an error.
+this one began (so that a line the previous step causes at once is not missed); stopped:
+the daemon of the stop at a point with that name has stopped (the fault takes effect, and
+is recorded, only then; a stop must be waited for before it is healed). A wait that times
+out ends the run with an error.
 
 A delay with a `daemon` pauses that daemon of the node (SIGSTOP) until it is healed
 (SIGCONT): its messages and requests wait meanwhile, as a slow process's would. Keep the
 pause well under half a minute: pacemakerd checks each subdaemon over IPC every few seconds
-and kills one that has not answered five times.
+and kills one that has not answered five times. A stop at a point is such a pause, begun by
+the daemon's own progress rather than by the test bed; the helper ends one that lasts longer
+than testbed/probe.py MAX_STOP, and the run then ends with an error.
 """
 
 from __future__ import annotations
@@ -54,6 +65,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from testbed.faults import DAEMONS
+from testbed.probe import STOP_WAIT, point_problem
 
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
@@ -77,6 +89,7 @@ FAULT_FIELDS = {
     "agent-failure": {"rsc", "nodes", "rules"},
 }
 PAUSE_FIELDS = {"node", "daemon"}
+POINT_FIELDS = {"daemon", "point", "nodes"}
 STEP_WAITS = {
     "node-offline": {"node"},
     "node-online": {"node"},
@@ -84,6 +97,7 @@ STEP_WAITS = {
     "attribute": {"node", "name", "host", "value"},
     "command": {"of"},
     "log": {"node", "daemon", "text"},
+    "stopped": {"stop"},
 }
 PRIMITIVES = ("p1", "p2")
 
@@ -124,7 +138,10 @@ def check(s: dict[str, Any], name: str) -> None:
 
 
 def fault_fields(f: dict[str, Any]) -> set[str]:
-    """The fields a fault of a step must give: a delay with a daemon is a pause of it."""
+    """The fields a fault of a step must give: a delay with a daemon is a pause of it, at
+    once or, with a `point`, when the daemon reaches it."""
+    if f["id"] == "delay" and "point" in f:
+        return POINT_FIELDS
     if f["id"] == "delay" and "daemon" in f:
         return PAUSE_FIELDS
     return FAULT_FIELDS[f["id"]]
@@ -140,6 +157,7 @@ def check_steps(s: dict[str, Any], name: str) -> None:
     nodes = set(nodes_of(s.get("nodes", 3)))
     in_effect: dict[str, dict[str, Any]] = {}
     background: set[int] = set()  # background commands not waited for yet
+    unstopped: set[str] = set()  # stops at a point not waited for yet
 
     def bad(i: int, why: str) -> NoReturn:
         raise ScenarioError(f"scenario {name}: step {i}: {why}")
@@ -179,21 +197,31 @@ def check_steps(s: dict[str, Any], name: str) -> None:
                 node(i, f["node"])  # fence-failure may name the node of a resource, "@<rsc>"
             if f["id"] == "delay" and "daemon" in f and f["daemon"] not in DAEMONS:
                 bad(i, f"unknown daemon {f['daemon']!r}")
+            if f["id"] == "delay" and "point" in f:
+                problem = point_problem(f)
+                if problem:
+                    bad(i, problem)
+                for n in f["nodes"]:
+                    node(i, n)
             handle = f.get("name", f["id"])
             if not isinstance(handle, str):
                 bad(i, "a fault's 'name' must be a string")
             if handle in in_effect:
                 bad(i, f"fault {handle} is already in effect")
-            if f["id"] == "delay" and any(g["id"] == "delay" and g.get("node") == f.get("node")
+            if f["id"] == "delay" and any(g["id"] == "delay" and fault_nodes(g) & fault_nodes(f)
                                           and g.get("daemon") == f.get("daemon")
                                           for g in in_effect.values()):
                 # the heal of one would end both: one qdisc, one process to continue
-                bad(i, f"a delay of the same kind on {f.get('node')} is already in effect")
+                bad(i, f"a delay of the same kind on {sorted(fault_nodes(f))} is already in effect")
             in_effect[handle] = f
+            if "point" in f:
+                unstopped.add(handle)
         elif kind == "heal":
             allowed = {"heal"}
             if step["heal"] not in in_effect:
                 bad(i, f"no fault {step['heal']!r} in effect to heal")
+            if step["heal"] in unstopped:
+                bad(i, f"the stop {step['heal']!r} is healed before a wait for it")
             del in_effect[step["heal"]]
         else:
             what = step["wait"]
@@ -212,6 +240,12 @@ def check_steps(s: dict[str, Any], name: str) -> None:
                 if step["of"] not in background:
                     bad(i, f"no background command at step {step['of']!r} left to wait for")
                 background.discard(step["of"])
+            elif what == "stopped":
+                if step["stop"] not in unstopped:
+                    bad(i, f"no stop at a point {step['stop']!r} left to wait for")
+                unstopped.discard(step["stop"])
+                if isinstance(step.get("timeout"), int | float) and step["timeout"] > STOP_WAIT:
+                    bad(i, f"the helper waits for a stop for {STOP_WAIT} s at most")
             elif what == "log":
                 if step["daemon"] not in ("pacemakerd", *DAEMONS):
                     bad(i, f"unknown daemon {step['daemon']!r}")
@@ -223,9 +257,16 @@ def check_steps(s: dict[str, Any], name: str) -> None:
         extra = set(step) - allowed
         if extra:
             bad(i, f"unknown keys {sorted(extra)}")
+    if unstopped:
+        raise ScenarioError(f"scenario {name}: no wait for the stops {sorted(unstopped)}")
     if background:
         raise ScenarioError(f"scenario {name}: no wait for the background commands of steps "
                             f"{sorted(background)}")
+
+
+def fault_nodes(f: dict[str, Any]) -> set[str]:
+    """The nodes a fault of a step may act on: its node, or a stop's candidate nodes."""
+    return {f["node"]} if "node" in f else set(f.get("nodes", []))
 
 
 def nodes_of(n: int) -> list[str]:

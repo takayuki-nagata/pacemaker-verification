@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from typing import Any, NoReturn, cast
 from unittest import mock
 
-from testbed import checks, faults, lab, logcat, trace, workload
+from testbed import checks, faults, lab, logcat, probe, trace, workload
 from testbed import run as tbrun
 from tests.scripts import logsite
 
@@ -77,6 +77,38 @@ class ScenarioTest(unittest.TestCase):
 
     def steps_scenario(self, steps: list[dict[str, Any]] | None = None, **kw: Any) -> dict[str, Any]:
         return {"name": "x", "steps": copy.deepcopy(self.STEPS if steps is None else steps), **kw}
+
+    POINT: dict[str, Any] = {"id": "delay", "daemon": "pacemaker-based", "name": "sync",
+                             "point": {"function": "cib_process_sync"}, "nodes": ["node2", "node3"]}
+
+    def test_stops_at_a_point_are_checked(self) -> None:
+        stop: list[dict[str, Any]] = [{"fault": self.POINT},
+                                      {"wait": "stopped", "stop": "sync", "timeout": 60},
+                                      {"heal": "sync"}]
+        workload.check(self.steps_scenario(stop), "x")
+        workload.check(self.steps_scenario(stop[:2]), "x")  # heal_all ends it
+        self.assertEqual(workload.fault_fields(self.POINT), workload.POINT_FIELDS)
+        lib = {**self.POINT, "point": {"function": "cib_process_replace", "return": True,
+                                       "object": "libcib"}}
+        workload.check(self.steps_scenario([{"fault": lib}, *stop[1:]]), "x")
+        pause = {"fault": {**self.PAUSE, "node": "node3", "daemon": "pacemaker-based"}}
+        bad: dict[str, list[dict[str, Any]]] = {
+            "no nodes": [{"fault": {k: v for k, v in self.POINT.items() if k != "nodes"}}, *stop[1:]],
+            "an unknown node": [{"fault": {**self.POINT, "nodes": ["node2", "node4"]}}, *stop[1:]],
+            "a node besides the nodes": [{"fault": {**self.POINT, "node": "node2"}}, *stop[1:]],
+            "a bad function": [{"fault": {**self.POINT, "point": {"function": "a;b"}}}, *stop[1:]],
+            "an unknown object": [{"fault": {**self.POINT, "point": {"function": "f", "object": "libc"}}},
+                                  *stop[1:]],
+            "no wait": [stop[0]],
+            "healed before the wait": [stop[0], stop[2], stop[1]],
+            "a wait for a pause": [{"fault": {**self.PAUSE, "name": "sync"}}, stop[1]],
+            "waited for twice": [*stop[:2], stop[1]],
+            "a wait longer than the helper's": [stop[0], {**stop[1], "timeout": probe.STOP_WAIT + 1}],
+            "a pause on a candidate node": [pause, stop[0], *stop[1:]],
+        }
+        for why, steps in bad.items():
+            with self.subTest(why), self.assertRaises(workload.ScenarioError):
+                workload.check(self.steps_scenario(steps), "x")
 
     def test_steps_are_checked(self) -> None:
         workload.check(self.steps_scenario(), "x")
@@ -1121,6 +1153,28 @@ class FakeInjector:
         self.rec.event("driver", "heal", **f)
 
 
+class FakeProbes:
+    """Probes that stop at once, on the first candidate node (or `node`)."""
+
+    def __init__(self, node: str | None = None) -> None:
+        self.node, self.ids = node, {"x": "y"}
+        self.calls: list[tuple[str, str]] = []
+
+    def arm(self, handle: str, f: dict[str, Any]) -> None:
+        self.calls.append(("arm", handle))
+        self.chosen = self.node or f["nodes"][0]
+
+    def wait_stopped(self, handle: str, timeout: float) -> tuple[str, int]:  # noqa: ARG002
+        self.calls.append(("wait", handle))
+        return self.chosen, 1234
+
+    def check_held(self, handle: str) -> None:
+        self.calls.append(("held", handle))
+
+    def cancel(self, handle: str) -> None:
+        self.calls.append(("cancel", handle))
+
+
 class StepsTest(unittest.TestCase):
     """run_steps with fakes of the lab and the injector."""
 
@@ -1143,9 +1197,41 @@ class StepsTest(unittest.TestCase):
         self.settled.append(timeout)
         return True
 
-    def run_steps(self, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def run_steps(self, steps: list[dict[str, Any]], probes: FakeProbes | None = None) -> list[dict[str, Any]]:
         return tbrun.run_steps(cast(lab.Lab, self.lab), cast(trace.Recorder, self.rec),
-                               cast(faults.Injector, self.inj), copy.deepcopy(steps))
+                               cast(faults.Injector, self.inj), copy.deepcopy(steps),
+                               cast(Any, probes))
+
+    def test_a_stop_at_a_point_is_recorded_when_it_happens(self) -> None:
+        probes = FakeProbes()
+        point = ScenarioTest.POINT
+        injected = self.run_steps([{"fault": point}, {"wait": "stopped", "stop": "sync", "timeout": 9},
+                                   {"heal": "sync"}], probes)
+        stopped = {**point, "node": "node2"}
+        self.assertEqual(injected, [stopped])
+        self.assertEqual(probes.calls, [("arm", "sync"), ("wait", "sync"), ("held", "sync")])
+        self.assertEqual(self.inj.done, [("heal", stopped)])  # the test bed's own SIGCONT
+        kinds = [(e["type"], e.get("begun")) for e in self.rec.events
+                 if e["type"] in ("probe-armed", "fault", "heal")]
+        self.assertEqual(kinds, [("probe-armed", None), ("fault", 1234), ("heal", None)])
+
+    def test_a_stop_left_to_heal_all_is_checked_at_the_end(self) -> None:
+        probes = FakeProbes()
+        self.run_steps([{"fault": ScenarioTest.POINT},
+                        {"wait": "stopped", "stop": "sync", "timeout": 9}], probes)
+        self.assertEqual(probes.calls, [("arm", "sync"), ("wait", "sync"), ("held", "sync")])
+        self.assertEqual(self.inj.done, [])
+
+    def test_a_stop_on_another_node_is_an_error(self) -> None:
+        with self.assertRaisesRegex(lab.LabError, "stopped on node1"):
+            self.run_steps([{"fault": ScenarioTest.POINT},
+                            {"wait": "stopped", "stop": "sync", "timeout": 9}], FakeProbes("node1"))
+
+    def test_a_stop_not_reached_is_cancelled(self) -> None:
+        probes = FakeProbes()
+        with self.assertRaises(lab.LabError):
+            self.run_steps([{"fault": ScenarioTest.POINT}, {**ScenarioTest.STEPS[2], "rc": 1}], probes)
+        self.assertEqual(probes.calls, [("arm", "sync"), ("cancel", "sync")])
 
     def test_steps_run_in_order(self) -> None:
         for n in ("node2", "node3"):
@@ -1407,6 +1493,13 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(rec["result"], {"events": 0, "passed": 1, "failed": 2, "errors": 1})
         rec = tbrun.campaign(s, [{"seed": 0, "passed": True}], "0" * 40, None)
         self.assertNotIn("errors", rec["result"])
+        self.assertNotIn("bpftrace", rec["params"])
+
+    def test_campaign_records_the_helpers_bpftrace(self) -> None:
+        s = workload.load("attrd-basic")
+        rec = tbrun.campaign(s, [{"seed": 0, "passed": True, "bpftrace": "bpftrace v0.26.0"},
+                                 {"seed": 1, "passed": True}], "0" * 40, None)
+        self.assertEqual(rec["params"]["bpftrace"], ["bpftrace v0.26.0"])
 
 
 class CampaignTest(unittest.TestCase):

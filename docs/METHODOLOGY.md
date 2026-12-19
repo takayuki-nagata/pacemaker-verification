@@ -205,7 +205,11 @@ The trusted base of these runs consists of:
 
 - the isolation the kernel's namespaces and cgroups give the nodes;
 - the driver, the test agents and the checks;
-- the parsing of the logs.
+- the parsing of the logs;
+- in runs that stop a daemon at a point of its code, the host's helper
+  (`testbed/host-probe.sh`) and bpftrace with the kernel's uprobes, which run as root on the
+  host. The probe stops one process and changes nothing in it; the stop is recorded as a
+  `delay` (`testbed/README.md`, "Stops at a point of code").
 
 Two choices make the test bed differ from a usual deployment:
 

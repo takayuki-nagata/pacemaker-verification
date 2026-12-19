@@ -49,6 +49,7 @@ from difftest.run import campaign_commit  # noqa: E402
 from testbed import checks, trace, workload  # noqa: E402
 from testbed.faults import FenceService, Injector, netem_works  # noqa: E402
 from testbed.lab import Lab, LabError, Node  # noqa: E402
+from testbed.probe import Probes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / ".lake" / "testbed" / "runs"
@@ -254,11 +255,15 @@ def step_condition(lab: Lab, step: dict[str, Any], since: dict[str, int] | None 
     return all(v is not None and x in v[1] for v in views)
 
 
-def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str, Any]],
+              probes: Probes | None = None) -> list[dict[str, Any]]:
     """Carries out a scenario's steps in order (testbed/workload.py); returns the faults that
     were injected. A command with another exit status than the step's, or a wait that times
-    out, raises LabError: the run cannot reproduce what the steps set up."""
+    out, raises LabError: the run cannot reproduce what the steps set up. A stop at a point
+    goes through `probes` (testbed/probe.py)."""
+    probes = Probes() if probes is None else probes
     injected: list[dict[str, Any]] = []
+    armed: set[str] = set()  # stops at a point asked for that have not happened
     in_effect: dict[str, dict[str, Any]] = {}
     background: dict[int, tuple[threading.Thread, list[int | None]]] = {}
     sizes = previous = log_sizes(lab)
@@ -279,13 +284,34 @@ def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str
                 background[i] = (t, result)
             elif "command" in step:
                 ended(i, step, issue(lab, rec, i, step["node"], "step", step["command"]))
+            elif "fault" in step and "point" in step["fault"]:
+                f = dict(step["fault"])
+                handle = str(f.get("name", f["id"]))
+                probes.arm(handle, f)
+                armed.add(handle)
+                rec.event("driver", "probe-armed", fault=f)
+                in_effect[handle] = f
             elif "fault" in step:
                 f = dict(step["fault"])
                 inj.inject(f)
                 injected.append(f)
                 in_effect[str(f.get("name", f["id"]))] = f
             elif "heal" in step:
-                inj.heal(in_effect.pop(step["heal"]))
+                f = in_effect[step["heal"]]
+                if "point" in f:
+                    probes.check_held(step["heal"])
+                inj.heal(f)
+                del in_effect[step["heal"]]
+            elif step["wait"] == "stopped":
+                f = in_effect[step["stop"]]
+                node, begun = probes.wait_stopped(step["stop"], float(step["timeout"]))
+                armed.discard(step["stop"])
+                if node not in f["nodes"]:
+                    raise LabError(f"step {i}: {f['daemon']} stopped on {node}, "
+                                   f"not one of {f['nodes']}")
+                f["node"] = node
+                rec.event("driver", "fault", begun=begun, **f)
+                injected.append(f)
             elif step["wait"] == "settled":
                 if not wait_settled(lab, float(step["timeout"])):
                     raise LabError(f"step {i}: the cluster did not settle within {step['timeout']} s")
@@ -300,12 +326,17 @@ def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str
             else:
                 wait_for(lab, i, step, previous)
             rec.event("driver", "step-end", step=i)
+        for handle, f in in_effect.items():  # stops heal_all will end: still held?
+            if "point" in f:
+                probes.check_held(handle)
     finally:
+        for handle in armed:  # a run that failed before the stop: the helper detaches
+            probes.cancel(handle)
         # A run that failed: let its commands end before the lab goes, first letting paused
         # daemons go on (a command may wait for one, and pacemakerd would kill it).
         if background:
             for f in in_effect.values():
-                if f["id"] == "delay" and "daemon" in f:
+                if f["id"] == "delay" and "daemon" in f and "node" in f:
                     try:
                         inj.heal(f)
                     except (LabError, OSError, TimeoutExpired) as e:
@@ -335,11 +366,12 @@ def wait_for(lab: Lab, i: int, step: dict[str, Any], since: dict[str, int]) -> N
         time.sleep(poll)
 
 
-def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any]) -> list[dict[str, Any]]:
+def execute(lab: Lab, rec: trace.Recorder, inj: Injector, plan: dict[str, Any],
+            probes: Probes | None = None) -> list[dict[str, Any]]:
     """Issues the plan's commands and faults, or carries out its steps; returns the faults
     that were injected."""
     if plan.get("steps"):
-        return run_steps(lab, rec, inj, plan["steps"])
+        return run_steps(lab, rec, inj, plan["steps"], probes)
     start = time.monotonic()
     by_node: dict[str, list[tuple[int, dict[str, Any]]]] = {}
     for i, op in enumerate(plan["ops"]):
@@ -464,7 +496,12 @@ def carry_out(s: dict[str, Any], seed: int, run_dir: Path,
             log(f"{run_dir.name}: {len(plan['ops'])} commands, {len(plan['faults'])} faults "
                 f"over {plan['duration']} s")
         rec.event("driver", "activity-start")
-        injected = execute(lab, rec, inj, plan)
+        probes = Probes()
+        try:
+            injected = execute(lab, rec, inj, plan, probes)
+        finally:
+            if probes.ids:  # the helper's bpftrace, for the campaign
+                summary["bpftrace"] = probes.version()
         rec.event("driver", "activity-end")
         inj.heal_all()
         quiesced = wait_settled(lab, float(s.get("quiesce_timeout", 180)))
@@ -508,6 +545,9 @@ def campaign(s: dict[str, Any], summaries: list[dict[str, Any]], commit: str, im
             "failed": sum(1 for r in summaries if not r["passed"]),
         },
     }
+    bpftrace = sorted({r["bpftrace"] for r in summaries if "bpftrace" in r})
+    if bpftrace:  # the host's helper stopped daemons at points (testbed/probe.py)
+        record["params"]["bpftrace"] = bpftrace
     errors = sum(1 for r in summaries if "error" in r)
     if errors:  # runs that could not be carried out, among the failed ones
         record["result"]["errors"] = errors

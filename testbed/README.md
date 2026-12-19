@@ -97,7 +97,7 @@ A scenario may override the cluster properties the driver sets (`PROPERTIES` in
 
 | Fault | Injected by | Healed by |
 |---|---|---|
-| `delay` | netem on the node's interface; with a `daemon`, a pause of that daemon of the node (SIGSTOP), in steps only | removing the qdisc; SIGCONT |
+| `delay` | netem on the node's interface; with a `daemon`, a pause of that daemon of the node (SIGSTOP), in steps only, at once or, with a `point`, when the daemon reaches a function (see "Stops at a point of code") | removing the qdisc; SIGCONT |
 | `partition` | nft rules dropping the other group's traffic (one direction only when `asymmetric`, which is stress) | removing the rules |
 | `hang` | freezing the node's cgroup | thawing it |
 | `crash-reboot` | killing the node's cgroup, then booting from its disk (`keep`, `wipe`, or `old`: the CIB of a snapshot taken before the activity) | the boot |
@@ -126,7 +126,9 @@ The forms are in `workload.py`:
   default) is an error of the run. With `background`, the command is started and the next
   step follows at once; a later `wait` for it (`command`, with `of` the command's step)
   checks its exit status.
-- `fault`: injects a fault, written as the planned faults are, with an optional `name`.
+- `fault`: injects a fault, written as the planned faults are, with an optional `name`. A
+  `delay` with a `daemon`, a `point` and candidate `nodes` (instead of a `node`) stops the
+  daemon of whichever of those nodes first reaches the point (next section).
 - `heal`: heals the fault with that name, or with that id when it has none (two faults of
   one kind in effect at once need names).
 - `wait`, which may wait for:
@@ -138,6 +140,8 @@ The forms are in `workload.py`:
   - `log`: a line of a daemon that contains a text (as it is, not a pattern) was written to
     a node's `pacemaker.log` since the step before began. A line that the step before
     causes at once is not missed.
+  - `stopped`: the daemon of a stop at a point (`stop`, the fault's name) has stopped. A
+    stop must be waited for before it is healed.
 
   A wait that does not hold within its `timeout` is an error of the run.
 
@@ -146,6 +150,66 @@ recorded between `step-start` and `step-end` events. After the last step, the ru
 after the activity: every fault is healed, the cluster settles, and the snapshot and the
 checks follow. As for the other scenarios, the snapshot and `attrd-converge` cover only
 the scenario's `attributes` and their `r-` forms.
+
+## Stops at a point of code
+
+A pause begun by the driver comes late for a window that opens inside one daemon's handling
+of a message: by the time a log line shows that the daemon got there, it has gone on. A
+stop at a point stops the daemon in the kernel when it enters a function (or, with
+`"return": true`, returns from it):
+
+```json
+{"fault": {"id": "delay", "name": "sync", "daemon": "pacemaker-based",
+           "point": {"function": "cib_process_sync"}, "nodes": ["node2", "node3"]}},
+...
+{"wait": "stopped", "stop": "sync", "timeout": 60},
+...
+{"heal": "sync"}
+```
+
+`point` may also name a library of the build that has the function (`"object"`: `libcib`,
+`libcrmcluster` or `libcrmcommon`). The daemon of the first of the `nodes` to reach the
+point stops (with SIGSTOP from the probe), and only that one. Like a pause, the stop is a
+`delay` of the fault model: the daemon's messages and requests wait, and nothing in it is
+changed. It is recorded when it happens, as a `fault` event with the node that stopped and,
+in `begun`, the time the helper saw the stop (the process had already stopped), and healed by
+the driver's SIGCONT. The fault step itself only asks for the probe, recorded as a
+`probe-armed` event.
+
+The container cannot attach probes (a rootless container has no BPF), so a helper on the
+host does it: `host-probe.sh DIR`, where DIR is the absolute path of `.lake/probe` in the work
+tree the container mounts as `/workspace`, as the host sees it. Start it before the runs, as
+the user that runs the container, and from a copy outside the mounted tree taken from a
+commit (`git show HEAD:testbed/host-probe.sh > ~/host-probe.sh`), since the container can
+write the tree; it serves requests until `DIR/quit` exists. The driver and the helper
+exchange files in that directory (`testbed/probe.py`). It needs:
+
+- root through `sudo` for `bpftrace` (the helper runs only `bpftrace` as root), with
+  `--unsafe` for `signal()`, which stops the process; the program runs no commands;
+- `bpftrace` on the host (0.26 was used; the campaign records the version in
+  `params.bpftrace`, the run's summary in `bpftrace`), and a kernel with uprobes,
+  `bpf_send_signal` (5.3 or later) and BTF, which tells the nodes apart by their UTS
+  namespace (bpftrace itself supports 5.15 or later; it worked on CentOS Stream 9's 5.14).
+
+The helper takes from a request only values it checks against fixed rules: a daemon of a
+fixed list, an object of the list above, a C identifier, nodes `nodeN`, entry or return,
+and the longest stop. It finds the file to probe in the container's tree, through
+`/proc/<pid>/root` of a process of the daemon, and takes it only if its path has plain
+characters and no link below that root. These go into a fixed program; nothing the
+container writes runs as code on the host. The helper works inside DIR and replaces the
+files it writes there, never writing through a link. What remains to the container is the
+choice of the file probed, should it swap a directory of its tree between the helper's
+check and bpftrace's attach; the probe still stops only a process named as the daemon in a
+UTS namespace named `nodeN`.
+
+If the driver has not healed a stop within 10 s (`MAX_STOP` in `testbed/probe.py`, under
+pacemakerd's limit), the helper lets the daemon go on by itself, and the run ends with an
+error (checked at the heal, or at the end of the steps when `heal-all` ends the stop). The
+helper also lets a stopped daemon go on when it quits. A probe that does not attach within
+a minute, or a stop that does not happen within the wait's `timeout` (at most 600 s), is an
+error of the run too; the helper counts its 600 s from the attach, so the steps between the
+fault and its wait take from that time. A probe acts on every process that maps the file, the test bed's
+containers on the same host included: run one test bed at a time on a host with the helper.
 
 `attrd-rejoin-restart` and `attrd-rejoin-fenced` are such scenarios, written to reproduce
 `findings/F-0003.md`. In each, the other nodes hold a reboot-lifetime value for node1 that
@@ -327,7 +391,8 @@ means:
 | `type` | From | Fields |
 |---|---|---|
 | `op-start`, `op-end` | driver | `op_id`, `node`, `op`, `argv`; at the end `rc` (null on `timeout` or `error`), `stdout`, `stderr` |
-| `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...); for `fault` and `heal` also `begun`, the time the driver began to inject or heal it (a kill or a thaw takes effect before the event is recorded) |
+| `fault`, `heal`, `heal-all` | driver | the fault as planned (`id`, `node`, ...); for `fault` and `heal` also `begun`, the time the driver began to inject or heal it (a kill or a thaw takes effect before the event is recorded); for a stop at a point, `fault` comes when the daemon stopped, with `point`, `nodes`, the `node` that stopped and, in `begun`, the time the host's helper saw it |
+| `probe-armed` | driver | `fault`: a stop at a point that the host's helper now waits for |
 | `step-start`, `step-end` | driver | `step` (its index); at the start, the step's own keys. A command step is also recorded as `op-start` and `op-end`, with `op` `step` and `op_id` the step's index |
 | `fault-error` | driver | an injection or heal that failed (`what`, `fault`, `error`), or a power-off or power-on of the fence service that failed (`id` `fence-power-off` or `fence-power-on`, `node`, `error`) |
 | `fence-req`, `fence-resp` | driver | `id`, `action`, `target`, `requester`, `mode`; `rc` |
@@ -394,6 +459,8 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
 - `lab.py`: namespaces, network, cgroups, nodes.
 - `node-init.sh`: a node's first process.
 - `faults.py`: injection and the fence service.
+- `probe.py` and `host-probe.sh`: stops at a point of code, the driver's side and the
+  host's.
 - `workload.py`: scenarios and plans.
 - `trace.py`: the trace.
 - `checks.py`: the checks.
