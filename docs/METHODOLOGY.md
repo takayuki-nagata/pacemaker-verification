@@ -119,7 +119,10 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   limit of configurations is inconclusive, and then no campaign is recorded.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
-  CPU times is free. In a trial at commit `398fc6d`, one run of each scenario of the trace
+  CPU times is free. An attribute manager that is killed, or whose node crashes, in the
+  middle of a step logs only the first lines of it: when such a kill or crash follows within
+  a second, the monitor lets the trace stop after any of the step's lines but the last (after
+  the first, at least), though the model's step still sends all it would have sent. In a trial at commit `398fc6d`, one run of each scenario of the trace
   campaigns `C-0033` to `C-0039` below (seed 200) was validated again, intact and with one observation removed
   (up to three of each kind) or altered (up to three of each of nine kinds), with a limit of
   200,000 configurations: at that commit, each of the 20 runs of those campaigns is accepted

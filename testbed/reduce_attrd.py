@@ -37,7 +37,7 @@ shutdown) is not modelled.
     protocol-to, protocol-all           protocol-to
     delay, no-delay                     delay
     query, then the reply's lines       query
-    shutdown                            daemon-crash, in the driver's sequence: the manager
+    shutdown                            daemon-crash (stopped), in the driver's sequence: the manager
         stops by itself when it loses the CIB manager or when pacemakerd stops it, and
         leaves its process group as its process ends (at its `exit` line, or its last
         line before the next manager's `dir-changed` or `start`)
@@ -625,7 +625,8 @@ class Reducer:
                     lines[i:]))
                 end = next((x for x in own if exited(x)), own[-1])
                 t, last = ev["t"] // 1_000_000, end["t"] // 1_000_000
-                out.append(spanned(t, run.end(me, t, last), kind="daemon-crash", node=self.node(me)))
+                out.append(spanned(t, run.end(me, t, last), kind="daemon-crash", node=self.node(me),
+                                   stopped=True))
         return out
 
 

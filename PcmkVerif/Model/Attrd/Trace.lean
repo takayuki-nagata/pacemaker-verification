@@ -59,6 +59,17 @@ rather than accepted wrongly:
 * a step with undefined behaviour (`Out.ub`) logs what came before that, the queueing of
   messages included, and sends nothing, though Pacemaker may have sent what came before it:
   traces where a peer received that are rejected;
+* a node's attribute manager may be killed, or its node crash, in the middle of a step: the
+  trace may then stop after any of the step's observations of that node but the last (after
+  the first, at least), if the monitor cannot consume them all and the crash or kill comes
+  within a second (`cutWindow`) of the last it shows (`Config.consumeCut`); an attribute
+  manager that stops by itself (`Timed.stopped`) cuts off no step. The node is then cut
+  off: until a crash of its node or a kill of its manager, no transition with an observation of
+  the node may be taken, and a trace does not end with a node cut off. The model's step still
+  has all its effects (the crash then discards what the node had not sent), so a peer may
+  receive what the step would have sent after its cut, though the trace shows that the step did
+  not get that far, and the cut may come in the middle of a run of values, which the monitor
+  then matches as a run of that length;
 * the line of a client's request does not show the write delay it sets: the reducer takes it
   from the driver's command;
 * the line of a message's arrival does not show its kind: the reducer takes it from the
@@ -157,13 +168,16 @@ inductive Obs (V : Type) where
 
 /-- An observation with the time it was logged, in milliseconds. What it shows happened
 between `t` and `t + span`: `span` is 0 for a line of a log, and for a fault reaches from when
-the driver began to inject it to when it had taken effect.
+the driver began to inject it to when it had taken effect. `stopped` marks a `daemonCrash`
+that is an attribute manager stopping by itself (the reducer's `shutdown`), not a kill: it
+leaves from its main loop, and cuts off no step (`Config.consumeCut`).
 
 upstream: none (the observations trace validation compares) -/
 structure Timed where
   t : Nat
   span : Nat := 0
   obs : Obs (Option String)
+  stopped : Bool := false
   deriving BEq, Hashable, Repr
 
 /-- A trace: the number of nodes and of attributes besides `#attrd-protocol` (attribute 0),
@@ -285,14 +299,16 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
   | .merge .. => [(driver, .merge)]
 
 /-- How far the monitor has consumed each sequence, which request of the trace is which
-request of the model, and which string (in lower case) each value of the model stands for
-(`Trace.labels`, fixed for a trace).
+request of the model, which string (in lower case) each value of the model stands for
+(`Trace.labels`, fixed for a trace), and which nodes are cut off (`consumeCut`).
 
 upstream: none (the monitor of trace validation) -/
 structure Config where
   pos : List Nat
   reqs : List (Nat × Nat) := []
   labels : List (Val × String) := []
+  /-- The nodes whose last step was cut off by a crash still to come (`consumeCut`). -/
+  cut : List NodeId := []
   deriving BEq, Hashable, Repr
 
 /-- Whether a value of the model is the value of the trace.
@@ -414,11 +430,17 @@ def Config.matchWindow (c : Config) (mine : List (Obs (Option Val))) (window : L
   c.matchRuns (mine.length + 1) mine (window.map (·.obs))
 
 /-- Consume the observations of a transition: on each sequence, as many as it makes
-(`matchWindow`); then check the time of the first on each, when the step began.
+(`matchWindow`); then check the time of the first on each, when the step began. None has to
+be of a node cut off (`consumeCut`); a crash of a node, or a kill of its attribute manager,
+ends its cut.
 
 upstream: none (the monitor of trace validation) -/
 def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
     Option Config := do
+  if items.any fun (j, _) => c.cut.contains j then none
+  let c := items.foldl (init := c) fun c (_, o) => match o with
+    | .crash n | .daemonCrash n => { c with cut := c.cut.erase n }
+    | _ => c
   let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
     fun (c, ts) j => do
       let mine := (items.filter (·.1 == j)).map (·.2)
@@ -428,6 +450,41 @@ def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option V
       pure ({ c with pos := c.pos.modify j (· + mine.length) },
         ts ++ (window.head?.map (·.t)).toList)
   if ts.all (c.inOrder tr) then some c else none
+
+/-- How long after the last line of a step that it shows, in milliseconds, a crash or kill
+may have cut the step off (`Config.consumeCut`): the handlers of the attribute manager do not
+wait, so a step that shows no further line for longer than this did not get further.
+
+upstream: none (the monitor of trace validation: an assumption on the time a handler takes) -/
+def cutWindow : Nat := 1000
+
+/-- Consume the observations of a step of one node, cut off by a crash still to come: the
+first `k` of them, for the greatest `k` (at least 1, less than all) for which `consume` can,
+leaving the node cut off. The driver's next crash of the node or stop of its attribute
+manager must be a crash or a kill (not `Timed.stopped`); it must not have ended
+(`Timed.span`) more than a millisecond before the last of the `k`, must have begun within
+`cutWindow` after it, and before the node's next observation, if any. (The order of the
+steps, `Config.inOrder`, also requires part of this.) A step whose observations `consume` can
+take whole is not cut (`validatorWith`), nor a fault, nor a transition with observations of
+several sequences.
+
+upstream: none (the monitor of trace validation: an attribute manager killed while it
+handles an event, as by fencing) -/
+def Config.consumeCut (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
+    Option Config :=
+  match (items.map (·.1)).eraseDups with
+  | [j] => do
+    if j ≥ tr.nodes then none
+    let crash ← ((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)).find? fun o =>
+      o.obs == .crash j || o.obs == .daemonCrash j
+    if crash.stopped then none
+    let rest := (tr.seqs.getD j []).drop (c.pos.getD j 0)
+    ((List.range items.length).reverse.filter (0 < ·)).findSome? fun k => do
+      let last ← rest[k - 1]?
+      if last.t > crash.t + crash.span + 1 || crash.t > last.t + cutWindow ||
+          (rest[k]?.any fun o => o.t < crash.t) then none
+      (c.consume tr (items.take k)).map fun c => { c with cut := insertSorted j c.cut }
+  | _ => none
 
 /-- The values of `attr` that node `n` would report to a query, sorted by node: none when
 it does not know the attribute; for one `host`, that node, with no value when it has none;
@@ -455,6 +512,7 @@ its values answer.
 upstream: none (the monitor of trace validation) -/
 def Config.queries (tr : Trace) (c : Config) (s : State) : List Config :=
   (List.range tr.nodes).filterMap fun n => do
+    if c.cut.contains n then none
     let o ← c.head tr n
     let .query a h vs := o.obs | none
     let mine := s.reply n a h
@@ -467,7 +525,8 @@ def Config.queries (tr : Trace) (c : Config) (s : State) : List Config :=
 /-- The driver's next observation, consumed without a transition, if it is a fault that changes
 nothing in the state: a crash or a hang of a node whose attribute manager is down, or its
 resuming (the manager starts in a later step, `boot`), and a merge when the running attribute
-managers are in one part (corosync's nodes merge, whether they run one or not).
+managers are in one part (corosync's nodes merge, whether they run one or not). A crash or
+kill ends the node's cut (`consumeCut`), as in `consume`.
 
 upstream: none (the monitor of trace validation) -/
 def Config.idleFaults (tr : Trace) (c : Config) (s : State) : List Config :=
@@ -477,7 +536,11 @@ def Config.idleFaults (tr : Trace) (c : Config) (s : State) : List Config :=
       | .crash n | .daemonCrash n | .hang n | .resume n => (s.node n).status = .down
       | .merge => s.parts.length ≤ 1
       | _ => false
-    if idle && c.inOrder tr o.t then [{ c with pos := c.pos.modify tr.nodes (· + 1) }] else []
+    let cut := match o.obs with
+      | .crash n | .daemonCrash n => c.cut.erase n
+      | _ => c.cut
+    if idle && c.inOrder tr o.t then [{ c with pos := c.pos.modify tr.nodes (· + 1), cut }]
+    else []
   | none => []
 
 /-- The client request that the next observation of node `n` shows, as a kind of event the
@@ -579,9 +642,11 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   enabled := enabled b
   gen s k := (gen b s k).map fun (e, t) => (e, t.keepStable)
   guide c s := (kindsWith (c.clients b tr s) b s).filter (c.worth tr)
-  step c s e _ := c.consume tr (project tr.nodes s e)
+  step c s e _ :=
+    let items := project tr.nodes s e
+    (c.consume tr items).orElse fun _ => c.consumeCut tr items
   skip c s := c.queries tr s ++ c.idleFaults tr s
-  done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
+  done c _ := c.cut.isEmpty && (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
   progress c := c.pos.foldl (· + ·) 0
   rank c s e t := c.rank tr s e t
 

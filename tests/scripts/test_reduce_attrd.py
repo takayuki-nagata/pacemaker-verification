@@ -689,11 +689,11 @@ class Driver(unittest.TestCase):
         ev.log("node2", "Changed active directory to /", 4999)
         ev.log("node2", "Starting Pacemaker node attribute manager", 5000)
         ev.log("node2", "Connecting", 5001, func="other")
-        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 4}])
+        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 4, "stopped": True}])
         ev.log("node1", "Node node3[3] is no longer a peer", 10)
         ev.log("node1", "Node node2[2] is no longer a peer", 15)
         ev.log("node3", "Node node2[2] is no longer a peer", 16)
-        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 10}])
+        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 1, "span": 10, "stopped": True}])
 
     def test_stops_without_exit(self) -> None:
         """Without the line of its exit, a manager's last line is the one before the next
@@ -705,7 +705,7 @@ class Driver(unittest.TestCase):
             ev.log("node1", "Changed active directory to /", 4999, pid=pid)
             ev.log("node1", "Starting Pacemaker node attribute manager", 5000, pid=pid)
             ev.log("node1", "Connecting", 5001, pid=pid, func="other")
-            self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2}])
+            self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2, "stopped": True}])
 
     def test_kill_noticed(self) -> None:
         """A killed manager has left when a peer says so; a line long after tells nothing."""

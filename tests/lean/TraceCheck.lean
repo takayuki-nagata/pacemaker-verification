@@ -562,3 +562,38 @@ def tr9 : Trace := traceOf b9 run9
 -- seeing it join first.
 #guard verdict (withSeq tr9 0 fun os => os.filter fun o => !(o.obs == .peer 1 true && o.t ≥ 200))
   == ("rejected", false)
+
+/-- Node 1's manager is killed as it connects: the step logs that it sends its protocol version
+to itself and queues the message (at 90 ms); the kill begins at 100 ms. -/
+def b10 : Bounds := { nodes := 2, daemonCrash := 1 }
+def run10 : List (List (Nat × Obs (Option Val))) := follow b10 (initialDown b10)
+  (aloneSteps ++ [(· matches .boot 1 [0]), (· matches .deliver 0), (· matches .connect 1),
+   (· matches .daemonCrash 1), (· matches .deliver 0)])
+def tr10 : Trace := traceOf b10 run10
+/-- Without the line of the queueing, as when the kill came between the two lines. -/
+def tr10cut : Trace := withSeq tr10 1 fun os => os.filter fun o => !(o.obs matches .sent ..)
+
+#guard (tr10.seqs.getD 1 []).map (fun o => (o.t, o.obs)) ==
+  [(90, .protocolTo (some 1)), (90, .sent (some 1) .update)]
+#guard (tr10.seqs.getD 2 []).map (fun o => (o.t, o.obs)) == [(100, .daemonCrash 1)]
+#guard verdict tr10 == ("accepted", true)
+-- The step is cut off by the kill.
+#guard verdict tr10cut == ("accepted", true)
+-- Not without the kill to come, nor when the node logs more before it.
+#guard verdict (withSeq (withSeq tr10cut 2 fun _ => []) 0 fun os =>
+  os.filter (·.obs != .peer 1 false)) == ("rejected", false)
+#guard verdict (withSeq tr10cut 1 fun os => os ++ [{ t := 95, obs := .peer 0 true }])
+  == ("rejected", false)
+-- Nor when the kill had ended before the line it is to cut off.
+#guard verdict (withSeq tr10cut 1 fun os => os.map fun o => { o with t := 102 })
+  == ("rejected", false)
+-- Nor by an attribute manager that stops by itself, from its main loop.
+#guard verdict (withSeq tr10cut 2 fun os => os.map ({ · with stopped := true })) == ("rejected", false)
+/-- `tr10cut` with the kill, and what node 0 logs from then on, `d` ms later. -/
+def tr10late (d : Nat) : Trace :=
+  withSeq (withSeq tr10cut 2 fun os => os.map fun o => { o with t := o.t + d }) 0 fun os =>
+    os.map fun o => if o.t ≥ 100 then { o with t := o.t + d } else o
+#guard verdict (tr10late 0) == ("accepted", true)
+-- The kill may come up to a second (`cutWindow`) after the last line it cut off.
+#guard verdict (tr10late 900) == ("accepted", true)
+#guard verdict (tr10late 1000) == ("rejected", false)

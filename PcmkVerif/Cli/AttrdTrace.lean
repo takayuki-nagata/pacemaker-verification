@@ -16,7 +16,8 @@ it:
 with one sequence per node (node `i` is the `i`-th of the run's nodes, sorted by name) and
 the driver's last. Attribute 0 is `#attrd-protocol`, and attributes `1..a` the others.
 Each observation is an object with its time `t` in milliseconds, optionally the `span` of
-milliseconds after `t` within which it happened (for the driver's faults), and its `kind`:
+milliseconds after `t` within which it happened (for the driver's faults), optionally
+`stopped` (true for a `daemon-crash` that is the manager stopping by itself), and its `kind`:
 
     set (attr, host, old, new)       same (attr, host, value)    kept (attr, host, mine, theirs)
     processed (task, peer)           peer (node, joined)
@@ -199,7 +200,10 @@ def parseObs (j : Json) : Except String Timed := do
   let span : Nat ← match j.getObjVal? "span" with
     | .ok _ => field j "span"
     | .error _ => pure 0
-  pure { t, span, obs := ← parseKind j kind }
+  let stopped : Bool ← match j.getObjVal? "stopped" with
+    | .ok _ => field j "stopped"
+    | .error _ => pure false
+  pure { t, span, obs := ← parseKind j kind, stopped }
 
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do
