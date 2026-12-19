@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 FLOORS = {
+    "difftest/cib.py": 100,
     "difftest/driver.py": 100,
     "difftest/run.py": 25,  # the command line around subprocesses; driver.py is the logic
     "difftest/scores.py": 96,

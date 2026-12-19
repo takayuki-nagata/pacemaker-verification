@@ -89,7 +89,7 @@ skip_empty = true
 # list the Lean declarations with lake). test_fork_issue.py is among them because only
 # scripts/fork_issue.py uses some functions of the inventory.
 [tool.mutmut]
-source_paths = ["difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
+source_paths = ["difftest/cib.py", "difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
                 "testbed/logcat.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds

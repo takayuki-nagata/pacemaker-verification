@@ -35,6 +35,7 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # of `func` and `loc`, other splits of a path that give the same last part, and `partition`
 # for `rpartition`, the same as long as no listed file name holds ":")
 FLOORS: dict[str, int] = {
+    "difftest/cib.py": 100,
     "difftest/driver.py": 95,
     "difftest/scores.py": 96,
     "scripts/inventory/checks.py": 95,

@@ -2,6 +2,7 @@
 import PcmkVerif.Model.Basic
 import PcmkVerif.Cli.Request
 import PcmkVerif.Cli.Score
+import PcmkVerif.Cli.Cib
 import PcmkVerif.Cli.Explore
 import PcmkVerif.Cli.Attrd
 import PcmkVerif.Cli.Validate
@@ -13,7 +14,8 @@ import PcmkVerif.Cli.AttrdTrace
 The command line of the model:
 
     pcmk-model                  answer requests as JSON lines on standard input
-                                (`PcmkVerif.Cli.Request`; operations in `PcmkVerif.Cli.Score`)
+                                (`PcmkVerif.Cli.Request`; operations in `PcmkVerif.Cli.Score`
+                                and `PcmkVerif.Cli.Cib`)
     pcmk-model explore ...      explore a model within bounds (`PcmkVerif.Cli.Explore`;
                                 the attrd model: `PcmkVerif.Cli.Attrd`)
     pcmk-model validate ...     validate a trace against a model (`PcmkVerif.Cli.Validate`;
@@ -33,7 +35,7 @@ def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model
 
 /-- The operations of the requests. -/
 def runOp (op : String) (input : Lean.Json) : Handler Lean.Json :=
-  scoreOp op input
+  if op.startsWith "cib_" then cibOp op input else scoreOp op input
 
 end PcmkVerif.Cli
 

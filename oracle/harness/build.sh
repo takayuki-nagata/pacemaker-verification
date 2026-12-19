@@ -8,9 +8,10 @@
 # HARNESS_CFLAGS adds compiler flags. Against the sanitizer build, the harness must be built
 # with the same sanitizers (ASan's runtime has to come first):
 #   PCMK_PREFIX=/opt/pacemaker-san HARNESS_CFLAGS="-fsanitize=address,undefined" build.sh DIR
-# The flags come from the pkg-config files Pacemaker installs; pacemaker.pc lists GLib and
-# libxml2 only as private requirements, so they are named here to be linked. A harness that declares an internal symbol the library does not export fails to
-# link.
+# The flags come from the pkg-config files Pacemaker installs (libcib's too, for cib.c);
+# pacemaker.pc lists GLib and libxml2 only as private requirements, so they are named here
+# to be linked. A harness that declares an internal symbol the library does not export
+# fails to link.
 set -euo pipefail
 
 [ $# -eq 1 ] || { echo "usage: build.sh <output directory>" >&2; exit 2; }
@@ -20,7 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 pc="$prefix/lib/pkgconfig"
 
 [ -e "$pc/pacemaker.pc" ] || { echo "build.sh: $pc/pacemaker.pc not found (run inside the oracle image)" >&2; exit 1; }
-flags=$(PKG_CONFIG_PATH="$pc" pkg-config --cflags --libs pacemaker glib-2.0 libxml-2.0)
+flags=$(PKG_CONFIG_PATH="$pc" pkg-config --cflags --libs pacemaker pacemaker-cib glib-2.0 libxml-2.0)
 
 mkdir -p "$out"
 for src in "$here"/*.c; do

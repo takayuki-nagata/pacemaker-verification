@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run a differential test of pcmk-model against Pacemaker.
 
-    python3 -I difftest/run.py scores --harness <dir> [--seed N] [--count N] [--report FILE]
-                                      [--oracle-timeout S]
-                                      [--campaign FILE [--commit SHA] [--image TAG]]
+    python3 -I difftest/run.py {scores,cib} --harness <dir> [--seed N] [--count N] [--report FILE]
+                                            [--oracle-timeout S]
+                                            [--campaign FILE [--commit SHA] [--image TAG]]
 
 `--harness` is the output directory of oracle/harness/build.sh (inside the oracle image).
 The harness runs with `ASAN_OPTIONS=detect_leaks=0` unless ASAN_OPTIONS is set; a run of it
@@ -38,11 +38,11 @@ from typing import Any
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from difftest import driver, scores  # noqa: E402
+from difftest import cib, driver, scores  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SUBSYSTEMS = {"scores": (scores, "scores")}  # name -> (module, harness binary)
+SUBSYSTEMS = {"cib": (cib, "cib"), "scores": (scores, "scores")}  # name -> (module, harness binary)
 
 
 def corpus(name: str) -> Iterator[dict[str, Any]]:

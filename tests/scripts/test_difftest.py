@@ -20,7 +20,7 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
-from difftest import driver, run, scores
+from difftest import cib, driver, run, scores
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -507,3 +507,97 @@ class ScoresTest(unittest.TestCase):
                     self.assertIn(0, health)
                     self.assertTrue({scores.INT_MIN, scores.INT_MAX} <= set(health))
                     self.assertGreater(sum(map(far, health)), 100)
+
+
+class CibTest(unittest.TestCase):
+    def test_to_oracle(self) -> None:
+        v = cib.version("1", None, "")
+        self.assertEqual(
+            cib.to_oracle({"op": "cib_replace", "input": {"existing": v, "replacement": cib.version("2", "x", "-1")}}),
+            "replace x31 null x x32 x78 x2d31",
+        )
+        self.assertEqual(
+            cib.to_oracle({"op": "cib_apply_patchset", "input": {
+                "current": v, "format": "2", "removed": None, "added": v, "in_cib": True}}),
+            "patch x31 null x x32 1 0 null null null 1 x31 null x",
+        )
+        # in_cib is false unless it is true, and a version that is not an object reads as absent
+        self.assertEqual(
+            cib.to_oracle({"op": "cib_apply_patchset", "input": {
+                "current": 3, "format": None, "removed": v, "added": None, "in_cib": 1}}),
+            "patch null null null null 0 1 x31 null x 0 null null null",
+        )
+        with self.assertRaisesRegex(ValueError, "not a CIB operation"):
+            cib.to_oracle({"op": "add_scores", "input": {}})
+
+    def test_requests_are_deterministic_and_cover_every_operation(self) -> None:
+        a = list(cib.requests(seed=7, count=50))
+        self.assertEqual(a, list(cib.requests(seed=7, count=50)))
+        self.assertEqual({r["op"] for r in a}, {"cib_replace", "cib_apply_patchset"})
+        for r in a:
+            cib.to_oracle(r)  # every request has an oracle line
+
+    def test_hand_written_requests(self) -> None:
+        """Every pair of versions with fields 0 to 2, every edge value in every field on both
+        sides, and every format with every layout."""
+        reqs = list(cib.requests(seed=0, count=0))
+        replace = [r["input"] for r in reqs if r["op"] == "cib_replace"]
+        self.assertEqual(len(replace), 27 * 27 + 2 * 3 * len(cib.EDGE_VALUES))
+        self.assertIn({"existing": cib.version("0", "2", "1"), "replacement": cib.version("1", "0", "0")}, replace)
+        base = {"admin_epoch": "1", "epoch": "1", "num_updates": "1"}
+        # compared with ==: assertEqual's diff of long lists is too slow for mutation testing
+        self.assertTrue(replace[27 * 27:] == [
+            i for f in cib.FIELDS for s in cib.EDGE_VALUES
+            for i in ({"existing": base, "replacement": {**base, f: s}},
+                      {"existing": {**base, f: s}, "replacement": base})])
+        self.assertEqual(cib.PATCH_CURRENT, [
+            {"admin_epoch": "1", "epoch": "1", "num_updates": "1"},
+            {"admin_epoch": None, "epoch": None, "num_updates": None},
+            {"admin_epoch": "-5", "epoch": "x", "num_updates": "-1"},
+            {"admin_epoch": "0", "epoch": "0", "num_updates": "2147483646"},
+            {"admin_epoch": "0", "epoch": "0", "num_updates": "2147483647"}])
+        self.assertEqual(cib.PATCH_REMOVED, [{"admin_epoch": "1", "epoch": "1", "num_updates": "0"},
+                                             {"admin_epoch": "1", "epoch": "1", "num_updates": "2"},
+                                             {"admin_epoch": "0", "epoch": "1", "num_updates": "1"},
+                                             {"admin_epoch": "1", "epoch": "2", "num_updates": "1"},
+                                             {"admin_epoch": "1", "epoch": None, "num_updates": "1"}])
+        self.assertEqual(cib.PATCH_ADDED, [{"admin_epoch": "1", "epoch": "1", "num_updates": "2"},
+                                           {"admin_epoch": "1", "epoch": "0", "num_updates": "9"}])
+        patch = [r["input"] for r in reqs if r["op"] == "cib_apply_patchset"]
+        self.assertTrue(patch == [
+            {"current": c, "format": fmt, "removed": rm, "added": ad, "in_cib": in_cib}
+            for c in cib.PATCH_CURRENT for fmt in cib.FORMATS
+            for rm in (None, c, *cib.PATCH_REMOVED) for ad in (None, c, *cib.PATCH_ADDED)
+            for in_cib in (False, True)])
+
+    def test_cib_random_requests_reach_the_kinds_of_input(self) -> None:
+        """Together the assertions fail when a kind of input is lost: mutation testing leaves
+        the generators out."""
+        fixed = len(list(cib.requests(seed=0, count=0)))
+        reqs = list(cib.requests(seed=0, count=3000))[fixed:]
+        replace = [r["input"] for r in reqs if r["op"] == "cib_replace"]
+        patch = [r["input"] for r in reqs if r["op"] == "cib_apply_patchset"]
+        values = [v[f] for r in replace for v in r.values() for f in cib.FIELDS]
+        self.assertTrue(set(cib.EDGE_VALUES) <= set(values))
+        self.assertGreater(sum(v is not None and v.lstrip("-").isdigit() and int(v) > 10**6 for v in values), 100)
+        self.assertGreater(sum(v is not None and v.startswith("-") and v.lstrip("-").isdigit()
+                               and int(v) < -10**6 for v in values), 100)
+
+        def differ(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+            return [f for f in cib.FIELDS if a[f] != b[f]]
+
+        pairs = [(r["existing"], r["replacement"]) for r in replace]
+        self.assertGreater(sum(a == b for a, b in pairs), 100)
+        for f in cib.FIELDS:
+            with self.subTest(field=f):
+                # a pair that differs by one in that field alone, either way
+                by_one = [int(b[f]) - int(a[f]) for a, b in pairs if differ(a, b) == [f]
+                          and a[f] is not None and b[f] is not None
+                          and a[f].lstrip("-").isdigit() and b[f].lstrip("-").isdigit()]
+                self.assertIn(1, by_one)
+                self.assertIn(-1, by_one)
+        self.assertTrue(set(cib.FORMATS) <= {p["format"] for p in patch})
+        self.assertGreater(sum(p["removed"] is None for p in patch), 100)
+        self.assertGreater(sum(p["added"] is None for p in patch), 100)
+        self.assertGreater(sum(p["removed"] == p["current"] for p in patch), 100)
+        self.assertGreater(sum(p["in_cib"] for p in patch), 100)
