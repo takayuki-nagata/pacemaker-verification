@@ -660,12 +660,39 @@ class ChecksTest(unittest.TestCase):
             [{**dc, "pid": 6, "seq": 0}, restarted, applied, rejected])[1][0])
         self.assertIn("applied by n1 (DC n1)", checks.cib_replace_split(
             [{**dc, "pid": 7, "seq": 0}, restarted, applied, rejected])[1][0])
+        # the DC unset before the replacement
+        set_then_unset = [dc, {**unset, "seq": 2}, {**applied, "seq": 3}, rejected]
+        self.assertIn("applied by n1 (DC none)", checks.cib_replace_split(set_then_unset)[1][0])
+        # a third replacement is counted as the third, not the second: n1 applies the first two,
+        # n2 rejects the second
+        third = [applied, {**applied, "seq": 3}, line("n1", later, 4),
+                 {**applied, "src": "n2/pacemaker-based"}, line("n2", later, 3), line("n2", later, 4)]
+        self.assertFalse(checks.cib_replace_split(third)[0])
+        # a replacement its sender did not log does not stop the judging of the others
+        self.assertFalse(checks.cib_replace_split([to_n1, to_n2, applied, rejected])[0])
+        # every node that applied it and every node that rejected it
+        many = [applied, rejected, {**applied, "src": "n3/pacemaker-based"},
+                {**rejected, "src": "n4/pacemaker-based"}]
+        self.assertEqual(checks.cib_replace_split(many)[1], [
+            "replacement 0.12.75 from n2: applied by n1 (DC none), n3 (DC none), rejected by n2 "
+            "(num_updates greater), n4 (num_updates greater)"])
+        # at most 50 problems
+        splits = [ev for v in range(60) for ev in (
+            line("n1", self.REPLACED.format(old=v, new=100 + v, peer="n2"), v),
+            line("n2", self.REJECTED.format(new=100 + v, peer="n2", cur=200, why="num_updates"), v))]
+        ok, d = checks.cib_replace_split(splits)
+        self.assertEqual((ok, len(d)), (False, 50))
         # lines of other daemons are not read; lines of these that name no call are a problem
         attrd = {**applied, "src": "n3/pacemaker-attrd"}
         self.assertEqual(checks.cib_replace_split([attrd, rejected]), (True, []))
         unnamed = {"src": "n3/pacemaker-based", "type": "log", "msg": "x"}
         self.assertEqual(checks.cib_replace_split([unnamed]),
                          (False, ["n3: 1 lines of pacemaker-based name no call, the first: 'x'"]))
+        raw = {"src": "n3/pacemaker-controld", "type": "log", "raw": "y" * 300}
+        self.assertEqual(checks.cib_replace_split([raw, {**raw, "raw": "z"}]), (False, [
+            f"n3: 2 lines of pacemaker-controld name no call, the first: {'y' * 200!r}"]))
+        self.assertEqual(checks.cib_replace_split([{"src": "n3/pacemaker-based", "type": "log"}]),
+                         (False, ["n3: 1 lines of pacemaker-based name no call, the first: ''"]))
 
     def test_attrd_converge(self) -> None:
         snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}

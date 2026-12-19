@@ -305,8 +305,8 @@ def cib_replace_split(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     did, by its last `Set DC` or `Unset DC` line; a new process of the controller knows none
     until it logs one."""
     by_node, found = _daemon_lines(events, "pacemaker-based", "pacemaker-controld")
-    # (sender, version, k) -> node -> (applied, the DC it knew, the reason of a rejection)
-    seen: dict[tuple[str, str, int], dict[str, tuple[bool, str, str]]] = defaultdict(dict)
+    # (sender, version, k) -> node -> (applied, the DC it knew if so, else the reason)
+    seen: dict[tuple[str, str, int], dict[str, tuple[bool, str]]] = defaultdict(dict)
     for node, evs in sorted(by_node.items()):
         dc, controller, count = "none", None, defaultdict[tuple[str, str], int](int)
         for ev in sorted(evs, key=lambda e: e.get("seq", 0)):
@@ -323,17 +323,17 @@ def cib_replace_split(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
             elif line.kind in ("cib-replaced", "cib-replace-rejected"):
                 version = f"{f['admin_epoch']}.{f['epoch']}.{f['num_updates']}"
                 key = (f["peer"], version)
-                seen[(*key, count[key])][node] = (line.kind == "cib-replaced", dc,
-                                                  f.get("reason", ""))
+                applied = line.kind == "cib-replaced"
+                seen[(*key, count[key])][node] = (applied, dc if applied else f["reason"])
                 count[key] += 1
     for (peer, version, _), outcome in seen.items():
         if peer not in outcome:
             continue
-        applied = {n: dc for n, (ok, dc, _) in outcome.items() if ok}
-        rejected = {n: why for n, (ok, _, why) in outcome.items() if not ok and why in NEWER}
-        if applied and rejected:
+        took = {n: dc for n, (ok, dc) in outcome.items() if ok}
+        rejected = {n: why for n, (ok, why) in outcome.items() if not ok and why in NEWER}
+        if took and rejected:
             found.append(f"replacement {version} from {peer}: applied by "
-                         + ", ".join(f"{n} (DC {dc})" for n, dc in sorted(applied.items()))
+                         + ", ".join(f"{n} (DC {dc})" for n, dc in sorted(took.items()))
                          + ", rejected by "
                          + ", ".join(f"{n} ({why} greater)" for n, why in sorted(rejected.items())))
     return not found, found[:50]
