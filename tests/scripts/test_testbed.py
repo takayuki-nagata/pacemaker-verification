@@ -601,6 +601,72 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(checks.cib_agree(["n1", "n2", "n3"], snap),
                          (False, ["n1: no CIB", "contents differ between n2, n3"]))
 
+    @staticmethod
+    def cib_line(node: str, msg: str, seq: int, daemon: str = "pacemaker-based") -> dict[str, Any]:
+        return {"src": f"{node}/{daemon}", "type": "log", "seq": seq, "msg": msg,
+                **logsite.stamp(msg)}
+
+    REPLACED = "Replaced 0.12.{old} with 0.12.{new} from {peer}"
+    REJECTED = ("Replacement 0.12.{new} from {peer} not applied to 0.12.{cur}: current {why} is "
+                "greater than the replacement")
+
+    def test_cib_replace_split(self) -> None:
+        line = self.cib_line
+        applied = line("n1", self.REPLACED.format(old=68, new=75, peer="n2"), 2)
+        rejected = line("n2", self.REJECTED.format(new=75, peer="n2", cur=77, why="num_updates"), 2)
+        dc = line("n1", "Set DC to n1 (2.1.11)", 1, "pacemaker-controld")
+        self.assertEqual(checks.cib_replace_split([dc, applied, rejected]), (False, [
+            "replacement 0.12.75 from n2: applied by n1 (DC n1), rejected by n2 (num_updates greater)"]))
+        # the DC each node's controller knew when its CIB manager replaced its CIB, in the
+        # order of the node's file
+        unset = line("n1", "Unset DC (was n1)", 3, "pacemaker-controld")
+        ok, d = checks.cib_replace_split([applied, unset, dc, rejected])
+        self.assertEqual(d, ["replacement 0.12.75 from n2: applied by n1 (DC n1), rejected by n2 "
+                             "(num_updates greater)"])
+        self.assertEqual(checks.cib_replace_split([unset, applied, rejected])[1][0].split(":")[1],
+                         " applied by n1 (DC none), rejected by n2 (num_updates greater)")
+        # applied by every node, or rejected by every node: not judged
+        self.assertEqual(checks.cib_replace_split([applied, line("n2", self.REPLACED.format(
+            old=75, new=75, peer="n2"), 2)]), (True, []))
+        self.assertEqual(checks.cib_replace_split([rejected, line("n1", self.REJECTED.format(
+            new=75, peer="n2", cur=76, why="epoch"), 2)]), (True, []))
+        # another sender or version is another replacement
+        for other in (self.REJECTED.format(new=75, peer="n3", cur=77, why="num_updates"),
+                      self.REJECTED.format(new=74, peer="n2", cur=77, why="num_updates")):
+            with self.subTest(other=other):
+                self.assertEqual(checks.cib_replace_split([applied, line("n2", other, 2)]), (True, []))
+        # the k-th replacement of a sender and version on a node is the k-th on another
+        # (n1 and n2 each apply the first and reject the second)
+        later = self.REJECTED.format(new=75, peer="n2", cur=80, why="num_updates")
+        early = line("n2", self.REPLACED.format(old=75, new=75, peer="n2"), 1)
+        self.assertEqual(checks.cib_replace_split(
+            [applied, line("n1", later, 5), early, line("n2", later, 5)]), (True, []))
+        self.assertFalse(checks.cib_replace_split(
+            [applied, line("n1", later, 5), line("n2", later, 0), early])[0])
+        # the counting decides: n1 applies the first and rejects the second, n2 rejects the first
+        self.assertFalse(checks.cib_replace_split([applied, line("n1", later, 5), rejected])[0])
+        # judged only when the sender logged it too: the DC's ping sends to one peer at a time
+        to_n1 = line("n1", self.REPLACED.format(old=70, new=75, peer="n3"), 2)
+        to_n2 = line("n2", self.REJECTED.format(new=75, peer="n3", cur=80, why="num_updates"), 2)
+        self.assertEqual(checks.cib_replace_split([to_n1, to_n2]), (True, []))
+        # a rejection for a digest that does not match is not one for a newer CIB
+        digest = line("n3", self.REJECTED.format(new=75, peer="n2", cur=75, why="digest mismatch"), 2)
+        self.assertEqual(checks.cib_replace_split([applied, digest, line("n2", self.REPLACED.format(
+            old=75, new=75, peer="n2"), 2)]), (True, []))
+        # a new process of the controller knows no DC until it logs one
+        restarted = {"src": "n1/pacemaker-controld", "type": "log", "seq": 1, "pid": 7,
+                     "msg": "Starting", "func": "f", "loc": "f.c:1"}
+        self.assertIn("applied by n1 (DC none)", checks.cib_replace_split(
+            [{**dc, "pid": 6, "seq": 0}, restarted, applied, rejected])[1][0])
+        self.assertIn("applied by n1 (DC n1)", checks.cib_replace_split(
+            [{**dc, "pid": 7, "seq": 0}, restarted, applied, rejected])[1][0])
+        # lines of other daemons are not read; lines of these that name no call are a problem
+        attrd = {**applied, "src": "n3/pacemaker-attrd"}
+        self.assertEqual(checks.cib_replace_split([attrd, rejected]), (True, []))
+        unnamed = {"src": "n3/pacemaker-based", "type": "log", "msg": "x"}
+        self.assertEqual(checks.cib_replace_split([unnamed]),
+                         (False, ["n3: 1 lines of pacemaker-based name no call, the first: 'x'"]))
+
     def test_attrd_converge(self) -> None:
         snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}
         self.assertTrue(checks.attrd_converge(["n1", "n2"], snap)[0])

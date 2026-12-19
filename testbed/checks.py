@@ -18,6 +18,11 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     failed
     single-dc       at the end every node sees every node online and the same DC
     cib-agree       at the end every node has the same CIB (version and content)
+    cib-replace-split
+                    no CIB manager applied a replacement of the CIB (a peer's sync) that
+                    another rejected because its own CIB was newer: the one that applied it
+                    lost updates the other kept (finding F-0010). Read from the CIB
+                    managers' logs, in the order of each node's file
     attrd-converge  at the end every node gives the same value of every attribute used
     wait-local      a client of attrd_updater --wait=local is answered only while its node
                     applies an update of its own, never one that came from another node:
@@ -38,9 +43,10 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     which the test bed does for real when it fences
     quiesce         the cluster settled (S_IDLE, all nodes online) after the faults healed
 
-The lines of the attribute manager that wait-local and wait-cluster-stable read are those of
-the calls testbed/logcat.py lists, read by their call; a line of the attribute manager that
-names no call fails both checks, since it may be one of those calls. The words bad-news and
+The lines of the attribute manager that wait-local and wait-cluster-stable read, and those of
+the CIB manager and the controller that cib-replace-split reads, are those of the calls
+testbed/logcat.py lists, read by their call; a line of those daemons that names no call fails
+the checks that read them, since it may be one of those calls. The words bad-news and
 crash look for may come from any call and are matched in the text.
 
 `error:` lines are counted in the summary but are not a failure by themselves: several are
@@ -248,19 +254,89 @@ def _line(ev: dict[str, Any]) -> logcat.Line | None:
         return None
 
 
-def _attrd_lines(events: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
-    """The log lines of the attribute managers by node, and a problem for every node with lines
-    that name no call (logcat.names_call): those would be skipped without a sign."""
+def _daemon_lines(events: list[dict[str, Any]], *daemons: str
+                  ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    """The log lines of the daemons by node, in the order of the events, and a problem for every
+    node and daemon with lines that name no call (logcat.names_call): those would be skipped
+    without a sign."""
     by_node: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    unnamed: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    unnamed: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for ev in events:
-        if ev.get("type") == "log" and ev.get("src", "").endswith("/pacemaker-attrd"):
-            node = ev["src"].split("/")[0]
-            (by_node if logcat.names_call(ev) else unnamed)[node].append(ev)
-    problems = [f"{node}: {len(evs)} lines of pacemaker-attrd name no call, the first: "
+        node, _, prog = str(ev.get("src", "")).partition("/")
+        if ev.get("type") == "log" and prog in daemons:
+            if logcat.names_call(ev):
+                by_node[node].append(ev)
+            else:
+                unnamed[node, prog].append(ev)
+    problems = [f"{node}: {len(evs)} lines of {prog} name no call, the first: "
                 f"{evs[0].get('msg', evs[0].get('raw', ''))[:200]!r}"
-                for node, evs in sorted(unnamed.items())]
+                for (node, prog), evs in sorted(unnamed.items())]
     return by_node, problems
+
+
+def _attrd_lines(events: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    """The log lines of the attribute managers by node (see _daemon_lines)."""
+    return _daemon_lines(events, "pacemaker-attrd")
+
+
+# The reasons cib_process_replace gives for keeping a CIB that is newer than the replacement
+NEWER = ("admin_epoch", "epoch", "num_updates")
+
+
+def cib_replace_split(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """A replacement of the CIB that some CIB managers applied while others rejected it because
+    their CIB was newer (finding F-0010).
+
+    A sync to all (sync_our_cib after a join) reaches every CIB manager, its sender's
+    included, in corosync's order, after the same updates; one that rejects it has counted
+    updates ordered before it that the replacement lacks, so one that applies it ends without
+    them, whether it had applied them or not. The same replacement is told by its sender and
+    version, counted in the order of each node's log (the k-th replacement of that sender and
+    version on one node is the k-th on another). Only replacements that their sender logged
+    as well are judged: the DC's ping sends its CIB to one peer at a time, and those
+    replacements, which only their receiver logs, are separate messages. Rejections for
+    another reason than a newer version (a digest that does not match) are not counted.
+
+    A replacement every node rejects, or every node applies, is not judged. Limits: a node
+    that missed a sync (down, parted, or its CIB manager restarting) while the sender sends
+    one of the same version again counts them differently from the others, and a ping's
+    replacement of the same sender and version as a sync to all is counted with it. Each
+    problem names the DC that the controller of each node that applied it knew of when it
+    did, by its last `Set DC` or `Unset DC` line; a new process of the controller knows none
+    until it logs one."""
+    by_node, found = _daemon_lines(events, "pacemaker-based", "pacemaker-controld")
+    # (sender, version, k) -> node -> (applied, the DC it knew, the reason of a rejection)
+    seen: dict[tuple[str, str, int], dict[str, tuple[bool, str, str]]] = defaultdict(dict)
+    for node, evs in sorted(by_node.items()):
+        dc, controller, count = "none", None, defaultdict[tuple[str, str], int](int)
+        for ev in sorted(evs, key=lambda e: e.get("seq", 0)):
+            if ev["src"].endswith("/pacemaker-controld") and ev.get("pid") != controller:
+                dc, controller = "none", ev.get("pid")  # a new controller knows no DC
+            line = _line(ev)
+            if line is None:
+                continue
+            f = line.fields
+            if line.kind == "dc-set":
+                dc = f["dc"]
+            elif line.kind == "dc-unset":
+                dc = "none"
+            elif line.kind in ("cib-replaced", "cib-replace-rejected"):
+                version = f"{f['admin_epoch']}.{f['epoch']}.{f['num_updates']}"
+                key = (f["peer"], version)
+                seen[(*key, count[key])][node] = (line.kind == "cib-replaced", dc,
+                                                  f.get("reason", ""))
+                count[key] += 1
+    for (peer, version, _), outcome in seen.items():
+        if peer not in outcome:
+            continue
+        applied = {n: dc for n, (ok, dc, _) in outcome.items() if ok}
+        rejected = {n: why for n, (ok, _, why) in outcome.items() if not ok and why in NEWER}
+        if applied and rejected:
+            found.append(f"replacement {version} from {peer}: applied by "
+                         + ", ".join(f"{n} (DC {dc})" for n, dc in sorted(applied.items()))
+                         + ", rejected by "
+                         + ", ".join(f"{n} ({why} greater)" for n, why in sorted(rejected.items())))
+    return not found, found[:50]
 
 
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
@@ -494,6 +570,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
                      ("attrd-converge", attrd_converge)):
         ok, d = fn(nodes, snapshot)
         results[name] = {"ok": ok, "details": d}
+    ok, d = cib_replace_split(events)
+    results["cib-replace-split"] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
     ok, d = wait_cluster(events)

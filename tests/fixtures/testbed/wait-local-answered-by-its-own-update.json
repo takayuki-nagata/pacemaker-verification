@@ -38,7 +38,7 @@
    "src": "node1/pacemaker-controld",
    "type": "log",
    "pid": 1006,
-   "func": "do_state_transition",
+   "func": "do_state_transition", "loc": "controld_fsa.c:612",
    "sev": "notice",
    "msg": "State transition S_IDLE -> S_POLICY_ENGINE"
   },
@@ -299,6 +299,7 @@
   "bad-news": true,
   "single-dc": true,
   "cib-agree": true,
+  "cib-replace-split": true,
   "attrd-converge": true,
   "wait-local": true,
   "wait-cluster-stable": true,

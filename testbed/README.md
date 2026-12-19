@@ -302,8 +302,8 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   or `I_ERROR`. Some lines are counted in the summary instead of failing the check:
   - `error:` lines, because several are expected under faults;
   - CIB digest mismatches ("Local CIB ... differs"). The CIB manager repairs them by
-    resending its CIB, unless its peers' version is greater (F-0010); `cib-agree` checks
-    the result.
+    resending its CIB, unless its peers' version is greater (F-0010); `cib-agree` and
+    `cib-replace-split` check the result.
 
   In the window after a daemon is killed, lines on that node that follow from the kill are
   allowed: `crit` lines about lost connections, and the controller's `I_ERROR` on losing
@@ -321,6 +321,32 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   - sees every node online and the same DC;
   - has the same CIB;
   - gives the same values of the attributes the workload used.
+- **`cib-replace-split`:** no CIB manager applied a replacement of the CIB that another
+  rejected because its own CIB was newer (finding F-0010).
+  - A replacement is a peer's whole CIB, sent when the DC asks the node with the best CIB to
+    sync it after a join, or by the DC's ping to a peer whose digest differs. Each CIB
+    manager logs whether it applied it (`Replaced A with B from N`) or kept its own CIB
+    because its `admin_epoch`, `epoch` or `num_updates` is greater (`Replacement B from N not
+    applied to C`).
+  - The CIB managers process the replacement in corosync's order, after the same updates.
+    One that rejects it has counted updates ordered before it that the replacement lacks,
+    so one that applies it ends without them, whether it had applied them or not. The
+    difference lasts until a later sync, and when the node that applied it is the DC, its
+    ping does not repair it (F-0010); `cib-agree` sees only what is left at the end.
+  - The same replacement is told by its sender and version, the k-th of that sender and
+    version in one node's log being the k-th in another's. A failure names, for each node
+    that applied it, the DC its controller knew of at that point of the node's log (none
+    after the controller restarted, until it logs one).
+  - It is judged only where some node applied the replacement and another rejected it for a
+    newer version (not for a digest that does not match), and only where the sender logged
+    it too, as it does a sync to all. The DC's ping sends its CIB to one peer at a time,
+    which only that peer logs: separate messages, not judged. One that every node rejects
+    (a DC syncing its own CIB after updates that came between the request and the sync)
+    loses nothing.
+  - Limits of the counting: a node that missed a sync (down, parted, or its CIB manager
+    restarting) while the sender sends one of the same version again counts them apart from
+    the others, and a ping's replacement of the same sender and version as a sync to all is
+    counted with it.
 - **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
   applies an update of its own. The attribute manager logs each value it applies with the
   node the update came from, then answers the waiting client, then `Processed <operation>

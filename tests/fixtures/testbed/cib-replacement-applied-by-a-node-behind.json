@@ -1,0 +1,299 @@
+{
+ "description": "After a merge, node1, the DC, applies node2's sync of the CIB, which node2 and node3 reject because they counted updates ordered before it (finding F-0010, the lines of a run that stopped node2's CIB manager in cib_process_sync). The sync that node3 sends next every node applies, so the CIBs agree at the end.",
+ "nodes": [
+  "node1",
+  "node2",
+  "node3"
+ ],
+ "events": [
+  {
+   "t": 1796400000000000000,
+   "mono": 5000000000000,
+   "src": "driver",
+   "type": "power",
+   "node": "node1",
+   "state": "on",
+   "reason": "start"
+  },
+  {
+   "t": 1796400000000000000,
+   "mono": 5000000000000,
+   "src": "driver",
+   "type": "power",
+   "node": "node2",
+   "state": "on",
+   "reason": "start"
+  },
+  {
+   "t": 1796400000000000000,
+   "mono": 5000000000000,
+   "src": "driver",
+   "type": "power",
+   "node": "node3",
+   "state": "on",
+   "reason": "start"
+  },
+  {
+   "t": 1796400001000000000,
+   "src": "node1/pacemaker-controld",
+   "type": "log",
+   "pid": 1006,
+   "func": "do_state_transition",
+   "loc": "controld_fsa.c:612",
+   "sev": "notice",
+   "msg": "State transition S_IDLE -> S_POLICY_ENGINE"
+  },
+  {
+   "t": 1796400002000000000,
+   "src": "ledger",
+   "type": "ledger",
+   "node": "node1",
+   "rsc": "p1",
+   "op": "start",
+   "phase": "begin",
+   "rc": null
+  },
+  {
+   "t": 1796400002000000000,
+   "src": "ledger",
+   "type": "ledger",
+   "node": "node2",
+   "rsc": "p2",
+   "op": "start",
+   "phase": "begin",
+   "rc": null
+  },
+  {
+   "t": 1796400003000000000,
+   "src": "ledger",
+   "type": "ledger",
+   "node": "node1",
+   "rsc": "p1",
+   "op": "start",
+   "phase": "end",
+   "rc": 0
+  },
+  {
+   "t": 1796400003000000000,
+   "src": "ledger",
+   "type": "ledger",
+   "node": "node2",
+   "rsc": "p2",
+   "op": "start",
+   "phase": "end",
+   "rc": 0
+  },
+  {
+   "t": 1796400004000000000,
+   "src": "node3/pacemaker-attrd",
+   "type": "log",
+   "pid": 1004,
+   "func": "attrd_cib_callback",
+   "loc": "attrd_cib.c:240",
+   "sev": "error",
+   "msg": "Failed to update attribute: an error line, counted and not failed"
+  },
+  {
+   "t": 1796400010000000000,
+   "src": "node1/pacemaker-controld",
+   "seq": 101,
+   "type": "log",
+   "pid": 1006,
+   "func": "update_dc",
+   "sev": "info",
+   "loc": "controld_utils.c:739",
+   "msg": "Set DC to node1 (2.1.11)"
+  },
+  {
+   "t": 1796400010001000000,
+   "src": "node2/pacemaker-controld",
+   "seq": 101,
+   "type": "log",
+   "pid": 1029,
+   "func": "update_dc",
+   "sev": "info",
+   "loc": "controld_utils.c:739",
+   "msg": "Set DC to node1 (2.1.11)"
+  },
+  {
+   "t": 1796400010002000000,
+   "src": "node3/pacemaker-controld",
+   "seq": 101,
+   "type": "log",
+   "pid": 1028,
+   "func": "update_dc",
+   "sev": "info",
+   "loc": "controld_utils.c:739",
+   "msg": "Set DC to node1 (2.1.11)"
+  },
+  {
+   "t": 1796400010003000000,
+   "src": "node1/pacemaker-based",
+   "seq": 102,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:391",
+   "msg": "Replaced 0.12.68 with 0.12.75 from node2"
+  },
+  {
+   "t": 1796400010004000000,
+   "src": "node3/pacemaker-based",
+   "seq": 102,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:385",
+   "msg": "Replacement 0.12.75 from node2 not applied to 0.12.77: current num_updates is greater than the replacement"
+  },
+  {
+   "t": 1796400010005000000,
+   "src": "node2/pacemaker-based",
+   "seq": 102,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:385",
+   "msg": "Replacement 0.12.75 from node2 not applied to 0.12.77: current num_updates is greater than the replacement"
+  },
+  {
+   "t": 1796400010006000000,
+   "src": "node1/pacemaker-based",
+   "seq": 103,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:391",
+   "msg": "Replaced 0.12.75 with 0.12.77 from node3"
+  },
+  {
+   "t": 1796400010007000000,
+   "src": "node2/pacemaker-based",
+   "seq": 103,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:391",
+   "msg": "Replaced 0.12.77 with 0.12.77 from node3"
+  },
+  {
+   "t": 1796400010008000000,
+   "src": "node3/pacemaker-based",
+   "seq": 103,
+   "type": "log",
+   "pid": 1023,
+   "func": "cib_process_replace",
+   "sev": "info",
+   "loc": "cib_ops.c:391",
+   "msg": "Replaced 0.12.77 with 0.12.77 from node3"
+  }
+ ],
+ "snapshot": {
+  "node1": {
+   "daemons": [
+    "pacemakerd",
+    "pacemaker-attrd",
+    "pacemaker-based",
+    "pacemaker-controld",
+    "pacemaker-execd",
+    "pacemaker-fenced",
+    "pacemaker-schedulerd"
+   ],
+   "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>",
+   "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:00 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>",
+   "attrs": {
+    "a1": [
+     [
+      "node1",
+      "1"
+     ],
+     [
+      "node2",
+      "2"
+     ],
+     [
+      "node3",
+      "3"
+     ]
+    ]
+   }
+  },
+  "node2": {
+   "daemons": [
+    "pacemakerd",
+    "pacemaker-attrd",
+    "pacemaker-based",
+    "pacemaker-controld",
+    "pacemaker-execd",
+    "pacemaker-fenced",
+    "pacemaker-schedulerd"
+   ],
+   "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>",
+   "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:01 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>",
+   "attrs": {
+    "a1": [
+     [
+      "node1",
+      "1"
+     ],
+     [
+      "node2",
+      "2"
+     ],
+     [
+      "node3",
+      "3"
+     ]
+    ]
+   }
+  },
+  "node3": {
+   "daemons": [
+    "pacemakerd",
+    "pacemaker-attrd",
+    "pacemaker-based",
+    "pacemaker-controld",
+    "pacemaker-execd",
+    "pacemaker-fenced",
+    "pacemaker-schedulerd"
+   ],
+   "crm_mon": "<pacemaker-result><summary><current_dc present=\"true\" name=\"node1\"/></summary><nodes><node name=\"node1\" online=\"true\"/><node name=\"node2\" online=\"true\"/><node name=\"node3\" online=\"true\"/></nodes></pacemaker-result>",
+   "cib": "<cib admin_epoch=\"0\" epoch=\"7\" num_updates=\"4\" cib-last-written=\"Fri Dec  5 10:00:02 2026\"><configuration><crm_config/><nodes/><resources/><constraints/></configuration><status/></cib>",
+   "attrs": {
+    "a1": [
+     [
+      "node1",
+      "1"
+     ],
+     [
+      "node2",
+      "2"
+     ],
+     [
+      "node3",
+      "3"
+     ]
+    ]
+   }
+  }
+ },
+ "quiesced": true,
+ "expect": {
+  "sanitizer": true,
+  "crash": true,
+  "bad-news": true,
+  "single-dc": true,
+  "cib-agree": true,
+  "cib-replace-split": false,
+  "attrd-converge": true,
+  "wait-local": true,
+  "wait-cluster-stable": true,
+  "exclusive": true,
+  "quiesce": true
+ }
+}

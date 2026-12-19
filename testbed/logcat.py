@@ -177,6 +177,21 @@ def _sites() -> list[Site]:
              "Verified %d-byte %sCPG message %d from %s[%u]@%s to %s@%s",
              ("bytes", "compressed", "id", "sender_type", "pid", "sender", "host_type", "host"),
              {"compressed": ("compressed ", "")}),
+        # the CIB manager replacing its CIB with one a peer synced (lib/cib), and the DC as
+        # the controller knows it
+        Site("cib-replace-rejected", "lib/cib/cib_ops.c", "cib_process_replace", 385,
+             "Replacement %d.%d.%d from %s not applied to %d.%d.%d:"
+             " current %s is greater than the replacement",
+             ("admin_epoch", "epoch", "num_updates", "peer", "cur_admin_epoch", "cur_epoch",
+              "cur_num_updates", "reason")),
+        Site("cib-replaced", "lib/cib/cib_ops.c", "cib_process_replace", 391,
+             "Replaced %d.%d.%d with %d.%d.%d from %s",
+             ("old_admin_epoch", "old_epoch", "old_num_updates", "admin_epoch", "epoch",
+              "num_updates", "peer")),
+        Site("dc-set", "daemons/controld/controld_utils.c", "update_dc", 739, "Set DC to %s (%s)",
+             ("dc", "version")),
+        Site("dc-unset", "daemons/controld/controld_utils.c", "update_dc", 745,
+             "Unset DC (was %s)", ("was",)),
         # the process
         Site("dir-changed", "lib/common/logging.c", "crm_log_init", 1002,
              "Changed active directory to %s", ("dir",)),
