@@ -128,10 +128,12 @@ class Explore(unittest.TestCase):
         self.assertIn("agreement: holds", out)
         self.assertNotIn("agreement: holds, applies to 0", out)
         # A node that restarts from an older disk is asked for its CIB (the type of faults-303).
-        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 1, "pings": 0, '
-                               '"depth": 9, "faults": {"crash-reboot": 1}}')
+        # The DC's best offer, kept from the join before, is older than the CIB the DC holds,
+        # and a node that applied a change after restarting outbids it.
+        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 2, "pings": 0, '
+                               '"depth": 12, "faults": {"crash-reboot": 1}}')
         self.assertEqual(rc, 1, out)
-        self.assertIn("join-highest: violated (9 steps)", out)
+        self.assertIn("join-highest: violated (12 steps)", out)
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_attrd(self) -> None:

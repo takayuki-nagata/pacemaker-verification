@@ -152,7 +152,8 @@ def stale : State :=
 #guard (stale.node 2).disk == initialCib
 def rebooted : State := (replay stale [.crash 2, .boot 2 [0, 1] true]).get!
 #guard (cibOf rebooted 2) == initialCib
-#guard (rebooted.node 0).join == some { members := [0, 2] }
+-- The join keeps the best offer of the join before it (max_generation_xml), the DC's own.
+#guard (rebooted.node 0).join == some { members := [0, 2], best := some (0, initialCib.version) }
 def rejoined : State :=
   settle ((replay (settle rebooted 20) [.offer 0 0, .offer 0 2, .finalize 0]).get!) 50
 #guard rejoined.settled && rejoined.agree

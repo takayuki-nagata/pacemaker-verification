@@ -73,7 +73,7 @@ the request, and every node applies it as corosync delivers it.
 
 The initial state is a settled cluster with one part: every node has the same CIB on disk
 and in memory, version 0.1.0 without elements, and node 0 is the DC with the primary CIB
-manager.
+manager, after a join that kept node 0's offer as the best.
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -347,14 +347,16 @@ upstream: none (the nodes of the model) -/
 def nodeIds (count : Nat) : List NodeId := List.range count
 
 /-- The initial state: `bounds.nodes` running nodes in one part with the initial CIB in
-memory and on disk, node 0 the DC with the primary CIB manager.
+memory and on disk, node 0 the DC with the primary CIB manager, whose finalized join keeps its
+own offer as the best (all offers were equal, and the DC's wins a tie).
 
 upstream: none (a settled cluster, as after the start of every node and a join) -/
 def initial (bounds : Bounds) : State :=
   let ids := nodeIds bounds.nodes
   let node (n : NodeId) : Node :=
     { cib := initialCib, disk := initialCib, primary := n == 0, dc := n == 0,
-      join := if n == 0 then some { members := ids, finalized := true } else none }
+      join := if n == 0 then some { members := ids, best := some (0, initialCib.version),
+                                    finalized := true } else none }
   { nodes := ids.map node, parts := if ids.isEmpty then [] else [ids], budget := bounds }
 
 /-- The keys of the elements clients may change: those of the configuration, then those of
