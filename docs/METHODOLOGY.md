@@ -354,16 +354,16 @@ specification.
   (`replaceCheck_same`); a field beyond the documented range reads as -1, so that a node
   at (0, 0, 0) refuses a replacement at (0, 2147483648, 0) and a node at (0, 2147483648,
   0) takes one at (0, 0, 5) (`processReplace_beyond_range`; the differential tests include
-  such fields, and Pacemaker agrees with the model on them); when `num_updates` of the
-  current version is not `INT_MAX`, a patchset passes the version check exactly when its
-  version of deletions is the current version and some field of its version of additions
-  is greater than that of deletions (`patchVersionCheck_ok_iff`). The current version
-  reads absent and negative fields as 0, an absent version of deletions is the current
-  version, and an absent version of additions is the current version with `num_updates`
-  one higher. This is not the lexicographic order: a patchset that lowers `epoch` from 5
-  to 4 and raises `num_updates` passes. When `num_updates` is `INT_MAX` the model gives no
-  answer (`patchVersionCheck_overflow`), because the C code computes `num_updates + 1` in
-  a signed `int` on every check.
+  such fields, and Pacemaker agrees with the model on them; `findings/F-0011.md`); when
+  `num_updates` of the current version is not `INT_MAX`, a patchset passes the version
+  check exactly when its version of deletions is the current version and some field of its
+  version of additions is greater than that of deletions (`patchVersionCheck_ok_iff`). The
+  current version reads absent and negative fields as 0, an absent version of deletions is
+  the current version, and an absent version of additions is the current version with
+  `num_updates` one higher. This is not the lexicographic order: a patchset that lowers
+  `epoch` from 5 to 4 and raises `num_updates` passes. When `num_updates` is `INT_MAX` the
+  model gives no answer (`patchVersionCheck_overflow`), because the C code computes
+  `num_updates + 1` in a signed `int` on every check.
 
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
 Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count
@@ -379,6 +379,16 @@ differ in one field, often by one. The harness puts the versions where Pacemaker
 them, so which element of a patchset Pacemaker reads them from is not compared, only what
 it reads; and since format 1 patchsets that pass the check are skipped, the comparison
 cannot tell format 1 from format 2 among the patchsets that pass.
+
+Suspected bug of Pacemaker (`findings/F-0011.md`): the documentation gives the version
+fields the range of a 32-bit nonnegative integer, but does not say what happens when a
+field at the maximum, `INT_MAX`, is to be incremented. Three places add one without
+checking: the check of a patchset's version above, the advance of the version on every
+update (`xml_create_patchset`), and `update_counter`. That is signed overflow, undefined
+behaviour in C; UBSan reports it in the check of a patchset when the harness runs against
+the sanitizer build. A field that wraps around would become negative, and a field beyond
+the range is not rejected but read as -1 (`processReplace_beyond_range` above): either way
+the CIB would count as older than it is.
 
 Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
 format 1 patchsets that pass the check, patchsets applied without the version check,
