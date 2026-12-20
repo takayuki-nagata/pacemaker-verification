@@ -103,11 +103,11 @@ DEPENDENTS = {
 }
 # The controller's I_ERROR on losing the killed daemon, named by the function that raised it
 # (daemons/controld/controld_fsa.c): "Input I_ERROR received in state ... from <function>",
-# and the transition it causes, "State transition ... -> S_RECOVERY | input=I_ERROR ...
-# origin=<function>"
+# the transition it causes, "State transition ... -> S_RECOVERY | input=I_ERROR ...
+# origin=<function>", and at debug "Processing I_ERROR: [ state=... origin=<function> ]"
 DISCONNECT_ERRORS = {
-    "pacemaker-based": re.compile(r"I_ERROR .*(from |origin=)handle_cib_disconnect\b"),
-    "pacemaker-execd": re.compile(r"I_ERROR .*(from |origin=)lrm_connection_destroy\b"),
+    "pacemaker-based": re.compile(r"I_ERROR\b.*(from |origin=)handle_cib_disconnect\b"),
+    "pacemaker-execd": re.compile(r"I_ERROR\b.*(from |origin=)lrm_connection_destroy\b"),
 }
 # Faults that change the membership, and with it what every node's daemons do, whichever
 # node they are injected on

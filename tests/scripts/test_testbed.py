@@ -532,6 +532,10 @@ class ChecksTest(unittest.TestCase):
                      "cause=C_FSA_INTERNAL origin=handle_cib_disconnect")
         self.assertTrue(checks.bad_news([kill, trans])[0])
         self.assertFalse(checks.bad_news([trans])[0])
+        debug = dict(err, sev="debug", msg="Processing I_ERROR: [ state=S_NOT_DC "
+                     "cause=C_FSA_INTERNAL origin=handle_cib_disconnect ]")
+        self.assertTrue(checks.bad_news([kill, debug])[0])
+        self.assertFalse(checks.bad_news([debug])[0])
         # only the I_ERROR of losing the daemon that was killed
         attrd = dict(kill, daemon="pacemaker-attrd")
         self.assertFalse(checks.bad_news([attrd, err])[0])

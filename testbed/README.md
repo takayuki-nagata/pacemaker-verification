@@ -454,7 +454,9 @@ means:
 Driver events also carry `mono`, the driver's monotonic clock. Turning log lines into
 protocol events (attrd's messages, for example) is left to the consumers of the trace.
 
-The attribute manager logs at debug level (`PCMK_debug`), and at trace level for the source
+The attribute manager and the controller log at debug level (`PCMK_debug`): the controller
+logs the offers the DC accepts in its join, and a finalization that syncs from the DC's own
+CIB, only at that level. The attribute manager also logs at trace level for the source
 files that `TRACE_FILES` in `testbed/lab.py` names: all of its files with trace call sites,
 except the one for alerts and `attrd_utils.c` (its name would match the much busier
 `utils.c` of the libraries). Its dampening timers, the waitlist of `--wait` and its timeout,

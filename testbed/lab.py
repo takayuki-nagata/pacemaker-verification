@@ -66,6 +66,13 @@ PATH = f"{PREFIX}/sbin:{PREFIX}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 TRACE_FILES = ("attrd_attributes.c,attrd_cib.c,attrd_corosync.c,attrd_ipc.c,attrd_messages.c,"
                "attrd_sync.c,cpg.c")
 
+# Debug-level logging, for trace validation: of the attribute manager, and of the controller,
+# whose join logs at debug only the offers it accepts ("Accepting join-%d request", in
+# do_dc_join_filter_offer) and a finalization that syncs from the DC's own CIB ("Finalizing
+# join-%d ... (sync'ing from local CIB)", in do_dc_join_finalize). PCMK_debug names daemons,
+# and PCMK_trace_files does not affect it.
+PCMK_DEBUG = "pacemaker-attrd,pacemaker-controld"
+
 # The sanitizers write one file per process under the node's /var/log/sanitizer; leak
 # detection needs ptrace and is off.
 ASAN_OPTIONS = ("log_path=/var/log/sanitizer/asan:detect_leaks=0:abort_on_error=0:"
@@ -265,7 +272,7 @@ class Lab:
             "UBSAN_OPTIONS": UBSAN_OPTIONS,
             "PCMK_logfile": "/var/log/pacemaker/pacemaker.log",
             "PCMK_logfacility": "none",
-            "PCMK_debug": "pacemaker-attrd",
+            "PCMK_debug": PCMK_DEBUG,
             "PCMK_trace_files": TRACE_FILES,
             "PCMK_blackbox": "no",
             "TESTBED_NODE": n.name,

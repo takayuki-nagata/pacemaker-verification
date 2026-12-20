@@ -78,6 +78,7 @@ def _sites() -> list[Site]:
     sync = "daemons/attrd/attrd_sync.c"
     elections = "daemons/attrd/attrd_elections.c"
     election = "lib/cluster/election.c"
+    join_dc = "daemons/controld/controld_join_dc.c"
     attrd = "daemons/attrd/pacemaker-attrd.c"
     cpg = "lib/cluster/cpg.c"
     request = ("Processed %s request from %s %s: %s%s%s%s",
@@ -192,6 +193,23 @@ def _sites() -> list[Site]:
              ("dc", "version")),
         Site("dc-unset", "daemons/controld/controld_utils.c", "update_dc", 745,
              "Unset DC (was %s)", ("was",)),
+        # the DC's join (at debug, but for a finalization that syncs from another node): an
+        # offer it accepted, in three forms (the first of the round, better than the best so
+        # far, another), and its finalization, which syncs from its own CIB or another node's
+        Site("join-accepted", join_dc, "do_dc_join_filter_offer", 498,
+             "Accepting join-%d request from %s (with first CIB generation) | ref=%s",
+             ("join", "node", "ref")),
+        Site("join-accepted", join_dc, "do_dc_join_filter_offer", 521,
+             "Accepting join-%d request from %s (with better CIB generation than current best"
+             " from %s) | ref=%s", ("join", "node", "best", "ref")),
+        Site("join-accepted", join_dc, "do_dc_join_filter_offer", 533,
+             "Accepting join-%d request from %s | ref=%s", ("join", "node", "ref")),
+        Site("join-finalized", join_dc, "do_dc_join_finalize", 615,
+             "Finalizing join-%d for %d node%s (sync'ing from local CIB)",
+             ("join", "count", "plural")),
+        Site("join-finalized", join_dc, "do_dc_join_finalize", 623,
+             "Finalizing join-%d for %d node%s (sync'ing CIB from %s)",
+             ("join", "count", "plural", "host")),
         # the process
         Site("dir-changed", "lib/common/logging.c", "crm_log_init", 1002,
              "Changed active directory to %s", ("dir",)),
