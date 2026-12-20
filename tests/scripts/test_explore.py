@@ -118,6 +118,18 @@ class Explore(unittest.TestCase):
         self.assertIn("--campaign: dirty", err)
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_cib(self) -> None:
+        """The built model of the CIB: a small exploration that is complete."""
+        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 1, "depth": 6, '
+                               '"faults": {"partition": 1}}')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("complete=True", out)
+        self.assertIn("violations=0", out)
+        self.assertIn("agreement: holds", out)
+        self.assertIn("join-highest: holds", out)
+        self.assertNotIn("applies to 0", out)
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_attrd(self) -> None:
         """The built model: a small exploration that is complete and exhausted."""
         rc, out, _ = self.main("attrd", "--bounds", '{"nodes": 2, "client_ops": 1, "depth": 8}')
