@@ -30,7 +30,7 @@
     {
       "id": "cib/proofs",
       "kind": "proof",
-      "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, what the check of a patchset's version accepts, and how the steps of the model of the copies count versions and take copies",
+      "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, what the check of a patchset's version accepts, how the steps of the model of the copies count versions and take copies, and that the checks the explorations of the copies are to make establish the statements of agreement and of the highest version at a join",
       "upstream": [],
       "goal": {
         "theorems": [
@@ -42,7 +42,12 @@
           "PcmkVerif.Proofs.patchVersionCheck_overflow",
           "PcmkVerif.Proofs.applyModify_version",
           "PcmkVerif.Proofs.applyClientReplace_version",
-          "PcmkVerif.Proofs.processCopy_cib"
+          "PcmkVerif.Proofs.processCopy_cib",
+          "PcmkVerif.Proofs.pingRound_reaches",
+          "PcmkVerif.Proofs.repair_rounds",
+          "PcmkVerif.Proofs.repaired_of_settledB",
+          "PcmkVerif.Proofs.agreementB_sound",
+          "PcmkVerif.Proofs.joinHighestB_sound"
         ]
       }
     }

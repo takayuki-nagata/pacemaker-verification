@@ -135,7 +135,8 @@ inductive Delivery where
   deriving BEq, Hashable, Repr
 
 /-- The join that the DC runs (`controld_join_dc.c`): the nodes it waits for (`members`), those
-of them that have made their offer in this round (`offered`), the best offer so far with the
+of them that have made their offer in this round, each with the version of its CIB in the
+offer (`offered`, the generation tuple of its join request), the best offer so far with the
 node that made it (`max_generation_from` and `max_generation_xml`: the version of that node's
 CIB as it read it when it made the offer, the generation tuple of its join request), and
 whether it has finalized the join (asked for the sync of the best CIB). Only a new round of a
@@ -145,7 +146,7 @@ upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemake
 (the join phases, `max_generation_from` and `max_generation_xml`) -/
 structure Join where
   members : List NodeId
-  offered : List NodeId := []
+  offered : List (NodeId × Version) := []
   best : Option (NodeId × Version) := none
   finalized : Bool := false
   deriving BEq, Hashable, Repr

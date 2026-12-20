@@ -180,7 +180,7 @@ def rebootedA : State := (replay joinedA [.crash 2, .boot 2 [0, 1]]).get!
 def lossJoin : State :=
   (replay (settle merged 20) [.elect 0, .offer 0 1, .offer 0 2, .crash 2]).get!
 #guard (lossJoin.node 0).join ==
-  some { members := [0, 1], offered := [1], best := some (1, v 0 2 0) }
+  some { members := [0, 1], offered := [(1, v 0 2 0)], best := some (1, v 0 2 0) }
 #guard lossJoin.unjoined == []
 -- The DC's own offer at the same version wins the tie.
 #guard ((replay lossJoin [.offer 0 0]).get!.node 0).join.map (·.best) == some (some (0, v 0 2 0))
@@ -191,7 +191,7 @@ def lossJoin : State :=
 def lostBest : State :=
   (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1, .crash 0]).get!
 #guard (lostBest.node 2).join ==
-  some { members := [1, 2], offered := [2, 1], best := some (0, v 0 2 0) }
+  some { members := [1, 2], offered := [(2, v 0 1 0), (1, v 0 2 0)], best := some (0, v 0 2 0) }
 def lostBestFinal : State := (replay lostBest [.finalize 2]).get!
 #guard lostBestFinal.unjoined == [1, 2]
 #guard (lostBestFinal.node 2).outbox == []
@@ -199,6 +199,76 @@ def lostBestFinal : State := (replay lostBest [.finalize 2]).get!
 
 -- A node that starts into a part waiting for a full join stays unjoined with it.
 #guard (replay merged [.crash 2, .boot 2 [0, 1]]).get!.unjoined == [0, 1, 2]
+
+/-! ## The properties -/
+
+instance : Inhabited Event := ⟨{ action := .order 0 }⟩
+
+-- The initial cluster has settled and agrees.
+#guard settledB b s₀ && agreementB b s₀
+
+-- The path of F-0010, (b) above: node 0 is still primary, and one more round of its digests
+-- would repair node 2 (its copy is newer), so the state does not count as settled.
+#guard joinedB.settled && !settledB b joinedB && agreementB b joinedB
+#guard (cibOf (pingRound b joinedB) 2) == cibOf joinedB 0
+-- Agreement is checked of what the rounds of digests lead to: there node 2 is repaired.
+#guard agreementApplies b joinedB && (repaired b joinedB).agree
+#guard (repaired b joinedB).budget.pings == joinedB.budget.pings
+-- Once node 0's controller demotes it, only node 2, behind, requests digests: its copies are
+-- refused, the state is settled, and agreement fails.
+def demotedB : State := (replay joinedB [.demote 0]).get!
+#guard settledB b demotedB && agreementApplies b demotedB && !agreementB b demotedB
+#guard (pingRound b demotedB).cibs == demotedB.cibs
+-- The round leaves the budget of pings as it found it.
+#guard (pingRound b demotedB).budget.pings == demotedB.budget.pings
+
+-- A round of digests repairs one copy and another refuses it: node 0, the primary, at 0.3.0;
+-- node 1 behind it at 0.2.0, node 2 ahead at 0.4.0. Node 1 takes node 0's copy, node 2 refuses
+-- it, so the state is not settled, the repaired state is, and agreement fails there.
+def threeWay : State :=
+  let set (n : NodeId) (c : Cib) (s : State) := s.modifyNode n fun node => { node with cib := c }
+  set 0 { version := v 0 3 0, content := [(k0, 3)] }
+    (set 1 { version := v 0 2 0, content := [(k0, 2)] }
+      (set 2 { version := v 0 4 0, content := [(k0, 4)] } s₀))
+#guard threeWay.settled && !settledB b threeWay
+#guard (cibOf (repaired b threeWay) 1) == cibOf threeWay 0
+#guard (cibOf (repaired b threeWay) 2) == cibOf threeWay 2
+#guard agreementApplies b threeWay && !agreementB b threeWay
+-- From a settled state the rounds stop at once.
+#guard repaired b demotedB == demotedB
+
+-- A join that asks for the best CIB: the join of (a) copies node 0's, as new as any offer.
+def beforeFinalA : State :=
+  (replay (settle merged 20) [.elect 0, .offer 0 0, .offer 0 1, .offer 0 2]).get!
+def finalA := (gen beforeFinalA (.finalize 0)).head!
+#guard joinSync beforeFinalA finalA.1 finalA.2 ==
+  some ([(0, v 0 2 0), (1, v 0 2 0), (2, v 0 1 0)], v 0 2 0)
+#guard joinHighestB beforeFinalA finalA.1 finalA.2
+-- A finalize that starts the join again asks for nothing.
+def finalLost := (gen lostBest (.finalize 2)).head!
+#guard joinSync lostBest finalLost.1 finalLost.2 == none
+
+-- The best offer's node restarts from an older CIB on disk before the DC finalizes, and the
+-- join keeps its offer: the DC asks it for its CIB, now older than the offer of node 1.
+-- Node 2, behind, is DC; nodes 0 and 1 offer 0.2.0, node 0's offer is best; node 0 crashes
+-- before writing 0.2.0 to disk and starts again at 0.1.0.
+def staleBest : State :=
+  let s := (replay s₀ [.partition [0, 1, 2] [2]]).get!
+  let s := settle ((replay (settle s 20) [.elect 2, .offer 2 2, .finalize 2, .modify 0 k0 1]).get!) 50
+  let s := (replay s [.merge [0, 1] [2]]).get!
+  (replay (settle s 20) [.elect 2, .offer 2 0, .offer 2 1, .crash 0, .boot 0 [1, 2],
+    .offer 2 0, .offer 2 2]).get!
+#guard (staleBest.node 2).join.map (·.best) == some (some (0, v 0 2 0))
+#guard (cibOf staleBest 0).version == v 0 1 0
+def finalStale := (gen staleBest (.finalize 2)).head!
+#guard joinSync staleBest finalStale.1 finalStale.2 ==
+  some ([(1, v 0 2 0), (0, v 0 1 0), (2, v 0 1 0)], v 0 1 0)
+#guard !joinHighestB staleBest finalStale.1 finalStale.2
+-- Node 1 refuses the older copy; the others take it, and the cluster settles apart.
+def settledStale : State := settle (settle finalStale.2 50) 50
+#guard (cibOf settledStale 1).version == v 0 2 0
+#guard (cibOf settledStale 0).version == v 0 1 0
+#guard settledB b settledStale && !agreementB b settledStale
 
 /-! ## A small exploration -/
 

@@ -14,7 +14,9 @@ state facts about the model that the documentation does not cover: a replacement
 same version is applied, a field beyond the documented range reads as -1, what the check of
 a patchset's version accepts, and two facts about the steps of the model of the replicated
 CIB (`PcmkVerif.Model.Cib.Node`): how a client's change counts the version and when a copy
-of a CIB is taken.
+of a CIB is taken. The last section shows that the checks the explorations of the copies are
+to make (`PcmkVerif.Model.Cib.Properties`) establish `Spec.Cib.Agreement` and `Spec.Cib.JoinHighest`
+where they hold, and that the rounds of digests these checks take are runs of the model.
 -/
 
 namespace PcmkVerif.Proofs
@@ -228,5 +230,178 @@ theorem processCopy_cib (n : Node) (src : NodeId) (c : Cib) :
     (processCopy n src c).node.cib = (if replaceCheck n.cib.version c.version = .ok then c else n.cib) := by
   unfold processCopy
   split <;> simp_all
+
+/-! ## The copies among the nodes: the properties explored -/
+
+/-- State `u` is reachable from state `s` by steps of the model within `bounds`. -/
+inductive Reaches (bounds : Bounds) : State → State → Prop where
+  | refl (s : State) : Reaches bounds s s
+  | step {s t u : State} (e : Event) : (e, t) ∈ next bounds s → Reaches bounds t u →
+      Reaches bounds s u
+
+theorem Reaches.trans {bounds : Bounds} {s t u : State} (h₁ : Reaches bounds s t)
+    (h₂ : Reaches bounds t u) : Reaches bounds s u := by
+  induction h₁ with
+  | refl => exact h₂
+  | step e he _ ih => exact .step e he (ih h₂)
+
+theorem quiet_reaches (bounds : Bounds) :
+    ∀ (fuel : Nat) (s : State), Reaches bounds s (quiet bounds fuel s)
+  | 0, s => .refl s
+  | fuel + 1, s => by
+    simp only [quiet]
+    split
+    · rename_i e t hf
+      exact .step e (List.mem_of_find?_eq_some hf) (quiet_reaches bounds fuel t)
+    · exact .refl s
+
+theorem pingOf_reaches (bounds : Bounds) (s : State) (n : NodeId) :
+    Reaches bounds s ((pingOf bounds s n).getD s) := by
+  unfold pingOf
+  cases hf : (next bounds s).find? (fun (e, _) => match e.action with
+      | .ping m => m == n
+      | _ => false) with
+  | none => exact .refl s
+  | some et =>
+    exact .step et.1 (List.mem_of_find?_eq_some hf) (.refl _)
+
+theorem foldl_pingOf_reaches (bounds : Bounds) :
+    ∀ (ns : List NodeId) (s : State),
+      Reaches bounds s (ns.foldl (fun s n => (pingOf bounds s n).getD s) s) := by
+  intro ns
+  induction ns with
+  | nil => intro s; exact .refl s
+  | cons n ns ih =>
+    intro s
+    rw [List.foldl_cons]
+    exact (pingOf_reaches bounds s n).trans (ih _)
+
+/-- The round of digests that `settledB` takes is a run of the model: from the state with the
+budget of pings raised by the number of running primaries, the model reaches the state
+`pingRound` computes. So what `settledB` asks of that round is about runs of the model, not
+about a separate account of the digests. -/
+theorem pingRound_reaches (bounds : Bounds) (s : State) :
+    Reaches bounds
+      { s with budget := { s.budget with pings := s.budget.pings +
+          ((nodeIds bounds.nodes).filter fun n => s.running n && (s.node n).primary).length } }
+      (pingRound bounds s) :=
+  (foldl_pingOf_reaches bounds _ _).trans (quiet_reaches bounds _ _)
+
+/-- `u` follows from `s` by rounds of digests (`pingRound`), each a run of the model by
+`pingRound_reaches`. -/
+inductive Rounds (bounds : Bounds) : State → State → Prop where
+  | refl (s : State) : Rounds bounds s s
+  | round {s u : State} : Rounds bounds (pingRound bounds s) u → Rounds bounds s u
+
+/-- The state that `agreementB` checks follows from the state it is asked about by rounds of
+digests. -/
+theorem repair_rounds (bounds : Bounds) :
+    ∀ (fuel : Nat) (s : State), Rounds bounds s (repair bounds fuel s)
+  | 0, s => .refl s
+  | fuel + 1, s => by
+    simp only [repair]
+    split
+    · exact .round (repair_rounds bounds fuel _)
+    · exact .refl s
+
+/-- From a settled state, the rounds of digests stop at once: the state that `agreementB`
+checks is the state itself. -/
+theorem repaired_of_settledB (bounds : Bounds) (s : State) (h : settledB bounds s = true) :
+    repaired bounds s = s := by
+  unfold repaired
+  simp only [repair]
+  unfold settledB at h
+  generalize pingRound bounds s = t at h ⊢
+  cases hi : t.idle <;> cases hc : (t.cibs == s.cibs) <;> simp_all
+
+/-- A version of the model as a version of the specification (negative fields, which the
+model's steps do not produce, read as 0). Agreement needs only that equal versions map to
+equal versions, which this gives; `joinHighestB_sound` compares versions, which this would
+not preserve for negative fields, so it takes versions of the specification as the model
+holds them (`ofSpecVersion`) instead. -/
+def toSpecVersion (v : Version) : Spec.CibVersion :=
+  ⟨v.adminEpoch.toNat, v.epoch.toNat, v.numUpdates.toNat⟩
+
+/-- What `Spec.Cib.Snapshot` observes of part `p` in state `s`: its running nodes, their CIBs,
+and whether the cluster has settled (`settledB`). -/
+def cibSnapshot (bounds : Bounds) (s : State) (p : List NodeId) :
+    Spec.Cib.Snapshot NodeId (List (Key × Val)) where
+  members := p.filter s.running
+  cib n := ⟨toSpecVersion (s.node n).cib.version, (s.node n).cib.content⟩
+  settled := settledB bounds s = true
+
+theorem allSame_eq {l : List (NodeId × Cib)}
+    (h : (match l with
+      | [] => true
+      | (_, c) :: rest => rest.all (·.2 == c)) = true) :
+    ∀ x ∈ l, ∀ y ∈ l, x.2 = y.2 := by
+  match l, h with
+  | [], _ => intro x hx; cases hx
+  | (n, c) :: rest, h =>
+    simp only [List.all_eq_true, beq_iff_eq] at h
+    have hc : ∀ x ∈ (n, c) :: rest, x.2 = c := by
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rfl
+      · exact h x hx
+    intro x hx y hy
+    rw [hc x hx, hc y hy]
+
+/-- Where `agreementB` holds of a state in which nothing is on its way and no join is
+unfinished, every part of the state that rounds of digests lead to (`repaired`,
+`repair_rounds`) satisfies `Spec.Cib.Agreement`. -/
+theorem agreementB_sound (bounds : Bounds) (s : State) (h : agreementB bounds s = true)
+    (hs : s.settled = true) :
+    ∀ p ∈ (repaired bounds s).parts,
+      Spec.Cib.Agreement (cibSnapshot bounds (repaired bounds s) p) := by
+  have hu : (repaired bounds s).agree = true ∨ settledB bounds (repaired bounds s) = false := by
+    unfold agreementB at h
+    rw [hs] at h
+    cases hb : settledB bounds (repaired bounds s) <;> simp_all
+  generalize repaired bounds s = u at hu ⊢
+  intro p hp hset n hn m hm
+  simp only [cibSnapshot] at hset hn hm ⊢
+  have h : u.agree = true := by
+    rcases hu with hu | hu
+    · exact hu
+    · rw [hu] at hset; cases hset
+  simp only [State.agree, State.cibs, List.all_map, List.all_eq_true] at h
+  have hsame := allSame_eq (h p hp)
+  have hcib := hsame (n, (u.node n).cib) (List.mem_map_of_mem hn)
+    (m, (u.node m).cib) (List.mem_map_of_mem hm)
+  simp only at hcib
+  rw [hcib]
+
+/-- A lower version of the specification is lower in the DC's comparison. -/
+theorem compareVersions_of_lt (a b : Spec.CibVersion) (h : Spec.CibVersion.Lt a b) :
+    compareVersions (ofSpecVersion a) (ofSpecVersion b) = .lt := by
+  simp only [Spec.CibVersion.Lt] at h
+  simp only [compareVersions, ofSpecVersion, bne_iff_ne, ne_eq]
+  rcases h with h | ⟨h1, h2⟩ | ⟨h1, h2, h3⟩
+  · have : (a.adminEpoch : Int) ≠ b.adminEpoch := by omega
+    simp only [this, not_false_eq_true, ↓reduceIte]
+    exact Int.compare_eq_lt.mpr (by omega)
+  · simp only [h1, not_true_eq_false, ↓reduceIte]
+    have : (a.epoch : Int) ≠ b.epoch := by omega
+    simp only [this, not_false_eq_true, ↓reduceIte]
+    exact Int.compare_eq_lt.mpr (by omega)
+  · simp only [h1, h2, not_true_eq_false, ↓reduceIte]
+    exact Int.compare_eq_lt.mpr (by omega)
+
+/-- Where `joinHighestB` holds of a step that asks for a CIB to be copied to all nodes, the
+request satisfies `Spec.Cib.JoinHighest`, for versions of the specification that are those of
+the model (`ofSpecVersion`). -/
+theorem joinHighestB_sound (s : State) (e : Event) (t : State)
+    (offered : List (NodeId × Version)) (asked : Version)
+    (hj : joinSync s e t = some (offered, asked)) (h : joinHighestB s e t = true)
+    (rs : List (NodeId × Spec.CibVersion)) (a : Spec.CibVersion)
+    (hrs : offered = rs.map fun p => (p.1, ofSpecVersion p.2)) (ha : asked = ofSpecVersion a) :
+    Spec.Cib.JoinHighest { reported := rs, asked := a } := by
+  intro p hp _ _ hlt
+  simp only [joinHighestB, hj, List.all_eq_true] at h
+  have hmem : (p.1, ofSpecVersion p.2) ∈ offered := by
+    rw [hrs]; exact List.mem_map_of_mem hp
+  have := h _ hmem
+  simp only [ha, compareVersions_of_lt a p.2 hlt, bne_self_eq_false, Bool.false_eq_true] at this
 
 end PcmkVerif.Proofs

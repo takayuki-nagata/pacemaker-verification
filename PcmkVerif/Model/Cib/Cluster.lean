@@ -297,7 +297,7 @@ def State.afterLoss (s : State) (group : List NodeId) : State :=
   match s.dcOf group with
   | some d => s.modifyNode d fun node => match node.join with
     | some j => { node with join := some { j with members := j.members.filter group.contains,
-                                                  offered := j.offered.filter group.contains } }
+                                                  offered := j.offered.filter (group.contains ·.1) } }
     | none => node
   | none => s.unjoin group
 
@@ -366,7 +366,7 @@ inductive Kind where
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (which
 waits for the join requests of every welcomed node) -/
 def Join.complete (j : Join) : Bool :=
-  !j.finalized && j.members.all j.offered.contains
+  !j.finalized && j.members.all fun m => j.offered.any (·.1 == m)
 
 /-- The kinds of events enabled in `s`.
 
@@ -389,7 +389,7 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let demotes := running.filter (fun n => (s.node n).primary && !(s.node n).dc) |>.map .demote
   let offers := running.flatMap fun d => match (s.node d).join with
     | some j => if j.finalized then [] else
-        j.members.filter (fun m => s.running m && !j.offered.contains m) |>.map (Kind.offer d)
+        j.members.filter (fun m => s.running m && !j.offered.any (·.1 == m)) |>.map (Kind.offer d)
     | none => []
   let finalizes := running.filter (fun d => match (s.node d).join with
     | some j => j.complete
@@ -452,8 +452,8 @@ def gen (s : State) : Kind → List (Event × State)
   | .offer d m =>
     match (s.node d).join with
     | some j =>
-      let j := { j with offered := j.offered ++ [m],
-                        best := betterOffer d j.best m (s.node m).cib.version }
+      let ver := (s.node m).cib.version
+      let j := { j with offered := j.offered ++ [(m, ver)], best := betterOffer d j.best m ver }
       [({ action := .offer d m }, s.modifyNode d fun node => { node with join := some j })]
     | none => []
   | .finalize d =>
@@ -485,7 +485,7 @@ def gen (s : State) : Kind → List (Event × State)
       | some d => s.modifyNode d fun node => match node.join with
         | some j =>
           let (members, offered) := if j.finalized then (sortNodes [d, n], [])
-            else (insertNode n (insertNode d j.members), j.offered.filter fun m => m != d && m != n)
+            else (insertNode n (insertNode d j.members), j.offered.filter fun (m, _) => m != d && m != n)
           { node with join := some { members, offered, best := j.best } }
         | none => { node with join := some { members := sortNodes [d, n] } }
       | none => s.unjoin joined

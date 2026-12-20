@@ -361,6 +361,18 @@ higher version and refuses every lower one. The documentation says nothing of th
 version, nor of what happens with fields beyond the range, and neither does the
 specification.
 
+Of the copies among the nodes (`PcmkVerif.Spec.Cib.Agreement` and `JoinHighest`, from the
+same sentence and from the introduction: "The *CIB manager* (`pacemaker-based`) keeps the
+CIB synchronized across the cluster"), also approved on the strength of its explanation:
+once a cluster has settled, the running nodes of each part hold the same CIB, version and
+content, the status section included; and the CIB a join asks to be copied to all nodes, as
+it is when the join asks, is not lower than the CIB any node of the join had when it last
+answered the join.
+Settled means that nothing more happens without a new request or fault, the CIB managers'
+periodic comparison of the copies included. The documentation does not say when the copies
+are alike, nor at what moment "the highest tuple" is measured; which of the nodes with the
+highest tuple is asked is left open.
+
 **Proved** (`PcmkVerif.Proofs.Cib`):
 
 - `replaceCheck_spec`: the comparison of `cib_process_replace` satisfies the specification
@@ -387,7 +399,26 @@ specification.
   CIB as it was or raise its version lexicographically (`applyModify_version`,
   `applyClientReplace_version`), and a copy of a CIB that
   replaces a node's is taken, with its own version and content, exactly when the check of
-  `cib_process_replace` finds it no older (`processCopy_cib`).
+  `cib_process_replace` finds it no older (`processCopy_cib`);
+- of the checks that the explorations of the copies are to make
+  (`PcmkVerif.Model.Cib.Properties`): where the check of agreement holds, every part of the
+  state that the rounds of digests described below lead to satisfies `Spec.Cib.Agreement`
+  (`agreementB_sound`; from a settled state that is the state itself,
+  `repaired_of_settledB`), and where the check of a join's
+  request holds, the request satisfies `Spec.Cib.JoinHighest` (`joinHighestB_sound`, for
+  versions without negative fields, which the model's steps do not produce: it takes the
+  versions of the specification as the model holds them). The check of agreement is made,
+  from every state in which nothing is on its way, no node is unjoined and no join is
+  unfinished, of the state that rounds of the primaries' digests lead to (one round after
+  another while a round changes a copy, at most one more than the number of nodes; a state
+  still changing after that is not checked, nor is a cluster whose copies would keep
+  changing at every round), since the budget of pings of an exploration may no
+  longer allow them; each round is a run of the model (`pingRound_reaches`,
+  `repair_rounds`). That state counts as settled when one more round changes no copy, or does
+  not come to rest within its steps (so that it is checked rather than passed over).
+  Settledness is a parameter of `Spec.Cib.Snapshot` (a statement about a snapshot that is
+  never settled holds trivially); that this check of it matches the specification's account
+  of a settled cluster is our argument, not a theorem.
 
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
 Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count

@@ -76,3 +76,113 @@ structure IsReplaceCheck (accepts : CibVersion → CibVersion → Bool) : Prop w
     CibVersion.Lt replacement current → accepts current replacement = false
 
 end PcmkVerif.Spec
+
+/-!
+# The copies of the CIB among the nodes
+
+Each node's CIB manager holds a copy of the CIB. What the documentation of Pacemaker 2.1.11
+says about the copies:
+
+* *Pacemaker Explained*, "Introduction" (from `shared/pacemaker-intro.rst`): "The *CIB
+  manager* (`pacemaker-based`) keeps the CIB synchronized across the cluster, and handles
+  requests to modify it."
+* "CIB Properties", `admin_epoch` (quoted above): "When a node joins the cluster, the cluster
+  asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to replace the
+  configuration on all the nodes".
+
+The statements below are our reading of these, not their words:
+
+* "keeps the CIB synchronized" is read as: once nothing more happens, the nodes that can
+  communicate hold the same CIB, version and content (`Agreement`). The documentation does
+  not say when the copies are alike, so the statement is only about a cluster that has
+  settled; it covers the whole CIB, the status section included, as the intro speaks of "the
+  CIB".
+* "the node with the highest tuple" is read as the highest among the tuples that the nodes of
+  the join had when they joined (`JoinHighest`): the CIB the cluster asks to be copied to all
+  nodes is not lower than any of them. As for one replacement above, which node wins among
+  equal tuples is left open.
+
+The environment is assumed to be correct where Pacemaker relies on it (see "Fault model" in
+`docs/METHODOLOGY.md`), as for the attribute manager.
+-/
+
+namespace PcmkVerif.Spec.Cib
+
+/-- A copy of the CIB: its version and its content. The content is a parameter, so that the
+statements do not depend on how a model represents the XML. -/
+structure Copy (Content : Type) where
+  version : CibVersion
+  content : Content
+
+/-- The copies of the CIB at one moment, within one part of the cluster that can
+communicate.
+
+* `members`: the nodes of that part whose CIB manager runs;
+* `cib n`: the copy that node `n`'s CIB manager holds;
+* `settled`: no message is on its way, no join is in progress, no fault is in progress, and
+  nothing that Pacemaker does by itself, its periodic comparison of the copies included,
+  would change any copy, so that nothing more happens without a new request or fault.
+
+A statement conditioned on `settled` says nothing of a model that never settles: an
+exploration that checks one must also show that it reached settled states. -/
+structure Snapshot (Node Content : Type) where
+  members : List Node
+  cib : Node → Copy Content
+  settled : Prop
+
+/-- Once the cluster has settled, every member holds the same copy of the CIB, version and
+content.
+
+Read from "The *CIB manager* (`pacemaker-based`) keeps the CIB synchronized across the
+cluster". What this reads into those words, beyond them:
+
+* when: the documentation does not say when the copies are alike; this says nothing while
+  anything is still happening, and requires them alike once the cluster has settled;
+* what: the whole CIB, the status section included, since the sentence speaks of "the CIB";
+* how alike: the same content, not only the same version, so two copies with the same
+  version and different contents violate it (Pacemaker compares copies by digests, which
+  cover the content).
+
+Example: three nodes that hold 0.12.97 with the same content after a merge and its join
+satisfy it; a settled cluster in which one node holds 0.12.95 and the others 0.12.97, or in
+which two nodes hold 0.2.0 with different contents, violates it. -/
+def Agreement {Node Content : Type} (s : Snapshot Node Content) : Prop :=
+  s.settled → ∀ n ∈ s.members, ∀ m ∈ s.members, s.cib n = s.cib m
+
+/-- One request of a join to copy a CIB to all nodes, at the moment the cluster makes it
+(the moment `JoinHighest` is about):
+
+* `reported`: the nodes of the join, each with the version of the CIB it had when it last
+  answered the join (in this round, or in an earlier round of the same join that kept its
+  answer); a node that answered again counts only with its latest answer;
+* `asked`: the version of the CIB the cluster asks to be copied to all nodes, as it is at
+  that moment. -/
+structure JoinSync (Node : Type) where
+  reported : List (Node × CibVersion)
+  asked : CibVersion
+
+/-- The CIB that a join copies to all nodes is not lower than the CIB any node of the join had
+when it joined.
+
+Read from "When a node joins the cluster, the cluster asks the node with the highest
+(`admin_epoch`, `epoch`, `num_updates`) tuple to replace the configuration on all the nodes".
+What this reads into those words, beyond them:
+
+* highest among what: the tuples the nodes of the join had when they joined, the
+  lexicographic order of `CibVersion.Lt` (our reading of "highest" above); a node whose
+  answer the join kept from an earlier round counts with the tuple it had then, and a node
+  that answered again counts only with its latest answer (a tuple that no node holds any
+  more is not "the highest tuple" of a node);
+* measured when: the CIB the cluster asks to be copied is taken as it is when the cluster
+  asks, so a node that offered a high tuple and holds a lower one by the time it is asked
+  (for example, after it restarted from an older CIB on disk) violates it;
+* ties: which of the nodes with the highest tuple is asked is left open (equal versions are
+  allowed), and so are versions that are not valid, as for one replacement.
+
+Example: nodes that joined at 0.5.3 and 0.6.0, and a request to copy the CIB of the node
+at 0.6.0, or at 0.6.2 if it has applied updates since, satisfy it; a request to copy a CIB
+at 0.5.0 when a node joined at 0.6.0 violates it. -/
+def JoinHighest {Node : Type} (j : JoinSync Node) : Prop :=
+  ∀ p ∈ j.reported, j.asked.Valid → p.2.Valid → ¬ CibVersion.Lt j.asked p.2
+
+end PcmkVerif.Spec.Cib
