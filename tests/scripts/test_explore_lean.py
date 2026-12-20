@@ -81,7 +81,12 @@ class Explore(unittest.TestCase):
         out = json.loads(result.stdout)
         self.assertEqual(out["violations"], 0)
         self.assertGreater(out["applicable"]["agreement"], 0)
-        self.assertGreater(out["applicable"]["join-highest"], 0)
+        self.assertIn("join-highest", out["applicable"])
+        # Join-highest judges copies by a node other than the DC: one restarted from its disk.
+        result = model("explore", "--model", "cib", "--bounds", json.dumps(
+            {"nodes": 2, "modifies": 1, "pings": 0, "depth": 9, "faults": {"crash-reboot": 1}}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(json.loads(result.stdout)["applicable"]["join-highest"], 0)
         # One property alone; a budget of crashes adds states.
         counts = []
         for faults in ({}, {"crash-reboot": 1}):

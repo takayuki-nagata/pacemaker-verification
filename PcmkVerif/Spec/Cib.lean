@@ -97,10 +97,11 @@ The statements below are our reading of these, not their words:
   not say when the copies are alike, so the statement is only about a cluster that has
   settled; it covers the whole CIB, the status section included, as the intro speaks of "the
   CIB".
-* "the node with the highest tuple" is read as the highest among the tuples that the nodes of
-  the join had when they joined (`JoinHighest`): the CIB the cluster asks to be copied to all
-  nodes is not lower than any of them. As for one replacement above, which node wins among
-  equal tuples is left open.
+* "the node with the highest tuple" is read as the highest among the tuples of the nodes that
+  can communicate when the cluster asks (`JoinHighest`): the CIB that the node asked copies to
+  all nodes, as it is copied, is not lower than the CIB any of them held then, whether or not
+  it took part in the join. As for one replacement above, which node wins among equal tuples
+  is left open, and so is a copy the DC makes of its own CIB.
 
 The environment is assumed to be correct where Pacemaker relies on it (see "Fault model" in
 `docs/METHODOLOGY.md`), as for the attribute manager.
@@ -149,40 +150,47 @@ which two nodes hold 0.2.0 with different contents, violates it. -/
 def Agreement {Node Content : Type} (s : Snapshot Node Content) : Prop :=
   s.settled → ∀ n ∈ s.members, ∀ m ∈ s.members, s.cib n = s.cib m
 
-/-- One request of a join to copy a CIB to all nodes, at the moment the cluster makes it
-(the moment `JoinHighest` is about):
+/-- One copy to all nodes that a join asked a node other than the DC for, with the two moments
+`JoinHighest` compares:
 
-* `reported`: the nodes of the join, each with the version of the CIB it had when it last
-  answered the join (in this round, or in an earlier round of the same join that kept its
-  answer); a node that answered again counts only with its latest answer;
-* `asked`: the version of the CIB the cluster asks to be copied to all nodes, as it is at
-  that moment. -/
+* `held`: the nodes of the part of the cluster that can communicate with the DC, whose CIB
+  manager runs, each with the version of the CIB it holds when the DC asks (whether or not it
+  took part in the join), less those that have parted from the node asked by the time it
+  copies its CIB (by a crash or a split);
+* `asked`: the version of the CIB that the node asked copies to all nodes, as it is when it
+  copies it (its snapshot). -/
 structure JoinSync (Node : Type) where
-  reported : List (Node × CibVersion)
+  held : List (Node × CibVersion)
   asked : CibVersion
 
-/-- The CIB that a join copies to all nodes is not lower than the CIB any node of the join had
-when it joined.
+/-- The CIB that a join has another node copy to all nodes is not lower than the CIB any node of
+the part held when the DC asked for it.
 
 Read from "When a node joins the cluster, the cluster asks the node with the highest
 (`admin_epoch`, `epoch`, `num_updates`) tuple to replace the configuration on all the nodes".
 What this reads into those words, beyond them:
 
-* highest among what: the tuples the nodes of the join had when they joined, the
-  lexicographic order of `CibVersion.Lt` (our reading of "highest" above); a node whose
-  answer the join kept from an earlier round counts with the tuple it had then, and a node
-  that answered again counts only with its latest answer (a tuple that no node holds any
-  more is not "the highest tuple" of a node);
-* measured when: the CIB the cluster asks to be copied is taken as it is when the cluster
-  asks, so a node that offered a high tuple and holds a lower one by the time it is asked
-  (for example, after it restarted from an older CIB on disk) violates it;
-* ties: which of the nodes with the highest tuple is asked is left open (equal versions are
-  allowed), and so are versions that are not valid, as for one replacement.
+* highest among what: the tuples of every node that can communicate with the DC, in the
+  lexicographic order of `CibVersion.Lt` (our reading of "highest" above), not only of the
+  nodes that answered the join: the words speak of the node with the highest tuple, not of
+  the best answer;
+* measured when: the nodes' tuples when the DC asks, and the copied CIB when it is copied. The
+  DC's request reaches the node asked through corosync, after every update that any node had
+  applied when the DC asked, so the node asked applies those updates before it copies its CIB:
+  a node that merely lags behind in delivery does not violate this, only a node whose CIB is
+  older by its history (for example, one that restarted from an older CIB on disk). A node that
+  parts from the node asked in between does not count, since what it had applied may never
+  reach the node asked;
+* left open: which of the nodes with the highest tuple is asked (equal versions are allowed);
+  versions that are not valid, as for one replacement; and a copy the DC makes of its own CIB,
+  which it takes at once, outside corosync's order, so that a node that has applied an update
+  the DC has not yet received would count as higher although the copies still converge.
 
-Example: nodes that joined at 0.5.3 and 0.6.0, and a request to copy the CIB of the node
-at 0.6.0, or at 0.6.2 if it has applied updates since, satisfy it; a request to copy a CIB
-at 0.5.0 when a node joined at 0.6.0 violates it. -/
+Example: the DC at 0.12.343 asks a node that copies 0.12.350, having applied updates since,
+which satisfies it; a node asked that copies 0.12.10, or 0.7.0, while another node held
+0.12.343, or 0.9.0, when the DC asked, violates it (whether that other node is the DC or a
+node that did not answer the join). Nothing is said of the DC copying its own CIB. -/
 def JoinHighest {Node : Type} (j : JoinSync Node) : Prop :=
-  ∀ p ∈ j.reported, j.asked.Valid → p.2.Valid → ¬ CibVersion.Lt j.asked p.2
+  ∀ p ∈ j.held, j.asked.Valid → p.2.Valid → ¬ CibVersion.Lt j.asked p.2
 
 end PcmkVerif.Spec.Cib

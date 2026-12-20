@@ -7,8 +7,8 @@ import PcmkVerif.Model.Cib.Cluster
 The statements of `PcmkVerif.Spec.Cib` about the copies of the CIB, decided on the states and
 steps of `PcmkVerif.Model.Cib.Cluster` for the explorer: `agreementB` (`Spec.Cib.Agreement`,
 of the state the primaries' digests lead to from every state where nothing is on its way) and
-`joinHighestB` (`Spec.Cib.JoinHighest`, of every step in which a DC asks for a CIB to be
-copied to all nodes). `PcmkVerif.Proofs.Cib` shows that each, where
+`joinHighestB` (`Spec.Cib.JoinHighest`, of every step in which a node that a join asked for its
+CIB copies it to all nodes). `PcmkVerif.Proofs.Cib` shows that each, where
 it holds, establishes the statement.
 
 **Settled.** The specification counts a cluster as settled only if nothing Pacemaker does by
@@ -114,34 +114,30 @@ upstream: none (the decision of a property of the specification) -/
 def agreementApplies (bounds : Bounds) (s : State) : Bool :=
   s.settled && settledB bounds (repaired bounds s)
 
-/-- The request of a join to copy a CIB to all nodes that the step from `s` by `e` to `t` makes,
-if it makes one: the DC's offers (the nodes with the versions they offered), and the version
-of the CIB it asks to be copied, as it is in that step (that of the best offer's node, or the
-DC's own). A finalize that starts the join again makes none. It reads the request from the
-message the step appends to the DC's outbox, which relies on `finalize` sending exactly one.
+/-- The copy to all nodes that a join asked another node for and that the step from `s` by `e` to
+`t` makes, if it makes one: the node asked processes the DC's request and takes its snapshot.
+Returns the versions the running nodes of the DC's part held when the DC asked, less those of
+nodes that have left since (recorded with the request, `Msg.syncToAll`), and the version of the
+CIB copied, as it is copied. A copy the DC makes of its own CIB is not judged: the DC takes it
+at once, outside corosync's order (`Spec.Cib.JoinHighest` leaves it open).
 
-upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (read
-from the model's step: the DC's finalized join and the message it sent) -/
-def joinSync (s : State) (e : Event) (t : State) : Option (List (NodeId × Version) × Version) :=
+upstream: daemons/based/based_messages.c:sync_our_cib @ Pacemaker-2.1.11 (the copy the node
+asked makes, read from the model's step) -/
+def joinSync (s : State) (e : Event) (_t : State) :
+    Option (List (NodeId × Version) × Version) :=
   match e.action with
-  | .finalize d =>
-    match (s.node d).join, (t.node d).join, (t.node d).outbox.getLast? with
-    | some j, some j', some (_, m) =>
-      if !j'.finalized then none
-      else match m with
-        | .syncToAll host => some (j.offered, (s.node host).cib.version)
-        | .replace c => some (j.offered, c.version)
-        | _ => none
-    | _, _, _ => none
+  | .deliver h (.msg _ (.syncToAll host held) _) =>
+    if host == h then some (held, (s.node h).cib.version) else none
   | _ => none
 
-/-- `Spec.Cib.JoinHighest`, decided on a step: if it asks for a CIB to be copied to all nodes,
-that CIB's version is not lower than any version offered in the join.
+/-- `Spec.Cib.JoinHighest`, decided on a step: if it copies to all nodes a CIB that a join asked
+for, that CIB's version is not lower than any version the nodes of the part held when the DC
+asked.
 
 upstream: none (the decision of a property of the specification) -/
 def joinHighestB (s : State) (e : Event) (t : State) : Bool :=
   match joinSync s e t with
-  | some (offered, asked) => offered.all fun (_, v) => compareVersions asked v != .lt
+  | some (held, asked) => held.all fun (_, v) => compareVersions asked v != .lt
   | none => true
 
 /-- The properties of the replicated CIB for its explorations, within `bounds`.

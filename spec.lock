@@ -106,11 +106,11 @@ def PcmkVerif.Spec.Cib.JoinHighest :
   {Node : Type} → PcmkVerif.Spec.Cib.JoinSync Node → Prop :=
   fun {Node} j =>
   ∀ (p : Node × PcmkVerif.Spec.CibVersion),
-    p ∈ j.reported → j.asked.Valid → p.snd.Valid → ¬j.asked.Lt p.snd
+    p ∈ j.held → j.asked.Valid → p.snd.Valid → ¬j.asked.Lt p.snd
 inductive PcmkVerif.Spec.Cib.JoinSync :
   Type → Type
   | PcmkVerif.Spec.Cib.JoinSync.mk :
-    (Node : Type) → (reported : List (Node × PcmkVerif.Spec.CibVersion)) → (asked : PcmkVerif.Spec.CibVersion) → PcmkVerif.Spec.Cib.JoinSync Node
+    (Node : Type) → (held : List (Node × PcmkVerif.Spec.CibVersion)) → (asked : PcmkVerif.Spec.CibVersion) → PcmkVerif.Spec.Cib.JoinSync Node
 inductive PcmkVerif.Spec.Cib.Snapshot :
   Type → Type → Type
   | PcmkVerif.Spec.Cib.Snapshot.mk :

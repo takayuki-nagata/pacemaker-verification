@@ -344,9 +344,12 @@ from disk, without the status section. The content of a CIB is abstracted to a m
 elements of the configuration and status sections to values. Which controller is the DC,
 and when it runs a full join, is over-approximated (any node of a part without a DC, after a
 change of membership); the other CIB managers stop being primary in later steps of their
-own. A join offered to a node that starts keeps the best offer of the last round, and a join
-goes on without the nodes that part from the DC; when the node of its best offer has left by
-the time it finalizes, the join starts again. The rest of the join, other failures of a sync,
+own. A join offered to a node that starts keeps the best offer of the last round, and is
+offered to that node alone (on the change of membership) or to it and the DC again (on the
+node's request to join; upstream both usually happen in turn, and the model takes one of
+them, see `PcmkVerif.Model.Cib.Cluster` for the runs that leaves out); a join goes on without the nodes that part from the DC; when the
+node of its best offer has left by the time it finalizes, or the DC's CIB manager refuses as
+older the copy it asked for, the join starts again. The rest of the join, other failures of a sync,
 `cibadmin --modify` of a missing element without `--allow-create`, and the arithmetic at
 `INT_MAX` are left out. The faults are partition, merge, and crash with a later start.
 
@@ -365,13 +368,18 @@ Of the copies among the nodes (`PcmkVerif.Spec.Cib.Agreement` and `JoinHighest`,
 same sentence and from the introduction: "The *CIB manager* (`pacemaker-based`) keeps the
 CIB synchronized across the cluster"), also approved on the strength of its explanation:
 once a cluster has settled, the running nodes of each part hold the same CIB, version and
-content, the status section included; and the CIB a join asks to be copied to all nodes, as
-it is when the join asks, is not lower than the CIB any node of the join had when it last
-answered the join.
+content, the status section included; and the CIB that a node a join asked copies to all
+nodes, as it is copied, is not lower than the CIB any node that can communicate with the DC
+held when the DC asked for it, whether or not that node answered the join (less nodes that
+part from the node asked in between).
 Settled means that nothing more happens without a new request or fault, the CIB managers'
 periodic comparison of the copies included. The documentation does not say when the copies
-are alike, nor at what moment "the highest tuple" is measured; which of the nodes with the
-highest tuple is asked is left open.
+are alike, nor at what moment "the highest tuple" is measured (an update some node had
+applied when the DC asked comes before the request in corosync's order, so a node that only
+lags behind in delivery does not count as older, unless it parts from the node asked in
+between); which of the nodes with the highest tuple is
+asked is left open, and so is a copy the DC makes of its own CIB, which it takes at once,
+outside corosync's order.
 
 **Proved** (`PcmkVerif.Proofs.Cib`):
 

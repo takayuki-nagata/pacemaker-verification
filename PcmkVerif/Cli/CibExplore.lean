@@ -47,7 +47,9 @@ def requestJson : Request → Json
 
 def msgJson : Msg → Json
   | .request r => Json.mkObj [("task", "request"), ("request", requestJson r)]
-  | .syncToAll h => Json.mkObj [("task", "sync-to-all"), ("host", toJson h)]
+  | .syncToAll h held => Json.mkObj [("task", "sync-to-all"), ("host", toJson h),
+      ("held", Json.arr (held.map fun (m, v) =>
+        Json.mkObj [("node", toJson m), ("version", versionJson v)]).toArray)]
   | .replace c => Json.mkObj [("task", "replace"), ("cib", cibJson c)]
   | .ping seq => Json.mkObj [("task", "ping"), ("seq", toJson seq)]
   | .pong seq c => Json.mkObj [("task", "pong"), ("seq", toJson seq), ("cib", cibJson c)]
@@ -79,7 +81,8 @@ def actionJson : Action → Json
   | .offer d m => Json.mkObj [("event", "offer"), ("dc", toJson d), ("node", toJson m)]
   | .finalize d => Json.mkObj [("event", "finalize"), ("dc", toJson d)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
-  | .boot n p => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p)]
+  | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
+      ("reoffer", toJson r)]
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
   | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
 
@@ -96,7 +99,8 @@ def joinJson (j : Join) : Json :=
     ("best", match j.best with
       | some (n, v) => Json.mkObj [("node", toJson n), ("version", versionJson v)]
       | none => Json.null),
-    ("finalized", toJson j.finalized)]
+    ("finalized", toJson j.finalized),
+    ("sync_from", toJson j.syncFrom)]
 
 instance : ToJson State where
   toJson s := Json.mkObj [

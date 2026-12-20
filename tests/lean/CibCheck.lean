@@ -150,7 +150,7 @@ def stale : State :=
   settle ((replay s₀ [.modify 0 k0 1]).get!) 50
 #guard (stale.node 2).dirty
 #guard (stale.node 2).disk == initialCib
-def rebooted : State := (replay stale [.crash 2, .boot 2 [0, 1]]).get!
+def rebooted : State := (replay stale [.crash 2, .boot 2 [0, 1] true]).get!
 #guard (cibOf rebooted 2) == initialCib
 #guard (rebooted.node 0).join == some { members := [0, 2] }
 def rejoined : State :=
@@ -158,7 +158,7 @@ def rejoined : State :=
 #guard rejoined.settled && rejoined.agree
 #guard (cibOf rejoined 2) == { version := v 0 2 0, content := [(k0, 1)] }
 -- A write before the crash keeps the change.
-def written : State := (replay stale [.write 2, .crash 2, .boot 2 [0, 1]]).get!
+def written : State := (replay stale [.write 2, .crash 2, .boot 2 [0, 1] true]).get!
 #guard (cibOf written 2) == { version := v 0 2 0, content := [(k0, 1)] }
 
 /-! ## The join -/
@@ -173,7 +173,7 @@ def elected2 : State := (replay (settle merged 20) [.elect 2]).get!
 -- A join offered to a node that starts keeps the best offer of the last round (node 0's, from
 -- the join of (a)), and offers to the DC again.
 #guard ((joinedA.node 0).join.map (·.best)) == some (some (0, v 0 2 0))
-def rebootedA : State := (replay joinedA [.crash 2, .boot 2 [0, 1]]).get!
+def rebootedA : State := (replay joinedA [.crash 2, .boot 2 [0, 1] true]).get!
 #guard (rebootedA.node 0).join == some { members := [0, 2], best := some (0, v 0 2 0) }
 
 -- The DC's join goes on without the nodes that part from it, with the best offer it had.
@@ -198,11 +198,76 @@ def lostBestFinal : State := (replay lostBest [.finalize 2]).get!
 #guard (lostBestFinal.node 2).join == none
 
 -- A node that starts into a part waiting for a full join stays unjoined with it.
-#guard (replay merged [.crash 2, .boot 2 [0, 1]]).get!.unjoined == [0, 1, 2]
-
-/-! ## The properties -/
+#guard (replay merged [.crash 2, .boot 2 [0, 1] true]).get!.unjoined == [0, 1, 2]
 
 instance : Inhabited Event := ⟨{ action := .order 0 }⟩
+
+/-- The steps `settle` takes from `s`. -/
+def settleRun (s : State) : Nat → List (State × Event × State)
+  | 0 => []
+  | fuel + 1 =>
+    match (kinds b s).find? (fun | .deliver _ | .order _ => true | _ => false) with
+    | some k => match (gen s k).head? with
+      | some (e, t) => (s, e, t) :: settleRun t fuel
+      | none => []
+    | none => []
+
+/-- The copies to all that joins asked for, among the steps `settle` takes from `s`. -/
+def copies (s : State) : List (List (NodeId × Version) × Version) :=
+  (settleRun s 50).filterMap fun (s, e, t) => joinSync s e t
+
+/-- Whether every step `settle` takes from `s` satisfies `joinHighestB`. -/
+def highestDuring (s : State) : Bool :=
+  (settleRun s 50).all fun (s, e, t) => joinHighestB s e t
+
+-- The DC's join after a change of membership offers only to the node that joined, as in
+-- faults-303 of the test bed. After the join of (a) (best offer node 0's, 0.2.0), the cluster
+-- changes the configuration, which node 2 writes to disk (0.3.0), and then the status, which it
+-- does not (0.3.1). Node 2 restarts from disk at 0.3.0, newer than the kept best offer and older
+-- than the DC's CIB. The DC does not offer to itself again, so node 2's offer becomes the best,
+-- and the DC asks node 2 for its CIB. The DC's CIB manager refuses the copy as older, the sync
+-- fails, and the join starts again: the next join syncs the newer CIB.
+def aheadOfDisk : State :=
+  let s := settle ((replay joinedA [.modify 0 k0 2]).get!) 50
+  let s := (replay s [.write 2]).get!
+  settle ((replay s [.modify 0 s0 3]).get!) 50
+#guard (cibOf aheadOfDisk 0).version == v 0 3 1
+#guard (aheadOfDisk.node 2).disk.version == v 0 3 0
+def joinedOne : State :=
+  (replay aheadOfDisk [.crash 2, .boot 2 [0, 1] false, .offer 0 2]).get!
+#guard (joinedOne.node 0).join ==
+  some { members := [2], offered := [(2, v 0 3 0)], best := some (2, v 0 3 0) }
+def askedOne : State := (replay joinedOne [.finalize 0]).get!
+#guard ((askedOne.node 0).join.bind (·.syncFrom)) == some 2
+#guard (askedOne.node 0).outbox.map (·.2) ==
+  [.syncToAll 2 [(0, v 0 3 1), (1, v 0 3 1), (2, v 0 3 0)]]
+def failedOne : State := settle askedOne 50
+#guard failedOne.unjoined == [0, 1, 2]
+#guard (cibOf failedOne 0) == cibOf aheadOfDisk 0
+def repairedOne : State :=
+  settle ((replay failedOne [.elect 0, .offer 0 0, .offer 0 1, .offer 0 2, .finalize 0]).get!) 50
+#guard repairedOne.settled && repairedOne.agree
+#guard (cibOf repairedOne 2) == cibOf aheadOfDisk 0
+-- With the node's request to join, the DC offers to itself again and its own offer wins.
+def joinedBoth : State :=
+  (replay aheadOfDisk [.crash 2, .boot 2 [0, 1] true, .offer 0 2, .offer 0 0]).get!
+#guard (joinedBoth.node 0).join.map (·.best) == some (some (0, v 0 3 1))
+-- A node that starts while the request is pending leaves it pending: node 1 crashes and starts
+-- again before node 2's copy reaches the DC, whose refusal still restarts the join.
+def pendingBoot : State :=
+  let s := { askedOne with budget := { askedOne.budget with crashReboot := 1 } }
+  let s := (replay s [.order 0, .crash 1, .boot 1 [0, 2] false]).get!
+  s
+#guard ((pendingBoot.node 0).join.bind (·.syncFrom)) == some 2
+#guard (settle pendingBoot 50).unjoined == [0, 1, 2]
+-- The copy node 2 makes is older than what nodes 0 and 1 held when the DC asked: it violates
+-- the highest CIB at a join, as in faults-303.
+#guard copies askedOne == [([(0, v 0 3 1), (1, v 0 3 1), (2, v 0 3 0)], v 0 3 0)]
+#guard !highestDuring askedOne
+-- A copy the DC takes answers its request: the path of F-0010 leaves no request pending.
+#guard ((joinedB.node 2).join.bind (·.syncFrom)) == none
+
+/-! ## The properties -/
 
 -- The initial cluster has settled and agrees.
 #guard settledB b s₀ && agreementB b s₀
@@ -237,13 +302,50 @@ def threeWay : State :=
 -- From a settled state the rounds stop at once.
 #guard repaired b demotedB == demotedB
 
--- A join that asks for the best CIB: the join of (a) copies node 0's, as new as any offer.
+-- The path of F-0010 satisfies the highest CIB at a join: node 0 copies 0.2.0, as new as any
+-- CIB of the part when node 2 asked (agreement is what fails there).
+def askedB : State := (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1,
+  .finalize 2, .order 2]).get!
+def snapB := (gen askedB (.deliver 0)).head!
+#guard joinSync askedB snapB.1 snapB.2 == some ([(0, v 0 2 0), (1, v 0 2 0), (2, v 0 1 0)], v 0 2 0)
+#guard joinHighestB askedB snapB.1 snapB.2
+
+-- The DC copying its own CIB is not judged: the join of (a) copies node 0's in its finalize.
 def beforeFinalA : State :=
   (replay (settle merged 20) [.elect 0, .offer 0 0, .offer 0 1, .offer 0 2]).get!
 def finalA := (gen beforeFinalA (.finalize 0)).head!
-#guard joinSync beforeFinalA finalA.1 finalA.2 ==
-  some ([(0, v 0 2 0), (1, v 0 2 0), (2, v 0 1 0)], v 0 2 0)
-#guard joinHighestB beforeFinalA finalA.1 finalA.2
+#guard joinSync beforeFinalA finalA.1 finalA.2 == none
+-- Nor is it when node 1 has applied an update the DC has not received yet (the DC takes its
+-- copy outside corosync's order; the copies still converge).
+def aheadOfDc : State := (replay beforeFinalA [.modify 1 k0 2, .order 1, .deliver 1]).get!
+#guard (cibOf aheadOfDc 1).version == v 0 3 0 && (cibOf aheadOfDc 0).version == v 0 2 0
+def finalAhead := (gen aheadOfDc (.finalize 0)).head!
+#guard joinSync aheadOfDc finalAhead.1 finalAhead.2 == none
+-- An update that a node parting from the node asked had applied does not count: node 1 applies
+-- a change, node 2 (DC) asks node 0, and node 1 parts with its change dropped from the others.
+def beforeSplit : State :=
+  let s := (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1,
+    .modify 1 k0 2, .order 1, .deliver 1, .finalize 2, .order 2]).get!
+  { s with budget := { s.budget with partition := 1 } }
+#guard (beforeSplit.node 0).inbox.length == 2
+def split1 : State :=
+  ((gen beforeSplit (.partition [0, 1, 2] [1])).find? fun (e, _) => e.dropped == [(0, 1), (2, 1)]).get!.2
+#guard (split1.node 0).inbox.filterMap (fun | .msg _ (.syncToAll h held) _ => some (h, held) | _ => none) ==
+  [(0, [(0, v 0 2 0), (2, v 0 1 0)])]
+-- A request still in the DC's outbox at a split keeps the versions of the group of the node it
+-- asks: node 2 (DC) asks node 0, node 0 parts from 1 and 2 missing node 1's change, and after
+-- the merge the request reaches node 0 with node 1's version forgotten.
+def outboxSplit : State :=
+  let s := (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1,
+    .modify 1 k0 2, .order 1, .deliver 1, .finalize 2]).get!
+  let s := { s with budget := { s.budget with partition := 1 } }
+  let s := ((gen s (.partition [0, 1, 2] [1, 2])).find? fun (e, _) => e.dropped == [(0, 1)]).get!.2
+  (replay s [.merge [0] [1, 2], .order 2]).get!
+#guard copies outboxSplit == [([(0, v 0 2 0)], v 0 2 0)]
+#guard highestDuring outboxSplit
+def snap1 := (gen split1 (.deliver 0)).head!
+#guard joinSync split1 snap1.1 snap1.2 == some ([(0, v 0 2 0), (2, v 0 1 0)], v 0 2 0)
+#guard joinHighestB split1 snap1.1 snap1.2
 -- A finalize that starts the join again asks for nothing.
 def finalLost := (gen lostBest (.finalize 2)).head!
 #guard joinSync lostBest finalLost.1 finalLost.2 == none
@@ -256,14 +358,19 @@ def staleBest : State :=
   let s := (replay s₀ [.partition [0, 1, 2] [2]]).get!
   let s := settle ((replay (settle s 20) [.elect 2, .offer 2 2, .finalize 2, .modify 0 k0 1]).get!) 50
   let s := (replay s [.merge [0, 1] [2]]).get!
-  (replay (settle s 20) [.elect 2, .offer 2 0, .offer 2 1, .crash 0, .boot 0 [1, 2],
+  (replay (settle s 20) [.elect 2, .offer 2 0, .offer 2 1, .crash 0, .boot 0 [1, 2] true,
     .offer 2 0, .offer 2 2]).get!
 #guard (staleBest.node 2).join.map (·.best) == some (some (0, v 0 2 0))
 #guard (cibOf staleBest 0).version == v 0 1 0
 def finalStale := (gen staleBest (.finalize 2)).head!
-#guard joinSync staleBest finalStale.1 finalStale.2 ==
-  some ([(1, v 0 2 0), (0, v 0 1 0), (2, v 0 1 0)], v 0 1 0)
-#guard !joinHighestB staleBest finalStale.1 finalStale.2
+-- The DC asks node 0; nothing is copied yet, and the DC records what its part held.
+#guard joinSync staleBest finalStale.1 finalStale.2 == none
+#guard ((finalStale.2.node 2).join.bind (·.syncFrom)) == some 0
+#guard (finalStale.2.node 2).outbox.getLast?.map (·.2) ==
+  some (.syncToAll 0 [(0, v 0 1 0), (1, v 0 2 0), (2, v 0 1 0)])
+-- Node 0 copies 0.1.0 while node 1 held 0.2.0 when the DC asked.
+#guard copies finalStale.2 == [([(0, v 0 1 0), (1, v 0 2 0), (2, v 0 1 0)], v 0 1 0)]
+#guard !highestDuring finalStale.2
 -- Node 1 refuses the older copy; the others take it, and the cluster settles apart.
 def settledStale : State := settle (settle finalStale.2 50) 50
 #guard (cibOf settledStale 1).version == v 0 2 0

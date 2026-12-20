@@ -32,19 +32,28 @@ over-approximates them instead:
   controllers tell them over IPC, so that for a while a part may have two primaries;
 * nodes that part from the DC leave its join, which goes on with the best offer it had,
   even if a node that left made it;
-* a node that starts and joins a part whose DC is known is offered a join, and so is the DC
-  again (as `do_dc_join_offer_one` does), keeping the best offer; one that joins a part
-  without a DC, or a part that is unjoined, makes the part unjoined;
+* a node that starts and joins a part whose DC is known is offered a join, keeping the best
+  offer and a pending request to sync, in one of two ways (`do_dc_join_offer_one`): to that
+  node alone, as the DC does on the change of membership (it offers to unconfirmed nodes
+  only), or to that node and to the DC again, as it does on the node's request to join. Upstream
+  both usually happen, one after the other; the model takes one of them, at the start. The
+  runs it leaves out are those in which the DC finalizes between the two: a copy then refused
+  restarts the join either way, and one taken is ignored by the callback (the DC is no longer
+  finalizing) and the DC finalizes again with the same CIBs; one that joins a part without a
+  DC, or a part that is unjoined, makes the part unjoined;
 * each node of the join makes its offer (`offer`) at any time before the DC finalizes, with
   the version of its CIB at that time; when every node of the join has offered, the DC
   finalizes (`finalize`) and asks for the CIB of the best offer to be sent to all nodes.
 
 A DC whose best offer came from a node that has left by the time it finalizes starts the join
 again (the sync from that node fails, `finalize_sync_callback`), in the model as a new full
-join. The model leaves out the rest of the join (the acknowledgements, the DC's writes of the
+join, and so does a DC whose CIB manager refuses as older the copy it asked another node for
+(`afterSync`; it matches the answer by its sender, where upstream matches the call, so a copy
+to all from the same node that answers another request counts as the answer). The model
+leaves out the rest of the join (the acknowledgements, the DC's writes of the
 nodes' states), the other failures of a sync (a node that leaves after the request reached
 it but before it acted on it; the DC's refusal of later offers from a node it failed to sync
-from), and that
+from, which upstream does not follow a copy refused as older), and that
 the DC's own CIB manager may act on the request to sync later than the step that finalizes
 (it gets it over IPC).
 
@@ -115,7 +124,7 @@ inductive Action where
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | crash (node : NodeId)
-  | boot (node : NodeId) (part : List NodeId)
+  | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
   deriving Repr
@@ -301,6 +310,27 @@ def State.afterLoss (s : State) (group : List NodeId) : State :=
     | none => node
   | none => s.unjoin group
 
+/-- A part split into `groups` (or lost a node, with the rest as the only group): every request
+to sync that waits in an inbox or outbox of their nodes forgets the versions held by nodes
+outside the group of the node it asks (`Msg.syncToAll`, for the property `join-highest`: what a
+node that parted from the node asked had applied may never reach it, as a split may drop it,
+`State.cuts`). A request still in the DC's outbox may ask a node of the other group, which it
+reaches after a later merge.
+
+upstream: none (the model's record for a property, see `Msg.syncToAll`) -/
+def State.forgetHeld (s : State) (groups : List (List NodeId)) : State :=
+  let keep : Msg → Msg := fun
+    | .syncToAll h held =>
+      let grp := (groups.find? (·.contains h)).getD []
+      .syncToAll h (held.filter (grp.contains ·.1))
+    | m => m
+  groups.flatten.foldl (fun s n => s.modifyNode n fun node =>
+    { node with
+      inbox := node.inbox.map fun
+        | .msg src m direct => .msg src (keep m) direct
+        | d => d,
+      outbox := node.outbox.map fun (dest, m) => (dest, keep m) }) s
+
 /-- Node `n` leaves its part: the others are told of the change.
 
 upstream: none (corosync's membership, assumed correct) -/
@@ -356,7 +386,7 @@ inductive Kind where
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | crash (node : NodeId)
-  | boot (node : NodeId) (part : List NodeId)
+  | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
   deriving Hashable, Repr, DecidableEq
@@ -396,7 +426,11 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     | none => false) |>.map .finalize
   let crashes := if s.budget.crashReboot = 0 then [] else running.map .crash
   let boots := ids.filter (fun n => !s.running n) |>.flatMap fun n =>
-    (s.parts ++ [[]]).map (Kind.boot n)
+    (s.parts ++ [[]]).flatMap fun (part : List NodeId) =>
+      -- Only a part with a DC and no unjoined node offers a join to the node in two ways.
+      if !part.any s.unjoined.contains && (s.dcOf part).isSome then
+        [Kind.boot n part true, Kind.boot n part false]
+      else [Kind.boot n part true]
   let partitions := if s.budget.partition = 0 then [] else
     s.parts.flatMap fun part => (splits part).map (Kind.partition part)
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
@@ -413,6 +447,29 @@ def replacement (n : Node) (k : Key) (v : Val) (adminBump : Bool) : Cib :=
   { version := if adminBump then { ver with adminEpoch := ver.adminEpoch + 1 } else ver,
     content := setKey k v n.cib.content }
 
+/-- The versions of the CIBs of the running nodes of `n`'s part.
+
+upstream: none (the model's observation of the CIBs, for the property `join-highest`) -/
+def State.held (s : State) (n : NodeId) : List (NodeId × Version) :=
+  (s.partOf n).filter s.running |>.map fun m => (m, (s.node m).cib.version)
+
+/-- After node `n` processed delivery `d` with outcome `out`, in state `t`: if `n` is a DC that
+asked the sender for its CIB and `d` is that sender's copy to all, the request is answered. A
+copy that `n`'s CIB manager refused as older fails the sync, and the DC starts the whole join
+again (in the model, the part becomes unjoined, as for the other restarts).
+
+upstream: daemons/controld/controld_join_dc.c:finalize_sync_callback @ Pacemaker-2.1.11 -/
+def afterSync (n : NodeId) (d : Delivery) (out : Out) (t : State) : State :=
+  match d, (t.node n).join with
+  | .msg src (.replace _) false, some j =>
+    match j.syncFrom with
+    | some host =>
+      if host != src then t
+      else if out.notes.any (fun | .notApplied .. => true | _ => false) then t.unjoin (t.partOf n)
+      else t.modifyNode n fun node => { node with join := some { j with syncFrom := none } }
+    | none => t
+  | _, _ => t
+
 /-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
 a way `gen` relies on; `kinds` decides which kinds are).
 
@@ -422,7 +479,7 @@ def gen (s : State) : Kind → List (Event × State)
     match (s.node n).inbox with
     | d :: rest =>
       let out := deliver n { s.node n with inbox := rest } d
-      [({ action := .deliver n d, notes := out.notes }, s.apply n out)]
+      [({ action := .deliver n d, notes := out.notes }, afterSync n d out (s.apply n out))]
     | [] => []
   | .order n => [({ action := .order n }, s.order n)]
   | .modify n k v =>
@@ -465,38 +522,46 @@ def gen (s : State) : Kind → List (Event × State)
       | some (host, _) =>
         if host != d && !((s.partOf d).contains host && s.running host) then
           [({ action := .finalize d }, s.unjoin (s.partOf d))]
-        else [({ action := .finalize d }, s.apply d (finalize d (s.node d) j))]
-      | none => [({ action := .finalize d }, s.apply d (finalize d (s.node d) j))]
+        else [({ action := .finalize d }, s.apply d (finalize d (s.node d) j (s.held d)))]
+      | none => [({ action := .finalize d }, s.apply d (finalize d (s.node d) j (s.held d)))]
     | none => []
   | .crash n =>
     let rest := (s.partOf n).erase n
     (s.cuts rest [n]).map fun (t, dr) =>
       let t := t.leave n
       let t := t.setNode n { status := .down, cib := (t.node n).disk, disk := (t.node n).disk }
-      let t := t.afterLoss rest
+      let t := (t.afterLoss rest).forgetHeld [rest]
       ({ action := .crash n, dropped := dr },
        { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
-  | .boot n part =>
+  | .boot n part reoffer =>
     let joined := insertNode n part
     let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
     let s := s.enqueue part .change
     let s := s.setNode n (startFromDisk (s.node n).disk)
+    -- With `reoffer`, the DC offers a join to the node and to itself again (the node's request
+    -- to join, `do_dc_join_offer_one` with a message); without, only to the node (the change of
+    -- membership, `do_dc_join_offer_one` without one: offers to unconfirmed nodes only).
     let s := if part.any s.unjoined.contains then s.unjoin joined else match s.dcOf part with
       | some d => s.modifyNode d fun node => match node.join with
         | some j =>
-          let (members, offered) := if j.finalized then (sortNodes [d, n], [])
-            else (insertNode n (insertNode d j.members), j.offered.filter fun (m, _) => m != d && m != n)
-          { node with join := some { members, offered, best := j.best } }
-        | none => { node with join := some { members := sortNodes [d, n] } }
+          let again : NodeId → Bool := fun m => m == n || (reoffer && m == d)
+          let (members, offered) := if j.finalized then
+              (if reoffer then sortNodes [d, n] else [n], [])
+            else ((if reoffer then insertNode d else id) (insertNode n j.members),
+              j.offered.filter fun (m, _) => !again m)
+          -- The callback of a pending request to sync stays registered (`syncFrom` kept).
+          { node with join := some { j with members, offered, finalized := false } }
+        | none => { node with join := some { members := if reoffer then sortNodes [d, n] else [n] } }
       | none => s.unjoin joined
-    [({ action := .boot n part }, s)]
+    [({ action := .boot n part reoffer }, s)]
   | .partition part g =>
     let h := part.filter (!g.contains ·)
     (s.cuts2 g h).map fun (s, dr) =>
       let s := { s with parts := normParts ((s.parts.erase part) ++ [g, h]),
                         budget := { s.budget with partition := s.budget.partition - 1 } }
       let s := (s.enqueue g .change).enqueue h .change
-      ({ action := .partition part g, dropped := dr }, (s.afterLoss g).afterLoss h)
+      ({ action := .partition part g, dropped := dr },
+       ((s.afterLoss g).afterLoss h).forgetHeld [g, h])
   | .merge a b =>
     let joined := sortNodes (a ++ b)
     let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [joined]) }

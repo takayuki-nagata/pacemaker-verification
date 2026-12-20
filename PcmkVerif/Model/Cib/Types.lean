@@ -101,9 +101,13 @@ inductive Request where
 
 * `request r`: a client's change, broadcast by the node the client asked
   (`forward_request`), which every node applies;
-* `syncToAll host`: the request of the controller of the DC that `host` send its CIB to all
-  nodes (`cib_sync_from`, op `PCMK__CIB_REQUEST_SYNC_TO_ALL` with `PCMK__XA_CIB_HOST`), which
-  only `host` acts on;
+* `syncToAll host held`: the request of the controller of the DC that `host` send its CIB to
+  all nodes (`cib_sync_from`, op `PCMK__CIB_REQUEST_SYNC_TO_ALL` with `PCMK__XA_CIB_HOST`),
+  which only `host` acts on. `held` is not part of the message upstream: it records, for the
+  property `join-highest` (`PcmkVerif.Model.Cib.Properties`), the versions of the CIBs that the
+  running nodes of the DC's part held when it asked, less those of nodes that have left the
+  part of the node asked since (`State.forgetHeld`); no step of the model reads it, but states
+  that differ only in it are distinct, which enlarges the explored state space;
 * `replace c`: a copy of the sender's whole CIB `c` that replaces the receiver's
   (`sync_our_cib`, marked as an update so that the receiver keeps the version of `c`), sent to
   every node at a join or to one node after a ping;
@@ -115,7 +119,7 @@ upstream: daemons/based/based_messages.c:sync_our_cib @ Pacemaker-2.1.11 (and
 `cib_digester_cb`, `cib_process_ping`, `forward_request`, which build them) -/
 inductive Msg where
   | request (r : Request)
-  | syncToAll (host : NodeId)
+  | syncToAll (host : NodeId) (held : List (NodeId × Version))
   | replace (c : Cib)
   | ping (seq : Nat)
   | pong (seq : Nat) (c : Cib)
@@ -139,8 +143,11 @@ of them that have made their offer in this round, each with the version of its C
 offer (`offered`, the generation tuple of its join request), the best offer so far with the
 node that made it (`max_generation_from` and `max_generation_xml`: the version of that node's
 CIB as it read it when it made the offer, the generation tuple of its join request), and
-whether it has finalized the join (asked for the sync of the best CIB). Only a new round of a
-full join forgets the best offer (`start_join_round`): a join offered to one node keeps it.
+whether it has finalized the join (asked for the sync of the best CIB), and, once it has asked
+another node for its CIB, that node (`syncFrom`, until the copy reaches the DC's CIB manager:
+the callback of `cib_sync_from`).
+Only a new round of a full join forgets the best offer (`start_join_round`): a join offered to
+one node keeps it.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11
 (the join phases, `max_generation_from` and `max_generation_xml`) -/
@@ -149,6 +156,7 @@ structure Join where
   offered : List (NodeId × Version) := []
   best : Option (NodeId × Version) := none
   finalized : Bool := false
+  syncFrom : Option NodeId := none
   deriving BEq, Hashable, Repr
 
 /-- Whether a node runs or is down.

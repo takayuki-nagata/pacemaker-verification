@@ -388,18 +388,18 @@ theorem compareVersions_of_lt (a b : Spec.CibVersion) (h : Spec.CibVersion.Lt a 
   · simp only [h1, h2, not_true_eq_false, ↓reduceIte]
     exact Int.compare_eq_lt.mpr (by omega)
 
-/-- Where `joinHighestB` holds of a step that asks for a CIB to be copied to all nodes, the
-request satisfies `Spec.Cib.JoinHighest`, for versions of the specification that are those of
-the model (`ofSpecVersion`). -/
+/-- Where `joinHighestB` holds of a step that copies to all nodes a CIB a join asked for, the
+copy satisfies `Spec.Cib.JoinHighest`, for versions of the specification that are those of the
+model (`ofSpecVersion`). -/
 theorem joinHighestB_sound (s : State) (e : Event) (t : State)
-    (offered : List (NodeId × Version)) (asked : Version)
-    (hj : joinSync s e t = some (offered, asked)) (h : joinHighestB s e t = true)
+    (held : List (NodeId × Version)) (asked : Version)
+    (hj : joinSync s e t = some (held, asked)) (h : joinHighestB s e t = true)
     (rs : List (NodeId × Spec.CibVersion)) (a : Spec.CibVersion)
-    (hrs : offered = rs.map fun p => (p.1, ofSpecVersion p.2)) (ha : asked = ofSpecVersion a) :
-    Spec.Cib.JoinHighest { reported := rs, asked := a } := by
+    (hrs : held = rs.map fun p => (p.1, ofSpecVersion p.2)) (ha : asked = ofSpecVersion a) :
+    Spec.Cib.JoinHighest { held := rs, asked := a } := by
   intro p hp _ _ hlt
   simp only [joinHighestB, hj, List.all_eq_true] at h
-  have hmem : (p.1, ofSpecVersion p.2) ∈ offered := by
+  have hmem : (p.1, ofSpecVersion p.2) ∈ held := by
     rw [hrs]; exact List.mem_map_of_mem hp
   have := h _ hmem
   simp only [ha, compareVersions_of_lt a p.2 hlt, bne_self_eq_false, Bool.false_eq_true] at this

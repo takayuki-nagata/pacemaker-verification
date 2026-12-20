@@ -131,7 +131,7 @@ upstream: daemons/based/based_callbacks.c:cib_peer_callback @ Pacemaker-2.1.11 (
 `parse_peer_options_v2`, which picks the handler) -/
 def deliver (self : NodeId) (n : Node) : Delivery → Out
   | .msg src (.request r) _ => processRequest n src r
-  | .msg _ (.syncToAll host) _ => processSyncToAll self n host
+  | .msg _ (.syncToAll host _) _ => processSyncToAll self n host
   | .msg src (.replace c) _ => processCopy n src c
   | .msg src (.ping seq) _ => processPing n src seq
   | .msg src (.pong seq c) _ => processPong n src seq c
@@ -192,17 +192,21 @@ def bestOffer (dc : NodeId) (offers : List (NodeId × Version)) : Option NodeId 
 /-- The DC `self` finalizes its join: it asks for the CIB of the best offer to be sent to all
 nodes. When that is its own (or no node offered), its CIB manager acts on the request at once
 and broadcasts its CIB; else it broadcasts the request, for the node that made the best offer
-(which may have left since: then no node acts on it). The request reaches the DC's own CIB
+(which may have left since: then no node acts on it), with the versions `held` that the running
+nodes of its part hold (recorded for the property `join-highest` only), and records that node
+until the answer arrives (`Join.syncFrom`). The request reaches the DC's own CIB
 manager over IPC, so upstream it may take its snapshot after other steps; the model takes it
 in this step.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (with
 `cib_sync_from` and daemons/based/based_callbacks.c:parse_local_options_v2) -/
-def finalize (self : NodeId) (n : Node) (j : Join) : Out :=
+def finalize (self : NodeId) (n : Node) (j : Join) (held : List (NodeId × Version)) : Out :=
   let n := { n with join := some { j with finalized := true } }
   match j.best.map (·.1) with
   | some host => if host == self then { node := n, sends := [(none, .replace n.cib)] }
-    else { node := n, sends := [(none, .syncToAll host)] }
+    else { node := { n with join := some { j with finalized := true,
+                                                  syncFrom := some host } },
+           sends := [(none, .syncToAll host held)] }
   | none => { node := n, sends := [(none, .replace n.cib)] }
 
 end PcmkVerif.Model.Cib

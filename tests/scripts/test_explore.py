@@ -126,8 +126,12 @@ class Explore(unittest.TestCase):
         self.assertIn("complete=True", out)
         self.assertIn("violations=0", out)
         self.assertIn("agreement: holds", out)
-        self.assertIn("join-highest: holds", out)
-        self.assertNotIn("applies to 0", out)
+        self.assertNotIn("agreement: holds, applies to 0", out)
+        # A node that restarts from an older disk is asked for its CIB (the type of faults-303).
+        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 1, "pings": 0, '
+                               '"depth": 9, "faults": {"crash-reboot": 1}}')
+        self.assertEqual(rc, 1, out)
+        self.assertIn("join-highest: violated (9 steps)", out)
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_attrd(self) -> None:
