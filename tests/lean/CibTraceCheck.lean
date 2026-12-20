@@ -109,3 +109,42 @@ def firstApplied (seq : List Timed) : Nat :=
 -- request was forwarded.
 #guard result (alter tr 1 fun s => s.map fun o => match o.obs with
   | .applied 1 0 _ => { o with t := 0 } | _ => o) == "rejected"
+
+/-! ## The search's guide -/
+
+-- `guide` leaves out only kinds the monitor would refuse: at every configuration along the
+-- witness, the kinds it names that have an allowed transition are those of `kinds`.
+def guideComplete (tr : Trace) : Bool :=
+  let v := validator tr
+  let allowed (s : State) (c : Config) (k : Kind) :=
+    (v.gen s k).any fun (e, t) => (v.step c s e t).isSome
+  let rec go : State → Config → List (Move Kind) → Bool
+    | s, c, w =>
+      ((v.kinds s).filter (allowed s c) == (v.guide c s).filter (allowed s c)) &&
+      match w with
+      | [] => true
+      | .skip i :: w => ((v.skip c s)[i]?).any fun c' => go s c' w
+      | .step k i :: w =>
+        ((v.gen s k)[i]?).any fun (e, t) => (v.step c s e t).any fun c' => go t c' w
+  let (s, c) := tr.start
+  match search v s c 100000 with
+  | .accepted w _ => go s c w
+  | _ => false
+#guard guideComplete tr
+
+/-! ## A DC that starts an election again -/
+
+-- After the script, the DC starts an election again and the second node wins: the trace is
+-- accepted with a re-election from its bounds (one for each node taking over), and rejected
+-- without one: no other transition makes a DC give way to another node of its part.
+def script₂ : List Kind := script ++ [.reelect 0, .elect 1]
+def b₂ : Bounds := { base.bounds with reelections := 1 }
+def tr₂ : Trace := traceOf ((run b₂ (initialDown b₂) script₂ 0).getD [])
+#guard (run b₂ (initialDown b₂) script₂ 0).isSome
+#guard tr₂.bounds.reelections == 2
+#guard result tr₂ == "accepted"
+#guard guideComplete tr₂
+def b₀ : Bounds := { tr₂.bounds with reelections := 0 }
+#guard (match search (validatorWith b₀ tr₂) (initialDown b₀) tr₂.start.2 100000 with
+  | .rejected .. => true
+  | _ => false)

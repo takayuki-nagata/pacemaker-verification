@@ -175,7 +175,9 @@ of them lists every update the daemons made as a request of the model (a daemon'
 transaction of the elements it set or removed, with numbers standing for their contents), and
 the observations are each node's sending and processing of every update with the version its
 CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
-and the faults. The same holds as above: an accepted trace is a run of the model, replayed
+and the faults. A DC may start an election again (a full join anew) up to as many times as
+the trace shows DCs taking over, which loses no run: each needs a DC elected since, and every
+election shows. The same holds as above: an accepted trace is a run of the model, replayed
 (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
 chooses the keys and values the requests set. A commit of a transaction that counts the
 version for changes of the order of elements alone, which the model leaves out
@@ -361,8 +363,9 @@ node whose digest differs; a node writes its CIB to disk in a later step and sta
 from disk, without the status section. The content of a CIB is abstracted to a map from
 elements of the configuration and status sections to values. Which controller is the DC,
 and when it runs a full join, is over-approximated (any node of a part without a DC, after a
-change of membership); the other CIB managers stop being primary in later steps of their
-own. A join offered to a node that starts keeps the best offer of the last round, and is
+change of membership; and a DC may start an election again, as when a client other than the
+cluster's daemons changes the nodes or status section, which explorations do not use); the
+other CIB managers stop being primary in later steps of their own. A join offered to a node that starts keeps the best offer of the last round, and is
 offered to that node alone (on the change of membership) or to it and the DC again (on the
 node's request to join; upstream both usually happen in turn, and the model takes one of
 them, see `PcmkVerif.Model.Cib.Cluster` for the runs that leaves out); a join goes on without the nodes that part from the DC; when the

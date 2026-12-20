@@ -20,7 +20,8 @@ processing of one (`applied`, "Completed %s operation ... version=", with the ve
 reached), what became of a copy of a CIB that replaces a node's (`replaced`, `notApplied`), the
 controller of a node that won an election taking over as DC (`setDc`), and the faults. Other
 transitions make none (corosync ordering a message, the join's offers and its finalization,
-the primary's digests, writes to disk): the trace does not constrain them, but what they lead
+a DC starting an election again, a CIB manager stepping down from primary, the primary's
+digests, writes to disk): the trace does not constrain them, but what they lead
 to shows in the copies the nodes receive and in the versions they reach.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
@@ -100,7 +101,9 @@ structure Trace where
   deriving Repr
 
 /-- The bounds of the model for a trace: its nodes, its requests (each made at most once), the
-rounds of digests, and as many faults of each kind as it shows. Clients make no other
+rounds of digests, as many faults of each kind as it shows, and as many elections that a DC
+starts again as there are DCs taking over (each needs an election since, which shows, so
+this loses no run). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -111,7 +114,8 @@ def Trace.bounds (tr : Trace) : Bounds :=
     pings := tr.pings,
     crashReboot := count fun | .crash _ => true | _ => false,
     partition := count fun | .partition _ => true | _ => false,
-    daemon := tr.requests.map some }
+    daemon := tr.requests.map some,
+    reelections := count fun | .setDc _ => true | _ => false }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -222,6 +226,45 @@ def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs Request))
 upstream: none (the transition relation of the model) -/
 def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool := decide (k ∈ kinds bounds s)
 
+/-- Whether a kind of event may make a transition the monitor allows, by the next observation
+of the sequence it would be observed on: a daemon's request only as the next `forwarded` of its
+node, an election only as the next `setDc` of its node, and a fault only as the next of its
+kind on the driver's sequence. Other kinds pass. The monitor refuses every transition of a
+kind this refuses, so the search need not try them (`Validator.guide`).
+
+upstream: none (the monitor of trace validation) -/
+def worth (heads : List (Option Timed)) (driver : Nat) : Kind → Bool
+  | .daemon n i => (heads.getD n none).any (·.obs == .forwarded i)
+  | .elect n => (heads.getD n none).any (·.obs == .setDc n)
+  | .boot n _ _ => (heads.getD driver none).any (·.obs == .boot n)
+  | .crash n => (heads.getD driver none).any (·.obs == .crash n)
+  | .partition .. => (heads.getD driver none).any fun o => match o.obs with
+    | .partition _ => true
+    | _ => false
+  | .merge .. => (heads.getD driver none).any fun o => match o.obs with
+    | .merge _ => true
+    | _ => false
+  | _ => true
+
+/-- The next observation of every sequence.
+
+upstream: none (the monitor of trace validation) -/
+def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
+  (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
+
+/-- How early the search tries a transition among those that consume as much: last the steps
+that no observation shows and that a run rarely needs to explain the trace (a digest round, a
+write to disk, a primary stepping down, a DC starting an election again), so that the search
+does not go through their orders first. Only the order of the search changes
+(`Validator.rank`).
+
+upstream: none (the monitor of trace validation) -/
+def rank (e : Event) : Nat :=
+  match e.action with
+  | .ping _ | .write _ | .demote _ => 0
+  | .reelect _ => 1
+  | _ => 2
+
 /-- The cluster within bounds `b`, monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
@@ -229,11 +272,12 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   kinds := kinds b
   enabled := enabled b
   gen := gen
-  guide _ s := kinds b s
+  guide c s := (kinds b s).filter (worth (c.heads tr) tr.nodes)
   step c s e t := c.consume tr (project tr.nodes s e t)
   skip _ _ := []
   done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
   progress c := c.pos.foldl (· + ·) 0
+  rank _ _ e _ := rank e
 
 /-- The validator of a trace: the cluster within the trace's bounds, monitored.
 

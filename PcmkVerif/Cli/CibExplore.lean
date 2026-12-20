@@ -84,6 +84,7 @@ def actionJson : Action → Json
       ("key", keyJson k), ("value", toJson v), ("admin_epoch_bump", toJson b)]
   | .daemon n r => Json.mkObj [("event", "daemon"), ("node", toJson n),
       ("request", requestJson r)]
+  | .reelect d => Json.mkObj [("event", "reelect"), ("dc", toJson d)]
   | .ping n => Json.mkObj [("event", "ping"), ("node", toJson n)]
   | .write n => Json.mkObj [("event", "write"), ("node", toJson n)]
   | .elect n => Json.mkObj [("event", "elect"), ("node", toJson n)]

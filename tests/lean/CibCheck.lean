@@ -449,3 +449,15 @@ def settleD (s : State) : Nat → State
     | none => s
 #guard ((settleD d₁ 10).node 0).cib.version == v 0 1 2 &&
   ((settleD d₁ 10).node 1).cib.version == v 0 1 2
+
+/-! ## A DC that starts an election again -/
+
+-- With a budget, a DC whose part has finished its join may start an election again: its part
+-- is unjoined and runs a full join, under whichever node wins; without one, it may not.
+def br : Bounds := { nodes := 2, reelections := 1 }
+#guard (kinds br (initial br)).contains (.reelect 0)
+#guard !(kinds {} (initial {})).any (fun | .reelect _ => true | _ => false)
+def r₁ : State := ((gen (initial br) (.reelect 0)).head?.map (·.2)).get!
+#guard r₁.unjoined == [0, 1] && (r₁.node 0).join.isNone && r₁.budget.reelections == 0
+#guard (kinds br r₁).contains (.elect 1)
+#guard !(kinds br r₁).any (fun | .reelect _ => true | _ => false)

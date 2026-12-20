@@ -141,6 +141,7 @@ def kindJson : Kind → Json
   | .replace n k v b => Json.mkObj [("event", "replace"), ("node", toJson n),
       ("key", keyJson k), ("value", toJson v), ("admin_epoch_bump", toJson b)]
   | .daemon n i => Json.mkObj [("event", "daemon"), ("node", toJson n), ("request", toJson i)]
+  | .reelect d => Json.mkObj [("event", "reelect"), ("dc", toJson d)]
   | .ping n => Json.mkObj [("event", "ping"), ("node", toJson n)]
   | .write n => Json.mkObj [("event", "write"), ("node", toJson n)]
   | .elect n => Json.mkObj [("event", "elect"), ("node", toJson n)]

@@ -43,7 +43,11 @@ over-approximates them instead:
   DC, or a part that is unjoined, makes the part unjoined;
 * each node of the join makes its offer (`offer`) at any time before the DC finalizes, with
   the version of its CIB at that time; when every node of the join has offered, the DC
-  finalizes (`finalize`) and asks for the CIB of the best offer to be sent to all nodes.
+  finalizes (`finalize`) and asks for the CIB of the best offer to be sent to all nodes;
+* a DC may start an election again (`reelect`), as when a client other than the cluster's
+  daemons changes the nodes or status section (`do_cib_updated`), or a sync it asked for
+  fails: its part is unjoined, and runs a full join anew under whichever node wins. Only trace
+  validation allows it (`Bounds.reelections`).
 
 A DC whose best offer came from a node that has left by the time it finalizes starts the join
 again (the sync from that node fails, `finalize_sync_callback`), in the model as a new full
@@ -98,6 +102,10 @@ structure Bounds where
   entry once, after which it is none: none in explorations. Trace validation lists those of
   the trace. -/
   daemon : List (Option Request) := []
+  /-- How many times a DC may start an election again while it is DC (`Kind.reelect`): none in
+  explorations. Each one needs a node elected since (it unjoins its DC's part), so a bound of
+  as many as there are elections loses no run. -/
+  reelections : Nat := 0
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -122,6 +130,7 @@ inductive Action where
   | modify (node : NodeId) (k : Key) (v : Val)
   | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
   | daemon (node : NodeId) (r : Request)
+  | reelect (dc : NodeId)
   | ping (node : NodeId)
   | write (node : NodeId)
   | elect (node : NodeId)
@@ -387,6 +396,7 @@ inductive Kind where
   | modify (node : NodeId) (k : Key) (v : Val)
   | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
   | daemon (node : NodeId) (index : Nat)
+  | reelect (dc : NodeId)
   | ping (node : NodeId)
   | write (node : NodeId)
   | elect (node : NodeId)
@@ -420,9 +430,10 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let replaces := if s.budget.replaces = 0 then [] else
     running.flatMap fun n => (keys bounds).filter (!·.status) |>.flatMap fun k =>
       values.flatMap fun v => [false, true].map (Kind.replace n k v)
-  let daemons := running.flatMap fun n =>
-    (List.range s.budget.daemon.length).filterMap fun i =>
-      if (s.budget.daemon[i]?.bind id).isSome then some (Kind.daemon n i) else none
+  let open_ := s.budget.daemon.zipIdx.filterMap fun (r, i) => r.map fun _ => i
+  let daemons := running.flatMap fun n => open_.map (Kind.daemon n)
+  let reelects := if s.budget.reelections = 0 then [] else
+    running.filter (fun n => (s.node n).dc && !s.unjoined.contains n) |>.map .reelect
   let pings := if s.budget.pings = 0 then [] else
     running.filter (fun n => (s.node n).primary) |>.map .ping
   let writes := running.filter (fun n => (s.node n).dirty) |>.map .write
@@ -446,8 +457,8 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     s.parts.flatMap fun part => (splits part).map (Kind.partition part)
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then some (Kind.merge a b) else none
-  delivers ++ orders ++ modifies ++ replaces ++ daemons ++ pings ++ writes ++ elects ++ demotes ++
-    offers ++ finalizes ++ crashes ++ boots ++ partitions ++ merges
+  delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
+    demotes ++ offers ++ finalizes ++ crashes ++ boots ++ partitions ++ merges
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.
@@ -513,6 +524,11 @@ def gen (s : State) : Kind → List (Event × State)
       [({ action := .daemon n r },
         s.apply n { node := s.node n, sends := [(none, .request r)] })]
     | none => []
+  | .reelect d =>
+    -- The DC starts an election again, as when a client other than a daemon changed the nodes
+    -- or status section: its part runs a full join anew, under whichever node wins.
+    let s := { s with budget := { s.budget with reelections := s.budget.reelections - 1 } }
+    [({ action := .reelect d }, s.unjoin (s.partOf d))]
   | .ping n =>
     let s := { s with budget := { s.budget with pings := s.budget.pings - 1 } }
     [({ action := .ping n }, s.apply n (pingTimer (s.node n)))]
