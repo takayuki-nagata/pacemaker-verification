@@ -30,7 +30,7 @@
     {
       "id": "cib/proofs",
       "kind": "proof",
-      "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, and what the check of a patchset's version accepts",
+      "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, what the check of a patchset's version accepts, and how the steps of the model of the copies count versions and take copies",
       "upstream": [],
       "goal": {
         "theorems": [
@@ -39,7 +39,10 @@
           "PcmkVerif.Proofs.replaceCheck_same",
           "PcmkVerif.Proofs.processReplace_beyond_range",
           "PcmkVerif.Proofs.patchVersionCheck_ok_iff",
-          "PcmkVerif.Proofs.patchVersionCheck_overflow"
+          "PcmkVerif.Proofs.patchVersionCheck_overflow",
+          "PcmkVerif.Proofs.applyModify_version",
+          "PcmkVerif.Proofs.applyClientReplace_version",
+          "PcmkVerif.Proofs.processCopy_cib"
         ]
       }
     }
@@ -52,6 +55,6 @@
     "num_updates at INT_MAX in the check of a patchset: the C code overflows a signed int (the model answers unsupported; findings/F-0011.md)",
     "strings that are not ASCII or contain NUL (the model answers unsupported)",
     "replacing a section of the CIB or by XPath",
-    "how the CIB manager uses the checks among nodes (synchronisation, joins, partitions)"
+    "the copies of the CIB among nodes (synchronisation, joins, partitions): modeled in PcmkVerif.Model.Cib.Cluster, not yet explored or validated"
   ]
 }

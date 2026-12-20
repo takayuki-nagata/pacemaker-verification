@@ -1,0 +1,208 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Cib.Types
+
+/-!
+# The replicated CIB: one node
+
+What one node's CIB manager does with a delivery or a timer, and what the controller of the
+DC does in a join. Each handler takes the node's state and returns the new state, the
+messages it sends (to its outbox) and what it logged.
+
+**Versions.** A change that a client asked for counts the version as
+`xml_create_patchset` does: a change of the configuration section sets `epoch` to one more
+and `num_updates` to 0, any other change adds one to `num_updates`, and a request that
+changes nothing leaves the version (`bump`). A copy of a CIB that a node sends to replace
+others (`sync_our_cib`) keeps its version: it is marked as an update, so the receiver does
+not count (`manage_counters` false). Whether a replacement is taken at all is decided by
+`replaceCheck` (`Version`'s model of the comparison in `cib_process_replace`), whose digest the
+model always finds intact. The arithmetic does not overflow here: the versions of a bounded
+exploration stay far below `INT_MAX` (finding F-0011 is outside this model).
+
+**Disk.** The CIB manager writes its CIB to disk after a change of the configuration
+section and after a replacement (an operation with `cib__op_attr_writes_through`), in a
+later step (`cib_writer`, a low-priority trigger): the write takes the CIB as it is then.
+-/
+
+namespace PcmkVerif.Model.Cib
+
+/-- What a handler returns: the node's new state, the messages it sent (`dest` none for a
+broadcast) and what it logged.
+
+upstream: none (one step of one node) -/
+structure Out where
+  node : Node
+  sends : List (Option NodeId × Msg) := []
+  notes : List Note := []
+
+/-- Count the version of a CIB after a client's change: `epoch` one more and `num_updates` 0
+when the configuration section changed, else `num_updates` one more.
+
+upstream: lib/common/patchset.c:xml_create_patchset @ Pacemaker-2.1.11 (with
+`manage_version`) -/
+def bump (v : Version) (config : Bool) : Version :=
+  if config then { v with epoch := v.epoch + 1, numUpdates := 0 }
+  else { v with numUpdates := v.numUpdates + 1 }
+
+/-- Apply `cibadmin --modify` of `k` to `v` to a CIB: the new CIB and whether its
+configuration section changed. A request that sets an element to the value it has changes
+nothing, and the version stays (the document is not dirty). A missing element is created, as
+with `--allow-create` (`cib_can_create`; without it, Pacemaker refuses the request with
+`-ENXIO`, which the model does not cover).
+
+upstream: lib/cib/cib_utils.c:cib_perform_op @ Pacemaker-2.1.11 (with `cib_process_modify`
+and `xml_create_patchset`) -/
+def applyModify (c : Cib) (k : Key) (v : Val) : Cib × Bool :=
+  if lookup c.content k == some v then (c, false)
+  else ({ version := bump c.version (!k.status), content := setKey k v c.content }, !k.status)
+
+/-- Apply `cibadmin --replace` of the whole CIB with `input`: refused (none) when
+`replaceCheck` finds the input older; else the input, its version counted as a client's
+change when it differs from the existing CIB (the replacement is compared with the existing
+CIB to find what changed, and the configuration section changed when its entries differ).
+
+upstream: lib/cib/cib_utils.c:cib_perform_op @ Pacemaker-2.1.11 (with
+`cib_process_replace`, `xml_calculate_changes` and `xml_create_patchset`) -/
+def applyClientReplace (existing input : Cib) : Option Cib :=
+  if replaceCheck existing.version input.version != .ok then none
+  else if input == existing then some input
+  else some { input with
+    version := bump input.version (configOf input.content != configOf existing.content) }
+
+/-- Process a client's request that `src` broadcast: the node applies it to its CIB. Any
+request it processes may change the CIB, so the digest of a running ping no longer counts
+(`ping_modified_since`); a change of the configuration section, or any replacement taken,
+is to be written to disk.
+
+upstream: daemons/based/based_callbacks.c:cib_process_command @ Pacemaker-2.1.11 -/
+def processRequest (n : Node) (src : NodeId) (r : Request) : Out :=
+  let n := { n with pingModified := true }
+  match r with
+  | .modify k v =>
+    let (c, config) := applyModify n.cib k v
+    { node := { n with cib := c, dirty := n.dirty || config } }
+  | .replace input =>
+    match applyClientReplace n.cib input with
+    | none =>
+      { node := n, notes := [.notApplied src input.version n.cib.version] }
+    | some c =>
+      { node := { n with cib := c, dirty := true },
+        notes := [.replaced src n.cib.version input.version] }
+
+/-- Process a request that `host` send its CIB to all nodes: only `host` acts on it, by
+broadcasting a copy of its CIB as it is now.
+
+upstream: daemons/based/based_messages.c:cib_process_sync @ Pacemaker-2.1.11 (which calls
+`sync_our_cib` with `all`) -/
+def processSyncToAll (self : NodeId) (n : Node) (host : NodeId) : Out :=
+  if host == self then { node := n, sends := [(none, .replace n.cib)] } else { node := n }
+
+/-- Process a copy of `src`'s CIB `c` that replaces the node's: taken unless `replaceCheck`
+finds it older, keeping its version, and then to be written to disk.
+
+upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (as
+daemons/based/based_messages.c:cib_process_replace_svr calls it for a sync) -/
+def processCopy (n : Node) (src : NodeId) (c : Cib) : Out :=
+  let n := { n with pingModified := true }
+  if replaceCheck n.cib.version c.version == .ok then
+    { node := { n with cib := c, dirty := true },
+      notes := [.replaced src n.cib.version c.version] }
+  else
+    { node := n, notes := [.notApplied src c.version n.cib.version] }
+
+/-- Answer `src`'s ping of round `seq` with the node's digest and CIB.
+
+upstream: daemons/based/based_messages.c:cib_process_ping @ Pacemaker-2.1.11 -/
+def processPing (n : Node) (src : NodeId) (seq : Nat) : Out :=
+  { node := n, sends := [(some src, .pong seq n.cib)] }
+
+/-- Process `src`'s answer to the ping of round `seq`: if it answers the latest round, the
+CIB has not changed since that round began and the digests differ, send `src` a copy of the
+node's CIB.
+
+upstream: daemons/based/based_callbacks.c:process_ping_reply @ Pacemaker-2.1.11 -/
+def processPong (n : Node) (src : NodeId) (seq : Nat) (c : Cib) : Out :=
+  if seq == n.pingSeq && !n.pingModified && c != n.cib then
+    { node := n, sends := [(some src, .replace n.cib)] }
+  else { node := n }
+
+/-- Process one delivery.
+
+upstream: daemons/based/based_callbacks.c:cib_peer_callback @ Pacemaker-2.1.11 (with
+`parse_peer_options_v2`, which picks the handler) -/
+def deliver (self : NodeId) (n : Node) : Delivery → Out
+  | .msg src (.request r) _ => processRequest n src r
+  | .msg _ (.syncToAll host) _ => processSyncToAll self n host
+  | .msg src (.replace c) _ => processCopy n src c
+  | .msg src (.ping seq) _ => processPing n src seq
+  | .msg src (.pong seq c) _ => processPong n src seq c
+  | .change => { node := n }
+
+/-- The primary's timer for digests fires: it starts a new round and asks every node for its
+digest.
+
+upstream: daemons/based/based_callbacks.c:cib_digester_cb @ Pacemaker-2.1.11 -/
+def pingTimer (n : Node) : Out :=
+  let seq := n.pingSeq + 1
+  { node := { n with pingSeq := seq, pingModified := false }, sends := [(none, .ping seq)] }
+
+/-- The pending write to disk takes place: the disk holds the CIB as it is now.
+
+upstream: daemons/based/based_io.c:write_cib_contents @ Pacemaker-2.1.11 -/
+def writeDisk (n : Node) : Node :=
+  { n with disk := n.cib, dirty := false }
+
+/-- The CIB manager starts: it reads the CIB from disk without its status section (which the
+cluster rebuilds), and holds nothing else.
+
+upstream: daemons/based/based_io.c:readCibXmlFile @ Pacemaker-2.1.11 (with `discard_status`) -/
+def startFromDisk (disk : Cib) : Node :=
+  { cib := { disk with content := configOf disk.content }, disk }
+
+/-- Compare two versions as the DC compares generation tuples: the first of `admin_epoch`,
+`epoch`, `num_updates` that differs decides; negative when `a` is lower.
+
+upstream: daemons/controld/controld_join_dc.c:compare_int_fields @ Pacemaker-2.1.11 (over
+the fields in the order `do_dc_join_filter_offer` takes them) -/
+def compareVersions (a b : Version) : Ordering :=
+  if a.adminEpoch != b.adminEpoch then compare a.adminEpoch b.adminEpoch
+  else if a.epoch != b.epoch then compare a.epoch b.epoch
+  else compare a.numUpdates b.numUpdates
+
+/-- The best offer after the DC `dc` receives the offer of `m` with version `v`: the first
+offer, then a later one whose version is higher, or the same when it is the DC's own.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11
+(how it updates `max_generation_from`) -/
+def betterOffer (dc : NodeId) (best : Option (NodeId × Version)) (m : NodeId) (v : Version) :
+    Option (NodeId × Version) :=
+  match best with
+  | none => some (m, v)
+  | some (b, bv) => match compareVersions bv v with
+    | .lt => some (m, v)
+    | .eq => if m == dc then some (m, v) else some (b, bv)
+    | .gt => some (b, bv)
+
+/-- The node whose offer is best among offers received in order, starting with none.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11
+(its updates of `max_generation_from`, one offer after another) -/
+def bestOffer (dc : NodeId) (offers : List (NodeId × Version)) : Option NodeId :=
+  (offers.foldl (fun best (m, v) => betterOffer dc best m v) none).map (·.1)
+
+/-- The DC `self` finalizes its join: it asks for the CIB of the best offer to be sent to all
+nodes. When that is its own (or no node offered), its CIB manager acts on the request at once
+and broadcasts its CIB; else it broadcasts the request, for the node that made the best offer
+(which may have left since: then no node acts on it). The request reaches the DC's own CIB
+manager over IPC, so upstream it may take its snapshot after other steps; the model takes it
+in this step.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (with
+`cib_sync_from` and daemons/based/based_callbacks.c:parse_local_options_v2) -/
+def finalize (self : NodeId) (n : Node) (j : Join) : Out :=
+  let n := { n with join := some { j with finalized := true } }
+  match j.best.map (·.1) with
+  | some host => if host == self then { node := n, sends := [(none, .replace n.cib)] }
+    else { node := n, sends := [(none, .syncToAll host)] }
+  | none => { node := n, sends := [(none, .replace n.cib)] }
+
+end PcmkVerif.Model.Cib

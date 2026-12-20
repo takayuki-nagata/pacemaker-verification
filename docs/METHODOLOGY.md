@@ -329,8 +329,26 @@ Modeled (`PcmkVerif.Model.Cib.Version`): how the CIB manager reads the version a
 `admin_epoch`, `epoch` and `num_updates` (`crm_element_value_int`, `cib_version_details`),
 the version check of `cib_process_replace` on a replacement of the whole CIB, and the
 version check of `xml_patch_version_check` as `xml_apply_patchset` makes it on a patchset
-without changes. Not modeled: digests, the body of a patchset, replacing a section or by
-XPath, and how the CIB manager uses these checks among nodes.
+without changes. Not modeled: digests (the model of the copies below compares CIBs where
+Pacemaker compares their digests), the body of a patchset, and replacing a section or by
+XPath.
+
+Modeled as well, with no explored or tested claim yet (`PcmkVerif.Model.Cib.Types`, `Node`
+and `Cluster`): the copies of the CIB that the CIB managers of a cluster keep alike, as a
+transition system to be explored. Each node applies every client's change (`cibadmin
+--modify`, `--replace`) itself, in the order corosync delivers it, and counts its own
+version; the DC's join collects the nodes' versions and has the node with the best one
+send its CIB to all (`sync_our_cib`); the primary requests digests and sends its CIB to a
+node whose digest differs; a node writes its CIB to disk in a later step and starts again
+from disk, without the status section. The content of a CIB is abstracted to a map from
+elements of the configuration and status sections to values. Which controller is the DC,
+and when it runs a full join, is over-approximated (any node of a part without a DC, after a
+change of membership); the other CIB managers stop being primary in later steps of their
+own. A join offered to a node that starts keeps the best offer of the last round, and a join
+goes on without the nodes that part from the DC; when the node of its best offer has left by
+the time it finalizes, the join starts again. The rest of the join, other failures of a sync,
+`cibadmin --modify` of a missing element without `--allow-create`, and the arithmetic at
+`INT_MAX` are left out. The faults are partition, merge, and crash with a later start.
 
 **Specified** (`PcmkVerif.Spec.Cib`, from *Pacemaker Explained*, "CIB Properties": "the
 cluster asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to
@@ -363,7 +381,13 @@ specification.
   `num_updates` one higher. This is not the lexicographic order: a patchset that lowers
   `epoch` from 5 to 4 and raises `num_updates` passes. When `num_updates` is `INT_MAX` the
   model gives no answer (`patchVersionCheck_overflow`), because the C code computes
-  `num_updates + 1` in a signed `int` on every check.
+  `num_updates + 1` in a signed `int` on every check;
+- of the steps of the model of the copies, in its arithmetic, which does not overflow (so
+  not at `INT_MAX`, `findings/F-0011.md`): `cibadmin --modify` and `--replace` leave a node's
+  CIB as it was or raise its version lexicographically (`applyModify_version`,
+  `applyClientReplace_version`), and a copy of a CIB that
+  replaces a node's is taken, with its own version and content, exactly when the check of
+  `cib_process_replace` finds it no older (`processCopy_cib`).
 
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
 Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count
@@ -393,7 +417,8 @@ the CIB would count as older than it is.
 Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
 format 1 patchsets that pass the check, patchsets applied without the version check,
 `num_updates` at `INT_MAX` in the check of a patchset, strings that are not ASCII or contain
-NUL, replacing a section or by XPath, and the use of the checks among nodes.
+NUL, replacing a section or by XPath, and, until it is explored, the model of the copies of
+the CIB among nodes.
 
 ### The attribute manager (`daemons/attrd/`)
 

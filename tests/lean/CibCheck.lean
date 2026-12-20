@@ -1,0 +1,208 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+-- Tests of the model of the replicated CIB (PcmkVerif.Model.Cib): the steps of one node, and
+-- runs of a cluster of three replayed event by event (a merge and its join, the path of finding
+-- F-0010, the repair by a ping, a node that starts from an older CIB on disk), run by
+-- tests/scripts/test_cib_model_lean.py with `lake env lean`: every `#guard` must hold.
+import PcmkVerif.Model.Explore
+import PcmkVerif.Model.Cib
+
+open PcmkVerif.Model
+open PcmkVerif.Model.Cib
+
+/-! ## One node -/
+
+def k0 : Key := ⟨false, 0⟩
+def s0 : Key := ⟨true, 0⟩
+def v (a e n : Int) : Version := ⟨a, e, n⟩
+
+-- A change of the configuration counts `epoch` and resets `num_updates`; of the status,
+-- `num_updates`; setting the value an element has changes nothing.
+#guard applyModify { version := v 0 1 4 } k0 7 == ({ version := v 0 2 0, content := [(k0, 7)] }, true)
+#guard applyModify { version := v 0 1 4 } s0 7 == ({ version := v 0 1 5, content := [(s0, 7)] }, false)
+#guard applyModify { version := v 0 1 4, content := [(k0, 7)] } k0 7 ==
+  ({ version := v 0 1 4, content := [(k0, 7)] }, false)
+-- Contents stay sorted: configuration first.
+#guard setKey k0 1 (setKey s0 2 []) == [(k0, 1), (s0, 2)]
+#guard setKey ⟨false, 1⟩ 3 (setKey k0 1 []) == [(k0, 1), (⟨false, 1⟩, 3)]
+
+-- A client's replacement: refused when older, counted when it changes the CIB.
+#guard applyClientReplace { version := v 0 3 0 } { version := v 0 2 9, content := [(k0, 1)] } == none
+#guard applyClientReplace { version := v 0 3 0 } { version := v 0 3 0, content := [(k0, 1)] } ==
+  some { version := v 0 4 0, content := [(k0, 1)] }
+#guard applyClientReplace { version := v 0 3 0, content := [(k0, 1)] }
+    { version := v 0 3 0, content := [(k0, 1), (s0, 2)] } ==
+  some { version := v 0 3 1, content := [(k0, 1), (s0, 2)] }
+#guard applyClientReplace { version := v 0 3 0 } { version := v 0 3 0 } == some { version := v 0 3 0 }
+-- Only the version attributes differ: the document changed, but not the configuration.
+#guard applyClientReplace { version := v 0 9 0 } { version := v 1 0 0 } == some { version := v 1 0 1 }
+
+-- The best offer: the first, replaced by a higher one, or an equal one of the DC itself.
+#guard bestOffer 2 [(0, v 0 2 0), (1, v 0 2 0)] == some 0
+#guard bestOffer 1 [(0, v 0 2 0), (1, v 0 2 0)] == some 1
+#guard bestOffer 2 [(0, v 0 2 0), (1, v 0 2 1), (2, v 0 2 1)] == some 2
+#guard bestOffer 2 [(0, v 0 9 9), (1, v 1 0 0)] == some 1
+#guard bestOffer 0 [] == none
+
+-- A copy of a CIB is taken with its version unless older; equal versions are taken.
+def plain : Node := { cib := { version := v 0 2 0, content := [(k0, 1)] }, disk := initialCib }
+#guard (processCopy plain 1 { version := v 0 2 0, content := [(k0, 5)] }).node.cib ==
+  { version := v 0 2 0, content := [(k0, 5)] }
+#guard (processCopy plain 1 { version := v 0 1 9 }).node.cib == plain.cib
+#guard (processCopy plain 1 { version := v 0 1 9 }).notes == [.notApplied 1 (v 0 1 9) (v 0 2 0)]
+
+-- A pong of the latest round with another CIB is answered with a copy, else ignored.
+def pinger : Node := { plain with pingSeq := 3 }
+#guard (processPong pinger 1 3 initialCib).sends == [(some 1, .replace plain.cib)]
+#guard (processPong pinger 1 2 initialCib).sends == []
+#guard (processPong pinger 1 3 plain.cib).sends == []
+#guard (processPong { pinger with pingModified := true } 1 3 initialCib).sends == []
+
+-- Starting from disk drops the status section.
+#guard (startFromDisk { version := v 0 2 3, content := [(k0, 1), (s0, 2)] }).cib ==
+  { version := v 0 2 3, content := [(k0, 1)] }
+
+/-! ## Runs of a cluster of three -/
+
+def b : Bounds := { nodes := 3, modifies := 3, pings := 2, partition := 1, crashReboot := 1 }
+
+/-- Take the events of `ks` in turn, each the first transition of its kind (no drops at a
+split), as long as each is enabled. -/
+def replay (s : State) : List Kind → Option State
+  | [] => some s
+  | k :: ks =>
+    if (kinds b s).contains k then
+      match (gen s k).head? with
+      | some (_, t) => replay t ks
+      | none => none
+    else none
+
+/-- Process every delivery and order every message, the first enabled first, until nothing is
+left (or the fuel runs out). -/
+def settle (s : State) : Nat → State
+  | 0 => s
+  | fuel + 1 =>
+    match (kinds b s).find? (fun | .deliver _ | .order _ => true | _ => false) with
+    | some k => match (gen s k).head? with
+      | some (_, t) => settle t fuel
+      | none => s
+    | none => s
+
+def cibOf (s : State) (n : NodeId) : Cib := (s.node n).cib
+
+def s₀ : State := initial b
+instance : Inhabited State := ⟨s₀⟩
+#guard s₀.settled && s₀.agree
+
+-- Node 2 parts from 0 and 1, which keep their DC; node 2 has none.
+def split : State := (replay s₀ [.partition [0, 1, 2] [2]]).get!
+#guard split.parts == [[0, 1], [2]]
+#guard split.unjoined == [2]
+
+-- While apart, 0 and 1 change the configuration; node 2 runs its own join.
+def apart : State :=
+  settle ((replay (settle split 20) [.elect 2, .offer 2 2, .finalize 2, .modify 0 k0 1]).get!) 50
+#guard (cibOf apart 0) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard (cibOf apart 1) == cibOf apart 0
+#guard (cibOf apart 2) == initialCib
+#guard apart.settled && apart.agree
+
+-- (a) They merge and node 0 wins the election: its join syncs its CIB to all.
+def merged : State := (replay apart [.merge [0, 1] [2]]).get!
+#guard merged.unjoined == [0, 1, 2]
+def joinedA : State :=
+  settle ((replay (settle merged 20) [.elect 0, .offer 0 0, .offer 0 1, .offer 0 2,
+    .finalize 0]).get!) 50
+#guard joinedA.settled && joinedA.agree
+#guard (cibOf joinedA 2) == { version := v 0 2 0, content := [(k0, 1)] }
+
+-- (b) The path of F-0010: node 2, behind, wins the election and asks node 0 for its CIB;
+-- node 0 takes the snapshot, and a change from node 1 is ordered before the snapshot's
+-- broadcast. Nodes 0 and 1 refuse the snapshot as older than the change; node 2 applies the
+-- change to its older CIB and then takes the snapshot at the same version, losing the change.
+def joinedB : State :=
+  let s := (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1,
+    .finalize 2, .order 2]).get!
+  -- Every node processes the request to sync: node 0 takes its snapshot, which waits in its
+  -- outbox, and the others ignore it.
+  let s := (replay s [.deliver 0, .deliver 1, .deliver 2]).get!
+  -- Node 1's change is ordered before the snapshot.
+  let s := (replay s [.modify 1 k0 2, .order 1, .order 0]).get!
+  settle s 50
+#guard joinedB.settled
+#guard (cibOf joinedB 0) == { version := v 0 3 0, content := [(k0, 2)] }
+#guard (cibOf joinedB 1) == cibOf joinedB 0
+#guard (cibOf joinedB 2) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard !joinedB.agree
+-- Its ping does not repair it: node 2, the primary, sends its older CIB, which 0 and 1 refuse.
+def pingedB : State := settle ((replay joinedB [.ping 2]).get!) 50
+#guard pingedB.settled && !pingedB.agree
+#guard (cibOf pingedB 0) == cibOf joinedB 0
+
+-- (c) Before any join after the merge, node 0, still primary, requests digests: node 2's
+-- differs, and node 0's copy repairs it.
+def pingedC : State := settle ((replay (settle merged 20) [.ping 0]).get!) 50
+#guard (cibOf pingedC 2) == cibOf pingedC 0
+#guard pingedC.agree
+
+-- (d) A node that crashes before writing a change to disk starts from the older CIB, and the
+-- join of the DC with it syncs the newer one.
+def stale : State :=
+  settle ((replay s₀ [.modify 0 k0 1]).get!) 50
+#guard (stale.node 2).dirty
+#guard (stale.node 2).disk == initialCib
+def rebooted : State := (replay stale [.crash 2, .boot 2 [0, 1]]).get!
+#guard (cibOf rebooted 2) == initialCib
+#guard (rebooted.node 0).join == some { members := [0, 2] }
+def rejoined : State :=
+  settle ((replay (settle rebooted 20) [.offer 0 0, .offer 0 2, .finalize 0]).get!) 50
+#guard rejoined.settled && rejoined.agree
+#guard (cibOf rejoined 2) == { version := v 0 2 0, content := [(k0, 1)] }
+-- A write before the crash keeps the change.
+def written : State := (replay stale [.write 2, .crash 2, .boot 2 [0, 1]]).get!
+#guard (cibOf written 2) == { version := v 0 2 0, content := [(k0, 1)] }
+
+/-! ## The join -/
+
+-- After the election of node 2, node 0's CIB manager stays primary until its controller
+-- demotes it, so that for a while the part has two primaries.
+def elected2 : State := (replay (settle merged 20) [.elect 2]).get!
+#guard (elected2.node 0).primary && (elected2.node 2).primary
+#guard (kinds b elected2).contains (.demote 0)
+#guard !((replay elected2 [.demote 0]).get!.node 0).primary
+
+-- A join offered to a node that starts keeps the best offer of the last round (node 0's, from
+-- the join of (a)), and offers to the DC again.
+#guard ((joinedA.node 0).join.map (·.best)) == some (some (0, v 0 2 0))
+def rebootedA : State := (replay joinedA [.crash 2, .boot 2 [0, 1]]).get!
+#guard (rebootedA.node 0).join == some { members := [0, 2], best := some (0, v 0 2 0) }
+
+-- The DC's join goes on without the nodes that part from it, with the best offer it had.
+def lossJoin : State :=
+  (replay (settle merged 20) [.elect 0, .offer 0 1, .offer 0 2, .crash 2]).get!
+#guard (lossJoin.node 0).join ==
+  some { members := [0, 1], offered := [1], best := some (1, v 0 2 0) }
+#guard lossJoin.unjoined == []
+-- The DC's own offer at the same version wins the tie.
+#guard ((replay lossJoin [.offer 0 0]).get!.node 0).join.map (·.best) == some (some (0, v 0 2 0))
+#guard (kinds b (replay lossJoin [.offer 0 0]).get!).contains (.finalize 0)
+
+-- The best offer came from node 0, which crashes before the DC (node 2, behind) finalizes:
+-- the sync from it would fail, and the part is unjoined for a new join instead.
+def lostBest : State :=
+  (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1, .crash 0]).get!
+#guard (lostBest.node 2).join ==
+  some { members := [1, 2], offered := [2, 1], best := some (0, v 0 2 0) }
+def lostBestFinal : State := (replay lostBest [.finalize 2]).get!
+#guard lostBestFinal.unjoined == [1, 2]
+#guard (lostBestFinal.node 2).outbox == []
+#guard (lostBestFinal.node 2).join == none
+
+-- A node that starts into a part waiting for a full join stays unjoined with it.
+#guard (replay merged [.crash 2, .boot 2 [0, 1]]).get!.unjoined == [0, 1, 2]
+
+/-! ## A small exploration -/
+
+def tiny : Bounds := { nodes := 2, modifies := 1, pings := 1, partition := 1 }
+def tinyRun := Explore.explore (system tiny) [] 8 200000
+#guard tinyRun.complete
+#guard tinyRun.states > 100

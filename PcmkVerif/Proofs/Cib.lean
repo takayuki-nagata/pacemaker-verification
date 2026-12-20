@@ -11,8 +11,10 @@ The version comparison of `cib_process_replace` (`replaceCheck`,
 whole check on version attributes written in decimal (`processReplace_spec`): the
 documented range of a version's fields is that of a C `int` from 0 up. The other sections
 state facts about the model that the documentation does not cover: a replacement with the
-same version is applied, a field beyond the documented range reads as -1, and what the
-check of a patchset's version accepts.
+same version is applied, a field beyond the documented range reads as -1, what the check of
+a patchset's version accepts, and two facts about the steps of the model of the replicated
+CIB (`PcmkVerif.Model.Cib.Node`): how a client's change counts the version and when a copy
+of a CIB is taken.
 -/
 
 namespace PcmkVerif.Proofs
@@ -175,5 +177,56 @@ example :
     patchVersionCheck ⟨some "0", some "5", some "3"⟩
       ⟨some "2", some ⟨some "0", some "5", some "3"⟩, some ⟨some "0", some "4", some "9"⟩⟩ =
       some .ok := by decide
+
+/-! ## The replicated CIB -/
+
+/-- `cibadmin --modify` never lowers the version of a node's CIB: it leaves the CIB as it
+was, or raises the version lexicographically. This is in the model's arithmetic, which does
+not overflow: upstream, a field at `INT_MAX` would overflow (finding F-0011). -/
+theorem applyModify_version (c : Cib) (k : Key) (v : Val) :
+    (applyModify c k v).1 = c ∨ Version.LexLt c.version (applyModify c k v).1.version := by
+  unfold applyModify
+  split
+  · exact Or.inl rfl
+  · right
+    cases k.status <;> simp [bump, Version.LexLt] <;> omega
+
+/-- What `replaceCheck` taking a replacement says of the versions: the replacement's is
+lexicographically no lower. -/
+theorem replaceCheck_ok_le (e i : Version) (h : replaceCheck e i = .ok) :
+    e.adminEpoch < i.adminEpoch ∨ (e.adminEpoch = i.adminEpoch ∧ e.epoch < i.epoch) ∨
+      (e.adminEpoch = i.adminEpoch ∧ e.epoch = i.epoch ∧ e.numUpdates ≤ i.numUpdates) := by
+  unfold replaceCheck at h
+  repeat' split at h
+  all_goals first | (exact absurd h (by decide)) | omega
+
+/-- `cibadmin --replace` of the whole CIB never lowers the version of a node's CIB: refused,
+or taken with the CIB as it was, or taken with a version lexicographically higher (in the
+model's arithmetic, as above). -/
+theorem applyClientReplace_version (existing input c : Cib)
+    (h : applyClientReplace existing input = some c) :
+    c = existing ∨ Version.LexLt existing.version c.version := by
+  unfold applyClientReplace at h
+  by_cases hc : replaceCheck existing.version input.version = .ok
+  · rw [hc] at h
+    by_cases he : input = existing
+    · subst he
+      simp at h
+      exact Or.inl h.symm
+    · simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, beq_iff_eq, he,
+        Option.some.injEq] at h
+      subst h
+      right
+      have hle := replaceCheck_ok_le _ _ hc
+      simp only [Version.LexLt, bump]
+      split <;> simp only [] <;> omega
+  · simp [hc] at h
+
+/-- A copy of a CIB that replaces a node's (`sync_our_cib`) is taken exactly when
+`replaceCheck` finds it no older, and then with its own version and content. -/
+theorem processCopy_cib (n : Node) (src : NodeId) (c : Cib) :
+    (processCopy n src c).node.cib = (if replaceCheck n.cib.version c.version = .ok then c else n.cib) := by
+  unfold processCopy
+  split <;> simp_all
 
 end PcmkVerif.Proofs

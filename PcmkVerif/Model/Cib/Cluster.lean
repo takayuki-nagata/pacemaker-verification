@@ -1,0 +1,545 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Cib.Node
+import PcmkVerif.Model.Explore
+
+/-!
+# The replicated CIB: the cluster
+
+The global state of a cluster of CIB managers, with the join of the controller, and its
+events, as a transition system for `PcmkVerif.Model.Explore`. One event is one step of one
+node (processing its next delivery, a timer, a client's request, a step of the join) or of
+the environment (a fault).
+
+**Delivery** is as in the model of the attribute manager (`PcmkVerif.Model.Attrd.Cluster`),
+whose membership code this repeats: corosync is assumed to agree on the membership and to
+deliver the messages within one membership in one order. What a node sends waits in its
+outbox until corosync puts it in the total order (`order`); a broadcast then reaches every
+node of the sender's part at that time, the sender included, and a message to one node
+reaches it if it is in that part. A change of membership is appended to the inboxes of the
+part's nodes (`Delivery.change`) so that it is ordered with the messages. When a part splits,
+the nodes that stay together may miss the latest broadcasts that the nodes they part from
+sent before the split, alike (`State.cuts`).
+
+**The join.** Which node's controller is the DC, and when it runs a join, is decided by the
+controllers' election and their handling of membership, which the model does not follow; it
+over-approximates them instead:
+
+* after a change of membership that leaves a part without a DC, and after two parts merge,
+  the nodes of the part are *unjoined* (`State.unjoined`), and any running node of the part
+  may become its DC (`elect`): it makes its CIB manager the primary and starts a new round of
+  a join of every node of the part, which forgets the best offer; the CIB managers of the
+  other nodes become secondaries each in a later step of its own (`demote`), as their
+  controllers tell them over IPC, so that for a while a part may have two primaries;
+* nodes that part from the DC leave its join, which goes on with the best offer it had,
+  even if a node that left made it;
+* a node that starts and joins a part whose DC is known is offered a join, and so is the DC
+  again (as `do_dc_join_offer_one` does), keeping the best offer; one that joins a part
+  without a DC, or a part that is unjoined, makes the part unjoined;
+* each node of the join makes its offer (`offer`) at any time before the DC finalizes, with
+  the version of its CIB at that time; when every node of the join has offered, the DC
+  finalizes (`finalize`) and asks for the CIB of the best offer to be sent to all nodes.
+
+A DC whose best offer came from a node that has left by the time it finalizes starts the join
+again (the sync from that node fails, `finalize_sync_callback`), in the model as a new full
+join. The model leaves out the rest of the join (the acknowledgements, the DC's writes of the
+nodes' states), the other failures of a sync (a node that leaves after the request reached
+it but before it acted on it; the DC's refusal of later offers from a node it failed to sync
+from), and that
+the DC's own CIB manager may act on the request to sync later than the step that finalizes
+(it gets it over IPC).
+
+**Faults** (`coverage/faults.json`), each within its budget: a node crashes and later starts
+again (`crash`, `boot`: it loses everything but its disk, joins one of the parts or none,
+and reads its CIB from disk, which may be older than the CIB it held), a part splits
+(`partition`), and parts merge (`merge`, always possible).
+
+**Timers** fire at any time: the primary's request for digests (`ping`, within its budget)
+and a pending write to disk (`write`).
+
+**Clients** ask a running node to change the CIB (`modify`, within its budget: set one
+element to a value no request has set before, unless the bounds list the values) or to
+replace it (`replace`, within its own budget: the CIB of that node, with one element of the
+configuration set to a new value and, optionally, `admin_epoch` one more). The node broadcasts
+the request, and every node applies it as corosync delivers it.
+
+The initial state is a settled cluster with one part: every node has the same CIB on disk
+and in memory, version 0.1.0 without elements, and node 0 is the DC with the primary CIB
+manager.
+-/
+
+namespace PcmkVerif.Model.Cib
+
+/-- The bounds of an exploration: the number of nodes, of elements in the configuration and
+in the status section, and how many client requests and faults of each kind may happen.
+
+upstream: none (the bounds of coverage/README.md) -/
+structure Bounds where
+  nodes : Nat := 3
+  configKeys : Nat := 1
+  statusKeys : Nat := 1
+  modifies : Nat := 2
+  replaces : Nat := 0
+  pings : Nat := 1
+  crashReboot : Nat := 0
+  partition : Nat := 0
+  /-- The values a client may set. Empty (as in explorations): each request sets its own
+  number, so that the values of different requests differ. -/
+  values : List Val := []
+  deriving BEq, Hashable, Repr
+
+/-- The global state: every node (by index), the parts of the membership (each sorted, and
+sorted by their least node; a down node is in none), the unjoined nodes (sorted), the number
+of client requests so far, and the budgets left.
+
+upstream: none (the global state of the transition system) -/
+structure State where
+  nodes : List Node
+  parts : List (List NodeId)
+  unjoined : List NodeId := []
+  requests : Nat := 0
+  budget : Bounds
+  deriving BEq, Hashable, Repr
+
+/-- An event: one step of a node or of the environment.
+
+upstream: none (the events of the transition system) -/
+inductive Action where
+  | deliver (node : NodeId) (d : Delivery)
+  | order (node : NodeId)
+  | modify (node : NodeId) (k : Key) (v : Val)
+  | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
+  | ping (node : NodeId)
+  | write (node : NodeId)
+  | elect (node : NodeId)
+  | demote (node : NodeId)
+  | offer (dc member : NodeId)
+  | finalize (dc : NodeId)
+  | crash (node : NodeId)
+  | boot (node : NodeId) (part : List NodeId)
+  | partition (part group : List NodeId)
+  | merge (a b : List NodeId)
+  deriving Repr
+
+/-- An event with what its step logged, on the node that took it.
+
+upstream: none (the events of the transition system) -/
+structure Event where
+  action : Action
+  /-- For a split of the membership: the nodes that missed the latest messages of the
+  nodes they parted from, and how many. -/
+  dropped : List (NodeId × Nat) := []
+  notes : List Note := []
+  deriving Repr
+
+/-- The CIB every node starts with: version 0.1.0, no elements.
+
+upstream: none (the model's initial CIB) -/
+def initialCib : Cib := { version := ⟨0, 1, 0⟩ }
+
+/-- The node with index `n` (a down node with the initial CIB if there is none).
+
+upstream: none (access to the global state) -/
+def State.node (s : State) (n : NodeId) : Node :=
+  s.nodes.getD n { status := .down, cib := initialCib, disk := initialCib }
+
+/-- Replace the node with index `n`.
+
+upstream: none (access to the global state) -/
+def State.setNode (s : State) (n : NodeId) (node : Node) : State :=
+  { s with nodes := s.nodes.set n node }
+
+/-- Change the node with index `n`.
+
+upstream: none (access to the global state) -/
+def State.modifyNode (s : State) (n : NodeId) (f : Node → Node) : State :=
+  s.setNode n (f (s.node n))
+
+/-- The part that `n` belongs to, if any.
+
+upstream: none (access to the global state) -/
+def State.partOf (s : State) (n : NodeId) : List NodeId :=
+  (s.parts.find? (·.contains n)).getD []
+
+/-- Whether `n` runs.
+
+upstream: none (the fault model) -/
+def State.running (s : State) (n : NodeId) : Bool := (s.node n).status = .running
+
+/-- Append a delivery to the inbox of each of `targets`.
+
+upstream: none (corosync's delivery, assumed correct) -/
+def State.enqueue (s : State) (targets : List NodeId) (d : Delivery) : State :=
+  targets.foldl (fun s t => s.modifyNode t fun n => { n with inbox := n.inbox ++ [d] }) s
+
+/-- Insert a node into a sorted list of distinct nodes.
+
+upstream: none (canonical form of the model's sets) -/
+def insertNode (n : NodeId) : List NodeId → List NodeId
+  | [] => [n]
+  | m :: ms => if n < m then n :: m :: ms else if n == m then m :: ms else m :: insertNode n ms
+
+/-- Sort a list of distinct nodes.
+
+upstream: none (canonical form of the model's sets) -/
+def sortNodes (ns : List NodeId) : List NodeId := ns.foldr insertNode []
+
+/-- Insert a part into a list of parts sorted by their least node.
+
+upstream: none (canonical form of the model's sets) -/
+def insertPart (p : List NodeId) : List (List NodeId) → List (List NodeId)
+  | [] => [p]
+  | q :: qs => if p.head! ≤ q.head! then p :: q :: qs else q :: insertPart p qs
+
+/-- Sort the parts by their least node, dropping empty ones.
+
+upstream: none (canonical form of the model's sets) -/
+def normParts (ps : List (List NodeId)) : List (List NodeId) :=
+  (ps.filter (!·.isEmpty)).foldr insertPart []
+
+/-- Carry out what node `n` did: its new state, its messages to its outbox.
+
+upstream: none (one step of one node) -/
+def State.apply (s : State) (n : NodeId) (out : Out) : State :=
+  s.setNode n { out.node with outbox := out.node.outbox ++ out.sends }
+
+/-- corosync puts the first message of `n`'s outbox in its total order: it reaches the nodes
+of `n`'s part.
+
+upstream: none (corosync's delivery, assumed correct) -/
+def State.order (s : State) (n : NodeId) : State :=
+  match (s.node n).outbox with
+  | [] => s
+  | (dest, m) :: rest =>
+    let part := s.partOf n
+    let s := s.modifyNode n fun node => { node with outbox := rest }
+    match dest with
+    | none => s.enqueue part (.msg n m false)
+    | some p => if part.contains p then s.enqueue [p] (.msg n m true) else s
+
+/-- Every sublist of a list (keeping the order).
+
+upstream: none (the fault model) -/
+def subsets : List NodeId → List (List NodeId)
+  | [] => [[]]
+  | x :: xs => let r := subsets xs; r.map (x :: ·) ++ r
+
+/-- The proper splits of a part into two non-empty groups, each named once by the group
+without the part's least node.
+
+upstream: none (the fault model) -/
+def splits (part : List NodeId) : List (List NodeId) :=
+  match part with
+  | [] => []
+  | _ :: rest => (subsets rest).filter (!·.isEmpty)
+
+/-- Drop the last `j` deliveries of `inbox` that satisfy `p`.
+
+upstream: none (corosync's delivery at a membership change) -/
+def dropLast (p : Delivery → Bool) (j : Nat) (inbox : List Delivery) : List Delivery :=
+  (inbox.reverse.foldl (fun (acc, j) d => if j > 0 && p d then (acc, j - 1) else (d :: acc, j))
+    ([], j)).1
+
+/-- The broadcasts from the nodes `src` that `inbox` may miss at a membership change: those
+after the last pending change of membership and after the last pending message from `src`
+sent to this node only (which would follow them in the total order and is kept).
+
+upstream: none (corosync's delivery at a membership change) -/
+def droppable (src : List NodeId) (inbox : List Delivery) : Nat :=
+  inbox.foldl (fun k d => match d with
+    | .msg p _ false => if src.contains p then k + 1 else k
+    | .msg p _ true => if src.contains p then 0 else k
+    | .change => 0) 0
+
+/-- The ways the nodes of `group` may miss the latest broadcasts from the nodes `src` they
+part from: for each `j` up to the number every node of the group may miss, the state with
+the last `j` of them dropped from every inbox of the group, and the record of what was
+dropped.
+
+upstream: none (corosync's delivery at a membership change) -/
+def State.cuts (s : State) (group src : List NodeId) : List (State × List (NodeId × Nat)) :=
+  let isFrom : Delivery → Bool := fun
+    | .msg p _ false => src.contains p
+    | _ => false
+  let k := (group.map fun n => droppable src (s.node n).inbox).min?.getD 0
+  (List.range (k + 1)).map fun j =>
+    (group.foldl (fun s n => s.modifyNode n fun node =>
+        { node with inbox := dropLast isFrom j node.inbox }) s,
+     if j = 0 then [] else group.map (·, j))
+
+/-- `s.cuts` for two groups that part from each other.
+
+upstream: none (corosync's delivery at a membership change) -/
+def State.cuts2 (s : State) (g h : List NodeId) : List (State × List (NodeId × Nat)) :=
+  (s.cuts g h).flatMap fun (s, d) => (s.cuts h g).map fun (s, d') => (s, d ++ d')
+
+/-- The DC among `group`, if one of them is.
+
+upstream: none (the model's view of the controllers' DC) -/
+def State.dcOf (s : State) (group : List NodeId) : Option NodeId :=
+  group.find? fun m => (s.node m).dc
+
+/-- Make the nodes of `group` unjoined, ending every join they run.
+
+upstream: none (the model's over-approximation of the controllers' election, see above) -/
+def State.unjoin (s : State) (group : List NodeId) : State :=
+  let s := group.foldl (fun s m => s.modifyNode m fun n => { n with join := none }) s
+  { s with unjoined := group.foldl (fun u m => insertNode m u) s.unjoined }
+
+/-- After the nodes of `group` lost the others of their part: unjoined if none of them is
+the DC; else the DC carries on, the nodes it lost gone from its join (which keeps its best
+offer).
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (which
+counts only the nodes still in the join; the election after the loss of the DC is the
+model's over-approximation, see above) -/
+def State.afterLoss (s : State) (group : List NodeId) : State :=
+  if group.isEmpty then s else
+  match s.dcOf group with
+  | some d => s.modifyNode d fun node => match node.join with
+    | some j => { node with join := some { j with members := j.members.filter group.contains,
+                                                  offered := j.offered.filter group.contains } }
+    | none => node
+  | none => s.unjoin group
+
+/-- Node `n` leaves its part: the others are told of the change.
+
+upstream: none (corosync's membership, assumed correct) -/
+def State.leave (s : State) (n : NodeId) : State :=
+  let part := s.partOf n
+  let rest := part.erase n
+  let s := { s with parts := normParts (s.parts.map fun p => if p == part then rest else p),
+                    unjoined := s.unjoined.erase n }
+  s.enqueue rest .change
+
+/-- The nodes `0 .. count - 1`.
+
+upstream: none (the nodes of the model) -/
+def nodeIds (count : Nat) : List NodeId := List.range count
+
+/-- The initial state: `bounds.nodes` running nodes in one part with the initial CIB in
+memory and on disk, node 0 the DC with the primary CIB manager.
+
+upstream: none (a settled cluster, as after the start of every node and a join) -/
+def initial (bounds : Bounds) : State :=
+  let ids := nodeIds bounds.nodes
+  let node (n : NodeId) : Node :=
+    { cib := initialCib, disk := initialCib, primary := n == 0, dc := n == 0,
+      join := if n == 0 then some { members := ids, finalized := true } else none }
+  { nodes := ids.map node, parts := if ids.isEmpty then [] else [ids], budget := bounds }
+
+/-- The keys of the elements clients may change: those of the configuration, then those of
+the status section.
+
+upstream: none (the model's elements) -/
+def keys (bounds : Bounds) : List Key :=
+  (List.range bounds.configKeys).map (⟨false, ·⟩) ++ (List.range bounds.statusKeys).map (⟨true, ·⟩)
+
+/-- The value of the next client's request in `s`: its own number, or one of the bounds'.
+
+upstream: none (the transition relation of the model) -/
+def clientValues (bounds : Bounds) (s : State) : List Val :=
+  if bounds.values.isEmpty then [s.requests + 1] else bounds.values
+
+/-- A kind of event, with the choices that `next` enumerates fixed except the drops at a
+split.
+
+upstream: none (the events of the transition system) -/
+inductive Kind where
+  | deliver (node : NodeId)
+  | order (node : NodeId)
+  | modify (node : NodeId) (k : Key) (v : Val)
+  | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
+  | ping (node : NodeId)
+  | write (node : NodeId)
+  | elect (node : NodeId)
+  | demote (node : NodeId)
+  | offer (dc member : NodeId)
+  | finalize (dc : NodeId)
+  | crash (node : NodeId)
+  | boot (node : NodeId) (part : List NodeId)
+  | partition (part group : List NodeId)
+  | merge (a b : List NodeId)
+  deriving Hashable, Repr, DecidableEq
+
+/-- Whether the DC `d` may finalize its join: every node of it has offered.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (which
+waits for the join requests of every welcomed node) -/
+def Join.complete (j : Join) : Bool :=
+  !j.finalized && j.members.all j.offered.contains
+
+/-- The kinds of events enabled in `s`.
+
+upstream: none (the transition relation of the model) -/
+def kinds (bounds : Bounds) (s : State) : List Kind :=
+  let ids := nodeIds bounds.nodes
+  let running := ids.filter s.running
+  let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
+  let orders := running.filter (fun n => !(s.node n).outbox.isEmpty) |>.map .order
+  let values := clientValues bounds s
+  let modifies := if s.budget.modifies = 0 then [] else
+    running.flatMap fun n => (keys bounds).flatMap fun k => values.map (Kind.modify n k)
+  let replaces := if s.budget.replaces = 0 then [] else
+    running.flatMap fun n => (keys bounds).filter (!·.status) |>.flatMap fun k =>
+      values.flatMap fun v => [false, true].map (Kind.replace n k v)
+  let pings := if s.budget.pings = 0 then [] else
+    running.filter (fun n => (s.node n).primary) |>.map .ping
+  let writes := running.filter (fun n => (s.node n).dirty) |>.map .write
+  let elects := running.filter (s.unjoined.contains ·) |>.map .elect
+  let demotes := running.filter (fun n => (s.node n).primary && !(s.node n).dc) |>.map .demote
+  let offers := running.flatMap fun d => match (s.node d).join with
+    | some j => if j.finalized then [] else
+        j.members.filter (fun m => s.running m && !j.offered.contains m) |>.map (Kind.offer d)
+    | none => []
+  let finalizes := running.filter (fun d => match (s.node d).join with
+    | some j => j.complete
+    | none => false) |>.map .finalize
+  let crashes := if s.budget.crashReboot = 0 then [] else running.map .crash
+  let boots := ids.filter (fun n => !s.running n) |>.flatMap fun n =>
+    (s.parts ++ [[]]).map (Kind.boot n)
+  let partitions := if s.budget.partition = 0 then [] else
+    s.parts.flatMap fun part => (splits part).map (Kind.partition part)
+  let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
+    if a.head! < b.head! then some (Kind.merge a b) else none
+  delivers ++ orders ++ modifies ++ replaces ++ pings ++ writes ++ elects ++ demotes ++ offers ++
+    finalizes ++ crashes ++ boots ++ partitions ++ merges
+
+/-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
+and, if `adminBump`, `admin_epoch` one more.
+
+upstream: none (the model's choice of the clients' replacements) -/
+def replacement (n : Node) (k : Key) (v : Val) (adminBump : Bool) : Cib :=
+  let ver := n.cib.version
+  { version := if adminBump then { ver with adminEpoch := ver.adminEpoch + 1 } else ver,
+    content := setKey k v n.cib.content }
+
+/-- The transitions of one kind of event from `s` (none if the kind is not enabled there in
+a way `gen` relies on; `kinds` decides which kinds are).
+
+upstream: none (the transition relation of the model) -/
+def gen (s : State) : Kind → List (Event × State)
+  | .deliver n =>
+    match (s.node n).inbox with
+    | d :: rest =>
+      let out := deliver n { s.node n with inbox := rest } d
+      [({ action := .deliver n d, notes := out.notes }, s.apply n out)]
+    | [] => []
+  | .order n => [({ action := .order n }, s.order n)]
+  | .modify n k v =>
+    let s := { s with requests := s.requests + 1,
+                      budget := { s.budget with modifies := s.budget.modifies - 1 } }
+    [({ action := .modify n k v },
+      s.apply n { node := s.node n, sends := [(none, .request (.modify k v))] })]
+  | .replace n k v b =>
+    let c := replacement (s.node n) k v b
+    let s := { s with requests := s.requests + 1,
+                      budget := { s.budget with replaces := s.budget.replaces - 1 } }
+    [({ action := .replace n k v b },
+      s.apply n { node := s.node n, sends := [(none, .request (.replace c))] })]
+  | .ping n =>
+    let s := { s with budget := { s.budget with pings := s.budget.pings - 1 } }
+    [({ action := .ping n }, s.apply n (pingTimer (s.node n)))]
+  | .write n => [({ action := .write n }, s.modifyNode n writeDisk)]
+  | .elect n =>
+    let part := s.partOf n
+    let s := part.foldl (fun s m => s.modifyNode m fun node =>
+      { node with dc := m == n, join := none }) s
+    let s := s.modifyNode n fun node =>
+      { node with primary := true, join := some { members := part } }
+    [({ action := .elect n, notes := [.setDc n] },
+      { s with unjoined := s.unjoined.filter (!part.contains ·) })]
+  | .demote n => [({ action := .demote n }, s.modifyNode n fun node => { node with primary := false })]
+  | .offer d m =>
+    match (s.node d).join with
+    | some j =>
+      let j := { j with offered := j.offered ++ [m],
+                        best := betterOffer d j.best m (s.node m).cib.version }
+      [({ action := .offer d m }, s.modifyNode d fun node => { node with join := some j })]
+    | none => []
+  | .finalize d =>
+    match (s.node d).join with
+    | some j =>
+      -- A best offer from a node that has left since: the sync from it fails and the DC
+      -- starts the join again (`finalize_sync_callback`), here as a new full join.
+      match j.best with
+      | some (host, _) =>
+        if host != d && !((s.partOf d).contains host && s.running host) then
+          [({ action := .finalize d }, s.unjoin (s.partOf d))]
+        else [({ action := .finalize d }, s.apply d (finalize d (s.node d) j))]
+      | none => [({ action := .finalize d }, s.apply d (finalize d (s.node d) j))]
+    | none => []
+  | .crash n =>
+    let rest := (s.partOf n).erase n
+    (s.cuts rest [n]).map fun (t, dr) =>
+      let t := t.leave n
+      let t := t.setNode n { status := .down, cib := (t.node n).disk, disk := (t.node n).disk }
+      let t := t.afterLoss rest
+      ({ action := .crash n, dropped := dr },
+       { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
+  | .boot n part =>
+    let joined := insertNode n part
+    let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
+    let s := s.enqueue part .change
+    let s := s.setNode n (startFromDisk (s.node n).disk)
+    let s := if part.any s.unjoined.contains then s.unjoin joined else match s.dcOf part with
+      | some d => s.modifyNode d fun node => match node.join with
+        | some j =>
+          let (members, offered) := if j.finalized then (sortNodes [d, n], [])
+            else (insertNode n (insertNode d j.members), j.offered.filter fun m => m != d && m != n)
+          { node with join := some { members, offered, best := j.best } }
+        | none => { node with join := some { members := sortNodes [d, n] } }
+      | none => s.unjoin joined
+    [({ action := .boot n part }, s)]
+  | .partition part g =>
+    let h := part.filter (!g.contains ·)
+    (s.cuts2 g h).map fun (s, dr) =>
+      let s := { s with parts := normParts ((s.parts.erase part) ++ [g, h]),
+                        budget := { s.budget with partition := s.budget.partition - 1 } }
+      let s := (s.enqueue g .change).enqueue h .change
+      ({ action := .partition part g, dropped := dr }, (s.afterLoss g).afterLoss h)
+  | .merge a b =>
+    let joined := sortNodes (a ++ b)
+    let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [joined]) }
+    let s := s.enqueue joined .change
+    [({ action := .merge a b }, s.unjoin joined)]
+
+/-- Every event enabled in `s`, with the state it leads to.
+
+upstream: none (the transition relation of the model) -/
+def next (bounds : Bounds) (s : State) : List (Event × State) :=
+  (kinds bounds s).flatMap (gen s)
+
+/-- The transition system of a cluster within `bounds`.
+
+upstream: none (the transition system of the model) -/
+def system (bounds : Bounds) : Explore.System State Event where
+  init := [initial bounds]
+  next := next bounds
+
+/-- Whether the cluster has settled: every running node has nothing to process or to send,
+no node is unjoined and no join is unfinished, so that only a new request, timer or fault can
+change it (a pending write to disk changes only the disk).
+
+upstream: none (the model's notion of a settled cluster) -/
+def State.settled (s : State) : Bool :=
+  s.unjoined.isEmpty && s.nodes.all fun n => n.status != .running ||
+    (n.inbox.isEmpty && n.outbox.isEmpty && match n.join with
+      | some j => j.finalized
+      | none => true)
+
+/-- The CIBs of the running nodes of each part, in the order of the parts and of their
+nodes: what a statement about the agreement of the copies observes.
+
+upstream: none (the model's observation of the CIBs) -/
+def State.cibs (s : State) : List (List (NodeId × Cib)) :=
+  s.parts.map fun p => p.filter s.running |>.map fun m => (m, (s.node m).cib)
+
+/-- Whether the running nodes of every part hold the same CIB.
+
+upstream: none (the model's observation of the CIBs) -/
+def State.agree (s : State) : Bool :=
+  s.cibs.all fun p => match p with
+    | [] => true
+    | (_, c) :: rest => rest.all (·.2 == c)
+
+end PcmkVerif.Model.Cib

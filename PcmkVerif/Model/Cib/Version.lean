@@ -71,7 +71,7 @@ structure Version where
   adminEpoch : Int
   epoch : Int
   numUpdates : Int
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, DecidableEq, Hashable, Inhabited
 
 /-- Read the attributes of an element into a version that holds `v`, field by field as
 `crm_element_value_int` does.

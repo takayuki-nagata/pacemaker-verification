@@ -1,0 +1,208 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Cib.Version
+
+/-!
+# The replicated CIB: data
+
+The data of the model of the CIB managers (`pacemaker-based`) of a cluster, which hold one
+copy each of the CIB and keep them alike, and of the part of the controller
+(`pacemaker-controld`) that tells them which copy wins when nodes join (the join).
+
+**The content of a CIB** is abstracted to a map from keys to values: a key stands for an
+element of the configuration section or of the status section, a value for its contents.
+Two CIBs with the same version and the same map have the same digest, and two that differ in
+either have different digests (`calculate_xml_versioned_digest` covers the version
+attributes and the whole tree, and the model ignores the attributes it filters out, which
+record who made the last change). The digest also depends on the order of the elements in the
+tree, which the map does not hold: two nodes that set the same elements to the same values in
+different orders would have different digests. Values that requests choose freely (the
+default of the bounds: each request sets a value of its own) keep this from happening. The model does not represent the XML itself, the schema,
+access control or the other sections.
+
+**Modes.** The model follows the CIB managers in the mode in which every node applies every
+change itself (not `cib_legacy_mode`): a client's change is broadcast and each node applies
+it in the order corosync delivers it, counting its own version.
+-/
+
+namespace PcmkVerif.Model.Cib
+
+/-- A node, by index.
+
+upstream: none (the model's names of the nodes) -/
+abbrev NodeId := Nat
+
+/-- An element of the CIB: in the status section (`status`) or the configuration section,
+with a number to tell elements of one section apart.
+
+upstream: include/crm/common/xml_names.h:PCMK_XE_CONFIGURATION @ Pacemaker-2.1.11
+(and `PCMK_XE_STATUS`, the two sections the model has elements in) -/
+structure Key where
+  status : Bool
+  id : Nat
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The contents of an element, abstracted to a number.
+
+upstream: none (the model's abstraction of the contents of an element) -/
+abbrev Val := Nat
+
+/-- Whether key `a` sorts before key `b`: configuration before status, then by number.
+
+upstream: none (canonical form of the model's maps) -/
+def Key.lt (a b : Key) : Bool :=
+  (!a.status && b.status) || (a.status == b.status && a.id < b.id)
+
+/-- A CIB: its version and its content, a map from keys to values held as a list sorted by
+key without repeated keys (`setKey` keeps it so), so that equal maps are equal lists.
+
+upstream: lib/cib/cib_utils.c:cib_version_details @ Pacemaker-2.1.11 (the version; the
+content is the model's abstraction of the tree) -/
+structure Cib where
+  version : Version
+  content : List (Key × Val) := []
+  deriving Hashable, Repr, DecidableEq
+
+/-- The value of `k` in a content, if any.
+
+upstream: none (access to the model's maps) -/
+def lookup (content : List (Key × Val)) (k : Key) : Option Val :=
+  (content.find? (·.1 == k)).map (·.2)
+
+/-- Set `k` to `v` in a sorted content, keeping it sorted.
+
+upstream: none (access to the model's maps) -/
+def setKey (k : Key) (v : Val) : List (Key × Val) → List (Key × Val)
+  | [] => [(k, v)]
+  | (k', v') :: rest =>
+    if k == k' then (k, v) :: rest
+    else if k.lt k' then (k, v) :: (k', v') :: rest
+    else (k', v') :: setKey k v rest
+
+/-- The configuration section of a content: its entries whose keys are not in the status
+section.
+
+upstream: none (access to the model's maps) -/
+def configOf (content : List (Key × Val)) : List (Key × Val) :=
+  content.filter (!·.1.status)
+
+/-- What a node's CIB manager is asked to do on behalf of a client, broadcast to every node:
+
+* `modify k v`: `cibadmin --modify` of the element `k`, which sets it to `v`;
+* `replace c`: `cibadmin --replace` of the whole CIB with `c`.
+
+upstream: lib/cib/cib_ops.c:cib_process_modify @ Pacemaker-2.1.11
+(and `cib_process_replace`, the operations of the two requests) -/
+inductive Request where
+  | modify (k : Key) (v : Val)
+  | replace (c : Cib)
+  deriving BEq, Hashable, Repr
+
+/-- A message between CIB managers:
+
+* `request r`: a client's change, broadcast by the node the client asked
+  (`forward_request`), which every node applies;
+* `syncToAll host`: the request of the controller of the DC that `host` send its CIB to all
+  nodes (`cib_sync_from`, op `PCMK__CIB_REQUEST_SYNC_TO_ALL` with `PCMK__XA_CIB_HOST`), which
+  only `host` acts on;
+* `replace c`: a copy of the sender's whole CIB `c` that replaces the receiver's
+  (`sync_our_cib`, marked as an update so that the receiver keeps the version of `c`), sent to
+  every node at a join or to one node after a ping;
+* `ping seq`: the primary's request for digests (`cib_digester_cb`), round `seq`;
+* `pong seq c`: a node's answer to the ping of round `seq`, with its digest and its CIB `c`
+  (`cib_process_ping`); the model compares the CIBs for the digests.
+
+upstream: daemons/based/based_messages.c:sync_our_cib @ Pacemaker-2.1.11 (and
+`cib_digester_cb`, `cib_process_ping`, `forward_request`, which build them) -/
+inductive Msg where
+  | request (r : Request)
+  | syncToAll (host : NodeId)
+  | replace (c : Cib)
+  | ping (seq : Nat)
+  | pong (seq : Nat) (c : Cib)
+  deriving BEq, Hashable, Repr
+
+/-- What corosync delivers to a CIB manager: a message from `src` (`direct` when it was sent
+to this node only), or a change of the membership (`change`). The CIB manager does nothing
+with a change of membership that the model covers, but the change keeps its place in the
+order of deliveries: corosync delivers every message of a membership before its change,
+which bounds what a node may miss at a split (see `Cluster`).
+
+upstream: daemons/based/based_callbacks.c:cib_peer_callback @ Pacemaker-2.1.11 (and
+lib/cluster/cpg.c, the delivery of messages and of changes of membership) -/
+inductive Delivery where
+  | msg (src : NodeId) (m : Msg) (direct : Bool)
+  | change
+  deriving BEq, Hashable, Repr
+
+/-- The join that the DC runs (`controld_join_dc.c`): the nodes it waits for (`members`), those
+of them that have made their offer in this round (`offered`), the best offer so far with the
+node that made it (`max_generation_from` and `max_generation_xml`: the version of that node's
+CIB as it read it when it made the offer, the generation tuple of its join request), and
+whether it has finalized the join (asked for the sync of the best CIB). Only a new round of a
+full join forgets the best offer (`start_join_round`): a join offered to one node keeps it.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11
+(the join phases, `max_generation_from` and `max_generation_xml`) -/
+structure Join where
+  members : List NodeId
+  offered : List NodeId := []
+  best : Option (NodeId × Version) := none
+  finalized : Bool := false
+  deriving BEq, Hashable, Repr
+
+/-- Whether a node runs or is down.
+
+upstream: none (the fault model of docs/METHODOLOGY.md) -/
+inductive Status where
+  | running
+  | down
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- The state of one node: of its CIB manager and of the part of its controller that the
+join uses, and what corosync has delivered to it but it has not processed yet.
+
+* `cib`: the CIB in memory (`the_cib`);
+* `disk`: the CIB on disk, which the node reads when it starts;
+* `dirty`: a write of the CIB to disk is pending (`cib_writer` triggered);
+* `primary`: whether the CIB manager is the primary instance (`based_is_primary`), as the
+  controller of the DC sets it;
+* `pingSeq`: the last round of digests it requested (`ping_seq`); `pingModified`: whether
+  its CIB may have changed since (`ping_modified_since`);
+* `dc`: whether its controller is the DC; `join`: the join it runs as DC, if any;
+* `inbox`: what corosync delivered and it has not processed yet;
+* `outbox`: the messages it sent that corosync has not put in its total order yet (`dest`
+  none for a broadcast), lost when it stops.
+
+upstream: daemons/based/pacemaker-based.c:main @ Pacemaker-2.1.11 (the daemon's globals,
+and those of daemons/controld/controld_join_dc.c the join uses) -/
+structure Node where
+  status : Status := .running
+  cib : Cib
+  disk : Cib
+  dirty : Bool := false
+  primary : Bool := false
+  pingSeq : Nat := 0
+  pingModified : Bool := false
+  dc : Bool := false
+  join : Option Join := none
+  inbox : List Delivery := []
+  outbox : List (Option NodeId × Msg) := []
+  deriving BEq, Hashable, Repr
+
+/-- What a step logs, as far as trace validation will need it:
+
+* `replaced src old new`: `cib_process_replace` applied a replacement from `src` (line 391,
+  "Replaced %d.%d.%d with %d.%d.%d from %s");
+* `notApplied src new old`: it refused one as older (line 385, "Replacement %d.%d.%d from
+  %s not applied to %d.%d.%d");
+* `setDc dc`: the controller set its DC (`update_dc`, "Set DC to %s").
+
+upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
+daemons/controld/controld_utils.c:update_dc) -/
+inductive Note where
+  | replaced (src : NodeId) (old new : Version)
+  | notApplied (src : NodeId) (new old : Version)
+  | setDc (dc : NodeId)
+  deriving BEq, Repr
+
+end PcmkVerif.Model.Cib
