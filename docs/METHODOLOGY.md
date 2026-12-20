@@ -471,8 +471,9 @@ With 2 nodes, 2 client changes and 1 crash and restart, depth 14 (C-0085: 866,08
 complete), both checks fail (47 violating steps); the shortest counterexample of each
 property was read and triaged: a join offered to a node that
 restarted from an older disk alone asks that node for its CIB (`findings/F-0012.md`, also
-seen on the test bed), and a node that lost a change in a crash and wins the election syncs
-its older CIB, which its peers reject, and its pings cannot repair the difference
+seen on the test bed; upstream's development branch has since fixed it when that CIB is
+older than the DC's own), and a node that lost a change in a crash and wins the election
+syncs its older CIB, which its peers reject, and its pings cannot repair the difference
 (`findings/F-0013.md`; it needs the peers' CIB managers to stay behind for seconds, and the
 restarted node to win the election). <!-- inv {"C-0085": {"params.bounds.modifies": 2, "result.states": 866083, "result.complete": true, "result.violations": 47}} -->
 The path of `findings/F-0010.md` takes 36 steps in the model, beyond what these bounds reach;
