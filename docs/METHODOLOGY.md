@@ -58,7 +58,12 @@ only. A
 property that matters is proved where possible. That the explorer visits every reachable
 state is not proved.
 
-An exploration checks Boolean properties of states and steps. For the attribute manager,
+An exploration checks Boolean properties of states and steps. For the copies of the CIB,
+`PcmkVerif.Proofs.Cib` proves that each check of `PcmkVerif.Model.Cib.Properties`, where it
+succeeds, establishes the statement of `PcmkVerif.Spec.Cib` it stands for (under "CIB
+versions" below), and the model's abstractions are stated in the module documentation of
+`PcmkVerif.Model.Cib.Cluster`; among them, which node of a part wins the election of the DC
+is a free choice, and a node may process a delivered message any number of steps later. For the attribute manager,
 `PcmkVerif.Proofs.Attrd` proves that each check, where it succeeds, establishes the
 statement of `PcmkVerif.Spec.Attrd` it stands for; the converse is not proved, so a
 counterexample is read by hand before it is triaged. An explored claim also rests on the
@@ -78,7 +83,7 @@ Which method a property gets depends on its kind:
   its node is known to be fenced): to be proved as an inductive invariant over every event
   of the fault model where possible, and explored within bounds to find counterexamples
   early. So far no invariant of a daemon's model is proved: the safety properties of the
-  attribute manager are only explored within bounds.
+  attribute manager and of the copies of the CIB are only explored within bounds.
 - **Liveness** (something good eventually happens, for example a single DC after the
   faults stop): it needs fairness and eventual stability, which are not modeled; it is only
   to be explored in a bounded form, "within k steps after the last fault". So far no
@@ -333,8 +338,8 @@ without changes. Not modeled: digests (the model of the copies below compares CI
 Pacemaker compares their digests), the body of a patchset, and replacing a section or by
 XPath.
 
-Modeled as well, with no explored or tested claim yet (`PcmkVerif.Model.Cib.Types`, `Node`
-and `Cluster`): the copies of the CIB that the CIB managers of a cluster keep alike, as a
+Modeled as well, and explored within bounds below, with no tested claim yet
+(`PcmkVerif.Model.Cib.Types`, `Node` and `Cluster`): the copies of the CIB that the CIB managers of a cluster keep alike, as a
 transition system to be explored. Each node applies every client's change (`cibadmin
 --modify`, `--replace`) itself, in the order corosync delivers it, and counts its own
 version; the DC's join collects the nodes' versions and has the node with the best one
@@ -428,6 +433,36 @@ outside corosync's order.
   never settled holds trivially); that this check of it matches the specification's account
   of a settled cluster is our argument, not a theorem.
 
+**Explored** (`python3 -I explore/run.py cib`, commit `49a32b4`; every exploration complete,
+none stopped by its limit of states). Both checks above hold in every state reachable within
+each of these bounds (1 element of the configuration and 1 of the status section; a delay of
+messages is part of every run; the number of a step at which `join-highest` applies counts
+the copies that a node other than the DC made at a join's request):
+
+- C-0084: 3 nodes, 1 client change, 1 round of pings, 1 partition (and the merge after it),
+  depth 12: 5,400,389 states, agreement checked in 37 settled ones, the highest CIB at a join
+  in 360 steps.
+  <!-- inv {"C-0084": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 12, "params.bounds.faults.partition": 1, "result.states": 5400389, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 37, "result.applicable.join-highest": 360}} -->
+- C-0082: 2 nodes, 1 client change, 1 round of pings, 1 partition, depth 14: 641,547
+  states, agreement checked in 75 settled ones, the highest CIB at a join in 220 steps.
+  <!-- inv {"C-0082": {"params.bounds.nodes": 2, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 14, "params.bounds.faults.partition": 1, "result.states": 641547, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 75, "result.applicable.join-highest": 220}} -->
+- C-0083: 3 nodes, 1 client change, no pings, 1 crash and restart, depth 12: 520,070
+  states, agreement checked in 82 settled ones, the highest CIB at a join in 774 steps.
+  <!-- inv {"C-0083": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 520070, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 82, "result.applicable.join-highest": 774}} -->
+
+With 2 nodes, 2 client changes and 1 crash and restart, depth 14 (C-0085: 866,083 states,
+complete), both checks fail (47 violating steps); the shortest counterexample of each
+property was read and triaged: a join offered to a node that
+restarted from an older disk alone asks that node for its CIB (`findings/F-0012.md`, also
+seen on the test bed), and a node that lost a change in a crash and wins the election syncs
+its older CIB, which its peers reject, and its pings cannot repair the difference
+(`findings/F-0013.md`; it needs the peers' CIB managers to stay behind for seconds, and the
+restarted node to win the election). <!-- inv {"C-0085": {"params.bounds.modifies": 2, "result.states": 866083, "result.complete": true, "result.violations": 47}} -->
+The path of `findings/F-0010.md` takes 36 steps in the model, beyond what these bounds reach;
+the model's tests replay it (`tests/lean/CibCheck.lean`). The bounds are small: one client
+change, at most three nodes, and runs of 12 to 14 steps, so a join, a fault and a change
+fit in one run only in few orders.
+
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
 Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count
 100000`, 195,812 requests compared, all in agreement; 8,451 requests skipped, all of the
@@ -456,8 +491,8 @@ the CIB would count as older than it is.
 Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
 format 1 patchsets that pass the check, patchsets applied without the version check,
 `num_updates` at `INT_MAX` in the check of a patchset, strings that are not ASCII or contain
-NUL, replacing a section or by XPath, and, until it is explored, the model of the copies of
-the CIB among nodes.
+NUL, replacing a section or by XPath, the legacy mode of the CIB managers, and the
+validation of the model of the copies against the test bed's traces.
 
 ### The attribute manager (`daemons/attrd/`)
 

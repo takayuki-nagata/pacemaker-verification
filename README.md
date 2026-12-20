@@ -12,14 +12,17 @@ tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epo
 `num_updates`) is modeled, specified, proved and tested; the
 version check of a patchset is modeled and tested, with proved properties beyond the
 documentation. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
-small bounds, and tested by validating the traces of test bed runs. The cluster's daemons
+small bounds, and tested by validating the traces of test bed runs. The copies of the CIB
+among the nodes (the CIB managers and the controller's join) are modeled, specified and
+explored within small bounds. The cluster's daemons
 are checked in the scenarios of a multi-node test bed (`testbed/README.md`). See "Current
 claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
 - **proved** (by the Lean kernel): the model satisfies the specification;
-- **explored** (exhaustive enumeration, so far for the attribute manager): the model
+- **explored** (exhaustive enumeration, so far for the attribute manager and the copies of
+  the CIB): the model
   satisfies a property in every state reachable within stated bounds;
 - **tested** (differential tests, and trace validation for the attribute manager): the
   model agrees with Pacemaker 2.1.11 on the inputs and the test bed runs that were made;
@@ -108,7 +111,7 @@ run, in that image (with the work tree mounted, as `testbed/README.md` shows):
   validator run;
 - a differential test: `oracle/harness/build.sh .lake/harness`, then
   `python3 -I difftest/run.py <scores|cib> --harness .lake/harness --seed 0 --count 100000`;
-- an exploration (needs only Lean): `python3 -I explore/run.py attrd --bounds '<bounds>'
+- an exploration (needs only Lean): `python3 -I explore/run.py <attrd|cib> --bounds '<bounds>'
   --properties <properties> --max-states <n>`, with the values the campaign records;
 - test bed runs: `python3 -I testbed/run.py run <scenario> --seed <first seed> --runs <n>`
   (the container needs the privileges `testbed/README.md` lists);

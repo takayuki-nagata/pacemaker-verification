@@ -384,3 +384,17 @@ def tiny : Bounds := { nodes := 2, modifies := 1, pings := 1, partition := 1 }
 def tinyRun := Explore.explore (system tiny) [] 8 200000
 #guard tinyRun.complete
 #guard tinyRun.states > 100
+
+-- A node that restarted from an older CIB on disk wins the election (finding F-0013): node 0
+-- changes the configuration and crashes once the change is ordered but before it applied it;
+-- it starts again from 0.1.0 and becomes DC. Nodes 1 and 2 answer the join before they apply
+-- the change, then apply it; the offers are equal, so the DC syncs its own 0.1.0, which nodes
+-- 1 and 2 reject as older. The copies stay apart, and the DC's ping cannot repair them.
+def restartedDc : State :=
+  let s := (replay s₀ [.modify 0 k0 1, .order 0, .crash 0, .boot 0 [1, 2] true, .elect 0,
+    .offer 0 0, .offer 0 1, .offer 0 2]).get!
+  settle ((replay (settle s 50) [.finalize 0]).get!) 50
+#guard (cibOf restartedDc 0) == initialCib
+#guard (cibOf restartedDc 1) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard (cibOf restartedDc 2) == cibOf restartedDc 1
+#guard restartedDc.settled && settledB b restartedDc && !agreementB b restartedDc

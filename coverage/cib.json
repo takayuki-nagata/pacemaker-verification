@@ -28,6 +28,30 @@
       "goal": {"compared": 90000}
     },
     {
+      "id": "cib/agreement",
+      "kind": "explore",
+      "description": "once the cluster has settled and one more round of pings changes nothing, every running node of a part holds the same CIB (Spec.Cib.Agreement), in the model of PcmkVerif.Model.Cib.Cluster",
+      "upstream": [
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "daemons/based/based_callbacks.c", "function": "process_ping_reply"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {"nodes": 3, "depth": 12, "modifies": 1, "faults": {"partition": 1}}
+    },
+    {
+      "id": "cib/join-highest",
+      "kind": "explore",
+      "description": "the CIB that a node a join asked copies to all nodes is not lower than the CIB any node of the DC's part held when the DC asked (Spec.Cib.JoinHighest), in the model of PcmkVerif.Model.Cib.Cluster",
+      "upstream": [
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_offer_one"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"}
+      ],
+      "goal": {"nodes": 3, "depth": 12, "modifies": 1, "faults": {"partition": 1}}
+    },
+    {
       "id": "cib/proofs",
       "kind": "proof",
       "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, what the check of a patchset's version accepts, how the steps of the model of the copies count versions and take copies, and that the checks the explorations of the copies are to make establish the statements of agreement and of the highest version at a join",
@@ -52,7 +76,7 @@
       }
     }
   ],
-  "fault_model": [],
+  "fault_model": ["delay", "partition", "crash-reboot"],
   "out_of_scope": [
     "digests of replacements and patchsets, and the body of a patchset (its changes)",
     "format 1 patchsets that pass the version check (applying their body)",
@@ -60,6 +84,7 @@
     "num_updates at INT_MAX in the check of a patchset: the C code overflows a signed int (the model answers unsupported; findings/F-0011.md)",
     "strings that are not ASCII or contain NUL (the model answers unsupported)",
     "replacing a section of the CIB or by XPath",
-    "the copies of the CIB among nodes (synchronisation, joins, partitions): modeled in PcmkVerif.Model.Cib.Cluster, not yet explored or validated"
+    "the copies of the CIB among nodes in the test bed's traces: the model of PcmkVerif.Model.Cib.Cluster is explored within bounds, not validated against traces",
+    "the legacy mode of the CIB managers, in which only the primary applies requests and sends diffs"
   ]
 }
