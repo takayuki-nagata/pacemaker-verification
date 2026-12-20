@@ -461,3 +461,27 @@ def r₁ : State := ((gen (initial br) (.reelect 0)).head?.map (·.2)).get!
 #guard r₁.unjoined == [0, 1] && (r₁.node 0).join.isNone && r₁.budget.reelections == 0
 #guard (kinds br r₁).contains (.elect 1)
 #guard !(kinds br r₁).any (fun | .reelect _ => true | _ => false)
+
+/-! ## A DC that offers a join again -/
+
+-- With a budget, a DC that runs a join may offer it again to another node of its part and to
+-- itself, or to itself alone: after a finalized join, those are the members, to offer anew,
+-- with the best offer kept; without a budget, it may not.
+def bo : Bounds := { nodes := 3, reoffers := 1 }
+#guard (kinds bo (initial bo)).contains (.reoffer 0 1) &&
+  (kinds bo (initial bo)).contains (.reoffer 0 2)
+#guard (kinds bo (initial bo)).contains (.reoffer 0 0)
+#guard ((gen (initial bo) (.reoffer 0 0)).head?.bind fun (_, t) => (t.node 0).join.map
+  (·.members)) == some [0]
+#guard !(kinds {} (initial {})).any (fun | .reoffer .. => true | _ => false)
+def o₁ : State := ((gen (initial bo) (.reoffer 0 2)).head?.map (·.2)).get!
+#guard ((o₁.node 0).join.map fun j => (j.members, j.offered.isEmpty, j.finalized, j.best)) ==
+  some ([0, 2], true, false, some (0, initialCib.version))
+#guard o₁.budget.reoffers == 0 && !(kinds bo o₁).any (fun | .reoffer .. => true | _ => false)
+#guard (kinds bo o₁).contains (.offer 0 0) && (kinds bo o₁).contains (.offer 0 2) &&
+  !(kinds bo o₁).contains (.offer 0 1)
+-- Before the join is finalized, it adds the two to the members and forgets only their offers.
+def j₁ : Join := { members := [0, 1], offered := [(0, ⟨0, 1, 0⟩), (1, ⟨0, 1, 0⟩)] }
+#guard (j₁.offerOne 0 2 true).members == [0, 1, 2] &&
+  (j₁.offerOne 0 2 true).offered == [(1, ⟨0, 1, 0⟩)]
+#guard (j₁.offerOne 0 2 false).offered == [(0, ⟨0, 1, 0⟩), (1, ⟨0, 1, 0⟩)]

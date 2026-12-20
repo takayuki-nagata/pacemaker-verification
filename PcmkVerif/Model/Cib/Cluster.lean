@@ -36,14 +36,19 @@ over-approximates them instead:
   offer and a pending request to sync, in one of two ways (`do_dc_join_offer_one`): to that
   node alone, as the DC does on the change of membership (it offers to unconfirmed nodes
   only), or to that node and to the DC again, as it does on the node's request to join. Upstream
-  both usually happen, one after the other; the model takes one of them, at the start. The
-  runs it leaves out are those in which the DC finalizes between the two: a copy then refused
-  restarts the join either way, and one taken is ignored by the callback (the DC is no longer
-  finalizing) and the DC finalizes again with the same CIBs; one that joins a part without a
-  DC, or a part that is unjoined, makes the part unjoined;
+  both often happen, one after the other; the model takes one of them at the start, and the
+  DC may offer again later (`reoffer`). A node that joins a part without a DC, or a part that is
+  unjoined, makes the part unjoined;
+* a DC may offer a join again to another node of its part and to itself, or to itself alone
+  (`reoffer`), at any time while it runs a join, finalized or not, keeping the best offer and a
+  pending request to sync, as it does on a node's request to join (a node may send more than
+  one, and the DC may finalize between them) or on its own. Only trace validation allows it
+  (`Bounds.reoffers`);
 * each node of the join makes its offer (`offer`) at any time before the DC finalizes, with
-  the version of its CIB at that time; when every node of the join has offered, the DC
-  finalizes (`finalize`) and asks for the CIB of the best offer to be sent to all nodes;
+  the version of its CIB at that time (upstream, the node reads its version when it sends its
+  request, and the DC accepts the request later: the model takes both in one step); when every
+  node of the join has offered, the DC finalizes (`finalize`) and asks for the CIB of the best
+  offer to be sent to all nodes;
 * a DC may start an election again (`reelect`), as when a client other than the cluster's
   daemons changes the nodes or status section (`do_cib_updated`), or a sync it asked for
   fails: its part is unjoined, and runs a full join anew under whichever node wins. Only trace
@@ -106,6 +111,11 @@ structure Bounds where
   explorations. Each one needs a node elected since (it unjoins its DC's part), so a bound of
   as many as there are elections loses no run. -/
   reelections : Nat := 0
+  /-- How many times a DC may offer a join again (`Kind.reoffer`): none in explorations. Trace
+  validation allows as many as the DC accepted offers, a generous bound that is not shown to
+  lose no run (a reoffer is not matched one to one with the acceptances it leads to), so that a
+  rejection may come from it. -/
+  reoffers : Nat := 0
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -137,6 +147,7 @@ inductive Action where
   | demote (node : NodeId)
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
+  | reoffer (dc node : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
@@ -403,6 +414,7 @@ inductive Kind where
   | demote (node : NodeId)
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
+  | reoffer (dc node : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
@@ -415,6 +427,20 @@ upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.
 waits for the join requests of every welcomed node) -/
 def Join.complete (j : Join) : Bool :=
   !j.finalized && j.members.all fun m => j.offered.any (·.1 == m)
+
+/-- The join of the DC `d` after it offers a join to node `n` alone, or (`reoffer`) to `n` and
+to itself again (to itself alone when `n` is `d`): they make their offers anew, and the DC
+finalizes again once they have. After a finalized join, they are the only nodes it waits for. The best offer and a pending request to
+sync stay (the callback of the request stays registered).
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_offer_one @ Pacemaker-2.1.11 -/
+def Join.offerOne (j : Join) (d n : NodeId) (reoffer : Bool) : Join :=
+  let again : NodeId → Bool := fun m => m == n || (reoffer && m == d)
+  let (members, offered) := if j.finalized then
+      ((if reoffer then insertNode d else id) [n], [])
+    else ((if reoffer then insertNode d else id) (insertNode n j.members),
+      j.offered.filter fun (m, _) => !again m)
+  { j with members, offered, finalized := false }
 
 /-- The kinds of events enabled in `s`.
 
@@ -446,6 +472,9 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let finalizes := running.filter (fun d => match (s.node d).join with
     | some j => j.complete
     | none => false) |>.map .finalize
+  let reoffers := if s.budget.reoffers = 0 then [] else
+    running.filter (fun d => (s.node d).dc && (s.node d).join.isSome) |>.flatMap fun d =>
+      (s.partOf d).filter s.running |>.map (Kind.reoffer d)
   let crashes := if s.budget.crashReboot = 0 then [] else running.map .crash
   let boots := ids.filter (fun n => !s.running n) |>.flatMap fun n =>
     (s.parts ++ [[]]).flatMap fun (part : List NodeId) =>
@@ -458,7 +487,7 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then some (Kind.merge a b) else none
   delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
-    demotes ++ offers ++ finalizes ++ crashes ++ boots ++ partitions ++ merges
+    demotes ++ offers ++ finalizes ++ reoffers ++ crashes ++ boots ++ partitions ++ merges
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.
@@ -547,20 +576,25 @@ def gen (s : State) : Kind → List (Event × State)
     | some j =>
       let ver := (s.node m).cib.version
       let j := { j with offered := j.offered ++ [(m, ver)], best := betterOffer d j.best m ver }
-      [({ action := .offer d m }, s.modifyNode d fun node => { node with join := some j })]
+      [({ action := .offer d m, notes := [.offered d m] },
+        s.modifyNode d fun node => { node with join := some j })]
     | none => []
   | .finalize d =>
     match (s.node d).join with
     | some j =>
+      -- The DC asks for the CIB of the best offer, its own when no node offered.
+      let host := (j.best.map (·.1)).getD d
+      let e : Event := { action := .finalize d, notes := [.finalized d host] }
       -- A best offer from a node that has left since: the sync from it fails and the DC
       -- starts the join again (`finalize_sync_callback`), here as a new full join.
-      match j.best with
-      | some (host, _) =>
-        if host != d && !((s.partOf d).contains host && s.running host) then
-          [({ action := .finalize d }, s.unjoin (s.partOf d))]
-        else [({ action := .finalize d }, s.apply d (finalize d (s.node d) j (s.held d)))]
-      | none => [({ action := .finalize d }, s.apply d (finalize d (s.node d) j (s.held d)))]
+      if host != d && !((s.partOf d).contains host && s.running host) then
+        [(e, s.unjoin (s.partOf d))]
+      else [(e, s.apply d (finalize d (s.node d) j (s.held d)))]
     | none => []
+  | .reoffer d n =>
+    let s := { s with budget := { s.budget with reoffers := s.budget.reoffers - 1 } }
+    [({ action := .reoffer d n }, s.modifyNode d fun node =>
+      { node with join := node.join.map (·.offerOne d n true) })]
   | .crash n =>
     let rest := (s.partOf n).erase n
     (s.cuts rest [n]).map fun (t, dr) =>
@@ -579,14 +613,7 @@ def gen (s : State) : Kind → List (Event × State)
     -- membership, `do_dc_join_offer_one` without one: offers to unconfirmed nodes only).
     let s := if part.any s.unjoined.contains then s.unjoin joined else match s.dcOf part with
       | some d => s.modifyNode d fun node => match node.join with
-        | some j =>
-          let again : NodeId → Bool := fun m => m == n || (reoffer && m == d)
-          let (members, offered) := if j.finalized then
-              (if reoffer then sortNodes [d, n] else [n], [])
-            else ((if reoffer then insertNode d else id) (insertNode n j.members),
-              j.offered.filter fun (m, _) => !again m)
-          -- The callback of a pending request to sync stays registered (`syncFrom` kept).
-          { node with join := some { j with members, offered, finalized := false } }
+        | some j => { node with join := some (j.offerOne d n reoffer) }
         | none => { node with join := some { members := if reoffer then sortNodes [d, n] else [n] } }
       | none => s.unjoin joined
     [({ action := .boot n part reoffer }, s)]

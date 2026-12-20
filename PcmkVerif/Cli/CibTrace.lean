@@ -21,7 +21,8 @@ for a fault) and `"kind"`:
 
     forwarded {"request": i}            applied {"from": n, "request": i, "version": V}
     replaced {"from": n, "old": V, "new": V}   not-applied {"from": n, "new": V, "old": V}
-    set-dc {"dc": n}    partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
+    set-dc {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
+    partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
     crash {"node": n}   boot {"node": n}
 -/
 
@@ -91,6 +92,8 @@ def parseObs (j : Json) : Except String Timed := do
     | "not-applied" =>
       pure (.notApplied (← field j "from") (← versionField j "new") (← versionField j "old"))
     | "set-dc" => .setDc <$> field j "dc"
+    | "offered" => pure (.offered (← field j "dc") (← field j "member"))
+    | "finalized" => pure (.finalized (← field j "dc") (← field j "host"))
     | "partition" => .partition <$> field j "groups"
     | "merge" => .merge <$> field j "part"
     | "crash" => .crash <$> field j "node"
@@ -127,6 +130,8 @@ def obsJson {R : Type} (req : R → Json) : Obs R → Json
   | .notApplied s n o => Json.mkObj [("kind", "not-applied"), ("from", toJson s),
       ("new", versionJson n), ("old", versionJson o)]
   | .setDc d => Json.mkObj [("kind", "set-dc"), ("dc", toJson d)]
+  | .offered d m => Json.mkObj [("kind", "offered"), ("dc", toJson d), ("member", toJson m)]
+  | .finalized d h => Json.mkObj [("kind", "finalized"), ("dc", toJson d), ("host", toJson h)]
   | .partition g => Json.mkObj [("kind", "partition"), ("groups", toJson g)]
   | .merge p => Json.mkObj [("kind", "merge"), ("part", toJson p)]
   | .crash n => Json.mkObj [("kind", "crash"), ("node", toJson n)]
@@ -148,6 +153,7 @@ def kindJson : Kind → Json
   | .demote n => Json.mkObj [("event", "demote"), ("node", toJson n)]
   | .offer d m => Json.mkObj [("event", "offer"), ("dc", toJson d), ("node", toJson m)]
   | .finalize d => Json.mkObj [("event", "finalize"), ("dc", toJson d)]
+  | .reoffer d n => Json.mkObj [("event", "reoffer"), ("dc", toJson d), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
       ("reoffer", toJson r)]

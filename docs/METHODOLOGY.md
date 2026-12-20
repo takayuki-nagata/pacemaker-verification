@@ -175,9 +175,14 @@ of them lists every update the daemons made as a request of the model (a daemon'
 transaction of the elements it set or removed, with numbers standing for their contents), and
 the observations are each node's sending and processing of every update with the version its
 CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
-and the faults. A DC may start an election again (a full join anew) up to as many times as
+the offers the DC accepts in its join and its finalization with the CIB of a node, and the
+faults. A DC may start an election again (a full join anew) up to as many times as
 the trace shows DCs taking over, which loses no run: each needs a DC elected since, and every
-election shows. The same holds as above: an accepted trace is a run of the model, replayed
+election shows. A DC may offer a join again up to as many times as the trace shows it
+accepting offers, a bound not shown to lose no run. The join makes some traces of correct runs
+rejected: the model takes a node's offer with its version when the DC accepts it, not when the
+node sent it, and has neither two acceptances of one node after one offer nor requests the DC
+refuses (see `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run of the model, replayed
 (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
 chooses the keys and values the requests set. A commit of a transaction that counts the
 version for changes of the order of elements alone, which the model leaves out
@@ -367,8 +372,9 @@ change of membership; and a DC may start an election again, as when a client oth
 cluster's daemons changes the nodes or status section, which explorations do not use); the
 other CIB managers stop being primary in later steps of their own. A join offered to a node that starts keeps the best offer of the last round, and is
 offered to that node alone (on the change of membership) or to it and the DC again (on the
-node's request to join; upstream both usually happen in turn, and the model takes one of
-them, see `PcmkVerif.Model.Cib.Cluster` for the runs that leaves out); a join goes on without the nodes that part from the DC; when the
+node's request to join; upstream both often happen in turn, and the model takes one of
+them; a DC may also offer a join again to a node and to itself, or to itself alone, at any
+time while it runs a join, as on another request to join, which explorations do not use); a join goes on without the nodes that part from the DC; when the
 node of its best offer has left by the time it finalizes, or the DC's CIB manager refuses as
 older the copy it asked for, the join starts again. The rest of the join, other failures of a sync,
 `cibadmin --modify` of a missing element without `--allow-create`, and the arithmetic at

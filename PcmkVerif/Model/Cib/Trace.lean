@@ -18,11 +18,12 @@ The requests of a trace are numbered, and the trace lists them as the model's re
 sending of a request (`forwarded`, "Forwarding %s operation for section %s to all"), a node's
 processing of one (`applied`, "Completed %s operation ... version=", with the version its CIB
 reached), what became of a copy of a CIB that replaces a node's (`replaced`, `notApplied`), the
-controller of a node that won an election taking over as DC (`setDc`), and the faults. Other
-transitions make none (corosync ordering a message, the join's offers and its finalization,
-a DC starting an election again, a CIB manager stepping down from primary, the primary's
-digests, writes to disk): the trace does not constrain them, but what they lead
-to shows in the copies the nodes receive and in the versions they reach.
+controller of a node that won an election taking over as DC (`setDc`), the DC accepting a
+node's offer in its join (`offered`) and finalizing the join with the CIB of a node
+(`finalized`), and the faults. Other transitions make none (corosync ordering a message, a DC
+starting an election again, a CIB manager stepping down from primary, the primary's digests,
+writes to disk, a DC offering a join again): the trace does not constrain them, but what they
+lead to shows in the copies the nodes receive and in the versions they reach.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
 sequences they belong to. Across sequences it keeps the order of the times at which the steps
@@ -48,6 +49,12 @@ than accepted wrongly:
   trace is rejected;
 * a commit that counts the version for changes of order alone (`applyTransaction`) makes the
   trace rejected;
+* the join, where the model is coarser than the controller, makes a trace rejected: the model
+  takes a node's offer with the version of its CIB when the DC accepts it (`offered`), where
+  upstream the node read it when it sent its request, which an update in between makes older;
+  it has the DC accept each request once after it offers the join (two requests in flight are
+  both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
+  DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`);
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 -/
@@ -63,6 +70,8 @@ trace's requests (`R` is `Nat`) where it is applied:
   reached version `ver`;
 * `replaced src old new` and `notApplied src new old`: `Note.replaced` and `Note.notApplied`;
 * `setDc dc`: the node's controller took over as DC (`dc` is the node);
+* `offered dc member` and `finalized dc host`: `Note.offered` and `Note.finalized`, on the DC's
+  sequence;
 * `partition groups`, `merge part`, `crash node`, `boot node`: the faults, on the driver's
   sequence (`groups` as the model orders parts, `part` the sorted nodes of the merged part).
 
@@ -73,6 +82,8 @@ inductive Obs (R : Type) where
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
   | setDc (dc : NodeId)
+  | offered (dc member : NodeId)
+  | finalized (dc host : NodeId)
   | partition (groups : List (List NodeId))
   | merge (part : List NodeId)
   | crash (node : NodeId)
@@ -101,9 +112,10 @@ structure Trace where
   deriving Repr
 
 /-- The bounds of the model for a trace: its nodes, its requests (each made at most once), the
-rounds of digests, as many faults of each kind as it shows, and as many elections that a DC
+rounds of digests, as many faults of each kind as it shows, as many elections that a DC
 starts again as there are DCs taking over (each needs an election since, which shows, so
-this loses no run). Clients make no other
+this loses no run), and as many offers that a DC makes again to a node and to itself as there
+are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -115,7 +127,8 @@ def Trace.bounds (tr : Trace) : Bounds :=
     crashReboot := count fun | .crash _ => true | _ => false,
     partition := count fun | .partition _ => true | _ => false,
     daemon := tr.requests.map some,
-    reelections := count fun | .setDc _ => true | _ => false }
+    reelections := count fun | .setDc _ => true | _ => false,
+    reoffers := count fun | .offered .. => true | _ => false }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -147,6 +160,8 @@ def noteObs (r : Option Request) : Note → Option (Obs Request)
   | .replaced src o nw => some (.replaced src o nw)
   | .notApplied src nw o => some (.notApplied src nw o)
   | .setDc dc => some (.setDc dc)
+  | .offered dc m => some (.offered dc m)
+  | .finalized dc h => some (.finalized dc h)
 
 /-- The observations of a step from `s` to `t`, each with its sequence: the node's, or the
 driver's (number `nodes`).
@@ -159,6 +174,8 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .deliver n _ => notes n none
   | .daemon n _ => (usedRequest s t).toList.map fun i => (n, .forwarded i)
   | .elect n => notes n none
+  | .offer d _ => notes d none
+  | .finalize d => notes d none
   | .crash n => [(nodes, .crash n)]
   | .boot n _ _ => [(nodes, .boot n)]
   | .partition part g => [(nodes, .partition (normParts [g, part.filter (!g.contains ·)]))]
@@ -184,6 +201,8 @@ def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
   | .replaced s o n, .replaced s' o' n' => s == s' && o == o' && n == n'
   | .notApplied s n o, .notApplied s' n' o' => s == s' && n == n' && o == o'
   | .setDc d, .setDc d' => d == d'
+  | .offered d m, .offered d' m' => d == d' && m == m'
+  | .finalized d h, .finalized d' h' => d == d' && h == h'
   | .partition g, .partition g' => g == g'
   | .merge p, .merge p' => p == p'
   | .crash n, .crash n' => n == n'
@@ -228,14 +247,21 @@ def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool := decide (k ∈ kin
 
 /-- Whether a kind of event may make a transition the monitor allows, by the next observation
 of the sequence it would be observed on: a daemon's request only as the next `forwarded` of its
-node, an election only as the next `setDc` of its node, and a fault only as the next of its
-kind on the driver's sequence. Other kinds pass. The monitor refuses every transition of a
-kind this refuses, so the search need not try them (`Validator.guide`).
+node, an election only as the next `setDc` of its node, a DC's acceptance of an offer only as
+the next `offered` of the DC for that node, a finalization only as the next `finalized` of the
+DC, and a fault only as the next of its kind on the driver's sequence. Other kinds pass, among
+them the steps that no observation shows (a DC starting an election again or offering a join
+again). The monitor refuses every transition of a kind this refuses, so the search need not try
+them (`Validator.guide`).
 
 upstream: none (the monitor of trace validation) -/
 def worth (heads : List (Option Timed)) (driver : Nat) : Kind → Bool
   | .daemon n i => (heads.getD n none).any (·.obs == .forwarded i)
   | .elect n => (heads.getD n none).any (·.obs == .setDc n)
+  | .offer d m => (heads.getD d none).any (·.obs == .offered d m)
+  | .finalize d => (heads.getD d none).any fun o => match o.obs with
+    | .finalized d' _ => d' == d
+    | _ => false
   | .boot n _ _ => (heads.getD driver none).any (·.obs == .boot n)
   | .crash n => (heads.getD driver none).any (·.obs == .crash n)
   | .partition .. => (heads.getD driver none).any fun o => match o.obs with
@@ -254,15 +280,16 @@ def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
 
 /-- How early the search tries a transition among those that consume as much: last the steps
 that no observation shows and that a run rarely needs to explain the trace (a digest round, a
-write to disk, a primary stepping down, a DC starting an election again), so that the search
-does not go through their orders first. Only the order of the search changes
+write to disk, a primary stepping down, a DC starting an election again or offering a join
+again), so that the search does not go through their orders first. Only the order of the
+search changes
 (`Validator.rank`).
 
 upstream: none (the monitor of trace validation) -/
 def rank (e : Event) : Nat :=
   match e.action with
   | .ping _ | .write _ | .demote _ => 0
-  | .reelect _ => 1
+  | .reelect _ | .reoffer .. => 1
   | _ => 2
 
 /-- The cluster within bounds `b`, monitored against a trace.

@@ -228,6 +228,14 @@ structure Node where
 * `notApplied src new old`: it refused one as older (line 385, "Replacement %d.%d.%d from
   %s not applied to %d.%d.%d");
 * `setDc dc`: the controller set its DC (`update_dc`, "Set DC to %s");
+* `offered dc member`: the controller of the DC `dc` accepted the offer of `member` in its join
+  (`do_dc_join_filter_offer`, "Accepting join-%d request from %s", logged at debug in one of
+  three forms: the first offer of the round, a better one than the best so far, or another; a
+  request it refuses logs no such line);
+* `finalized dc host`: the controller of the DC `dc` finalized its join, asking for the CIB of
+  `host` (`do_dc_join_finalize`, "Finalizing join-%d for %d node%s", logged at debug with
+  "(sync'ing from local CIB)" when `host` is `dc`, at notice with "(sync'ing CIB from %s)"
+  otherwise);
 * `applied src ver`: the CIB manager processed a modification, a daemon's request or a
   transaction that `src` broadcast, leaving its CIB at version `ver` (`cib_process_request`,
   "Completed %s operation for section %s: %s (rc=%d, origin=%s/%s/%s, version=%s.%s.%s)", logged
@@ -238,12 +246,16 @@ structure Node where
   all.
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
-daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request) -/
+daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request,
+daemons/controld/controld_join_dc.c:do_dc_join_filter_offer,
+daemons/controld/controld_join_dc.c:do_dc_join_finalize) -/
 inductive Note where
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
   | setDc (dc : NodeId)
   | applied (src : NodeId) (ver : Version)
+  | offered (dc member : NodeId)
+  | finalized (dc host : NodeId)
   deriving BEq, Repr
 
 end PcmkVerif.Model.Cib

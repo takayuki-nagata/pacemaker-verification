@@ -44,6 +44,8 @@ def conv : Obs Request → Obs Nat
   | .replaced s o n => .replaced s o n
   | .notApplied s n o => .notApplied s n o
   | .setDc d => .setDc d
+  | .offered d m => .offered d m
+  | .finalized d h => .finalized d h
   | .partition g => .partition g
   | .merge p => .merge p
   | .crash n => .crash n
@@ -76,6 +78,13 @@ def result (tr : Trace) : String :=
 #guard ((tr.seqs.getD 1 []).map (·.obs)).filter (fun | .applied .. => true | _ => false) ==
   [.applied 1 0 ⟨0, 0, 1⟩, .applied 0 1 ⟨0, 0, 3⟩, .applied 0 2 ⟨0, 1, 0⟩]
 #guard result tr == "accepted"
+-- The DC logs each offer it accepts and each finalization, with the node it syncs from: its
+-- own CIB at both joins (its offer is the first, then ties the second node's).
+#guard ((tr.seqs.getD 0 []).map (·.obs)).filter (fun
+    | .offered .. | .finalized .. => true | _ => false) ==
+  [.offered 0 0, .finalized 0 0, .offered 0 0, .offered 0 1, .finalized 0 0]
+#guard ((tr.seqs.getD 1 []).map (·.obs)).all (fun
+    | .offered .. | .finalized .. => false | _ => true)
 
 /-- The trace with sequence `j` changed by `f`. -/
 def alter (tr : Trace) (j : Nat) (f : List Timed → List Timed) : Trace :=
@@ -103,6 +112,15 @@ def firstApplied (seq : List Timed) : Nat :=
 #guard result { tr with requests := [.patch [(s0, some 2)], reqs.getD 1 (.patch []),
   reqs.getD 2 (.patch [])] } == "rejected"
 #guard result (alter tr 0 fun s => s.filter fun o => o.obs != .setDc 0) == "rejected"
+-- An offer the DC did not log, an offer of the DC's in place of the second node's, and a
+-- second finalization that syncs from the second node, whose offer only ties the DC's: each
+-- is rejected.
+#guard result (alter tr 0 fun s => s.filter fun o => o.obs != .offered 0 1) == "rejected"
+#guard result (alter tr 0 fun s => s.map fun o =>
+  if o.obs == .offered 0 1 then { o with obs := .offered 0 0 } else o) == "rejected"
+#guard result (alter tr 0 fun s =>
+  let i := s.length - 1 - ((s.reverse.findIdx? fun o => o.obs == .finalized 0 0).getD 0)
+  s.modify i fun o => { o with obs := .finalized 0 1 }) == "rejected"
 #guard result (alter tr 2 fun s => s.take 1) == "rejected"
 #guard result (alter tr 2 fun s => s ++ [{ t := 1000, obs := .merge [0, 1] }]) == "rejected"
 -- The times order the steps across nodes: a node cannot apply a request at a time before the
@@ -146,5 +164,29 @@ def tr₂ : Trace := traceOf ((run b₂ (initialDown b₂) script₂ 0).getD [])
 #guard guideComplete tr₂
 def b₀ : Bounds := { tr₂.bounds with reelections := 0 }
 #guard (match search (validatorWith b₀ tr₂) (initialDown b₀) tr₂.start.2 100000 with
+  | .rejected .. => true
+  | _ => false)
+
+/-! ## A DC that offers a join again -/
+
+-- After the script, the second node asks to join again: the DC offers the join to it and to
+-- itself, accepts both offers and finalizes once more, with its own CIB. The trace is accepted
+-- with the offers made again from its bounds (one for each acceptance of an offer),
+-- and rejected without one: no other transition makes the DC accept offers again after it
+-- finalized, with no node starting.
+def script₃ : List Kind :=
+  script ++ [.reoffer 0 1, .offer 0 1, .offer 0 0, .finalize 0, .order 0, .deliver 0, .deliver 1]
+def b₃ : Bounds := { base.bounds with reoffers := 1 }
+def tr₃ : Trace := traceOf ((run b₃ (initialDown b₃) script₃ 0).getD [])
+#guard (run b₃ (initialDown b₃) script₃ 0).isSome
+#guard ((tr₃.seqs.getD 0 []).map (·.obs)).filter (fun
+    | .offered .. | .finalized .. => true | _ => false) ==
+  [.offered 0 0, .finalized 0 0, .offered 0 0, .offered 0 1, .finalized 0 0, .offered 0 1,
+   .offered 0 0, .finalized 0 0]
+#guard tr₃.bounds.reoffers == 5
+#guard result tr₃ == "accepted"
+#guard guideComplete tr₃
+def b₃₀ : Bounds := { tr₃.bounds with reoffers := 0 }
+#guard (match search (validatorWith b₃₀ tr₃) (initialDown b₃₀) tr₃.start.2 100000 with
   | .rejected .. => true
   | _ => false)

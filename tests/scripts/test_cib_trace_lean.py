@@ -28,16 +28,19 @@ def validate(trace: object, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def one_node(version: str = "0.0.1") -> dict[str, Any]:
-    """One node starts with no CIB, takes over as DC, takes its own copy at the join, and
-    forwards and applies a daemon's request of the status section."""
+    """One node starts with no CIB, takes over as DC, accepts its own offer, finalizes the join
+    with its own CIB and takes that copy, and forwards and applies a daemon's request of the
+    status section."""
     key = {"section": "status", "id": 0}
     return {"nodes": 1, "pings": 0,
             "requests": [{"op": "patch", "changes": [{"key": key, "value": 1}]}],
             "sequences": [[
                 {"t": 1, "kind": "set-dc", "dc": 0},
-                {"t": 2, "kind": "replaced", "from": 0, "old": "0.0.0", "new": "0.0.0"},
-                {"t": 3, "kind": "forwarded", "request": 0},
-                {"t": 4, "kind": "applied", "from": 0, "request": 0, "version": version},
+                {"t": 2, "kind": "offered", "dc": 0, "member": 0},
+                {"t": 3, "kind": "finalized", "dc": 0, "host": 0},
+                {"t": 4, "kind": "replaced", "from": 0, "old": "0.0.0", "new": "0.0.0"},
+                {"t": 5, "kind": "forwarded", "request": 0},
+                {"t": 6, "kind": "applied", "from": 0, "request": 0, "version": version},
             ], [{"t": 0, "kind": "boot", "node": 0}]]}
 
 
@@ -60,7 +63,7 @@ class ValidateCib(unittest.TestCase):
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "accepted")
         self.assertTrue(out["replayed"])
-        self.assertEqual((out["observations"], out["consumed"]), (5, 5))
+        self.assertEqual((out["observations"], out["consumed"]), (7, 7))
         self.assertEqual([e["event"] for e in out["events"]],
                          ["boot", "elect", "offer", "finalize", "order", "deliver", "daemon",
                           "order", "deliver"])
@@ -72,12 +75,26 @@ class ValidateCib(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "rejected")
-        self.assertEqual(out["consumed"], 4)
-        self.assertEqual(out["positions"], [3, 1])
+        self.assertEqual(out["consumed"], 6)
+        self.assertEqual(out["positions"], [5, 1])
         self.assertEqual(out["next"][0], {"kind": "applied", "from": 0, "request": 0,
-                                          "version": "0.1.0", "t": 4})
+                                          "version": "0.1.0", "t": 6})
         self.assertIsNone(out["next"][1])
         self.assertIn({"event": "order", "node": 0}, out["enabled"])
+
+    def test_join_observations(self) -> None:
+        # A finalization that syncs from another node, and an offer the trace does not log.
+        trace = one_node()
+        trace["sequences"][0][2]["host"] = 1
+        trace["nodes"] = 2
+        trace["sequences"].insert(1, [])
+        out = json.loads(validate(trace).stdout)
+        self.assertEqual((out["result"], out["consumed"]), ("rejected", 3))
+        self.assertEqual(out["next"][0], {"kind": "finalized", "dc": 0, "host": 1, "t": 3})
+        trace = one_node()
+        del trace["sequences"][0][1]
+        out = json.loads(validate(trace).stdout)
+        self.assertEqual((out["result"], out["consumed"]), ("rejected", 2))
 
     def test_inconclusive(self) -> None:
         result = validate(one_node(), "--max-configs", "2")
@@ -112,7 +129,7 @@ class ValidateCib(unittest.TestCase):
         bad_kind["sequences"][0].append({"t": 9, "kind": "vote"})
         cases.append((bad_kind, "unknown kind vote"))
         backwards = one_node()
-        backwards["sequences"][0][3]["t"] = 0
+        backwards["sequences"][0][5]["t"] = 0
         cases.append((backwards, "sequences: times must not decrease within a sequence"))
         for trace, message in cases:
             with self.subTest(message=message):

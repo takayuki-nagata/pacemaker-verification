@@ -73,6 +73,8 @@ def noteJson : Note → Json
   | .setDc dc => Json.mkObj [("note", "set-dc"), ("dc", toJson dc)]
   | .applied src ver => Json.mkObj [("note", "applied"), ("from", toJson src),
       ("version", versionJson ver)]
+  | .offered dc m => Json.mkObj [("note", "offered"), ("dc", toJson dc), ("member", toJson m)]
+  | .finalized dc h => Json.mkObj [("note", "finalized"), ("dc", toJson dc), ("host", toJson h)]
 
 def actionJson : Action → Json
   | .deliver n d => Json.mkObj [("event", "deliver"), ("node", toJson n),
@@ -91,6 +93,7 @@ def actionJson : Action → Json
   | .demote n => Json.mkObj [("event", "demote"), ("node", toJson n)]
   | .offer d m => Json.mkObj [("event", "offer"), ("dc", toJson d), ("node", toJson m)]
   | .finalize d => Json.mkObj [("event", "finalize"), ("dc", toJson d)]
+  | .reoffer d n => Json.mkObj [("event", "reoffer"), ("dc", toJson d), ("node", toJson n)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
       ("reoffer", toJson r)]
