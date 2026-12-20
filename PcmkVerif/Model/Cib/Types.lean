@@ -78,6 +78,21 @@ def setKey (k : Key) (v : Val) : List (Key × Val) → List (Key × Val)
     else if k.lt k' then (k, v) :: (k', v') :: rest
     else (k', v') :: setKey k v rest
 
+/-- Remove `k` from a sorted content, if it is there.
+
+upstream: none (access to the model's maps) -/
+def eraseKey (k : Key) (content : List (Key × Val)) : List (Key × Val) :=
+  content.filter (·.1 != k)
+
+/-- Apply changes to a content in order: set a key to a value, or (none) remove it.
+
+upstream: none (access to the model's maps) -/
+def applyChanges (content : List (Key × Val)) (changes : List (Key × Option Val)) :
+    List (Key × Val) :=
+  changes.foldl (fun c (k, v) => match v with
+    | some v => setKey k v c
+    | none => eraseKey k c) content
+
 /-- The configuration section of a content: its entries whose keys are not in the status
 section.
 
@@ -88,13 +103,21 @@ def configOf (content : List (Key × Val)) : List (Key × Val) :=
 /-- What a node's CIB manager is asked to do on behalf of a client, broadcast to every node:
 
 * `modify k v`: `cibadmin --modify` of the element `k`, which sets it to `v`;
-* `replace c`: `cibadmin --replace` of the whole CIB with `c`.
+* `replace c`: `cibadmin --replace` of the whole CIB with `c`;
+* `patch changes`: one request of a daemon that sets several elements, or removes them (none),
+  as the controller removes a node's transient attributes (`cib_delete` with `cib_multiple`);
+* `transaction subs`: a daemon's transaction (`cib_commit_transact`) of requests `subs`, each
+  of them a `patch`, as the attribute manager writes the values of an attribute for every
+  node.
 
 upstream: lib/cib/cib_ops.c:cib_process_modify @ Pacemaker-2.1.11
-(and `cib_process_replace`, the operations of the two requests) -/
+(and `cib_process_replace`, `cib_process_delete` and
+daemons/based/based_messages.c:cib_process_commit_transaction, the operations of the requests) -/
 inductive Request where
   | modify (k : Key) (v : Val)
   | replace (c : Cib)
+  | patch (changes : List (Key × Option Val))
+  | transaction (subs : List (List (Key × Option Val)))
   deriving BEq, Hashable, Repr
 
 /-- A message between CIB managers:
@@ -204,14 +227,23 @@ structure Node where
   "Replaced %d.%d.%d with %d.%d.%d from %s");
 * `notApplied src new old`: it refused one as older (line 385, "Replacement %d.%d.%d from
   %s not applied to %d.%d.%d");
-* `setDc dc`: the controller set its DC (`update_dc`, "Set DC to %s").
+* `setDc dc`: the controller set its DC (`update_dc`, "Set DC to %s");
+* `applied src ver`: the CIB manager processed a modification, a daemon's request or a
+  transaction that `src` broadcast, leaving its CIB at version `ver` (`cib_process_request`,
+  "Completed %s operation for section %s: %s (rc=%d, origin=%s/%s/%s, version=%s.%s.%s)", logged
+  at info for every successful update). The CIB manager logs that line for replacements too,
+  and for each request of a transaction (with the version of the working copy after that
+  request): the model
+  notes replacements by `replaced` and `notApplied`, and the requests of a transaction not at
+  all.
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
-daemons/controld/controld_utils.c:update_dc) -/
+daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request) -/
 inductive Note where
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
   | setDc (dc : NodeId)
+  | applied (src : NodeId) (ver : Version)
   deriving BEq, Repr
 
 end PcmkVerif.Model.Cib

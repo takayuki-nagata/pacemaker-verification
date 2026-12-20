@@ -94,6 +94,10 @@ structure Bounds where
   /-- The values a client may set. Empty (as in explorations): each request sets its own
   number, so that the values of different requests differ. -/
   values : List Val := []
+  /-- The requests the daemons may make (`Request.patch` and `Request.transaction`), each
+  entry once, after which it is none: none in explorations. Trace validation lists those of
+  the trace. -/
+  daemon : List (Option Request) := []
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -117,6 +121,7 @@ inductive Action where
   | order (node : NodeId)
   | modify (node : NodeId) (k : Key) (v : Val)
   | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
+  | daemon (node : NodeId) (r : Request)
   | ping (node : NodeId)
   | write (node : NodeId)
   | elect (node : NodeId)
@@ -381,6 +386,7 @@ inductive Kind where
   | order (node : NodeId)
   | modify (node : NodeId) (k : Key) (v : Val)
   | replace (node : NodeId) (k : Key) (v : Val) (adminBump : Bool)
+  | daemon (node : NodeId) (index : Nat)
   | ping (node : NodeId)
   | write (node : NodeId)
   | elect (node : NodeId)
@@ -414,6 +420,9 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let replaces := if s.budget.replaces = 0 then [] else
     running.flatMap fun n => (keys bounds).filter (!·.status) |>.flatMap fun k =>
       values.flatMap fun v => [false, true].map (Kind.replace n k v)
+  let daemons := running.flatMap fun n =>
+    (List.range s.budget.daemon.length).filterMap fun i =>
+      if (s.budget.daemon[i]?.bind id).isSome then some (Kind.daemon n i) else none
   let pings := if s.budget.pings = 0 then [] else
     running.filter (fun n => (s.node n).primary) |>.map .ping
   let writes := running.filter (fun n => (s.node n).dirty) |>.map .write
@@ -437,8 +446,8 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     s.parts.flatMap fun part => (splits part).map (Kind.partition part)
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then some (Kind.merge a b) else none
-  delivers ++ orders ++ modifies ++ replaces ++ pings ++ writes ++ elects ++ demotes ++ offers ++
-    finalizes ++ crashes ++ boots ++ partitions ++ merges
+  delivers ++ orders ++ modifies ++ replaces ++ daemons ++ pings ++ writes ++ elects ++ demotes ++
+    offers ++ finalizes ++ crashes ++ boots ++ partitions ++ merges
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.
@@ -495,6 +504,15 @@ def gen (s : State) : Kind → List (Event × State)
                       budget := { s.budget with replaces := s.budget.replaces - 1 } }
     [({ action := .replace n k v b },
       s.apply n { node := s.node n, sends := [(none, .request (.replace c))] })]
+  | .daemon n i =>
+    match s.budget.daemon[i]?.bind id with
+    | some r =>
+      -- Each entry is made once: it becomes none, keeping the indices of the others.
+      let s := { s with requests := s.requests + 1,
+                        budget := { s.budget with daemon := s.budget.daemon.set i none } }
+      [({ action := .daemon n r },
+        s.apply n { node := s.node n, sends := [(none, .request r)] })]
+    | none => []
   | .ping n =>
     let s := { s with budget := { s.budget with pings := s.budget.pings - 1 } }
     [({ action := .ping n }, s.apply n (pingTimer (s.node n)))]

@@ -55,6 +55,39 @@ def applyModify (c : Cib) (k : Key) (v : Val) : Cib × Bool :=
   if lookup c.content k == some v then (c, false)
   else ({ version := bump c.version (!k.status), content := setKey k v c.content }, !k.status)
 
+/-- Apply a daemon's request of `changes` to a CIB: the new CIB and whether its configuration
+section changed. As for `applyModify`, a request that changes nothing leaves the version; else
+the version is counted once for the whole request.
+
+upstream: lib/cib/cib_utils.c:cib_perform_op @ Pacemaker-2.1.11 (with `cib_process_modify`,
+`cib_process_delete` and `xml_create_patchset`) -/
+def applyPatch (c : Cib) (changes : List (Key × Option Val)) : Cib × Bool :=
+  let content := applyChanges c.content changes
+  if content == c.content then (c, false)
+  else
+    let config := configOf content != configOf c.content
+    ({ version := bump c.version config, content }, config)
+
+/-- Apply a daemon's transaction of requests `subs` to a CIB: the new CIB and whether its
+configuration section changed. Each request is applied to a working copy in turn and counts its
+version there as `applyPatch` does (`cib_perform_op` without a copy, under `cib_transaction`);
+committing the working copy then counts the version once more if any request changed it,
+because the commit finds the changes by comparing the copy with the CIB (it no longer tracks
+them), and the version the requests counted is among them. A transaction whose requests
+change nothing leaves the CIB as it was. (Upstream, that comparison also reports changes of
+the order of attributes and elements that no request made, and counts the version for them;
+the model, which has no order, does not.)
+
+upstream: daemons/based/based_transaction.c:based_commit_transaction @ Pacemaker-2.1.11 (with
+`process_transaction_requests`, lib/cib/cib_utils.c:cib_perform_op, `xml_calculate_changes`
+and `xml_create_patchset`) -/
+def applyTransaction (c : Cib) (subs : List (List (Key × Option Val))) : Cib × Bool :=
+  let w := subs.foldl (fun w ch => (applyPatch w ch).1) c
+  if w == c then (c, false)
+  else
+    let config := configOf w.content != configOf c.content
+    ({ w with version := bump w.version config }, config)
+
 /-- Apply `cibadmin --replace` of the whole CIB with `input`: refused (none) when
 `replaceCheck` finds the input older; else the input, its version counted as a client's
 change when it differs from the existing CIB (the replacement is compared with the existing
@@ -71,15 +104,26 @@ def applyClientReplace (existing input : Cib) : Option Cib :=
 /-- Process a client's request that `src` broadcast: the node applies it to its CIB. Any
 request it processes may change the CIB, so the digest of a running ping no longer counts
 (`ping_modified_since`); a change of the configuration section, or any replacement taken,
-is to be written to disk.
+is to be written to disk. It logs the version it reached (`Note.applied`, the line of
+`cib_process_request`), or what became of a replacement.
 
-upstream: daemons/based/based_callbacks.c:cib_process_command @ Pacemaker-2.1.11 -/
+upstream: daemons/based/based_callbacks.c:cib_process_command @ Pacemaker-2.1.11 (and
+`cib_process_request`, which logs) -/
 def processRequest (n : Node) (src : NodeId) (r : Request) : Out :=
   let n := { n with pingModified := true }
   match r with
   | .modify k v =>
     let (c, config) := applyModify n.cib k v
-    { node := { n with cib := c, dirty := n.dirty || config } }
+    { node := { n with cib := c, dirty := n.dirty || config },
+      notes := [.applied src c.version] }
+  | .patch changes =>
+    let (c, config) := applyPatch n.cib changes
+    { node := { n with cib := c, dirty := n.dirty || config },
+      notes := [.applied src c.version] }
+  | .transaction subs =>
+    let (c, config) := applyTransaction n.cib subs
+    { node := { n with cib := c, dirty := n.dirty || config },
+      notes := [.applied src c.version] }
   | .replace input =>
     match applyClientReplace n.cib input with
     | none =>

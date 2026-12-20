@@ -341,8 +341,9 @@ XPath.
 Modeled as well, and explored within bounds below, with no tested claim yet
 (`PcmkVerif.Model.Cib.Types`, `Node` and `Cluster`): the copies of the CIB that the CIB managers of a cluster keep alike, as a
 transition system to be explored. Each node applies every client's change (`cibadmin
---modify`, `--replace`) itself, in the order corosync delivers it, and counts its own
-version; the DC's join collects the nodes' versions and has the node with the best one
+--modify`, `--replace`, and a daemon's request or transaction that sets or removes several
+elements, which explorations do not use) itself, in the order corosync delivers it, and counts its
+own version; the DC's join collects the nodes' versions and has the node with the best one
 send its CIB to all (`sync_our_cib`); the primary requests digests and sends its CIB to a
 node whose digest differs; a node writes its CIB to disk in a later step and starts again
 from disk, without the status section. The content of a CIB is abstracted to a map from
@@ -408,9 +409,10 @@ outside corosync's order.
   model gives no answer (`patchVersionCheck_overflow`), because the C code computes
   `num_updates + 1` in a signed `int` on every check;
 - of the steps of the model of the copies, in its arithmetic, which does not overflow (so
-  not at `INT_MAX`, `findings/F-0011.md`): `cibadmin --modify` and `--replace` leave a node's
-  CIB as it was or raise its version lexicographically (`applyModify_version`,
-  `applyClientReplace_version`), and a copy of a CIB that
+  not at `INT_MAX`, `findings/F-0011.md`): `cibadmin --modify` and `--replace`, and a daemon's
+  request or transaction, leave a node's CIB as it was or raise its version lexicographically
+  (`applyModify_version`, `applyClientReplace_version`, `applyPatch_version`,
+  `applyTransaction_version`), and a copy of a CIB that
   replaces a node's is taken, with its own version and content, exactly when the check of
   `cib_process_replace` finds it no older (`processCopy_cib`);
 - of the checks that the explorations of the copies are to make

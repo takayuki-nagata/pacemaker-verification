@@ -25,6 +25,37 @@ def v (a e n : Int) : Version := ⟨a, e, n⟩
 #guard setKey k0 1 (setKey s0 2 []) == [(k0, 1), (s0, 2)]
 #guard setKey ⟨false, 1⟩ 3 (setKey k0 1 []) == [(k0, 1), (⟨false, 1⟩, 3)]
 
+-- A daemon's request: counted once however many elements it sets or removes, as a
+-- change of the configuration when that section changed; one that changes nothing (setting
+-- the values the elements have, removing what is not there) leaves the version.
+def s1 : Key := ⟨true, 1⟩
+#guard applyPatch { version := v 0 1 4 } [(s0, some 1), (s1, some 2)] ==
+  ({ version := v 0 1 5, content := [(s0, 1), (s1, 2)] }, false)
+#guard applyPatch { version := v 0 1 4, content := [(s0, 1), (s1, 2)] } [(s0, none), (s1, some 2)] ==
+  ({ version := v 0 1 5, content := [(s1, 2)] }, false)
+#guard applyPatch { version := v 0 1 4, content := [(s1, 2)] } [(s0, none), (s1, some 2)] ==
+  ({ version := v 0 1 4, content := [(s1, 2)] }, false)
+#guard applyPatch { version := v 0 1 4 } [(k0, some 1), (s0, some 1)] ==
+  ({ version := v 0 2 0, content := [(k0, 1), (s0, 1)] }, true)
+-- A transaction counts each request that changes the working copy, then once more for the
+-- commit; one whose requests change nothing leaves the version.
+#guard applyTransaction { version := v 0 1 4 } [[(s0, some 1)]] ==
+  ({ version := v 0 1 6, content := [(s0, 1)] }, false)
+#guard applyTransaction { version := v 0 1 4 } [[(s0, some 1)], [(s1, some 2)]] ==
+  ({ version := v 0 1 7, content := [(s0, 1), (s1, 2)] }, false)
+#guard applyTransaction { version := v 0 1 4, content := [(s0, 1)] } [[(s0, some 1)], [(s1, none)]] ==
+  ({ version := v 0 1 4, content := [(s0, 1)] }, false)
+#guard applyTransaction { version := v 0 1 4, content := [(s0, 1)] } [[(s0, some 1)], [(s1, some 2)]] ==
+  ({ version := v 0 1 6, content := [(s0, 1), (s1, 2)] }, false)
+#guard applyTransaction { version := v 0 1 4 } [[(k0, some 1)]] ==
+  ({ version := v 0 3 0, content := [(k0, 1)] }, true)
+-- A node applies a daemon's request or transaction broadcast to it and logs the version it
+-- reached.
+#guard (processRequest { cib := { version := v 0 1 4 }, disk := { version := v 0 1 4 } } 2
+  (.patch [(s0, some 1)])).notes == [.applied 2 (v 0 1 5)]
+#guard (processRequest { cib := { version := v 0 1 4 }, disk := { version := v 0 1 4 } } 2
+  (.transaction [[(s0, some 1)]])).notes == [.applied 2 (v 0 1 6)]
+
 -- A client's replacement: refused when older, counted when it changes the CIB.
 #guard applyClientReplace { version := v 0 3 0 } { version := v 0 2 9, content := [(k0, 1)] } == none
 #guard applyClientReplace { version := v 0 3 0 } { version := v 0 3 0, content := [(k0, 1)] } ==
@@ -398,3 +429,23 @@ def restartedDc : State :=
 #guard (cibOf restartedDc 1) == { version := v 0 2 0, content := [(k0, 1)] }
 #guard (cibOf restartedDc 2) == cibOf restartedDc 1
 #guard restartedDc.settled && settledB b restartedDc && !agreementB b restartedDc
+
+/-! ## A daemon's requests -/
+
+-- A request the bounds list is made once, by any running node, and every node applies it.
+def bd : Bounds := { nodes := 2, daemon := [some (.transaction [[(s0, some 1)]])] }
+def d₀ : State := initial bd
+#guard (kinds bd d₀).contains (.daemon 0 0) && (kinds bd d₀).contains (.daemon 1 0)
+def d₁ : State := ((gen d₀ (.daemon 1 0)).head?.map (·.2)).get!
+#guard !(kinds bd d₁).any (fun | .daemon .. => true | _ => false)
+#guard d₁.budget.daemon == [none]
+def settleD (s : State) : Nat → State
+  | 0 => s
+  | fuel + 1 =>
+    match (kinds bd s).find? (fun | .deliver _ | .order _ => true | _ => false) with
+    | some k => match (gen s k).head? with
+      | some (_, t) => settleD t fuel
+      | none => s
+    | none => s
+#guard ((settleD d₁ 10).node 0).cib.version == v 0 1 2 &&
+  ((settleD d₁ 10).node 1).cib.version == v 0 1 2

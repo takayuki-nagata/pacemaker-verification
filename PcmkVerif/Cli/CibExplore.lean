@@ -41,9 +41,15 @@ def cibJson (c : Cib) : Json :=
     ("content", Json.arr (c.content.map fun (k, v) =>
       Json.mkObj [("key", keyJson k), ("value", toJson v)]).toArray)]
 
+def changesJson (cs : List (Key × Option Val)) : Json :=
+  Json.arr (cs.map fun (k, v) => Json.mkObj [("key", keyJson k), ("value", toJson v)]).toArray
+
 def requestJson : Request → Json
   | .modify k v => Json.mkObj [("op", "modify"), ("key", keyJson k), ("value", toJson v)]
   | .replace c => Json.mkObj [("op", "replace"), ("cib", cibJson c)]
+  | .patch cs => Json.mkObj [("op", "patch"), ("changes", changesJson cs)]
+  | .transaction subs => Json.mkObj [("op", "transaction"),
+      ("requests", Json.arr (subs.map changesJson).toArray)]
 
 def msgJson : Msg → Json
   | .request r => Json.mkObj [("task", "request"), ("request", requestJson r)]
@@ -65,6 +71,8 @@ def noteJson : Note → Json
   | .notApplied src new old => Json.mkObj [("note", "not-applied"), ("from", toJson src),
       ("new", versionJson new), ("old", versionJson old)]
   | .setDc dc => Json.mkObj [("note", "set-dc"), ("dc", toJson dc)]
+  | .applied src ver => Json.mkObj [("note", "applied"), ("from", toJson src),
+      ("version", versionJson ver)]
 
 def actionJson : Action → Json
   | .deliver n d => Json.mkObj [("event", "deliver"), ("node", toJson n),
@@ -74,6 +82,8 @@ def actionJson : Action → Json
       ("value", toJson v)]
   | .replace n k v b => Json.mkObj [("event", "replace"), ("node", toJson n),
       ("key", keyJson k), ("value", toJson v), ("admin_epoch_bump", toJson b)]
+  | .daemon n r => Json.mkObj [("event", "daemon"), ("node", toJson n),
+      ("request", requestJson r)]
   | .ping n => Json.mkObj [("event", "ping"), ("node", toJson n)]
   | .write n => Json.mkObj [("event", "write"), ("node", toJson n)]
   | .elect n => Json.mkObj [("event", "elect"), ("node", toJson n)]

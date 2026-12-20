@@ -193,6 +193,57 @@ theorem applyModify_version (c : Cib) (k : Key) (v : Val) :
   · right
     cases k.status <;> simp [bump, Version.LexLt] <;> omega
 
+/-- A daemon's request never lowers the version of a node's CIB either: it leaves the CIB as
+it was, or raises the version lexicographically (in the model's arithmetic, as above). -/
+theorem applyPatch_version (c : Cib) (changes : List (Key × Option Val)) :
+    (applyPatch c changes).1 = c ∨
+      Version.LexLt c.version (applyPatch c changes).1.version := by
+  unfold applyPatch
+  by_cases h : (applyChanges c.content changes == c.content) = true
+  · simp [h]
+  · right
+    simp only [h]
+    cases configOf (applyChanges c.content changes) != configOf c.content <;>
+      simp [bump, Version.LexLt] <;> omega
+
+/-- The lexicographic order on versions is transitive. -/
+theorem Version.LexLt.trans {a b c : Version} (h₁ : Version.LexLt a b)
+    (h₂ : Version.LexLt b c) : Version.LexLt a c := by
+  unfold Version.LexLt at *
+  omega
+
+/-- The requests of a transaction, applied in turn to the working copy, never lower its
+version. -/
+theorem foldPatch_version (subs : List (List (Key × Option Val))) :
+    ∀ c : Cib, subs.foldl (fun w ch => (applyPatch w ch).1) c = c ∨
+      Version.LexLt c.version (subs.foldl (fun w ch => (applyPatch w ch).1) c).version := by
+  induction subs with
+  | nil => intro c; exact Or.inl rfl
+  | cons ch rest ih =>
+    intro c
+    simp only [List.foldl_cons]
+    rcases applyPatch_version c ch with h | h
+    · rw [h]; exact ih c
+    · rcases ih (applyPatch c ch).1 with h' | h'
+      · right; rw [h']; exact h
+      · exact Or.inr (Version.LexLt.trans h h')
+
+/-- Nor does a daemon's transaction: it leaves the CIB as it was, or raises the version
+lexicographically (in the model's arithmetic, as above). -/
+theorem applyTransaction_version (c : Cib) (subs : List (List (Key × Option Val))) :
+    (applyTransaction c subs).1 = c ∨
+      Version.LexLt c.version (applyTransaction c subs).1.version := by
+  unfold applyTransaction
+  by_cases h : (subs.foldl (fun w ch => (applyPatch w ch).1) c == c) = true
+  · simp [h]
+  · right
+    simp only [h]
+    have hb : ∀ (v : Version) (b : Bool), Version.LexLt v (bump v b) := by
+      intro v b; cases b <;> simp [bump, Version.LexLt] <;> omega
+    rcases foldPatch_version subs c with h' | h'
+    · rw [h'] at h; simp at h
+    · exact Version.LexLt.trans h' (hb _ _)
+
 /-- What `replaceCheck` taking a replacement says of the versions: the replacement's is
 lexicographically no lower. -/
 theorem replaceCheck_ok_le (e i : Version) (h : replaceCheck e i = .ok) :
