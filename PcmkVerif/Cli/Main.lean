@@ -8,6 +8,7 @@ import PcmkVerif.Cli.Attrd
 import PcmkVerif.Cli.CibExplore
 import PcmkVerif.Cli.Validate
 import PcmkVerif.Cli.AttrdTrace
+import PcmkVerif.Cli.CibTrace
 
 /-!
 # `pcmk-model`
@@ -33,7 +34,7 @@ def version : String := "pcmk-model 0.1.0 (models " ++ PcmkVerif.Model.upstreamT
 def models : List (String × Explore.Model) := [("attrd", Attrd.model), ("cib", CibExplore.model)]
 
 /-- The models that `pcmk-model validate` knows. -/
-def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model)]
+def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model), ("cib", CibTrace.model)]
 
 /-- The operations of the requests. -/
 def runOp (op : String) (input : Lean.Json) : Handler Lean.Json :=

@@ -4,6 +4,7 @@ import PcmkVerif.Model.Cib.Types
 import PcmkVerif.Model.Cib.Node
 import PcmkVerif.Model.Cib.Cluster
 import PcmkVerif.Model.Cib.Properties
+import PcmkVerif.Model.Cib.Trace
 
 /-!
 # The CIB manager (`pacemaker-based`)

@@ -7,7 +7,7 @@ import Lean.Data.Json
     pcmk-model validate --model M [--max-configs N]  < trace.json
 
 checks whether the trace on standard input (a JSON object, whose form the model defines: for
-attrd, `PcmkVerif.Cli.AttrdTrace`) is made by a run of the model `M`, and prints one JSON
+attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`) is made by a run of the model `M`, and prints one JSON
 object:
 
     {"model": M, "max_configs": N,

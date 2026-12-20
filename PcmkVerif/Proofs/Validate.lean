@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import PcmkVerif.Model.Validate
 import PcmkVerif.Model.Attrd.Trace
+import PcmkVerif.Model.Cib.Trace
 
 /-!
 # The replay of a witness is sound
@@ -9,7 +10,8 @@ import PcmkVerif.Model.Attrd.Trace
 monitor accepts (`Accepted`): every transition is one of the system's (`Validator.next`),
 the monitor allows it, and the monitor is done at the end. For the attribute manager, the
 system is the cluster within the trace's bounds (`Attrd.next`), so an accepted trace is one
-that a run of the model makes, as the monitor (`Attrd.validator`) reads the trace.
+that a run of the model makes, as the monitor (`Attrd.validator`) reads the trace; likewise
+for the CIB managers (`Cib.next`, `Cib.validator`).
 -/
 
 namespace PcmkVerif.Proofs.Validate
@@ -118,3 +120,26 @@ theorem checkWitness_accepts (tr : Trace) (w : List (Move Kind))
   checkWitness_sound (validator tr) (enabled_mem tr.bounds) w _ _ h
 
 end PcmkVerif.Proofs.Attrd
+
+namespace PcmkVerif.Proofs.Cib
+
+open PcmkVerif.Model.Validate PcmkVerif.Model.Cib PcmkVerif.Proofs.Validate
+
+/-- The transitions the validator of a trace of the CIB managers replays are those of the
+cluster within the trace's bounds. -/
+theorem validator_next (tr : Trace) (s : State) : (validator tr).next s = next tr.bounds s := rfl
+
+/-- Every kind that `enabled` accepts is one of the cluster's. -/
+theorem enabled_mem (b : Bounds) (s : State) (k : Kind) (h : enabled b s k = true) :
+    k ∈ kinds b s := of_decide_eq_true h
+
+/-- A trace of the CIB managers that the replay accepts with a witness is made by a run of the
+model from every node down with an empty CIB, within the trace's bounds: each move is a
+transition of `next tr.bounds` (by `validator_next`) whose observations the monitor consumed
+in order, and at the end the whole trace is consumed. -/
+theorem checkWitness_accepts (tr : Trace) (w : List (Move Kind))
+    (h : checkWitness (validator tr) tr.start.1 tr.start.2 w = true) :
+    Accepted (validator tr) tr.start.1 tr.start.2 :=
+  checkWitness_sound (validator tr) (enabled_mem tr.bounds) w _ _ h
+
+end PcmkVerif.Proofs.Cib

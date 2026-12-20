@@ -169,6 +169,18 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
+The CIB managers have a validator too (`PcmkVerif.Model.Cib.Trace`, `pcmk-model validate
+--model cib`), with no tested claim yet: no reducer of the test bed's runs feeds it. A trace
+of them lists every update the daemons made as a request of the model (a daemon's request or
+transaction of the elements it set or removed, with numbers standing for their contents), and
+the observations are each node's sending and processing of every update with the version its
+CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
+and the faults. The same holds as above: an accepted trace is a run of the model, replayed
+(`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
+chooses the keys and values the requests set. A commit of a transaction that counts the
+version for changes of the order of elements alone, which the model leaves out
+(`applyTransaction`), makes a trace rejected.
+
 ## What is checked
 
 The multi-node test bed (`testbed/`, described in `testbed/README.md`) runs Pacemaker

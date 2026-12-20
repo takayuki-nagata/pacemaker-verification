@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of trace validation of the CIB managers (PcmkVerif.Model.Cib.Trace) and of
+`pcmk-model validate --model cib`. tests/lean/CibTraceCheck.lean checks the validator with
+`#guard` on a trace made from a run of the model and on altered copies, which this runs through
+lake; the command line runs as the built pcmk-model."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
+
+
+def lake(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["lake", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def validate(trace: object, *args: str) -> subprocess.CompletedProcess[str]:
+    text = trace if isinstance(trace, str) else json.dumps(trace)
+    return subprocess.run([str(MODEL), "validate", "--model", "cib", *args], cwd=ROOT, input=text,
+                          capture_output=True, text=True, check=False)
+
+
+def one_node(version: str = "0.0.1") -> dict[str, Any]:
+    """One node starts with no CIB, takes over as DC, takes its own copy at the join, and
+    forwards and applies a daemon's request of the status section."""
+    key = {"section": "status", "id": 0}
+    return {"nodes": 1, "pings": 0,
+            "requests": [{"op": "patch", "changes": [{"key": key, "value": 1}]}],
+            "sequences": [[
+                {"t": 1, "kind": "set-dc", "dc": 0},
+                {"t": 2, "kind": "replaced", "from": 0, "old": "0.0.0", "new": "0.0.0"},
+                {"t": 3, "kind": "forwarded", "request": 0},
+                {"t": 4, "kind": "applied", "from": 0, "request": 0, "version": version},
+            ], [{"t": 0, "kind": "boot", "node": 0}]]}
+
+
+@unittest.skipUnless(shutil.which("lake"), "lake is not on PATH")
+class ValidateCib(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        built = lake("build", "pcmk-model")
+        if built.returncode != 0:
+            raise AssertionError(f"lake build failed:\n{built.stdout}{built.stderr}")
+
+    def test_guards(self) -> None:
+        result = lake("env", "lean", "tests/lean/CibTraceCheck.lean")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_accepted(self) -> None:
+        result = validate(one_node())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual(out["result"], "accepted")
+        self.assertTrue(out["replayed"])
+        self.assertEqual((out["observations"], out["consumed"]), (5, 5))
+        self.assertEqual([e["event"] for e in out["events"]],
+                         ["boot", "elect", "offer", "finalize", "order", "deliver", "daemon",
+                          "order", "deliver"])
+        self.assertEqual(out["witness"][0], {"kind": {"event": "boot", "node": 0, "part": [],
+                                                      "reoffer": True}, "index": 0})
+
+    def test_rejected(self) -> None:
+        result = validate(one_node("0.1.0"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual(out["result"], "rejected")
+        self.assertEqual(out["consumed"], 4)
+        self.assertEqual(out["positions"], [3, 1])
+        self.assertEqual(out["next"][0], {"kind": "applied", "from": 0, "request": 0,
+                                          "version": "0.1.0", "t": 4})
+        self.assertIsNone(out["next"][1])
+        self.assertIn({"event": "order", "node": 0}, out["enabled"])
+
+    def test_inconclusive(self) -> None:
+        result = validate(one_node(), "--max-configs", "2")
+        out = json.loads(result.stdout)
+        self.assertEqual(out["result"], "inconclusive")
+        self.assertEqual(out["configs"], 2)
+
+    def test_transaction_and_removal(self) -> None:
+        trace = one_node("0.0.2")
+        key = {"section": "status", "id": 0}
+        trace["requests"] = [{"op": "transaction", "requests": [
+            [{"key": key, "value": 1}], [{"key": {"section": "configuration", "id": 0},
+                                          "value": None}]]}]
+        out = json.loads(validate(trace).stdout)
+        self.assertEqual(out["result"], "accepted")
+
+    def test_bad_traces(self) -> None:
+        cases: list[tuple[object, str]] = [
+            ("[]", "the trace must be a JSON object"),
+            ({**one_node(), "sequences": [[]]}, "sequences: one per node and the driver's"),
+            ({**one_node(), "requests": [{"op": "drop"}]}, "request: unknown op drop"),
+            ({**one_node(), "requests": [{"op": "patch", "changes": [
+                {"key": {"section": "nodes", "id": 0}, "value": 1}]}]},
+             "key: unknown section nodes"),
+            ({**one_node(), "requests": [{"op": "patch", "changes": [
+                {"key": {"section": "status", "id": 0}}]}]}, "change: missing value"),
+            ({**one_node(), "requests": []}, "request 0 is not in the trace's requests"),
+        ]
+        bad_version = one_node("1.2")
+        cases.append((bad_version, "version: 1.2 is not admin_epoch.epoch.num_updates"))
+        bad_kind = one_node()
+        bad_kind["sequences"][0].append({"t": 9, "kind": "vote"})
+        cases.append((bad_kind, "unknown kind vote"))
+        backwards = one_node()
+        backwards["sequences"][0][3]["t"] = 0
+        cases.append((backwards, "sequences: times must not decrease within a sequence"))
+        for trace, message in cases:
+            with self.subTest(message=message):
+                result = validate(trace)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_every_kind_is_parsed(self) -> None:
+        trace = one_node()
+        trace["nodes"] = 2
+        trace["sequences"] = [trace["sequences"][0], [], [
+            {"t": 0, "kind": "boot", "node": 0},
+            {"t": 5, "kind": "partition", "groups": [[0], [1]]},
+            {"t": 6, "kind": "merge", "part": [0, 1]},
+            {"t": 7, "kind": "crash", "node": 1}]]
+        trace["sequences"][0].append({"t": 8, "kind": "not-applied", "from": 1, "new": "0.0.0",
+                                      "old": "0.0.1"})
+        result = validate(trace)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "rejected")
