@@ -334,33 +334,36 @@ XPath, and how the CIB manager uses these checks among nodes.
 
 **Specified** (`PcmkVerif.Spec.Cib`, from *Pacemaker Explained*, "CIB Properties": "the
 cluster asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to
-replace the configuration on all the nodes"). Our reading, which the maintainer approved on
-the strength of its explanation (see "Who checks what"): versions are ordered
-lexicographically in that order, and the check of a replacement, by version alone, takes
-every higher version and refuses every lower one. The documentation says nothing of the
-same version, and neither does the specification.
+replace the configuration on all the nodes"; the fields are nonnegative integers, "32-bit
+nonnegative integer value (0 to 2,147,483,647)" by "Configuration Value Types"). Our
+reading, which the maintainer approved on the strength of its explanation (see "Who checks
+what"): versions are ordered lexicographically in that order, and between valid versions
+(every field in that range) the check of a replacement, by version alone, takes every
+higher version and refuses every lower one. The documentation says nothing of the same
+version, nor of what happens with fields beyond the range, and neither does the
+specification.
 
 **Proved** (`PcmkVerif.Proofs.Cib`):
 
 - `replaceCheck_spec`: the comparison of `cib_process_replace` satisfies the specification
   (`PcmkVerif.Spec.IsReplaceCheck`);
 - `processReplace_spec`: so does the whole check, from the attributes written in decimal,
-  for replacements without a digest, when every field of both versions lies within a C
-  `int`. Beyond it the model follows the C code and disagrees with the specification: a
-  field above `INT_MAX` reads as -1, so that a node at (0, 0, 0) refuses a replacement at
-  (0, 2147483648, 0). This is not proved but tested: the differential tests include such
-  cases, and Pacemaker agrees with the model on them;
+  for replacements without a digest (the documented range of a field is that of a C `int`
+  from 0 up);
 - beyond the documentation: a replacement with the same version is applied
-  (`replaceCheck_same`); when `num_updates` of the current version is not `INT_MAX`, a
-  patchset passes the version check exactly when its version of deletions is the current
-  version and some field of its version of additions is greater than that of deletions
-  (`patchVersionCheck_ok_iff`). The current version reads absent and negative fields as 0,
-  an absent version of deletions is the current version, and an absent version of
-  additions is the current version with `num_updates` one higher. This is not the
-  lexicographic order: a patchset that lowers `epoch` from 5 to 4 and raises `num_updates`
-  passes. When `num_updates` is `INT_MAX` the model gives no answer
-  (`patchVersionCheck_overflow`), because the C code computes `num_updates + 1` in a
-  signed `int` on every check.
+  (`replaceCheck_same`); a field beyond the documented range reads as -1, so that a node
+  at (0, 0, 0) refuses a replacement at (0, 2147483648, 0) and a node at (0, 2147483648,
+  0) takes one at (0, 0, 5) (`processReplace_beyond_range`; the differential tests include
+  such fields, and Pacemaker agrees with the model on them); when `num_updates` of the
+  current version is not `INT_MAX`, a patchset passes the version check exactly when its
+  version of deletions is the current version and some field of its version of additions
+  is greater than that of deletions (`patchVersionCheck_ok_iff`). The current version
+  reads absent and negative fields as 0, an absent version of deletions is the current
+  version, and an absent version of additions is the current version with `num_updates`
+  one higher. This is not the lexicographic order: a patchset that lowers `epoch` from 5
+  to 4 and raises `num_updates` passes. When `num_updates` is `INT_MAX` the model gives no
+  answer (`patchVersionCheck_overflow`), because the C code computes `num_updates + 1` in
+  a signed `int` on every check.
 
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with
 Pacemaker 2.1.11's libcrmcommon and libcib; campaign `C-0081`): with `--seed 0 --count

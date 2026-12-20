@@ -9,7 +9,7 @@ reviewed it. It is developed with AI coding agents (see "How this project is mad
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
 tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epoch`,
-`num_updates`) is modeled, specified, proved for fields within a C `int` and tested; the
+`num_updates`) is modeled, specified, proved and tested; the
 version check of a patchset is modeled and tested, with proved properties beyond the
 documentation. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
 small bounds, and tested by validating the traces of test bed runs. The cluster's daemons

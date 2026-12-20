@@ -30,13 +30,14 @@
     {
       "id": "cib/proofs",
       "kind": "proof",
-      "description": "the replacement check satisfies the documented reading of the highest version for fields within a C int, and what the check of a patchset's version accepts",
+      "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, and what the check of a patchset's version accepts",
       "upstream": [],
       "goal": {
         "theorems": [
           "PcmkVerif.Proofs.replaceCheck_spec",
           "PcmkVerif.Proofs.processReplace_spec",
           "PcmkVerif.Proofs.replaceCheck_same",
+          "PcmkVerif.Proofs.processReplace_beyond_range",
           "PcmkVerif.Proofs.patchVersionCheck_ok_iff",
           "PcmkVerif.Proofs.patchVersionCheck_overflow"
         ]

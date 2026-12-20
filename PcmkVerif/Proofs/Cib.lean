@@ -8,11 +8,11 @@ import PcmkVerif.Proofs.Score
 
 The version comparison of `cib_process_replace` (`replaceCheck`,
 `PcmkVerif.Model.Cib.Version`) satisfies `PcmkVerif.Spec.IsReplaceCheck`, and so does the
-whole check on version attributes written in decimal within the range of a C `int` (beyond
-it the model follows the C code and disagrees with the specification: see `InIntRange`). The
-other sections state facts about the model that the documentation does not cover: a
-replacement with the same version is applied, and what the check of a patchset's version
-accepts.
+whole check on version attributes written in decimal (`processReplace_spec`): the
+documented range of a version's fields is that of a C `int` from 0 up. The other sections
+state facts about the model that the documentation does not cover: a replacement with the
+same version is applied, a field beyond the documented range reads as -1, and what the
+check of a patchset's version accepts.
 -/
 
 namespace PcmkVerif.Proofs
@@ -31,11 +31,10 @@ def replaceAccepts (current replacement : Spec.CibVersion) : Bool :=
 /-! ## Replacing the whole CIB -/
 
 /-- The comparison of `cib_process_replace`, applied to the versions of the specification as
-integers, satisfies the specification. This is about the comparison alone: Pacemaker holds
-the fields as C `int`s and reads one beyond `INT_MAX` as -1 (see `InIntRange`), and
+integers, satisfies the specification. This is about the comparison alone;
 `processReplace_spec` states the check on attributes. -/
 theorem replaceCheck_spec : Spec.IsReplaceCheck replaceAccepts := by
-  constructor <;> intro c r h <;> simp only [Spec.CibVersion.Lt] at h <;>
+  constructor <;> intro c r _ _ h <;> simp only [Spec.CibVersion.Lt] at h <;>
     rcases h with h | ⟨h1, h2⟩ | ⟨h1, h2, h3⟩ <;>
     simp only [replaceAccepts, replaceCheck, ofSpecVersion, Int.ofNat_lt, gt_iff_lt] <;>
     simp_all <;> omega
@@ -58,34 +57,39 @@ theorem elementValueInt_toString (n : Nat) (hn : (n : Int) ≤ intMax) (d : Int)
   have hlo : intMin ≤ (n : Int) := by simp only [intMin]; omega
   simp [hlo, hn]
 
-/-- Every field of a version lies within the range of a C `int`.
+/-- The documented largest nonnegative integer is `INT_MAX`. -/
+theorem nonnegativeIntegerMax_eq : (Spec.nonnegativeIntegerMax : Int) = intMax := rfl
 
-Beyond it, the model and the specification disagree, and the model follows the C code:
-`crm_element_value_int` reads a field above `INT_MAX` as -1, so that a replacement at
-(0, 2147483648, 0) is refused by a node at (0, 0, 0), although the documentation allows any
-nonnegative integer and the specification asks for it to be taken. -/
-def InIntRange (v : Spec.CibVersion) : Prop :=
-  (v.adminEpoch : Int) ≤ intMax ∧ (v.epoch : Int) ≤ intMax ∧ (v.numUpdates : Int) ≤ intMax
-
-/-- On attributes written in decimal within the range of a C `int`, the whole check of
+/-- On the attributes of valid versions written in decimal, the whole check of
 `cib_process_replace` is `replaceAccepts`. -/
-theorem processReplace_attrsOf (c r : Spec.CibVersion) (hc : InIntRange c)
-    (hr : InIntRange r) : processReplace (attrsOf c) (attrsOf r) = replaceAccepts c r := by
+theorem processReplace_attrsOf (c r : Spec.CibVersion) (hc : c.Valid) (hr : r.Valid) :
+    processReplace (attrsOf c) (attrsOf r) = replaceAccepts c r := by
   obtain ⟨hc1, hc2, hc3⟩ := hc
   obtain ⟨hr1, hr2, hr3⟩ := hr
+  have b : ∀ n : Nat, n ≤ Spec.nonnegativeIntegerMax → (n : Int) ≤ intMax := fun n h => by
+    rw [← nonnegativeIntegerMax_eq]; exact Int.ofNat_le.mpr h
   simp only [processReplace, versionDetails, readVersionInto, attrsOf, replaceAccepts,
-    ofSpecVersion, elementValueInt_toString _ hc1, elementValueInt_toString _ hc2,
-    elementValueInt_toString _ hc3, elementValueInt_toString _ hr1,
-    elementValueInt_toString _ hr2, elementValueInt_toString _ hr3]
+    ofSpecVersion, elementValueInt_toString _ (b _ hc1), elementValueInt_toString _ (b _ hc2),
+    elementValueInt_toString _ (b _ hc3), elementValueInt_toString _ (b _ hr1),
+    elementValueInt_toString _ (b _ hr2), elementValueInt_toString _ (b _ hr3)]
 
 /-- The check of `cib_process_replace` on version attributes in decimal satisfies the
-specification, for versions within the range of a C `int` and replacements without a digest
-(the model leaves digests out). -/
-theorem processReplace_spec (c r : Spec.CibVersion) (hc : InIntRange c) (hr : InIntRange r) :
-    (Spec.CibVersion.Lt c r → processReplace (attrsOf c) (attrsOf r) = true) ∧
-    (Spec.CibVersion.Lt r c → processReplace (attrsOf c) (attrsOf r) = false) := by
-  rw [processReplace_attrsOf c r hc hr]
-  exact ⟨replaceCheck_spec.higher c r, replaceCheck_spec.lower c r⟩
+specification, for replacements without a digest (the model leaves digests out). -/
+theorem processReplace_spec :
+    Spec.IsReplaceCheck (fun c r => processReplace (attrsOf c) (attrsOf r)) := by
+  constructor
+  · intro c r hc hr h
+    rw [processReplace_attrsOf c r hc hr]; exact replaceCheck_spec.higher c r hc hr h
+  · intro c r hc hr h
+    rw [processReplace_attrsOf c r hc hr]; exact replaceCheck_spec.lower c r hc hr h
+
+/-- Beyond the documented range (where the specification states nothing), a field reads as
+-1: a node at (0, 0, 0) refuses a replacement at (0, 2147483648, 0) as older, and a node at
+(0, 2147483648, 0) takes one at (0, 0, 5). -/
+theorem processReplace_beyond_range :
+    processReplace (attrsOf ⟨0, 0, 0⟩) (attrsOf ⟨0, 2147483648, 0⟩) = false ∧
+    processReplace (attrsOf ⟨0, 2147483648, 0⟩) (attrsOf ⟨0, 0, 5⟩) = true := by
+  decide
 
 /-! ## Checking the version of a patchset -/
 
