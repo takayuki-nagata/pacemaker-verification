@@ -91,7 +91,11 @@ Pacemaker is configured with:
 - a clone `c1` of `Probe`.
 
 A scenario may override the cluster properties the driver sets (`PROPERTIES` in
-`testbed/run.py`, for example `stonith-enabled`) with its `properties`.
+`testbed/run.py`, for example `stonith-enabled`) with its `properties`. `cib-partitions`
+disables fencing that way: random commands that change the CIB's status and configuration, under
+two partitions, a delay and a kill of the attribute manager, without a node that restarts,
+as the validation of its runs against the model of the CIB managers (below) needs. Without
+fencing, both sides of a partition go on by themselves, so the check `exclusive` can fail.
 
 ## Faults
 
@@ -474,8 +478,8 @@ shows in `attrd_cib.c`.
 ## Validating a run against the model
 
 `testbed/validate.py RUN_DIR...` checks that the model of the attribute manager
-(`PcmkVerif.Model.Attrd`) has each run's trace among its behaviours. `reduce_attrd.py`
-turns `events.jsonl` into the trace of what the attribute managers logged (`trace.json` in
+(`PcmkVerif.Model.Attrd`, the default `--model attrd`) has each run's trace among its
+behaviours. `reduce_attrd.py` turns `events.jsonl` into the trace of what the attribute managers logged (`trace.json` in
 the run's directory): per node, in log order, the values it set or kept, the messages it
 queued for its process group and those it received (with their kind, which the sender's line
 of each shows), the requests it processed, its peers and its writer, its clients' updates and acknowledgements, the clients
@@ -496,8 +500,18 @@ more, across nodes; it accepts only with a run of the model that a replay checke
 `--campaign` the runs are recorded as a `trace` campaign (coverage/README.md). A rejected
 run is either a finding or an error of the model (`trace/corpus/`).
 
-To triage a run, `uv run --locked --group dev python scripts/spacetime.py RUN_DIR` draws it
-as a space-time diagram (`spacetime.html` in the run's directory, one file that opens
+With `--model cib` the run is validated against the model of the CIB managers and the
+controllers' join (`PcmkVerif.Model.Cib`) instead: `reduce_cib.py`, whose module documentation
+lists the lines it reads, turns the run into each node's sending and processing of every update
+of the CIB with the version it reached, the copies that replaced a CIB or were refused, the DC
+taking over, its acceptance of offers and its finalization, and the faults
+(`cib-trace.json`, `cib-validation.json`). The CIBs are compared by their versions, not their
+contents. A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
+update failed, among others; a run in which a node restarts often ends inconclusive, as the
+trace does not show when the CIB was written to disk.
+
+To triage a run validated against the model of the attribute manager,
+`uv run --locked --group dev python scripts/spacetime.py RUN_DIR` draws it as a space-time diagram (`spacetime.html` in the run's directory, one file that opens
 offline): a column per node, the observations of the trace, an arrow for every message from
 the line that queued it to each line that received it, and the faults as bands. For a
 rejected or inconclusive run it marks where the validator stopped (from `validate.out.json`)
@@ -516,7 +530,7 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
 - `workload.py`: scenarios and plans.
 - `trace.py`: the trace.
 - `checks.py`: the checks.
-- `reduce_attrd.py` and `validate.py`: validation against the model.
+- `reduce_attrd.py`, `reduce_cib.py` and `validate.py`: validation against the models.
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself

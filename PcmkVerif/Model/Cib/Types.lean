@@ -201,6 +201,8 @@ join uses, and what corosync has delivered to it but it has not processed yet.
 * `pingSeq`: the last round of digests it requested (`ping_seq`); `pingModified`: whether
   its CIB may have changed since (`ping_modified_since`);
 * `dc`: whether its controller is the DC; `join`: the join it runs as DC, if any;
+* `ownSyncs`: how many requests to send its own CIB to all nodes its controller, as DC, has
+  made that its CIB manager has not processed yet (`Bounds.lateSyncs`);
 * `inbox`: what corosync delivered and it has not processed yet;
 * `outbox`: the messages it sent that corosync has not put in its total order yet (`dest`
   none for a broadcast), lost when it stops.
@@ -217,6 +219,7 @@ structure Node where
   pingModified : Bool := false
   dc : Bool := false
   join : Option Join := none
+  ownSyncs : Nat := 0
   inbox : List Delivery := []
   outbox : List (Option NodeId × Msg) := []
   deriving BEq, Hashable, Repr

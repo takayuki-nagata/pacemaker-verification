@@ -491,3 +491,22 @@ def j₁ : Join := { members := [0, 1], offered := [(0, ⟨0, 1, 0⟩), (1, ⟨0
 #guard (j₁.offerOne 0 2 true).members == [0, 1, 2] &&
   (j₁.offerOne 0 2 true).offered == [(1, ⟨0, 1, 0⟩)]
 #guard (j₁.offerOne 0 2 false).offered == [(0, ⟨0, 1, 0⟩), (1, ⟨0, 1, 0⟩)]
+
+/-! ## A copy of the DC's own CIB taken late (`Kind.syncOwn`) -/
+
+-- Without a budget (`Bounds.lateSyncs`), as in explorations, a DC that finalizes with its own
+-- CIB takes the copy in that step; with one, it may also leave it to its CIB manager, and the
+-- cluster has not settled until the copy is taken.
+def ownJoin (b : Bounds) : State :=
+  let j : Join :=
+    { members := [0], offered := [(0, initialCib.version)], best := some (0, initialCib.version) }
+  (initial b).modifyNode 0 fun n => { n with join := some j }
+#guard (gen (ownJoin {}) (.finalize 0)).length == 1
+#guard !(kinds {} (gen (ownJoin {}) (.finalize 0)).head!.2).contains (.syncOwn 0)
+def bl : Bounds := { lateSyncs := 1 }
+def lateJoin : State := ((gen (ownJoin bl) (.finalize 0))[1]?.map (·.2)).get!
+#guard (lateJoin.node 0).outbox.isEmpty && lateJoin.budget.lateSyncs == 0
+#guard !lateJoin.settled && (kinds bl lateJoin).contains (.syncOwn 0)
+def lateTaken : State := ((gen lateJoin (.syncOwn 0)).head?.map (·.2)).get!
+#guard (lateTaken.node 0).outbox == [(none, .replace initialCib)]
+#guard (lateTaken.node 0).ownSyncs == 0 && !(kinds bl lateTaken).contains (.syncOwn 0)

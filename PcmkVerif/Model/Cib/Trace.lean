@@ -22,7 +22,8 @@ controller of a node that won an election taking over as DC (`setDc`), the DC ac
 node's offer in its join (`offered`) and finalizing the join with the CIB of a node
 (`finalized`), and the faults. Other transitions make none (corosync ordering a message, a DC
 starting an election again, a CIB manager stepping down from primary, the primary's digests,
-writes to disk, a DC offering a join again): the trace does not constrain them, but what they
+writes to disk, a DC offering a join again, a DC's CIB manager taking the copy of its own CIB
+that a join asked for): the trace does not constrain them, but what they
 lead to shows in the copies the nodes receive and in the versions they reach.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
@@ -52,9 +53,15 @@ than accepted wrongly:
 * the join, where the model is coarser than the controller, makes a trace rejected: the model
   takes a node's offer with the version of its CIB when the DC accepts it (`offered`), where
   upstream the node read it when it sent its request, which an update in between makes older;
+  the DC's request that another node send its CIB is ordered from the step that finalizes on,
+  where upstream it reaches the DC's CIB manager over IPC, which may forward another request of
+  a daemon of its node first;
   it has the DC accept each request once after it offers the join (two requests in flight are
   both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
   DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`);
+* a trace that ends with a copy of a CIB that a join asked for still to come is rejected when
+  the join asked more than `copyGrace` before (`Trace.copiesCame`), also when the node was
+  stopped or cut off for that long;
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 -/
@@ -115,7 +122,9 @@ structure Trace where
 rounds of digests, as many faults of each kind as it shows, as many elections that a DC
 starts again as there are DCs taking over (each needs an election since, which shows, so
 this loses no run), and as many offers that a DC makes again to a node and to itself as there
-are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few). Clients make no other
+are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and as many copies
+of a DC's own CIB taken after the step that finalizes (`Bounds.lateSyncs`) as there are
+finalizations with it (each such copy needs one, so this loses no run). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -128,7 +137,8 @@ def Trace.bounds (tr : Trace) : Bounds :=
     partition := count fun | .partition _ => true | _ => false,
     daemon := tr.requests.map some,
     reelections := count fun | .setDc _ => true | _ => false,
-    reoffers := count fun | .offered .. => true | _ => false }
+    reoffers := count fun | .offered .. => true | _ => false,
+    lateSyncs := count fun | .finalized dc host => dc == host | _ => false }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -251,8 +261,9 @@ node, an election only as the next `setDc` of its node, a DC's acceptance of an 
 the next `offered` of the DC for that node, a finalization only as the next `finalized` of the
 DC, and a fault only as the next of its kind on the driver's sequence. Other kinds pass, among
 them the steps that no observation shows (a DC starting an election again or offering a join
-again). The monitor refuses every transition of a kind this refuses, so the search need not try
-them (`Validator.guide`).
+again, or its CIB manager taking the copy of its own CIB). The monitor
+refuses every transition of a kind this refuses, so the search need not try them
+(`Validator.guide`).
 
 upstream: none (the monitor of trace validation) -/
 def worth (heads : List (Option Timed)) (driver : Nat) : Kind → Bool
@@ -278,19 +289,202 @@ upstream: none (the monitor of trace validation) -/
 def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
   (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
 
-/-- How early the search tries a transition among those that consume as much: last the steps
-that no observation shows and that a run rarely needs to explain the trace (a digest round, a
-write to disk, a primary stepping down, a DC starting an election again or offering a join
-again), so that the search does not go through their orders first. Only the order of the
-search changes
-(`Validator.rank`).
+/-- An observation of what a node did with a message that every node shows (`applied`,
+`replaced`, `notApplied`): the node that sent it, and the version of the node's CIB after.
 
 upstream: none (the monitor of trace validation) -/
-def rank (e : Event) : Nat :=
+def Obs.processed {R : Type} : Obs R → Option (NodeId × Version)
+  | .applied src _ v => some (src, v)
+  | .replaced src _ new => some (src, new)
+  | .notApplied src _ old => some (src, old)
+  | _ => none
+
+/-- The version of the copy that an observation shows from node `src`, if it shows one.
+
+upstream: none (the monitor of trace validation) -/
+def Obs.copyFrom {R : Type} (src : NodeId) : Obs R → Option Version
+  | .replaced s _ new => if s == src then some new else none
+  | .notApplied s new _ => if s == src then some new else none
+  | _ => none
+
+/-- Whether processing a message leaves an observation (a request or a copy of a CIB).
+
+upstream: none (the monitor of trace validation) -/
+def Msg.shows : Msg → Bool
+  | .request _ | .replace _ => true
+  | _ => false
+
+/-- How many of the deliveries in an inbox leave an observation when they are processed.
+
+upstream: none (the monitor of trace validation) -/
+def shown (inbox : List Delivery) : Nat :=
+  inbox.countP fun
+    | .msg _ m _ => m.shows
+    | .change => false
+
+/-- The observations of processed messages that the monitor has not consumed on sequence `j`,
+after the first `k`: at most `horizon` observations of the sequence are read.
+
+upstream: none (the monitor of trace validation) -/
+def Config.ahead (tr : Trace) (c : Config) (j k : Nat) (horizon : Nat := 200) : List (Obs Nat) :=
+  (((tr.seqs.getD j []).drop (c.pos.getD j 0)).take horizon).filterMap (fun o =>
+    if o.obs.processed.isSome then some o.obs else none) |>.drop k
+
+/-- Whether a copy that node `n` would take of its CIB at version `v`, once its CIB manager has
+processed `k` more messages that show, is the next copy from `n` that the trace shows `n`
+processing after those.
+
+upstream: none (the monitor of trace validation) -/
+def Config.copyFits (tr : Trace) (c : Config) (n k : Nat) (v : Version) : Bool :=
+  match (c.ahead tr n k).findSome? (Obs.copyFrom n) with
+  | some v' => v == v'
+  | none => false
+
+/-- Whether the CIB manager of node `n` should take the copy of its CIB now that the trace shows
+next from it: the CIB has the version of that copy, and the node has made every request of its
+own that the trace shows it processing before the copy (a node's messages keep their order, so
+the copy follows them, and goes before the requests it makes later); and no other copy to all
+nodes from it is on its way.
+
+upstream: none (the monitor of trace validation) -/
+def Config.copyDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+  let node := s.node n
+  let inFlight := node.inbox.any (fun
+      | .msg src (.replace _) false => src == n
+      | _ => false) || node.outbox.any (fun
+      | (none, .replace _) => true
+      | _ => false)
+  let before := (c.ahead tr n 0).takeWhile fun o => (o.copyFrom n).isNone
+  !inFlight && c.copyFits tr n 0 node.cib.version && before.all fun
+    | .applied src i _ => src != n || (s.budget.daemon[i]?.bind id).isNone
+    | _ => true
+
+/-- Whether corosync ordering a message now, which takes the cluster from `s` to `t`, fits what
+the trace shows next: every node whose inbox the message reaches shows it as the next message
+it processes after those in its inbox (a message that no observation shows, except a request to
+sync, fits anywhere); a request to sync fits when the copy that the node asked takes when it
+gets there has the version of the next copy the trace shows from it. A node whose trace shows
+no further message (within the horizon of `Config.ahead`) does not count against a request or a
+copy.
+
+upstream: none (the monitor of trace validation) -/
+def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
+  (List.range tr.nodes).all fun j =>
+    let inbox := (s.node j).inbox
+    if (t.node j).inbox.length ≤ inbox.length then true
+    else match (t.node j).inbox.getLast? with
+      | some (.msg src (.request r) _) => match c.ahead tr j (shown inbox) with
+        | .applied src' i _ :: _ => src == src' && tr.requests[i]? == some r
+        | _ :: _ => false
+        | [] => true
+      | some (.msg src (.replace x) _) => match c.ahead tr j (shown inbox) with
+        | o :: _ => o.copyFrom src == some x.version
+        | [] => true
+      | some (.msg _ (.syncToAll host _) _) =>
+        if host != j then true else
+          let k := shown inbox
+          let v := if k = 0 then (s.node j).cib.version else
+            (((c.ahead tr j 0)[k - 1]?.bind Obs.processed).map (·.2)).getD (s.node j).cib.version
+          c.copyFits tr j k v
+      | _ => true
+
+/-- Whether the DC `d` should offer its join to node `n` again now: the next observation of the
+DC is its acceptance of an offer, the trace shows it accepting one of `n` before it finalizes
+or takes over again, and the join does not wait for an offer of `n`. An offer to another node
+makes the DC offer anew too, so the DC itself is offered to alone only when no other node is.
+
+upstream: none (the monitor of trace validation) -/
+def Config.reofferDue (tr : Trace) (c : Config) (s : State) (d n : NodeId) : Bool :=
+  let coming := ((tr.seqs.getD d []).drop (c.pos.getD d 0)).takeWhile (fun o => match o.obs with
+      | .finalized .. | .setDc _ => false
+      | _ => true) |>.filterMap fun o => match o.obs with
+    | .offered _ m => some m
+    | _ => none
+  let waits (m : NodeId) := (s.node d).join.any fun j =>
+    !j.finalized && j.members.contains m && !j.offered.any (·.1 == m)
+  ((c.head tr d).any fun o => o.obs matches .offered ..) && coming.contains n && !waits n &&
+    (n != d || coming.all fun m => m == d || waits m)
+
+/-- How much the search prefers a transition among those that consume as much
+(`Validator.rank`). First a DC's CIB manager taking a copy of its own CIB, in the step that
+finalizes or later, when that copy is due (`Config.copyDue`), then corosync ordering a message
+that fits what the trace shows (`Config.orderFits`), then the other steps, then a DC starting an
+election again, then the steps that no observation shows and that a run rarely needs to explain
+the trace (a digest round, a write to disk, a primary stepping down), and last a copy that is
+not due, an ordering that does not fit and an offer of a join made again that is not due
+(`Config.reofferDue`; a due one goes first, `Config.first`). The trace shows neither when a
+message was ordered nor when a copy was taken, only what came of it, often many observations
+later: a wrong guess sends the search far down a path that the trace refutes only there. These
+are guesses, as a message may be lost at a change of membership: only the order of the search
+changes.
+
+upstream: none (the monitor of trace validation) -/
+def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
+  let copy (d : NodeId) : Nat := if c.copyDue tr s d then 5 else 0
   match e.action with
-  | .ping _ | .write _ | .demote _ => 0
-  | .reelect _ | .reoffer .. => 1
-  | _ => 2
+  | .finalize d =>
+    if (t.node d).ownSyncs > (s.node d).ownSyncs then 3
+    else if e.notes.contains (.finalized d d) then copy d else 3
+  | .syncOwn d => copy d
+  | .order _ => if c.orderFits tr s t then 4 else 0
+  | .reoffer d n => if c.reofferDue tr s d n then 4 else 0
+  | .ping _ | .write _ | .demote _ => 1
+  | .reelect _ => 2
+  | _ => 3
+
+/-- The transitions the search tries before those that consume more (`Validator.first`): a DC's
+CIB manager taking a copy of its own CIB that is due (`Config.copyDue`), as a request the node
+makes before that would go before the copy in the total order; and a DC offering a join again
+when it is due (`Config.reofferDue`), as an offer accepted before that would have to be made
+again. The trace refutes either only later.
+
+upstream: none (the monitor of trace validation) -/
+def Config.first (tr : Trace) (c : Config) (s : State) (e : Event) : Bool :=
+  match e.action with
+  | .syncOwn d => c.copyDue tr s d
+  | .reoffer d n => c.reofferDue tr s d n
+  | _ => false
+
+/-- How long after a finalization a trace may end without the copy that it asked for, in
+milliseconds: longer than the test bed delays a node's messages (seconds) or stops a daemon
+(`MAX_STOP` in testbed/probe.py).
+
+upstream: none (the monitor of trace validation) -/
+def copyGrace : Nat := 15000
+
+/-- Whether node `d` has a copy of its own CIB for all nodes that its CIB manager has not taken
+yet, that corosync has not ordered yet or that the node itself has not processed yet: a pending
+`Node.ownSyncs`, a request to sync from it in its inbox or in the outbox of a node of its part,
+or the copy itself in its outbox or inbox.
+
+upstream: none (the monitor of trace validation) -/
+def State.copyOwed (s : State) (d : NodeId) : Bool :=
+  let asks : Msg → Bool := fun
+    | .syncToAll h _ => h == d
+    | _ => false
+  (s.node d).ownSyncs != 0 ||
+    (s.node d).outbox.any (fun
+      | (none, .replace _) => true
+      | _ => false) ||
+    (s.node d).inbox.any (fun
+      | .msg src (.replace _) false => src == d
+      | .msg _ m _ => asks m
+      | .change => false) ||
+    (s.partOf d).any fun n => (s.node n).outbox.any (asks ·.2)
+
+/-- Whether the trace may end in state `s`: no node still owes a copy of its CIB
+(`State.copyOwed`), unless the trace ends within `copyGrace` of the last finalization, by any
+DC, that asked for the CIB of that node. The steps before the node processes the copy make no
+observation, so without this a trace in which the copy never came would be accepted, with the
+copy never taken. A finalization near the end excuses earlier copies of the node too.
+
+upstream: none (the monitor of trace validation) -/
+def Trace.copiesCame (tr : Trace) (s : State) : Bool :=
+  let last := tr.seqs.foldl (fun m seq => max m ((seq.getLast?.map (·.t)).getD 0)) 0
+  let asked (d : NodeId) := tr.seqs.flatten.foldl (fun m o => match o.obs with
+    | .finalized _ h => if h == d then max m o.t else m
+    | _ => m) 0
+  (List.range tr.nodes).all fun d => !s.copyOwed d || last ≤ asked d + copyGrace
 
 /-- The cluster within bounds `b`, monitored against a trace.
 
@@ -302,9 +496,10 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   guide c s := (kinds b s).filter (worth (c.heads tr) tr.nodes)
   step c s e t := c.consume tr (project tr.nodes s e t)
   skip _ _ := []
-  done c _ := (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
+  done c s := ((List.range tr.seqs.length).all fun j => (c.head tr j).isNone) && tr.copiesCame s
   progress c := c.pos.foldl (· + ·) 0
-  rank _ _ e _ := rank e
+  rank c s e t := c.rank tr s e t
+  first c s e _ := c.first tr s e
 
 /-- The validator of a trace: the cluster within the trace's bounds, monitored.
 

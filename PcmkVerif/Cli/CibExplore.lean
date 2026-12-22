@@ -94,6 +94,7 @@ def actionJson : Action → Json
   | .offer d m => Json.mkObj [("event", "offer"), ("dc", toJson d), ("node", toJson m)]
   | .finalize d => Json.mkObj [("event", "finalize"), ("dc", toJson d)]
   | .reoffer d n => Json.mkObj [("event", "reoffer"), ("dc", toJson d), ("node", toJson n)]
+  | .syncOwn d => Json.mkObj [("event", "sync-own"), ("dc", toJson d)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
   | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
       ("reoffer", toJson r)]
@@ -124,6 +125,7 @@ instance : ToJson State where
       ("primary", toJson n.primary), ("ping_seq", toJson n.pingSeq),
       ("ping_modified", toJson n.pingModified), ("dc", toJson n.dc),
       ("join", match n.join with | some j => joinJson j | none => Json.null),
+      ("own_syncs", toJson n.ownSyncs),
       ("inbox", Json.arr (n.inbox.map deliveryJson).toArray),
       ("outbox", Json.arr (n.outbox.map fun (d, m) =>
         Json.mkObj [("to", toJson d), ("message", msgJson m)]).toArray)]).toArray),

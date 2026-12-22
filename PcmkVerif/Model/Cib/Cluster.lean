@@ -62,9 +62,12 @@ to all from the same node that answers another request counts as the answer). Th
 leaves out the rest of the join (the acknowledgements, the DC's writes of the
 nodes' states), the other failures of a sync (a node that leaves after the request reached
 it but before it acted on it; the DC's refusal of later offers from a node it failed to sync
-from, which upstream does not follow a copy refused as older), and that
-the DC's own CIB manager may act on the request to sync later than the step that finalizes
-(it gets it over IPC).
+from, which upstream does not follow a copy refused as older). When the best CIB is the DC's
+own, the DC's CIB manager gets the request to sync over IPC and may act on it later than the
+step that finalizes, after processing messages that corosync delivered meanwhile: a DC may
+finalize without its CIB manager acting yet, which it does in a step of its own (`syncOwn`).
+Only trace validation allows it (`Bounds.lateSyncs`); in explorations the CIB manager takes
+its copy in the step that finalizes.
 
 **Faults** (`coverage/faults.json`), each within its budget: a node crashes and later starts
 again (`crash`, `boot`: it loses everything but its disk, joins one of the parts or none,
@@ -116,6 +119,10 @@ structure Bounds where
   lose no run (a reoffer is not matched one to one with the acceptances it leads to), so that a
   rejection may come from it. -/
   reoffers : Nat := 0
+  /-- How many times a DC may finalize a join with its own CIB without its CIB manager taking
+  the copy in the same step (`Kind.syncOwn` takes it later): none in explorations. Trace
+  validation allows as many as the trace shows such finalizations, which loses no run. -/
+  lateSyncs : Nat := 0
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -148,6 +155,7 @@ inductive Action where
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | reoffer (dc node : NodeId)
+  | syncOwn (dc : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
@@ -415,6 +423,7 @@ inductive Kind where
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | reoffer (dc node : NodeId)
+  | syncOwn (dc : NodeId)
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
@@ -475,6 +484,7 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let reoffers := if s.budget.reoffers = 0 then [] else
     running.filter (fun d => (s.node d).dc && (s.node d).join.isSome) |>.flatMap fun d =>
       (s.partOf d).filter s.running |>.map (Kind.reoffer d)
+  let syncs := running.filter (fun d => (s.node d).ownSyncs != 0) |>.map .syncOwn
   let crashes := if s.budget.crashReboot = 0 then [] else running.map .crash
   let boots := ids.filter (fun n => !s.running n) |>.flatMap fun n =>
     (s.parts ++ [[]]).flatMap fun (part : List NodeId) =>
@@ -487,7 +497,7 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
     if a.head! < b.head! then some (Kind.merge a b) else none
   delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
-    demotes ++ offers ++ finalizes ++ reoffers ++ crashes ++ boots ++ partitions ++ merges
+    demotes ++ offers ++ finalizes ++ reoffers ++ syncs ++ crashes ++ boots ++ partitions ++ merges
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.
@@ -589,8 +599,19 @@ def gen (s : State) : Kind → List (Event × State)
       -- starts the join again (`finalize_sync_callback`), here as a new full join.
       if host != d && !((s.partOf d).contains host && s.running host) then
         [(e, s.unjoin (s.partOf d))]
-      else [(e, s.apply d (finalize d (s.node d) j (s.held d)))]
+      else (e, s.apply d (finalize d (s.node d) j (s.held d))) ::
+        -- Its own CIB: its CIB manager may act on the request later (`syncOwn`).
+        if host == d && s.budget.lateSyncs != 0 then
+          let s := { s with budget := { s.budget with lateSyncs := s.budget.lateSyncs - 1 } }
+          [(e, s.modifyNode d fun node =>
+            { node with join := some { j with finalized := true }, ownSyncs := node.ownSyncs + 1 })]
+        else []
     | none => []
+  | .syncOwn d =>
+    -- The DC's CIB manager acts on the request to send its CIB to all, as it is now.
+    let n := s.node d
+    [({ action := .syncOwn d },
+      s.apply d { node := { n with ownSyncs := n.ownSyncs - 1 }, sends := [(none, .replace n.cib)] })]
   | .reoffer d n =>
     let s := { s with budget := { s.budget with reoffers := s.budget.reoffers - 1 } }
     [({ action := .reoffer d n }, s.modifyNode d fun node =>
@@ -645,13 +666,13 @@ def system (bounds : Bounds) : Explore.System State Event where
   next := next bounds
 
 /-- Whether the cluster has settled: every running node has nothing to process or to send,
-no node is unjoined and no join is unfinished, so that only a new request, timer or fault can
-change it (a pending write to disk changes only the disk).
+no node is unjoined, no join is unfinished and no copy a join asked for is to be taken, so
+that only a new request, timer or fault can change it (a pending write to disk changes only the disk).
 
 upstream: none (the model's notion of a settled cluster) -/
 def State.settled (s : State) : Bool :=
   s.unjoined.isEmpty && s.nodes.all fun n => n.status != .running ||
-    (n.inbox.isEmpty && n.outbox.isEmpty && match n.join with
+    (n.inbox.isEmpty && n.outbox.isEmpty && n.ownSyncs == 0 && match n.join with
       | some j => j.finalized
       | none => true)
 

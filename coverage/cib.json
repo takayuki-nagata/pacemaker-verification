@@ -52,6 +52,30 @@
       "goal": {"nodes": 3, "depth": 12, "modifies": 1, "faults": {"partition": 1}}
     },
     {
+      "id": "cib/trace-partitions",
+      "kind": "trace",
+      "description": "the traces of commands that change the CIB from every node under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the copies",
+      "upstream": [
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {"runs": 5}
+    },
+    {
+      "id": "cib/trace-merge-sync-stop",
+      "kind": "trace",
+      "description": "the traces of a sync of the CIB after a merge that lacks an update ordered before it, opened by stopping the syncing CIB manager (test bed scenario cib-merge-sync-stop, finding F-0010) are behaviours of the model of the copies",
+      "upstream": [
+        {"path": "daemons/based/based_messages.c", "function": "cib_process_sync"},
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
       "id": "cib/proofs",
       "kind": "proof",
       "description": "the replacement check satisfies the documented reading of the highest version, how it reads fields beyond the documented range, what the check of a patchset's version accepts, how the steps of the model of the copies count versions and take copies, and that the checks the explorations of the copies are to make establish the statements of agreement and of the highest version at a join",
@@ -84,7 +108,7 @@
     "num_updates at INT_MAX in the check of a patchset: the C code overflows a signed int (the model answers unsupported; findings/F-0011.md)",
     "strings that are not ASCII or contain NUL (the model answers unsupported)",
     "replacing a section of the CIB or by XPath",
-    "the copies of the CIB among nodes in the test bed's traces: the model of PcmkVerif.Model.Cib.Cluster is explored within bounds, not validated against traces",
+    "in the traces of the test bed: runs in which a node restarts (the writes of the CIB to disk are not observed), the contents of the CIBs beyond their versions, and what the reducer testbed/reduce_cib.py finds unsupported",
     "the legacy mode of the CIB managers, in which only the primary applies requests and sends diffs"
   ]
 }

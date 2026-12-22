@@ -237,13 +237,13 @@ def bestOffer (dc : NodeId) (offers : List (NodeId × Version)) : Option NodeId 
   (offers.foldl (fun best (m, v) => betterOffer dc best m v) none).map (·.1)
 
 /-- The DC `self` finalizes its join: it asks for the CIB of the best offer to be sent to all
-nodes. When that is its own (or no node offered), its CIB manager acts on the request at once
-and broadcasts its CIB; else it broadcasts the request, for the node that made the best offer
-(which may have left since: then no node acts on it), with the versions `held` that the running
-nodes of its part hold (recorded for the property `join-highest` only), and records that node
-until the answer arrives (`Join.syncFrom`). The request reaches the DC's own CIB
+nodes. When that is its own (or no node offered), its CIB manager broadcasts its CIB; else it
+broadcasts the request, for the node that made the best offer (which may have left since: then
+no node acts on it), with the versions `held` that the running nodes of its part hold (recorded
+for the property `join-highest` only), and records that node until the answer arrives
+(`Join.syncFrom`). The request reaches the DC's own CIB
 manager over IPC, so upstream it may take its snapshot after other steps; the model takes it
-in this step.
+in this step, or, in trace validation, may take it later (`Kind.syncOwn`).
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (with
 `cib_sync_from` and daemons/based/based_callbacks.c:parse_local_options_v2) -/

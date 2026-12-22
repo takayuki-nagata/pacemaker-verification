@@ -190,3 +190,87 @@ def b₃₀ : Bounds := { tr₃.bounds with reoffers := 0 }
 #guard (match search (validatorWith b₃₀ tr₃) (initialDown b₃₀) tr₃.start.2 100000 with
   | .rejected .. => true
   | _ => false)
+
+/-! ## A DC whose CIB manager copies its own CIB late -/
+
+/-- As `run`, with the index of the transition of each kind. -/
+def runAt (b : Bounds) : State → List (Kind × Nat) → Nat → Option (List (Nat × Nat × Obs Request))
+  | _, [], _ => some []
+  | s, (k, x) :: ks, i =>
+    if (kinds b s).contains k then
+      match (gen s k)[x]? with
+      | some (e, t) =>
+        (fun rest => ((project 2 s e t).map fun (j, o) => (i, j, o)) ++ rest) <$>
+          runAt b t ks (i + 1)
+      | none => none
+    else none
+
+-- The first node, DC of itself, finalizes with its own CIB, and its CIB manager processes a
+-- request before it takes the copy (`syncOwn`): the copy has the version after the request, and
+-- replaces it. The trace is accepted with the late copies from its bounds (one for each such
+-- finalization) and rejected without them: a copy taken when the DC finalizes is older, and
+-- would be refused.
+def script₄ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.elect 0, 0), (.offer 0 0, 0), (.finalize 0, 1), (.daemon 0 1, 0),
+   (.order 0, 0), (.deliver 0, 0), (.syncOwn 0, 0), (.order 0, 0), (.deliver 0, 0)]
+def b₄ : Bounds := { base.bounds with lateSyncs := 1 }
+def tr₄ : Trace := traceOf ((runAt b₄ (initialDown b₄) script₄ 0).getD [])
+#guard ((tr₄.seqs.getD 0 []).map (·.obs)) ==
+  [.setDc 0, .offered 0 0, .finalized 0 0, .forwarded 1, .applied 0 1 ⟨0, 0, 3⟩,
+   .replaced 0 ⟨0, 0, 3⟩ ⟨0, 0, 3⟩]
+#guard tr₄.bounds.lateSyncs == 1
+#guard result tr₄ == "accepted"
+#guard guideComplete tr₄
+def b₄₀ : Bounds := { tr₄.bounds with lateSyncs := 0 }
+#guard (match search (validatorWith b₄₀ tr₄) (initialDown b₄₀) tr₄.start.2 100000 with
+  | .rejected .. => true
+  | _ => false)
+
+-- A trace that goes on for more than `copyGrace` after the finalization without the copy is
+-- rejected, though the model could leave the copy untaken (`Trace.copiesCame`), and so is one
+-- that lacks the copy of one of two finalizations; it is accepted when it ends sooner,
+-- or when the node crashes.
+def slow (tr : Trace) (factor : Nat := 1000) : Trace :=
+  { tr with seqs := tr.seqs.map (·.map fun o => { o with t := factor * o.t }) }
+def noCopy (tr : Trace) : Trace :=
+  alter tr 0 fun s => s.filter fun o => !(o.obs matches .replaced ..)
+#guard result (slow tr₄) == "accepted"
+#guard result (noCopy (slow tr₄)) == "rejected"
+#guard result (noCopy tr₄) == "accepted"
+#guard result (slow (alter tr 0 fun s => s.eraseP fun o => o.obs matches .replaced ..)) == "rejected"
+def tr₅ : Trace := alter (noCopy (slow tr₄)) 2 fun s => s ++ [{ t := 200000, obs := .crash 0 }]
+#guard tr₄.copiesCame (initialDown b₄)
+#guard result tr₅ == "accepted"
+#guard guideComplete (slow tr₄) && guideComplete tr₅
+
+-- A crash loses a copy that has not been taken.
+def lateB : Bounds := { b₄ with crashReboot := 1 }
+def lateS : State := (script₄.take 4).foldl
+  (fun s (k, x) => ((gen s k)[x]?.map (·.2)).getD s) (initialDown lateB)
+#guard (lateS.node 0).ownSyncs == 1
+#guard ((gen lateS (.crash 0)).map fun (_, t) => (t.node 0).ownSyncs) == [0]
+
+-- The copy of a node that another DC asked for is on its way when the trace ends: what counts is
+-- that DC's finalization, 5 s before the end, not the node's own as DC, 16 s before.
+def script₆ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 1, 0), (.offer 1 1, 0),
+   (.offer 1 0, 0), (.finalize 1, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0),
+   (.daemon 1 0, 0), (.order 1, 0), (.deliver 1, 0), (.reelect 1, 0), (.elect 0, 0),
+   (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 0), (.daemon 0 1, 0), (.order 0, 0),
+   (.order 0, 0), (.deliver 1, 0), (.deliver 1, 0)]
+def b₆ : Bounds := { base.bounds with reelections := 1 }
+def tr₆ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₆ 0).getD [])
+#guard (runAt b₆ (initialDown b₆) script₆ 0).isSome
+#guard ((tr₆.seqs.getD 0 []).any (·.obs == .finalized 0 1)) &&
+  ((tr₆.seqs.getD 1 []).any (·.obs == .finalized 1 1))
+#guard result (slow tr₆ 100) == "accepted"
+#guard result (slow tr₆) == "rejected"
+
+-- The node asked never processes the request, and shows nothing more, while the DC goes on.
+def script₇ : List (Kind × Nat) :=
+  script₆.take 21 ++ [(.deliver 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.daemon 0 2, 0),
+    (.order 0, 0), (.deliver 0, 0)]
+def tr₇ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₇ 0).getD [])
+#guard (runAt b₆ (initialDown b₆) script₇ 0).isSome
+#guard result (slow tr₇ 100) == "accepted"
+#guard result (slow tr₇) == "rejected"

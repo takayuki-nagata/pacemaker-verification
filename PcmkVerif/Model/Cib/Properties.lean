@@ -119,7 +119,7 @@ def agreementApplies (bounds : Bounds) (s : State) : Bool :=
 Returns the versions the running nodes of the DC's part held when the DC asked, less those of
 nodes that have left since (recorded with the request, `Msg.syncToAll`), and the version of the
 CIB copied, as it is copied. A copy the DC makes of its own CIB is not judged: the DC takes it
-at once, outside corosync's order (`Spec.Cib.JoinHighest` leaves it open).
+outside corosync's order (`Spec.Cib.JoinHighest` leaves it open).
 
 upstream: daemons/based/based_messages.c:sync_our_cib @ Pacemaker-2.1.11 (the copy the node
 asked makes, read from the model's step) -/

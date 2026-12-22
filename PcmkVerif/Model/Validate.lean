@@ -12,9 +12,9 @@ transition must consume, in order, the observations it makes; a *skip* consumes 
 without a transition (for example a query, which changes nothing).
 
 `search` looks for a sequence of transitions and skips that consumes the whole trace,
-depth first and preferring configurations that consumed more (and, among those, transitions
-that the validator `rank`s higher), within a limit on the configurations it sees. When it
-finds one, it returns its *witness*: for every move, the kind of event and the index of the
+depth first and preferring the transitions the validator puts `first`, then configurations that
+consumed more (and, among those, transitions that the validator `rank`s higher), within a limit
+on the configurations it sees. When it finds one, it returns its *witness*: for every move, the kind of event and the index of the
 transition among those `gen` gives, or the index of the skip. `checkWitness` replays a
 witness and accepts only a run of the system that the monitor accepts;
 `PcmkVerif.Proofs.Validate` proves that, so the search itself need not be trusted for an
@@ -34,7 +34,8 @@ tries those ranked higher first. It cannot turn an acceptance into a rejection o
 witness is still checked by the replay, and a rejection still means that the search saw every
 configuration it can reach (through every transition `guide` names), whatever the order. It
 can change which witness is found, how many configurations are seen before it, and so whether
-the limit is reached first.
+the limit is reached first. `first` names transitions the search tries before all others,
+even before those that consume more; like `rank`, it only orders the search.
 
 upstream: none (the validator is ours) -/
 structure Validator (S K E C : Type) where
@@ -47,6 +48,7 @@ structure Validator (S K E C : Type) where
   done : C → S → Bool
   progress : C → Nat
   rank : C → S → E → S → Nat := fun _ _ _ _ => 0
+  first : C → S → E → S → Bool := fun _ _ _ _ => false
 
 /-- The transitions of the system from `s`.
 
@@ -94,17 +96,17 @@ inductive Outcome (S K C : Type) where
   | rejected (furthest : S × C) (configs : Nat)
   | inconclusive (furthest : S × C) (configs : Nat)
 
-/-- The moves from a configuration, with what they lead to and their rank (`Validator.rank`;
-0 for a skip).
+/-- The moves from a configuration, with what they lead to, whether they go first
+(`Validator.first`; not a skip) and their rank (`Validator.rank`; 0 for a skip).
 
 upstream: none (the validator is ours) -/
 def rankedSuccessors {S K E C : Type} (v : Validator S K E C) (x : S × C) :
-    List (Move K × (S × C) × Nat) :=
+    List (Move K × (S × C) × Bool × Nat) :=
   let (s, c) := x
-  ((v.skip c s).zipIdx.map fun (c', i) => (Move.skip i, (s, c'), 0)) ++
+  ((v.skip c s).zipIdx.map fun (c', i) => (Move.skip i, (s, c'), false, 0)) ++
   (v.guide c s).flatMap fun k =>
     (v.gen s k).zipIdx.filterMap fun ((e, t), i) =>
-      (v.step c s e t).map fun c' => (Move.step k i, (t, c'), v.rank c s e t)
+      (v.step c s e t).map fun c' => (Move.step k i, (t, c'), v.first c s e t, v.rank c s e t)
 
 /-- The moves from a configuration, with what they lead to.
 
@@ -144,7 +146,8 @@ def insertByPair {X : Type} (key : X → Nat × Nat) (x : X) : List X → List X
 
 /-- Search for a run that consumes the whole trace from `s0` and `c0`, seeing at most
 `maxConfigs` configurations. Depth first: the moves of a configuration are pushed so that
-the one consuming the most is tried first, among those consuming as much the one ranked
+those that go first (`Validator.first`) are tried before the others, and among either the one
+consuming the most, among those consuming as much the one ranked
 highest (`Validator.rank`), and among those ranked as high, the one `successors` lists first.
 
 upstream: none (the validator is ours) -/
@@ -160,17 +163,22 @@ def search {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
     | none => return .rejected furthest parent.size
     | some x =>
       stack := stack.pop
-      -- Sorted by progress and rank, the moves `successors` lists first last among equals,
-      -- so that the stack tries them first.
-      let next := (rankedSuccessors v x).reverse.foldl
-        (fun acc m => insertByPair (fun m => (v.progress m.2.1.2, m.2.2)) m acc) []
-      for (m, y, _) in next do
+      -- Sorted by progress and rank, the moves `successors` lists first last among equals, and
+      -- those that go first last of all. They are taken in the reverse order, the best first, so
+      -- that of two moves to one configuration the better one counts, and then pushed so that
+      -- the stack tries the best first.
+      let sorted := (rankedSuccessors v x).reverse.foldl
+        (fun acc m => insertByPair (fun m => (v.progress m.2.1.2, m.2.2.2)) m acc) []
+      let next := sorted.filter (!·.2.2.1) ++ sorted.filter (·.2.2.1)
+      let mut fresh : List (S × C) := []
+      for (m, y, _) in next.reverse do
         if parent.contains y then continue
         if parent.size ≥ maxConfigs then return .inconclusive furthest parent.size
         parent := parent.insert y (some (x, m))
         if v.progress y.2 > v.progress furthest.2 then furthest := y
         if v.done y.2 y.1 then return .accepted (pathTo parent parent.size y []) parent.size
-        stack := stack.push y
+        fresh := y :: fresh
+      stack := stack ++ fresh.toArray
   return .inconclusive furthest parent.size
 
 end PcmkVerif.Model.Validate
