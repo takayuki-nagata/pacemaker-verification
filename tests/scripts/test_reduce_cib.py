@@ -79,6 +79,9 @@ class Events:
         return self.log(host, f"Completed {op} operation for section status: OK (rc={rc}, "
                         f"origin={origin}, version={version})", t)
 
+    def wrote(self, host: str, version: str, t: int) -> Events:
+        return self.log(host, f"Wrote version {version} of the CIB to disk (digest: d1)", t)
+
     def started(self, *hosts: str) -> Events:
         """The CIB managers of `hosts` join the group one after the other, from t=10, and the
         controller of the first takes over as DC and finalizes a join with its own CIB."""
@@ -634,6 +637,129 @@ class Main(unittest.TestCase):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(reduce_cib.main([str(run)]), 2)
             self.assertIn("reduce_cib: unsupported: no nodes", err.getvalue())
+
+
+class Writes(unittest.TestCase):
+    """The writes of the CIB to disk."""
+
+    def base(self) -> Events:
+        """node1 starts, writes the empty CIB, and changes the configuration twice."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2").wrote("node1", "0.0.0", 60)
+        for i, version in enumerate(("0.1.0", "0.2.0")):
+            t = 100 * (i + 1)
+            ev.forward("node1", "cib_modify", f"cibadmin/{i}", t)
+            for h in ("node1", "node2"):
+                ev.patch(h, t + 1, f"+  /cib/configuration/x[@id='a']:  @v={i}")
+                ev.done(h, "cib_modify", f"node1/cibadmin/{i}", version, t + 1)
+        return ev
+
+    def node1(self, ev: Events) -> list[tuple[int, str, str]]:
+        return [(o["t"], o["kind"], o["version"]) for o in ev.trace()["sequences"][0]
+                if o["kind"] in ("applied", "wrote")]
+
+    def test_after_the_version_it_holds(self) -> None:
+        # The line of the first change's write comes after the second change; writing a version
+        # again, as the start's of the empty CIB, shows nothing.
+        ev = (self.base().wrote("node1", "0.1.0", 210).wrote("node1", "0.2.0", 220)
+              .wrote("node1", "0.2.0", 230))
+        self.assertEqual(self.node1(ev), [
+            (101, "applied", "0.1.0"), (101, "wrote", "0.1.0"),
+            (201, "applied", "0.2.0"), (201, "wrote", "0.2.0")])
+
+    def test_after_the_last_observation_of_the_version(self) -> None:
+        ev = self.base()
+        ev.log("node1", "Replacement 0.1.9 from node2 not applied to 0.2.0: current epoch is"
+               " greater than the replacement", 205)
+        ev.log("node1", "Replaced 0.2.0 with 0.2.3 from node2", 206)
+        ev.wrote("node1", "0.2.0", 210)
+        self.assertEqual([o["kind"] for o in ev.trace()["sequences"][0]][-3:],
+                         ["not-applied", "replaced", "wrote"])
+
+    def test_with_offers_left_out(self) -> None:
+        ev = self.base().ctl("node1", "Accepting join-2 request from node2 | ref=r9", 202)
+        ev.wrote("node1", "0.2.0", 210)
+        self.assertEqual([o["kind"] for o in ev.trace()["sequences"][0]][-2:], ["applied", "wrote"])
+
+    def reboot(self, ev: Events) -> Events:
+        """node1 crashes and starts again."""
+        ev.driver("fault", 1000, id="crash-reboot", begun=1000 * MS, node="node1", disk="keep")
+        ev.group("node2", 1100, ["node2"], left={"node1": " via cluster exit"})
+        ev.driver("heal", 2000, id="crash-reboot", begun=2000 * MS, node="node1")
+        for h in ("node1", "node2"):
+            ev.group(h, 2100, ["node1", "node2"], joined={"node1": " via cpg_join"})
+        return ev
+
+    def test_a_start_writes_the_version_on_disk_again(self) -> None:
+        ev = self.reboot(self.base().wrote("node1", "0.2.0", 210)).wrote("node1", "0.2.0", 2200)
+        self.assertEqual([k for _, k, _ in self.node1(ev)], ["applied", "applied", "wrote"])
+
+    def test_a_write_the_crash_cut_short(self) -> None:
+        # The line of 0.2.0 came before its file was put in place: the node started from 0.1.0.
+        ev = self.base().wrote("node1", "0.1.0", 150).wrote("node1", "0.2.0", 210)
+        self.reboot(ev).wrote("node1", "0.1.0", 2200)
+        with self.assertRaisesRegex(UnsupportedError, r"node1 wrote version 0\.1\.0 to disk"):
+            ev.trace()
+
+    def test_a_copy_of_the_same_version_near_the_last_write(self) -> None:
+        # The copy changes the configuration but not the epoch; the line after it may be of a
+        # write begun before it. The next line settles it, and so does a copy that changes only
+        # the status section.
+        for path, again, supported in (("configuration", False, False), ("configuration", True, True),
+                                       ("status", False, True)):
+            ev = self.base().log("node1", "Replaced 0.2.0 with 0.2.3 from node2", 205)
+            ev.patch("node1", 206, f"+  /cib/{path}/x[@id='a']:  @v=9")
+            ev.done("node1", "cib_replace", "node2/crmd/9", "0.2.3", 206)
+            ev.wrote("node1", "0.2.0", 210)
+            if again:
+                ev.wrote("node1", "0.2.0", 220)
+            self.reboot(ev)
+            with self.subTest(path=path, again=again):
+                if supported:
+                    ev.trace()
+                else:
+                    with self.assertRaisesRegex(UnsupportedError, "node1 crashed after a write"):
+                        ev.trace()
+
+    def test_a_write_line_while_a_copy_of_the_same_version_replaces_the_cib(self) -> None:
+        # The write began before the copy, whose lines its own comes between; one more settles it.
+        attr = "+  /cib/configuration/x[@id='a']:  @v=9"
+        cases: list[tuple[list[str], str, bool]] = [
+            (["wrote", "patch", "done"], attr, False), (["patch", "wrote", "done"], attr, False),
+            (["wrote"], attr, False), (["wrote", "patch", "done", "wrote"], attr, True),
+            (["wrote", "patch", "done"], "+  /cib:  @num_updates=3, @have-quorum=0", False),
+            (["wrote", "patch", "done"], "+  /cib:  @num_updates=3", True),
+            (["wrote", "patch", "done"], "-- /cib/status/x[@id='a']", True)]
+        for steps, line, supported in cases:
+            ev = self.base().log("node1", "Replaced 0.2.0 with 0.2.3 from node2", 205)
+            for t, step in enumerate(steps, 206):
+                if step == "wrote":
+                    ev.wrote("node1", "0.2.0", t)
+                elif step == "patch":
+                    ev.patch("node1", t, line)
+                else:
+                    ev.done("node1", "cib_replace", "node2/crmd/9", "0.2.3", t)
+            self.reboot(ev)
+            with self.subTest(steps=steps, line=line):
+                if supported:
+                    ev.trace()
+                else:
+                    with self.assertRaisesRegex(UnsupportedError, "node1 crashed after a write"):
+                        ev.trace()
+
+    def test_unsupported(self) -> None:
+        unusable = "Primary configuration corrupt or unusable, trying backups in /var/lib/pacemaker/cib"
+        for msg, reason in (
+                ("Disabling CIB disk writes after failure: process 7 exited 73", "failed on node1"),
+                ("Could not write CIB to disk: process 7 terminated with signal 9 (Killed)",
+                 "failed on node1"),
+                ("Disabling disk writes after fork failure: Out of memory", "failed on node1"),
+                (unusable, "could not use the CIB")):
+            with self.subTest(msg=msg), self.assertRaisesRegex(UnsupportedError, reason):
+                self.base().log("node1", msg, 300).trace()
+        # a node that has no CIB on disk yet
+        ev = self.base()
+        ev.events = [e for e in ev.events if not str(e.get("msg")).startswith("Wrote ")]
+        ev.log("node1", unusable, 300).trace()
 
 
 if __name__ == "__main__":

@@ -571,7 +571,12 @@ def gen (s : State) : Kind → List (Event × State)
   | .ping n =>
     let s := { s with budget := { s.budget with pings := s.budget.pings - 1 } }
     [({ action := .ping n }, s.apply n (pingTimer (s.node n)))]
-  | .write n => [({ action := .write n }, s.modifyNode n writeDisk)]
+  | .write n =>
+    let node := writeDisk (s.node n)
+    -- Only a write that changes the version on disk is noted (`Note.wrote`).
+    let notes := if node.disk.version == (s.node n).disk.version then [] else
+      [Note.wrote node.disk.version]
+    [({ action := .write n, notes }, s.setNode n node)]
   | .elect n =>
     let part := s.partOf n
     let s := part.foldl (fun s m => s.modifyNode m fun node =>

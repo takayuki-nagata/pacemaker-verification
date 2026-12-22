@@ -246,12 +246,17 @@ structure Node where
   and for each request of a transaction (with the version of the working copy after that
   request): the model
   notes replacements by `replaced` and `notApplied`, and the requests of a transaction not at
-  all.
+  all;
+* `wrote ver`: the CIB manager wrote its CIB to disk, and the disk now holds version `ver`, which
+  it did not before (`cib_file_write_with_digest`, "Wrote version %s.%s.0 of the CIB to disk
+  (digest: %s)", logged at info for every write; the model notes no write that leaves the
+  version on disk).
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
 daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request,
 daemons/controld/controld_join_dc.c:do_dc_join_filter_offer,
-daemons/controld/controld_join_dc.c:do_dc_join_finalize) -/
+daemons/controld/controld_join_dc.c:do_dc_join_finalize,
+lib/cib/cib_file.c:cib_file_write_with_digest) -/
 inductive Note where
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
@@ -259,6 +264,7 @@ inductive Note where
   | applied (src : NodeId) (ver : Version)
   | offered (dc member : NodeId)
   | finalized (dc host : NodeId)
+  | wrote (ver : Version)
   deriving BEq, Repr
 
 end PcmkVerif.Model.Cib

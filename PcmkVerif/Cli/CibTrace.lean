@@ -21,6 +21,7 @@ for a fault) and `"kind"`:
 
     forwarded {"request": i}            applied {"from": n, "request": i, "version": V}
     replaced {"from": n, "old": V, "new": V}   not-applied {"from": n, "new": V, "old": V}
+    wrote {"version": V}
     set-dc {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
     partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
     crash {"node": n}   boot {"node": n}
@@ -94,6 +95,7 @@ def parseObs (j : Json) : Except String Timed := do
     | "set-dc" => .setDc <$> field j "dc"
     | "offered" => pure (.offered (← field j "dc") (← field j "member"))
     | "finalized" => pure (.finalized (← field j "dc") (← field j "host"))
+    | "wrote" => .wrote <$> versionField j "version"
     | "partition" => .partition <$> field j "groups"
     | "merge" => .merge <$> field j "part"
     | "crash" => .crash <$> field j "node"
@@ -132,6 +134,7 @@ def obsJson {R : Type} (req : R → Json) : Obs R → Json
   | .setDc d => Json.mkObj [("kind", "set-dc"), ("dc", toJson d)]
   | .offered d m => Json.mkObj [("kind", "offered"), ("dc", toJson d), ("member", toJson m)]
   | .finalized d h => Json.mkObj [("kind", "finalized"), ("dc", toJson d), ("host", toJson h)]
+  | .wrote v => Json.mkObj [("kind", "wrote"), ("version", versionJson v)]
   | .partition g => Json.mkObj [("kind", "partition"), ("groups", toJson g)]
   | .merge p => Json.mkObj [("kind", "merge"), ("part", toJson p)]
   | .crash n => Json.mkObj [("kind", "crash"), ("node", toJson n)]

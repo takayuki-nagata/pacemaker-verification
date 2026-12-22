@@ -46,6 +46,7 @@ def conv : Obs Request → Obs Nat
   | .setDc d => .setDc d
   | .offered d m => .offered d m
   | .finalized d h => .finalized d h
+  | .wrote v => .wrote v
   | .partition g => .partition g
   | .merge p => .merge p
   | .crash n => .crash n
@@ -297,3 +298,76 @@ def after₈ (n : Nat) : State × Config :=
 #guard !(after₈ 6).2.splitEarly tr₈ (after₈ 6).1 [0, 1] [1]
 #guard result tr₈ == "accepted"
 #guard guideComplete tr₈
+
+/-! ## Writes to disk and nodes that start again -/
+
+-- Both nodes apply a change of the configuration (0.1.0) and the first one writes it to disk;
+-- it applies another change (0.2.0), which it does not write, crashes and starts again from
+-- 0.1.0, and the change after that brings it to 0.2.0 where the second node reaches 0.3.0.
+def reqs₉ : List Request :=
+  [.patch [(c0, some 1)], .patch [(c0, some 2)], .patch [(c0, some 3)]]
+def base₉ : Trace := { base with requests := reqs₉ }
+def start₉ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0),
+   (.daemon 1 0, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0)]
+def lost₉ : List (Kind × Nat) :=
+  [(.daemon 1 1, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0), (.crash 0, 0),
+   (.deliver 1, 0), (.boot 0 [1] true, 0), (.deliver 1, 0), (.daemon 1 2, 0), (.order 1, 0),
+   (.deliver 0, 0), (.deliver 1, 0)]
+def b₉ : Bounds := { base₉.bounds with crashReboot := 1 }
+def conv₉ : Obs Request → Obs Nat
+  | .applied s r v => .applied s ((reqs₉.findIdx? (· == r)).getD 99) v
+  | o => conv o
+def trace₉ (script : List (Kind × Nat)) : Trace :=
+  let items := (runAt b₉ (initialDown b₉) script 0).getD []
+  { base₉ with seqs := (List.range 3).map fun j =>
+      (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
+def tr₉ : Trace := trace₉ (start₉ ++ [(.write 0, 0)] ++ lost₉)
+#guard (runAt b₉ (initialDown b₉) (start₉ ++ [(.write 0, 0)] ++ lost₉) 0).isSome
+#guard (tr₉.seqs.getD 0 []).map (·.obs) ==
+  [.applied 1 0 ⟨0, 1, 0⟩, .wrote ⟨0, 1, 0⟩, .applied 1 1 ⟨0, 2, 0⟩, .applied 1 2 ⟨0, 2, 0⟩]
+#guard result tr₉ == "accepted"
+#guard guideComplete tr₉
+-- The search puts off a start that comes too early (the second change is still to be ordered,
+-- and the node does not show it) or in the wrong part (a node alone shows no message of
+-- another), but not the one the trace shows.
+def after₉ (n : Nat) : State × Config :=
+  let script : List (Kind × Nat) := start₉ ++ [(.write 0, 0)] ++ lost₉
+  (script.take n).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr₉).step c s e t).map (t, ·)).getD (s, c))
+    tr₉.start
+#guard (after₉ 14).2.bootMisfit tr₉ (after₉ 14).1 0 [1] == false
+#guard (after₉ 14).2.bootMisfit tr₉ (after₉ 14).1 0 []
+#guard { (after₉ 14).2 with pos := (after₉ 14).2.pos.modify 1 (· - 1) }.bootMisfit tr₉
+  (after₉ 14).1 0 [1]
+#guard Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.applied 1 2 ⟨0, 3, 0⟩) &&
+  !Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.applied 1 1 ⟨0, 1, 0⟩) &&
+  Obs.sameMessage (.replaced 1 ⟨0, 1, 0⟩ ⟨0, 3, 0⟩) (.notApplied 1 ⟨0, 3, 0⟩ ⟨0, 4, 0⟩) &&
+  !Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.setDc 1)
+-- A write that the trace does not show, one with a version the node did not hold, one shown
+-- before the change it writes, and one shown again though the disk holds that version already:
+-- each is rejected. So is the trace that shows the second change written as well: the
+-- node would start from 0.2.0.
+#guard result (alter tr₉ 0 fun s => s.eraseIdx 1) == "rejected"
+#guard result (alter tr₉ 0 fun s => s.modify 1 fun o => { o with obs := .wrote ⟨0, 2, 0⟩ }) ==
+  "rejected"
+#guard result (alter tr₉ 0 fun s => match s with
+  | a :: w :: rest => { w with t := a.t } :: a :: rest
+  | s => s) == "rejected"
+#guard result (alter tr₉ 0 fun s => s.insertIdx 2 (s.getD 1 { t := 0, obs := .setDc 0 })) ==
+  "rejected"
+#guard result (alter tr₉ 0 fun s =>
+  s.insertIdx 3 { t := (s.getD 2 { t := 0, obs := .setDc 0 }).t, obs := .wrote ⟨0, 2, 0⟩ }) ==
+  "rejected"
+-- A node that crashes before it wrote anything starts from the empty CIB: the same steps
+-- without the write are accepted with the versions they reach.
+def tr₁₀ : Trace := trace₉ (start₉ ++ lost₉)
+#guard (tr₁₀.seqs.getD 0 []).map (·.obs) ==
+  [.applied 1 0 ⟨0, 1, 0⟩, .applied 1 1 ⟨0, 2, 0⟩, .applied 1 2 ⟨0, 1, 0⟩]
+#guard result tr₁₀ == "accepted"
+#guard guideComplete tr₁₀
+-- A write of the version that the disk holds makes no observation.
+#guard (tr.seqs.flatten.any fun o => o.obs matches .wrote ..) == false
+def booted₉ : State := (((gen (initialDown b₉) (.boot 0 [] true)).head?).map (·.2)).getD (initialDown b₉)
+#guard (kinds b₉ booted₉).contains (.write 0)
+#guard ((gen booted₉ (.write 0)).map (·.1.notes)) == [[]]

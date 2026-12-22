@@ -19,6 +19,7 @@ it).
     cib-forwarded, to all, of an update forwarded
     cib-completed of an update from a node  applied, with the version
     cib-replaced, cib-replace-rejected  replaced, not-applied
+    cib-wrote                           wrote, if it changes the version on the node's disk
     dc-set, naming the node itself      set-dc (on the DC only)
     join-accepted                       offered, if a join-finalized follows before the next
                                         join-round of the node, else nothing
@@ -70,6 +71,21 @@ values are numbered in order of appearance, the same text the same number. A pat
 The attributes of `/cib` that record versions and who made the last change (VOLATILE) are
 left out, even when a client set one. Values are read as the patchset writes them: one that contains `, @` would be cut
 there; the test bed's workloads use no such values.
+
+**Writes to disk.** A write is logged by a child process, which writes the CIB as it was when it
+started (`num_updates` 0, without the status section) while the CIB manager goes on, and a CIB
+manager writes the same version many times (after every transaction of the attribute manager, and
+when it starts). So only a write of another version than the one before on the node is an
+observation, and it goes right after the last observation before the line, since the node
+started, that shows the node's CIB with that `admin_epoch` and `epoch`, with the time of that
+one. The line comes before the file is put in place, so a node that crashed in between starts
+from the version before; its CIB manager writes that one again when it starts, which no
+observation since explains, and the run is not supported (when it holds another by the time it
+writes, the trace goes on with the wrong disk). Neither is a run with a write that failed, or
+with a CIB on disk that a CIB manager could not use though it had written one. Nor is one in
+which a node crashed when its log leaves open what the last write wrote: a copy with the same
+`admin_epoch` and `epoch` but another configuration replaced its CIB between the last two
+lines, or while the last one was logged, and the write may have started before it.
 
 **The join.** The offers a DC accepts in a round that it starts again (`join-round`) before it
 finalizes, or that the trace ends in, are left out: the next round forgets the best offer they
@@ -232,6 +248,21 @@ def patchset_changes(lines: list[str]) -> list[Change]:
     return out
 
 
+def changes_disk(lines: list[str]) -> bool:
+    """Whether the lines of a patchset change what a write to disk holds besides the versions:
+    anything but the status section (and but the order of elements)."""
+    for line in lines:
+        if not line.startswith(("+  /", "++ /", "-- /")):
+            continue
+        path = line[3:]
+        if path.startswith("/cib:  @"):
+            if any(item.partition("=")[0] not in VOLATILE for item in path_and_attrs(path)[1]):
+                return True
+        elif not path.startswith("/cib/status"):
+            return True
+    return False
+
+
 def merged(changes: list[list[Change]]) -> list[Change]:
     """The changes of one request as several nodes made them, which must agree."""
     out: list[Change] = []
@@ -332,6 +363,20 @@ class Node:
         # the processings of each request ID: (when, operation, content, position in seq)
         self.procs: dict[str, list[Processing]] = {}
         self.offers: list[int] = []  # the positions of the offers of the current round
+        self.disk = "0.0"  # the admin_epoch and epoch on disk (without a file, those it creates)
+        self.has_file = False
+        # A copy with the CIB's admin_epoch and epoch replaces it, from its line on until its
+        # "Completed" (`replacing`), with a line of a write in between, which is of a write begun
+        # before the copy (`overtaken`); such a copy changed what a write holds since the last
+        # line of a write (`replaced`); and what the last write wrote is not clear (`unsure`).
+        self.replacing = False
+        self.overtaken = False
+        self.replaced = False
+        self.unsure = False
+        # the position of the last observation since the node started that shows its CIB with an
+        # admin_epoch and epoch, and the writes to put after the observation at a position
+        self.shown: dict[str, int] = {}
+        self.writes: dict[int, list[dict[str, Any]]] = {}
         self.at = 0  # the `seq` of the line being read
 
     def node(self, name: str) -> int:
@@ -339,8 +384,29 @@ class Node:
             raise UnsupportedError(f"a node the run does not have: {name!r}")
         return self.index[name]
 
-    def add(self, t: int, **obs: Any) -> None:
+    def add(self, t: int, holds: str | None = None, **obs: Any) -> None:
+        """Append an observation, which may show the version the node's CIB has (`holds`)."""
+        if holds is not None:
+            self.shown[holds.rpartition(".")[0]] = len(self.seq)
         self.seq.append({"t": t, **obs})
+
+    def wrote(self, f: dict[str, str]) -> None:
+        """The node wrote its CIB to disk."""
+        ver = f"{f['admin_epoch']}.{f['epoch']}"
+        self.has_file = True
+        self.unsure, self.replaced = self.replaced, False
+        self.overtaken = self.replacing
+        if ver == self.disk:
+            return
+        at = self.shown.get(ver)
+        if at is None:
+            raise UnsupportedError(f"{self.name} wrote version {ver}.0 to disk, which its log does "
+                                   f"not show it to hold since it started from {self.disk}.0")
+        after = self.seq[at]
+        assert after is not None
+        self.disk = ver
+        self.writes.setdefault(at, []).append(
+            {"t": after["t"], "kind": "wrote", "version": f"{ver}.0"})
 
     def line(self, t: int, line: logcat.Line) -> None:
         f, kind = line.fields, line.kind
@@ -362,11 +428,20 @@ class Node:
         elif kind == "cib-completed":
             self.completed(t, f)
         elif kind == "cib-replaced":
-            self.add(t, kind="replaced", **{"from": self.node(f["peer"])},
+            self.replacing = (version(f, "old_").rpartition(".")[0]
+                              == version(f).rpartition(".")[0])
+            self.overtaken = False
+            self.add(t, version(f), kind="replaced", **{"from": self.node(f["peer"])},
                      old=version(f, "old_"), new=version(f))
         elif kind == "cib-replace-rejected":
-            self.add(t, kind="not-applied", **{"from": self.node(f["peer"])}, new=version(f),
-                     old=version(f, "cur_"))
+            self.add(t, version(f, "cur_"), kind="not-applied", **{"from": self.node(f["peer"])},
+                     new=version(f), old=version(f, "cur_"))
+        elif kind == "cib-wrote":
+            self.wrote(f)
+        elif kind == "cib-write-failed":
+            raise UnsupportedError(f"a write to disk that failed on {self.name}: {f['error']}")
+        elif kind == "cib-disk-unusable" and self.has_file:
+            raise UnsupportedError(f"{self.name} could not use the CIB on its disk")
         elif kind == "dc-set" and f["dc"] == self.name:
             self.add(t, kind="set-dc", dc=self.node(self.name))
         elif kind == "join-round":
@@ -389,6 +464,11 @@ class Node:
         if op not in UPDATES:
             if op == "cib_replace":
                 self.subs = []
+                if self.replacing and changes_disk(block):
+                    # the write after one that the copy overtook begins after the copy
+                    self.unsure = self.unsure or self.overtaken
+                    self.replaced = not self.overtaken
+                self.replacing = self.overtaken = False
             return
         if f["rc"] != "0":
             raise UnsupportedError(f"a failed {op} on {self.name}: {f['result']}")
@@ -399,20 +479,26 @@ class Node:
         content: Content = self.subs if op == "cib_commit_transact" else patchset_changes(block)
         self.subs = []
         self.procs.setdefault(base, []).append(Processing(t, op, content, len(self.seq), self.at))
-        self.add(t, kind="applied", **{"from": self.node(origin)}, rid=None, version=version(f))
+        self.add(t, version(f), kind="applied", **{"from": self.node(origin)}, rid=None,
+                 version=version(f))
 
     def crashed(self) -> None:
         """The node booted after a crash: what its daemons had begun before is lost (the
         requests of a transaction not committed, a patchset, the offers of a round not
         finalized)."""
+        if self.unsure or self.overtaken:
+            raise UnsupportedError(f"{self.name} crashed after a write to disk that a copy of the "
+                                   "same version came close to")
+        self.replacing = self.replaced = False
         for i in self.offers:
             self.seq[i] = None
-        self.offers, self.subs, self.block = [], [], []
+        self.offers, self.subs, self.block, self.shown = [], [], [], {}
 
     def end(self) -> list[dict[str, Any]]:
         for i in self.offers:
             self.seq[i] = None
-        return [o for o in self.seq if o is not None]
+        return [o for i, one in enumerate(self.seq)
+                for o in ([] if one is None else [one]) + self.writes.get(i, [])]
 
 
 def version(f: dict[str, str], prefix: str = "") -> str:

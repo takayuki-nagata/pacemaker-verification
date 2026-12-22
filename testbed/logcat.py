@@ -220,6 +220,21 @@ def _sites() -> list[Site]:
         Site("cib-digest", "daemons/based/based_messages.c", "cib_process_ping", 174,
              "Reporting our current digest to %s: %s for %s.%s.%s",
              ("host", "digest", "admin_epoch", "epoch", "num_updates")),
+        # its writes of its CIB to disk, by a child process: one written (the file is put in
+        # place after this line), and one that failed, after which it writes no more; and at its
+        # start, a CIB on disk that it cannot use (or none)
+        Site("cib-wrote", "lib/cib/cib_file.c", "cib_file_write_with_digest", 1006,
+             "Wrote version %s.%s.0 of the CIB to disk (digest: %s)",
+             ("admin_epoch", "epoch", "digest")),
+        Site("cib-write-failed", "daemons/based/based_io.c", "cib_diskwrite_complete", 390,
+             "%s: process %d exited %d", ("error", "pid", "status")),
+        Site("cib-write-failed", "daemons/based/based_io.c", "cib_diskwrite_complete", 393,
+             "%s: process %d terminated with signal %d (%s)%s",
+             ("error", "pid", "signal", "text", "core")),
+        Site("cib-write-failed", "daemons/based/based_io.c", "write_cib_contents", 426,
+             "Disabling disk writes after fork failure: %s", ("error",)),
+        Site("cib-disk-unusable", "daemons/based/based_io.c", "readCibXmlFile", 219,
+             "Primary configuration corrupt or unusable, trying backups in %s", ("dir",)),
         Site("dc-set", "daemons/controld/controld_utils.c", "update_dc", 739, "Set DC to %s (%s)",
              ("dc", "version")),
         Site("dc-unset", "daemons/controld/controld_utils.c", "update_dc", 745,

@@ -175,8 +175,9 @@ trace of them lists every update the daemons made as a request of the model (a d
 or transaction of the elements it set or removed, with numbers standing for their contents),
 and the observations are each node's sending and processing of every update with the version
 its CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
-the offers the DC accepts in its join and its finalization with the CIB of a node, and the
-faults. A DC may start an election again (a full join anew) up to as many times as the trace
+the offers the DC accepts in its join and its finalization with the CIB of a node, every write
+to disk that changes the version there (its place among the node's other observations is only
+known up to the version it wrote), and the faults. A DC may start an election again (a full join anew) up to as many times as the trace
 shows DCs taking over, which loses no run: each needs a DC elected since, and every election
 shows. A DC may offer a join again up to as many times as the trace shows it accepting offers,
 a bound not shown to lose no run. When a DC finalizes a join with its own CIB, its CIB manager
@@ -185,13 +186,15 @@ IPC). Only trace validation allows this; the explorations take the copy at once 
 cover a late one. A trace that ends with a copy still to come is accepted only if it ends
 within 15 seconds of the last finalization that asked for that node's CIB, which also excuses
 an earlier copy of that node that never came. The search tries first the orderings, copies and
-offers that fit what the trace shows next and puts off a split that the trace shows comes too
-early (`Config.rank`, `Config.turn`), which changes only the order of the search. The model's
+offers that fit what the trace shows next and puts off a split or a start of a node that the
+trace shows comes too early (`Config.rank`, `Config.turn`), which changes only the order of the search. The model's
 join makes some traces of correct runs rejected: the model takes a node's offer with its
 version when the DC accepts it, not when the node sent it; it puts a request that another node
 send its CIB in the DC's order of messages when the DC finalizes, where upstream the DC's CIB
 manager may first forward another request of its node; a copy that takes longer than those 15
-seconds at the end of a trace is taken for one that never comes; and the model has neither two
+seconds at the end of a trace is taken for one that never comes; a node that crashes between
+the log line of a write to disk and the write taking effect starts from an older disk than the
+trace's; and the model has neither two
 acceptances of one node after one offer nor requests the DC refuses (see
 `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run of the model,
 replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer,
