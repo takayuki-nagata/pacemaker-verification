@@ -479,37 +479,44 @@ corosync's order.
   never settled holds trivially); that this check of it matches the specification's account
   of a settled cluster is our argument, not a theorem.
 
-**Explored** (`python3 -I explore/run.py cib`, commit `49a32b4`; every exploration complete,
-none stopped by its limit of states). The two with a partition (C-0084 and C-0082) were run
-before the model let a DC carry on after a merge without an election, and do not cover that: in
-them every merge ends in an election. Both checks above hold in every state reachable within
-each of these bounds (1 element of the configuration and 1 of the status section; a delay of
-messages is part of every run; the number of a step at which `join-highest` applies counts
-the copies that a node other than the DC made at a join's request):
+**Explored** (`python3 -I explore/run.py cib`, commit `8cd9ce9`; every exploration complete,
+none stopped by its limit of states). The bounds have 1 element of the configuration and 1 of
+the status section; a delay of messages is part of every run; the number of a step at which
+`join-highest` applies counts the copies that a node other than the DC made at a join's
+request. Both checks above hold in every state reachable within each of these bounds:
 
-- C-0084: 3 nodes, 1 client change, 1 round of pings, 1 partition (and the merge after it),
-  depth 12: 5,400,389 states, agreement checked in 37 settled ones, the highest CIB at a join
-  in 360 steps.
-  <!-- inv {"C-0084": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 12, "params.bounds.faults.partition": 1, "result.states": 5400389, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 37, "result.applicable.join-highest": 360}} -->
-- C-0082: 2 nodes, 1 client change, 1 round of pings, 1 partition, depth 14: 641,547
-  states, agreement checked in 75 settled ones, the highest CIB at a join in 220 steps.
-  <!-- inv {"C-0082": {"params.bounds.nodes": 2, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 14, "params.bounds.faults.partition": 1, "result.states": 641547, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 75, "result.applicable.join-highest": 220}} -->
-- C-0083: 3 nodes, 1 client change, no pings, 1 crash and restart, depth 12: 520,070
-  states, agreement checked in 82 settled ones, the highest CIB at a join in 774 steps.
-  The same after the model was changed to write the CIB to disk with `num_updates` 0
-  (C-0086, commit `7985989`); the two explorations with a partition, in which no node
-  restarts, were not repeated.
-  <!-- inv {"C-0086": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 520070, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 82, "result.applicable.join-highest": 774}} -->
-  <!-- inv {"C-0083": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 520070, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 82, "result.applicable.join-highest": 774}} -->
+- C-0090: 3 nodes, 1 client change, 1 round of pings, 1 partition (and the merge after it),
+  depth 12: 6,871,266 states, agreement checked in 37 settled ones, the highest CIB at a join
+  in 646 steps.
+  <!-- inv {"C-0090": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 12, "params.bounds.faults.partition": 1, "result.states": 6871266, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 37, "result.applicable.join-highest": 646}} -->
+- C-0092: 3 nodes, 1 client change, no pings, 1 crash and restart, depth 12: 911,790
+  states, agreement checked in 80 settled ones, the highest CIB at a join in 922 steps.
+  <!-- inv {"C-0092": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 911790, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 80, "result.applicable.join-highest": 922}} -->
 
-With 2 nodes, 2 client changes and 1 crash and restart, depth 14 (C-0087, commit `2b49391`:
-863,689 states, complete), both checks fail (47 violating steps); the shortest counterexample
-of each property was read and triaged: a join offered to a node that restarted from an older
-disk alone asks that node for its CIB (`findings/F-0012.md`, also seen on the test bed;
-upstream's development branch has since fixed it when that CIB is older than the DC's own), and
-a node that lost a change in a crash and wins the election syncs its older CIB, which its peers
-reject, and its pings cannot repair the difference (`findings/F-0013.md`; it needs the peers'
-CIB managers to stay behind for seconds, and the restarted node to win the election). <!-- inv {"C-0087": {"params.bounds.modifies": 2, "result.states": 863689, "result.complete": true, "result.violations": 47}} -->
+With 2 nodes and depth 14 they do not hold. The shortest counterexample of each property was
+read and triaged; the other violations were not read one by one.
+
+- C-0091: 1 client change, 1 round of pings, 1 partition: 740,231 states, 2 violations, of
+  agreement only (`findings/F-0013.md`).
+  <!-- inv {"C-0091": {"params.bounds.nodes": 2, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 14, "params.bounds.faults.partition": 1, "result.states": 740231, "result.complete": true, "result.violations": 2, "result.applicable.agreement": 85, "result.applicable.join-highest": 573}} -->
+- C-0093: 2 client changes, no pings, 1 crash and restart: 1,585,561 states, 65 violations, of
+  both properties (`findings/F-0012.md`, `findings/F-0013.md`).
+  <!-- inv {"C-0093": {"params.bounds.nodes": 2, "params.bounds.modifies": 2, "params.bounds.pings": 0, "params.bounds.depth": 14, "params.bounds.faults.crash-reboot": 1, "result.states": 1585561, "result.complete": true, "result.violations": 65, "result.applicable.agreement": 541, "result.applicable.join-highest": 5368}} -->
+- C-0094: 2 client changes, no pings, 1 partition: 1,014,792 states, 9 violations, of both
+  properties (the same findings).
+  <!-- inv {"C-0094": {"params.bounds.nodes": 2, "params.bounds.modifies": 2, "params.bounds.pings": 0, "params.bounds.depth": 14, "params.bounds.faults.partition": 1, "result.states": 1014792, "result.complete": true, "result.violations": 9, "result.applicable.agreement": 142, "result.applicable.join-highest": 1693}} -->
+
+In `findings/F-0012.md` the DC offers a join to one node alone, which restarted from an older
+disk or was parted from the DC, and asks that node for its CIB (also seen on the test bed;
+upstream's development branch has since fixed it when that CIB is older than the DC's own). In
+`findings/F-0013.md` a DC that lost a change syncs its older CIB, which its peers reject, and
+its pings cannot repair the difference (it needs a peer that answers the join from before a
+change it was already sent; the finding says when that can happen).
+
+Earlier versions of the model gave other results. C-0082 (the bounds of C-0091) and C-0084
+(those of C-0090) found no violation, as every merge ended in an election there; C-0083,
+C-0086 and C-0087 are superseded by C-0092 and C-0093.
+
 The path of `findings/F-0010.md` takes 36 steps in the model, beyond what these bounds reach;
 the model's tests replay it (`tests/lean/CibCheck.lean`). The bounds are small: one client
 change, at most three nodes, and runs of 12 to 14 steps, so a join, a fault and a change
