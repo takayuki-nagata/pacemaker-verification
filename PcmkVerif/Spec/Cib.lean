@@ -183,8 +183,9 @@ What this reads into those words, beyond them:
   reach the node asked;
 * left open: which of the nodes with the highest tuple is asked (equal versions are allowed);
   versions that are not valid, as for one replacement; and a copy the DC makes of its own CIB,
-  which it takes at once, outside corosync's order, so that a node that has applied an update
-  the DC has not yet received would count as higher although the copies still converge.
+  which its CIB manager takes when the controller's request reaches it over IPC, possibly after
+  more updates, and outside corosync's order, so that a node that has applied an update the DC
+  has not yet received would count as higher although the copies still converge.
 
 Example: the DC at 0.12.343 asks a node that copies 0.12.350, having applied updates since,
 which satisfies it; a node asked that copies 0.12.10, or 0.7.0, while another node held
