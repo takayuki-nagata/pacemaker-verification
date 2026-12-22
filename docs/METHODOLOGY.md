@@ -575,8 +575,9 @@ Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of 
 format 1 patchsets that pass the check, patchsets applied without the version check,
 `num_updates` at `INT_MAX` in the check of a patchset, strings that are not ASCII or contain
 NUL, replacing a section or by XPath, the legacy mode of the CIB managers, a crash of a CIB
-manager or a controller alone, and, in the trace validation, runs in which a node restarts and
-the contents of the CIBs beyond their versions.
+manager or a controller alone, and, in the trace validation, the contents of the CIBs beyond
+their versions. The trace validation supports runs in which a node restarts, but no campaign
+has validated one yet.
 
 ### The attribute manager (`daemons/attrd/`)
 

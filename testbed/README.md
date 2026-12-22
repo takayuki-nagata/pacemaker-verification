@@ -96,6 +96,9 @@ disables fencing that way: random commands that change the CIB's status and conf
 two partitions, a delay and a kill of the attribute manager, without a node that restarts,
 as the validation of its runs against the model of the CIB managers (below) needs. Without
 fencing, both sides of a partition go on by themselves, so the check `exclusive` can fail.
+`cib-faults` runs the same commands with fencing, so that nodes restart from the CIB on their
+disk: under a partition, a hang, a crash that keeps the disk, a delay and a kill of the
+attribute manager.
 
 ## Faults
 

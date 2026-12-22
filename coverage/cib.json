@@ -64,6 +64,20 @@
       "goal": {"runs": 5}
     },
     {
+      "id": "cib/trace-faults",
+      "kind": "trace",
+      "description": "the traces of commands that change the CIB from every node under a partition, a hang, a crash that keeps the disk, a delay and a kill of the attribute manager, with fencing, so that nodes restart from the CIB on their disk (test bed scenario cib-faults) are behaviours of the model of the copies",
+      "upstream": [
+        {"path": "daemons/based/based_io.c", "function": "readCibXmlFile"},
+        {"path": "daemons/based/based_io.c", "function": "write_cib_contents"},
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
       "id": "cib/trace-merge-sync-stop",
       "kind": "trace",
       "description": "the traces of a sync of the CIB after a merge that lacks an update ordered before it, opened by stopping the syncing CIB manager (test bed scenario cib-merge-sync-stop, finding F-0010) are behaviours of the model of the copies",
@@ -100,7 +114,7 @@
       }
     }
   ],
-  "fault_model": ["delay", "partition", "crash-reboot", "daemon-crash"],
+  "fault_model": ["delay", "partition", "hang", "crash-reboot", "daemon-crash"],
   "out_of_scope": [
     "digests of replacements and patchsets, and the body of a patchset (its changes)",
     "format 1 patchsets that pass the version check (applying their body)",
@@ -108,7 +122,7 @@
     "num_updates at INT_MAX in the check of a patchset: the C code overflows a signed int (the model answers unsupported; findings/F-0011.md)",
     "strings that are not ASCII or contain NUL (the model answers unsupported)",
     "replacing a section of the CIB or by XPath",
-    "in the traces of the test bed: runs in which a node restarts (the writes of the CIB to disk are not observed), the contents of the CIBs beyond their versions, and what the reducer testbed/reduce_cib.py finds unsupported",
+    "in the traces of the test bed: the contents of the CIBs beyond their versions, and what the reducer testbed/reduce_cib.py finds unsupported",
     "a crash of a CIB manager or a controller alone: the model has only crashes of whole nodes, and daemon-crash in the runs of the test bed takes only a daemon that is a client of the CIB managers (the attribute manager)",
     "the legacy mode of the CIB managers, in which only the primary applies requests and sends diffs"
   ]

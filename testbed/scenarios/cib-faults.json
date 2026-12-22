@@ -1,0 +1,20 @@
+{
+  "name": "cib-faults",
+  "description": "Commands that change the CIB's status and configuration from every node under a partition, a hang, a crash that keeps the disk, a delay and a kill of the attribute manager, with fencing: runs in which nodes restart from the CIB on their disk, which testbed/validate.py --model cib validates against the model of the CIB managers",
+  "target": "cluster/faults",
+  "nodes": 3,
+  "duration": 240,
+  "think": [0.2, 2.0],
+  "ops": {"attrd-update": 4, "attrd-delete": 1, "attrd-update-other": 1, "crm-attribute-reboot": 2,
+          "standby": 1, "ban": 1},
+  "waits": ["no", "local"],
+  "attributes": ["a1", "a2", "a3"],
+  "faults": [
+    {"id": "partition", "count": 1, "duration": [15, 40]},
+    {"id": "hang", "count": 1, "duration": [5, 30]},
+    {"id": "crash-reboot", "count": 1, "duration": [5, 20], "disk": ["keep"]},
+    {"id": "daemon-crash", "count": 1, "daemons": ["pacemaker-attrd"]},
+    {"id": "delay", "count": 1, "duration": [10, 30], "ms": [100, 500, 2000]}
+  ],
+  "quiesce_timeout": 240
+}
