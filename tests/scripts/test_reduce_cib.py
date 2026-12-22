@@ -382,6 +382,39 @@ class RepeatedIds(unittest.TestCase):
         with self.assertRaisesRegex(UnsupportedError, "of different requests"):
             ev.trace()
 
+    def test_a_transaction_cut_short_by_a_crash(self) -> None:
+        # node2 crashes after processing a request of a transaction, before its commit: the
+        # next transaction it processes has only its own requests
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.patch("node2", 100, "+  /cib:  @have-quorum=0")
+        ev.done("node2", "cib_modify", "local/attrd/4", "0.1.1", 100)
+        ev.driver("fault", 200, id="crash-reboot", begun=200 * MS, node="node2", disk="keep")
+        ev.group("node1", 300, ["node1"], left={"node2": " via cluster exit"})
+        ev.driver("heal", 1000, id="crash-reboot", begun=1000 * MS, node="node2")
+        for h in ("node1", "node2"):
+            ev.group(h, 1100, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        ev.forward("node1", "cib_commit_transact", "attrd/9", 1200)
+        for h in ("node1", "node2"):
+            ev.patch(h, 1201, "+  /cib:  @have-quorum=1")
+            ev.done(h, "cib_modify", "local/attrd/9", "0.1.1", 1201)
+            ev.done(h, "cib_commit_transact", "node1/attrd/9", "0.1.2", 1202)
+        tr = ev.trace()
+        self.assertEqual([len(r["requests"]) for r in tr["requests"]], [1])
+
+    def test_lines_in_the_moment_of_a_crash_keep_their_state(self) -> None:
+        # node2 completes a transaction a moment after the driver began its crash
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_commit_transact", "attrd/9", 95)
+        for h in ("node1", "node2"):
+            ev.patch(h, 96 if h == "node1" else 99, "+  /cib:  @have-quorum=1")
+            ev.done(h, "cib_modify", "local/attrd/9", "0.1.1", 96 if h == "node1" else 99)
+        ev.driver("fault", 100, id="crash-reboot", begun=100 * MS, node="node2", disk="keep")
+        for h in ("node1", "node2"):
+            ev.done(h, "cib_commit_transact", "node1/attrd/9", "0.1.2", 102)
+        ev.group("node1", 300, ["node1"], left={"node2": " via cluster exit"})
+        tr = ev.trace()
+        self.assertEqual([len(r["requests"]) for r in tr["requests"]], [1])
+
     def test_lines_after_the_cut(self) -> None:
         # a line before the cut that the log has after one past it is left out, its
         # forwarding included
@@ -486,6 +519,51 @@ class Faults(unittest.TestCase):
         ev.group("node1", 5500, ["node1"], left={"node2": " via cluster exit"})
         crash = [o for o in ev.trace()["sequences"][2] if o["kind"] == "crash"]
         self.assertEqual(crash[0], {"t": 2000, "kind": "crash", "node": 1})
+
+    def test_a_fast_reboot_seen_late(self) -> None:
+        # node2 is fenced and back so fast that node1 sees its old CIB manager leave only after
+        # the power-on, and node2's new process has the old pid and event numbers: a crash and a
+        # boot, no partition, and node2's view before the crash is kept
+        ev = Events().nodes("node1", "node2")
+        ev.group("node1", 10, ["node1"], joined={"node1": " via cpg_join"})
+        for h in ("node1", "node2"):
+            ev.group(h, 20, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        ev.events[-1]["pid"] = ev.events[-2]["pid"] = ev.events[-3]["pid"] = 24
+        ev.driver("power", 1000, node="node2", state="off", reason="fencing")
+        ev.driver("power", 1100, node="node2", state="on", reason="fencing reboot")
+        ev.group("node1", 1150, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 1200, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        for e in ev.events[-3:]:
+            e["pid"] = 24
+        ev.cpg["node2"] = 0
+        ev.group("node1", 1200, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        self.assertEqual(ev.trace()["sequences"][2], [
+            {"t": 0, "kind": "boot", "node": 0, "span": 10},
+            {"t": 0, "kind": "boot", "node": 1, "span": 20},
+            {"t": 1000, "kind": "crash", "node": 1, "span": 150},
+            {"t": 1100, "kind": "boot", "node": 1, "span": 100}])
+
+    def test_a_delay_is_not_the_cause_of_a_partition_begun_before_it(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("fault", 1000, id="partition", begun=1000 * MS, groups=[["node1"], ["node2"]])
+        ev.driver("fault", 1500, id="delay", begun=1500 * MS, node="node1")
+        ev.group("node1", 3000, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 3000, ["node2"], left={"node1": " via cluster exit"})
+        self.assertEqual(ev.trace()["sequences"][2][-1],
+                         {"t": 1000, "kind": "partition", "groups": [[0], [1]], "span": 2000})
+
+    def test_a_fault_begins_one_partition_only(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("fault", 1000, id="partition", begun=1000 * MS, groups=[["node1"], ["node2"]])
+        ev.group("node1", 2000, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 2000, ["node2"], left={"node1": " via cluster exit"})
+        for h in ("node1", "node2"):
+            ev.group(h, 5000, ["node1", "node2"], joined={("node2" if h == "node1" else "node1"): " via cluster join"})
+        ev.driver("fault", 9000, id="delay", begun=9000 * MS, node="node1")
+        ev.group("node1", 10000, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 10000, ["node2"], left={"node1": " via cluster exit"})
+        parts = [o for o in ev.trace()["sequences"][2] if o["kind"] == "partition"]
+        self.assertEqual([o["t"] for o in parts], [1000, 9000])
 
     def test_three_way_split_and_merge(self) -> None:
         ev = Events().nodes("node1", "node2", "node3").started("node1", "node2", "node3")
