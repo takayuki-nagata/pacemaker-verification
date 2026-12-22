@@ -88,6 +88,10 @@ def pinger : Node := { plain with pingSeq := 3 }
 #guard (processPong pinger 1 3 plain.cib).sends == []
 #guard (processPong { pinger with pingModified := true } 1 3 initialCib).sends == []
 
+-- A write to disk holds the CIB with num_updates 0.
+#guard (writeDisk { plain with cib.version := v 0 2 3, dirty := true }).disk ==
+  { version := v 0 2 0, content := [(k0, 1)] }
+
 -- Starting from disk drops the status section.
 #guard (startFromDisk { version := v 0 2 3, content := [(k0, 1), (s0, 2)] }).cib ==
   { version := v 0 2 3, content := [(k0, 1)] }
@@ -265,6 +269,8 @@ def aheadOfDisk : State :=
   settle ((replay s [.modify 0 s0 3]).get!) 50
 #guard (cibOf aheadOfDisk 0).version == v 0 3 1
 #guard (aheadOfDisk.node 2).disk.version == v 0 3 0
+-- Written after the status changed, the CIB starts again from disk as 0.3.0, not 0.3.1.
+#guard (startFromDisk (writeDisk (aheadOfDisk.node 0)).disk).cib.version == v 0 3 0
 def joinedOne : State :=
   (replay aheadOfDisk [.crash 2, .boot 2 [0, 1] false, .offer 0 2]).get!
 #guard (joinedOne.node 0).join ==

@@ -20,7 +20,8 @@ exploration stay far below `INT_MAX` (finding F-0011 is outside this model).
 
 **Disk.** The CIB manager writes its CIB to disk after a change of the configuration
 section and after a replacement (an operation with `cib__op_attr_writes_through`), in a
-later step (`cib_writer`, a low-priority trigger): the write takes the CIB as it is then.
+later step (`cib_writer`, a low-priority trigger): the write takes the CIB as it is then,
+with `num_updates` 0, so that a node started from disk holds the version `a.e.0`.
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -189,11 +190,13 @@ def pingTimer (n : Node) : Out :=
   let seq := n.pingSeq + 1
   { node := { n with pingSeq := seq, pingModified := false }, sends := [(none, .ping seq)] }
 
-/-- The pending write to disk takes place: the disk holds the CIB as it is now.
+/-- The pending write to disk takes place: the disk holds the CIB as it is now, with
+`num_updates` 0 (as `cib_file_prepare_xml` writes it out, in `cib_file_write_with_digest`).
 
 upstream: daemons/based/based_io.c:write_cib_contents @ Pacemaker-2.1.11 -/
 def writeDisk (n : Node) : Node :=
-  { n with disk := n.cib, dirty := false }
+  { n with disk := { n.cib with version := { n.cib.version with numUpdates := 0 } },
+           dirty := false }
 
 /-- The CIB manager starts: it reads the CIB from disk without its status section (which the
 cluster rebuilds), and holds nothing else.
