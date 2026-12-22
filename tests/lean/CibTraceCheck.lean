@@ -228,8 +228,9 @@ def b₄₀ : Bounds := { tr₄.bounds with lateSyncs := 0 }
   | .rejected .. => true
   | _ => false)
 
--- So it is when the DC asks the second node, one request ahead, for its CIB: its CIB manager forwards a request of
--- its node before the request to sync, so the copy has the version after that request.
+-- So it is when the DC asks the second node, one request ahead, for its CIB: its CIB manager
+-- forwards a request of its node before the request to sync, so the copy has the version after
+-- that request.
 def scriptLate : List (Kind × Nat) :=
   [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.daemon 0 0, 0),
    (.order 0, 0), (.deliver 1, 0), (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 1),
@@ -256,6 +257,15 @@ def afterLate (n : Nat) : State × Config :=
 #guard !(afterLate 0).2.bootMisfit trLate (afterLate 0).1 0 []
 #guard !(afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 [0]
 #guard (afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 []
+-- A start alone does not fit when the node's first message is a request of its own that a running
+-- node processes too.
+def trOwn : Trace := traceOf ((runAt b₄ (initialDown b₄)
+  [(.boot 1 [] true, 0), (.boot 0 [1] true, 0), (.daemon 0 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 1, 0), (.deliver 1, 0)] 0).getD [])
+def afterOwn : State :=
+  (((gen trOwn.start.1 (.boot 1 [] true)).head?).map (·.2)).getD trOwn.start.1
+#guard trOwn.seqs.all (!·.isEmpty) && trOwn.start.2.bootMisfit trOwn afterOwn 0 [] &&
+  !trOwn.start.2.bootMisfit trOwn afterOwn 0 [1]
 
 -- A trace that goes on for more than `copyGrace` after the finalization without the copy is
 -- rejected, though the model could leave the copy untaken (`Trace.copiesCame`), and so is one
