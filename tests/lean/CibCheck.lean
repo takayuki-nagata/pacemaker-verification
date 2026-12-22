@@ -504,6 +504,29 @@ def o₁ : State := ((gen (initial bo) (.reoffer 0 2)).head?.map (·.2)).get!
 #guard o₁.budget.reoffers == 0 && !(kinds bo o₁).any (fun | .reoffer .. => true | _ => false)
 #guard (kinds bo o₁).contains (.offer 0 0) && (kinds bo o₁).contains (.offer 0 2) &&
   !(kinds bo o₁).contains (.offer 0 1)
+-- With a budget, the controller of a node that starts may start later than its CIB manager: the
+-- join of the DC does not wait for the node, until the DC offers it to the node. Without a
+-- budget, or in a part of its own, it may not.
+def bn : Bounds := { bo with crashReboot := 1 }
+def down₂ (b : Bounds) : State := (((gen (initial b) (.crash 2)).head?).map (·.2)).get!
+#guard (kinds bn (down₂ bn)).contains (.boot 2 [0, 1] none) &&
+  !(kinds bn (down₂ bn)).contains (.boot 2 [] none) &&
+  !(kinds { bn with reoffers := 0 } (down₂ { bn with reoffers := 0 })).contains
+    (.boot 2 [0, 1] none)
+def up₂ : State := (((gen (down₂ bn) (.boot 2 [0, 1] none)).head?).map (·.2)).get!
+#guard up₂.parts == [[0, 1, 2]] && up₂.unjoined.isEmpty && up₂.starting == [2] &&
+  (up₂.node 0).join == ((down₂ bn).node 0).join
+#guard (((gen up₂ (.reoffer 0 2)).head?).map fun (_, t) =>
+  ((t.node 0).join.map (·.members), t.starting)) == some (some [0, 2], [])
+-- Nor is it a member of the join of another node elected meanwhile. It is starting no more when
+-- it becomes the DC itself, or crashes.
+def lost₀ : State := (up₂.unjoin [0, 1, 2])
+#guard [0, 1, 2].all fun n => (kinds bn lost₀).contains (.elect n)
+#guard (((gen lost₀ (.elect 1)).head?).map fun (_, t) =>
+  ((t.node 1).join.map (·.members), t.unjoined, t.starting)) == some (some [0, 1], [], [2])
+#guard (((gen lost₀ (.elect 2)).head?).map fun (_, t) =>
+  ((t.node 2).join.map (·.members), t.starting)) == some (some [0, 1, 2], [])
+#guard ((gen lost₀ (.crash 2)).map fun (_, t) => t.starting) == [[]]
 -- Before the join is finalized, it adds the two to the members and forgets only their offers.
 def j₁ : Join := { members := [0, 1], offered := [(0, ⟨0, 1, 0⟩), (1, ⟨0, 1, 0⟩)] }
 #guard (j₁.offerOne 0 2 true).members == [0, 1, 2] &&

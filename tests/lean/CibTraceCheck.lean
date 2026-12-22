@@ -114,12 +114,15 @@ def firstApplied (seq : List Timed) : Nat :=
 #guard result { tr with requests := [.patch [(s0, some 2)], reqs.getD 1 (.patch []),
   reqs.getD 2 (.patch [])] } == "rejected"
 #guard result (alter tr 0 fun s => s.filter fun o => o.obs != .setDc 0) == "rejected"
--- An offer the DC did not log, an offer of the DC's in place of the second node's, and a
--- second finalization that syncs from the second node, whose offer only ties the DC's: each
--- is rejected.
-#guard result (alter tr 0 fun s => s.filter fun o => o.obs != .offered 0 1) == "rejected"
+-- An offer of the second node that the DC did not log, or one of the DC's in its place, is no
+-- error in this trace, where that node has just started: its controller may start after the DC
+-- finalizes (`Kind.boot` with `none`). It is one once a DC has accepted an offer of that node, as
+-- before the merge of `tr₁₁` below.
+#guard result (alter tr 0 fun s => s.filter fun o => o.obs != .offered 0 1) == "accepted"
 #guard result (alter tr 0 fun s => s.map fun o =>
-  if o.obs == .offered 0 1 then { o with obs := .offered 0 0 } else o) == "rejected"
+  if o.obs == .offered 0 1 then { o with obs := .offered 0 0 } else o) == "accepted"
+-- A second finalization that syncs from the second node, whose offer only ties the DC's, is
+-- rejected.
 #guard result (alter tr 0 fun s =>
   let i := s.length - 1 - ((s.reverse.findIdx? fun o => o.obs == .finalized 0 0).getD 0)
   s.modify i fun o => { o with obs := .finalized 0 1 }) == "rejected"
@@ -414,6 +417,50 @@ def booted₉ : State := (((gen (initialDown b₉) (.boot 0 [] true)).head?).map
 #guard (kinds b₉ booted₉).contains (.write 0)
 #guard ((gen booted₉ (.write 0)).map (·.1.notes)) == [[]]
 
+/-! ## A node whose controller starts after its CIB manager -/
+
+-- The DC finalizes its join without the node, whose CIB manager gets the copy all the same, and
+-- offers it the join later.
+def script₁₂ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.elect 0, 0), (.offer 0 0, 0), (.boot 1 [0] none, 0), (.finalize 0, 0),
+   (.order 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.reoffer 0 1, 0),
+   (.offer 0 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 1, 0)]
+def b₁₂ : Bounds := { base₉.bounds with reoffers := 3 }
+def tr₁₂ : Trace :=
+  let items := (runAt b₁₂ (initialDown b₁₂) script₁₂ 0).getD []
+  { base₉ with seqs := (List.range 3).map fun j =>
+      (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
+#guard (runAt b₁₂ (initialDown b₁₂) script₁₂ 0).isSome
+#guard result tr₁₂ == "accepted"
+#guard guideComplete tr₁₂
+def after₁₂ : State × Config :=
+  (script₁₂.take 3).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₂).step c s e t).map (t, ·)).getD (s, c))
+    tr₁₂.start
+-- The same when the node starts before the DC takes over, as after the DC before it crashed.
+def script₁₃ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] none, 0), (.deliver 0, 0), (.elect 0, 0), (.offer 0 0, 0),
+   (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.reoffer 0 1, 0),
+   (.offer 0 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 1, 0)]
+def tr₁₃ : Trace :=
+  let items := (runAt b₁₂ (initialDown b₁₂) script₁₃ 0).getD []
+  { base₉ with seqs := (List.range 3).map fun j =>
+      (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
+#guard (runAt b₁₂ (initialDown b₁₂) script₁₃ 0).isSome
+#guard result tr₁₃ == "accepted"
+#guard guideComplete tr₁₃
+def first₁₃ : State × Config :=
+  (((gen tr₁₃.start.1 (.boot 0 [] true))[0]?).bind fun (e, t) =>
+    ((validator tr₁₃).step tr₁₃.start.2 tr₁₃.start.1 e t).map (t, ·)).getD tr₁₃.start
+#guard first₁₃.1.parts == [[0]] &&
+  [none, some true].map (first₁₃.2.bootOfferMisfit tr₁₃ first₁₃.1 1 [0]) == [false, true]
+-- It fits the trace that the DC offers it nothing yet, and nothing else does; in the trace of
+-- `script₁₁`, where the DC accepts an offer of the node, it is the reverse.
+#guard [none, some true, some false].map (after₁₂.2.bootOfferMisfit tr₁₂ after₁₂.1 1 [0]) ==
+  [false, true, true]
+
 /-! ## A merge after which the DC carries on -/
 
 -- The second node parts from the DC, misses a change, and comes back: the DC offers the join to
@@ -445,3 +492,15 @@ def after₁₁ (n : Nat) : State × Config :=
 def merged₁₁ : State := ((gen (after₁₁ 15).1 (.merge [0] [1] (some true))).head?.map (·.2)).getD (after₁₁ 15).1
 #guard !(after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] true &&
   (after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] false
+#guard [none, some true, some false].map
+  ((after₁₁ 15).2.bootOfferMisfit tr₁₁ (after₁₁ 15).1 1 [0]) == [true, false, true]
+-- The DC may not finalize without the offer of the node that came back, nor with one of its own in
+-- its place.
+def lastOffered₁₁ : Nat :=
+  let s := tr₁₁.seqs.getD 0 []
+  s.length - 1 - ((s.reverse.findIdx? fun o => o.obs == .offered 0 1).getD 0)
+#guard result (alter tr₁₁ 0 fun s => s.eraseIdx lastOffered₁₁) == "rejected"
+#guard result (alter tr₁₁ 0 fun s =>
+  s.modify lastOffered₁₁ fun o => { o with obs := .offered 0 0 }) == "rejected"
+-- `tr₁₁` shows the first DC accepting an offer of the second node after it took over.
+#guard [none, some true].map (first₁₃.2.bootOfferMisfit tr₁₁ first₁₃.1 1 [0]) == [true, false]

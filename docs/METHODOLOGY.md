@@ -205,7 +205,12 @@ counts the version for changes of the order of elements alone makes a trace reje
 model leaves them out (`applyTransaction`), except in the first transaction after a node
 refused a replacement, which may count the version for moves that no request made
 (`movedTransactions`, `findings/F-0014.md`). Only trace validation allows that; the
-explorations do not cover it.
+explorations do not cover it. The validation is weaker in one respect: the trace does not
+show when the controller of a node that starts begins to run, later than its CIB manager, and
+upstream's DC offers no join to the node until then. So the model accepts a trace in which DCs
+finalize joins without an offer of a node that has started, any number of times until a DC
+accepts one of it or it becomes the DC, also when its controller already ran (`State.starting`;
+again, the explorations do not cover a controller that starts later).
 
 ## What is checked
 

@@ -63,7 +63,9 @@ than accepted wrongly:
   upstream the node read it when it sent its request, which an update in between makes older;
   it has the DC accept each request once after it offers the join (two requests in flight are
   both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
-  DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`);
+  DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`), or an offer
+  made to a node alone when its controller starts be one the model makes to the DC too
+  (`State.starting`);
 * a trace that ends with a copy of a CIB that a join asked for still to come is rejected when
   the join asked more than `copyGrace` before (`Trace.copiesCame`), also when the node was
   stopped or cut off for that long;
@@ -79,6 +81,11 @@ than accepted wrongly:
   rejected;
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
+
+One thing makes the monitor accept traces that no run of Pacemaker gives: the trace does not show
+when the controller of a node starts, later than its CIB manager. After a start of a node, DCs
+may finalize joins without an offer of the node, any number of times until a DC accepts one or
+the node becomes the DC, also when its controller already ran (`State.starting`).
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -463,6 +470,35 @@ def Config.offerMisfit (tr : Trace) (c : Config) (s : State) (part : List NodeId
     !coming.isEmpty && coming.contains d != reoffer
   | none => false
 
+/-- Whether what node `n` is offered when it starts in `part` (`Kind.boot`) does not fit the trace:
+its controller should start later just when the DC of the part, or the node of it that the trace
+shows taking over next when it has none, finalizes next without having accepted an offer of `n`.
+
+upstream: none (the monitor of trace validation) -/
+def Config.bootOfferMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part : List NodeId)
+    (offers : Option Bool) : Bool :=
+  let coming (d : NodeId) := (tr.seqs.getD d []).drop (c.pos.getD d 0)
+  -- Whether a join whose observations these are is finalized without an offer of `n`.
+  let skips (os : List Timed) : Bool := (os.find? fun o => match o.obs with
+      | .finalized .. | .setDc _ => true
+      | .offered _ m => m == n
+      | _ => false).any (·.obs matches .finalized ..)
+  let late := match (if part.any s.unjoined.contains then none else s.dcOf part) with
+    | some d => skips (coming d)
+    | none =>
+      let takes := part.filterMap fun d =>
+        match (coming d).dropWhile (fun o => !(o.obs matches .setDc _)) with
+        | o :: rest => some (o.t, rest)
+        | [] => none
+      match takes.foldl (fun best x => match best with
+          | some (t, _) => if x.1 < t then some x else best
+          | none => some x) none with
+      | some (_, rest) => skips rest
+      | none => false
+  match offers with
+  | none => !late
+  | some reoffer => late || c.offerMisfit tr s part reoffer
+
 /-- Whether the DC `d` should offer its join to node `n` again now: the next observation of the
 DC is its acceptance of an offer, the trace shows it accepting one of `n` before it finalizes
 or takes over again, and the join does not wait for an offer of `n`. An offer to another node
@@ -582,9 +618,10 @@ comes too early (`Config.splitEarly`), or a start of a node that does or that jo
 than the trace shows (`Config.bootMisfit`), or a merge that comes too early (`Config.mergeEarly`);
 a DC starting an election again that the trace does not show, or a merge with an election where it
 shows none or the reverse (`Config.electMisfit`); an offer to the DC itself at a start or a merge
-that does not fit the offers it accepts next (`Config.offerMisfit`); and a join offered again that
-is not due: a fault takes effect at some time in seconds, and the search would else take it as
-soon as the times allow. The trace refutes a wrong guess only later.
+that does not fit the offers it accepts next (`Config.offerMisfit`), or an offer to a node that
+starts whose controller the join does not wait for (`Config.bootOfferMisfit`); and a join offered
+again that is not due: a fault takes effect at some time in seconds, and the search would else
+take it as soon as the times allow. The trace refutes a wrong guess only later.
 
 upstream: none (the monitor of trace validation) -/
 def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
@@ -592,8 +629,8 @@ def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
   | .syncLate d => if (s.node d).lateSyncs.head?.any (c.syncDue tr s d) then 2 else 1
   | .reoffer d n => if c.reofferDue tr s d n then 2 else 0
   | .partition part g => if c.splitEarly tr s part g then 0 else 1
-  | .boot n part reoffer =>
-    if c.bootMisfit tr s n part || c.offerMisfit tr s part reoffer then 0 else 1
+  | .boot n part offers =>
+    if c.bootMisfit tr s n part || c.bootOfferMisfit tr s n part offers then 0 else 1
   | .reelect d => if c.electMisfit tr (s.partOf d) then 0 else 1
   | .merge a b offers =>
     if c.mergeEarly tr s a b || c.electMisfit tr (a ++ b) == offers.isNone ||

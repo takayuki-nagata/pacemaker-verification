@@ -40,6 +40,12 @@ over-approximates them instead:
   both often happen, one after the other; the model takes one of them at the start, and the
   DC may offer again later (`reoffer`). A node that joins a part without a DC, or a part that is
   unjoined, makes the part unjoined;
+* where a DC may offer again, as in trace validation, a node that starts may be *starting* at
+  first (`State.starting`): its CIB manager runs, and its controller does not yet. The DC of its
+  part offers it no join (`join_make_offer` skips a node that is not active), nor does another
+  elected meanwhile, until it does so later (`reoffer`, so to itself again too, where upstream
+  may offer it to that node alone at first), or carries on after a merge that brings the node.
+  The node is starting no more, either, when it becomes the DC itself;
 * when a part without a DC, all its nodes unjoined, merges with one whose DC runs, that DC may
   also carry on without an election, as for a node that starts: it offers a join to each node
   that appeared (`peer_update_callback`, `I_NODE_JOIN`), to all of them in the same one of those
@@ -131,7 +137,8 @@ structure Bounds where
   /-- How many times a DC may offer a join again (`Kind.reoffer`): none in explorations. Trace
   validation allows as many as the DC accepted offers, a generous bound that is not shown to
   lose no run (a reoffer is not matched one to one with the acceptances it leads to), so that a
-  rejection may come from it. -/
+  rejection may come from it. When it is not 0, a node may start its controller later than its CIB
+  manager (`State.starting`). -/
   reoffers : Nat := 0
   /-- How many times a DC may finalize a join without its CIB manager acting on the request to
   sync in the same step (`Kind.syncLate` does it later): none in explorations. Trace validation
@@ -144,7 +151,8 @@ structure Bounds where
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
 sorted by their least node; a down node is in none), the unjoined nodes (sorted), the number
-of client requests so far, and the budgets left.
+of client requests so far, the budgets left, and the running nodes whose controller does not run
+yet (sorted; `Kind.boot` with `none`).
 
 upstream: none (the global state of the transition system) -/
 structure State where
@@ -153,6 +161,7 @@ structure State where
   unjoined : List NodeId := []
   requests : Nat := 0
   budget : Bounds
+  starting : List NodeId := []
   deriving BEq, Hashable, Repr
 
 /-- An event: one step of a node or of the environment.
@@ -174,7 +183,7 @@ inductive Action where
   | reoffer (dc node : NodeId)
   | syncLate (dc : NodeId)
   | crash (node : NodeId)
-  | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
+  | boot (node : NodeId) (part : List NodeId) (offers : Option Bool)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId) (offers : Option Bool := none)
   deriving Repr
@@ -442,7 +451,7 @@ inductive Kind where
   | reoffer (dc node : NodeId)
   | syncLate (dc : NodeId)
   | crash (node : NodeId)
-  | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
+  | boot (node : NodeId) (part : List NodeId) (offers : Option Bool)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId) (offers : Option Bool := none)
   deriving Hashable, Repr, DecidableEq
@@ -516,10 +525,12 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let crashes := if s.budget.crashReboot = 0 then [] else running.map .crash
   let boots := ids.filter (fun n => !s.running n) |>.flatMap fun n =>
     (s.parts ++ [[]]).flatMap fun (part : List NodeId) =>
-      -- Only a part with a DC and no unjoined node offers a join to the node in two ways.
-      if !part.any s.unjoined.contains && (s.dcOf part).isSome then
+      -- Only a part with a DC and no unjoined node offers a join to the node in two ways. Its
+      -- controller may start later, if a DC may offer it the join then (`reoffer`).
+      (if !part.any s.unjoined.contains && (s.dcOf part).isSome then
         [Kind.boot n part true, Kind.boot n part false]
-      else [Kind.boot n part true]
+      else [Kind.boot n part true]) ++
+        if s.budget.reoffers = 0 || part.isEmpty then [] else [Kind.boot n part none]
   let partitions := if s.budget.partition = 0 then [] else
     s.parts.flatMap fun part => (splits part).map (Kind.partition part)
   let merges := s.parts.flatMap fun a => s.parts.flatMap fun b =>
@@ -629,10 +640,12 @@ def gen (s : State) : Kind → List (Event × State)
     [({ action := .write n, notes }, s.setNode n node)]
   | .elect n =>
     let part := s.partOf n
+    let s := { s with starting := s.starting.erase n }
     let s := part.foldl (fun s m => s.modifyNode m fun node =>
       { node with dc := m == n, join := none }) s
     let s := s.modifyNode n fun node =>
-      { node with primary := true, join := some { members := part } }
+      { node with primary := true,
+                  join := some { members := part.filter (!s.starting.contains ·) } }
     [({ action := .elect n, notes := [.setDc n] },
       { s with unjoined := s.unjoined.filter (!part.contains ·) })]
   | .demote n => [({ action := .demote n }, s.modifyNode n fun node => { node with primary := false })]
@@ -677,6 +690,7 @@ def gen (s : State) : Kind → List (Event × State)
     | [] => []
   | .reoffer d n =>
     let s := { s with budget := { s.budget with reoffers := s.budget.reoffers - 1 } }
+    let s := { s with starting := s.starting.erase n }
     [({ action := .reoffer d n }, s.modifyNode d fun node =>
       { node with join := node.join.map (·.offerOne d n true) })]
   | .crash n =>
@@ -686,21 +700,26 @@ def gen (s : State) : Kind → List (Event × State)
       let t := t.setNode n { status := .down, cib := (t.node n).disk, disk := (t.node n).disk }
       let t := (t.afterLoss rest).forgetHeld [rest]
       ({ action := .crash n, dropped := dr },
-       { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
-  | .boot n part reoffer =>
+       { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 },
+                starting := t.starting.erase n })
+  | .boot n part offers =>
     let joined := insertNode n part
     let s := { s with parts := normParts ((s.parts.erase part) ++ [joined]) }
     let s := s.enqueue part .change
     let s := s.setNode n (startFromDisk (s.node n).disk)
-    -- With `reoffer`, the DC offers a join to the node and to itself again (the node's request
-    -- to join, `do_dc_join_offer_one` with a message); without, only to the node (the change of
-    -- membership, `do_dc_join_offer_one` without one: offers to unconfirmed nodes only).
-    let s := if part.any s.unjoined.contains then s.unjoin joined else match s.dcOf part with
-      | some d => s.modifyNode d fun node => match node.join with
+    -- With `some true`, the DC offers a join to the node and to itself again (the node's request
+    -- to join, `do_dc_join_offer_one` with a message); with `some false`, only to the node (the
+    -- change of membership, `do_dc_join_offer_one` without one: offers to unconfirmed nodes
+    -- only); with `none`, to neither yet, as the node's controller does not run (`starting`).
+    let s := if offers.isNone then { s with starting := insertNode n s.starting } else s
+    let s := if part.any s.unjoined.contains then s.unjoin joined else
+      match s.dcOf part, offers with
+      | some d, some reoffer => s.modifyNode d fun node => match node.join with
         | some j => { node with join := some (j.offerOne d n reoffer) }
         | none => { node with join := some { members := if reoffer then sortNodes [d, n] else [n] } }
-      | none => s.unjoin joined
-    [({ action := .boot n part reoffer }, s)]
+      | some _, none => s
+      | none, _ => s.unjoin joined
+    [({ action := .boot n part offers }, s)]
   | .partition part g =>
     let h := part.filter (!g.contains ·)
     (s.cuts2 g h).map fun (s, dr) =>
@@ -724,7 +743,8 @@ def gen (s : State) : Kind → List (Event × State)
         | some j => some (j.offerOne d n reoffer)
         | none => some { members := if reoffer then sortNodes [d, n] else [n] }) j
       [(e, { s.modifyNode d fun node => { node with join := join node.join } with
-        unjoined := s.unjoined.filter (!new.contains ·) })]
+        unjoined := s.unjoined.filter (!new.contains ·)
+        starting := s.starting.filter (!new.contains ·) })]
     | some _, none => []
 
 /-- Every event enabled in `s`, with the state it leads to.

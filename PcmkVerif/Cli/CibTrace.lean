@@ -176,8 +176,11 @@ def kindJson : Kind → Json
   | .reoffer d n => Json.mkObj [("event", "reoffer"), ("dc", toJson d), ("node", toJson n)]
   | .syncLate d => Json.mkObj [("event", "sync-late"), ("dc", toJson d)]
   | .crash n => Json.mkObj [("event", "crash"), ("node", toJson n)]
-  | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
-      ("reoffer", toJson r)]
+  | .boot n p offers => Json.mkObj ([("event", toJson "boot"), ("node", toJson n),
+      ("part", toJson p)] ++
+      match offers with
+      | some r => [("reoffer", toJson r)]
+      | none => [])
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
   | .merge a b offers => Json.mkObj ([("event", toJson "merge"), ("parts", toJson [a, b])] ++
       match offers with
