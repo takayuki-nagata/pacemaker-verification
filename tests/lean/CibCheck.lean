@@ -92,6 +92,24 @@ def pinger : Node := { plain with pingSeq := 3 }
 #guard (writeDisk { plain with cib.version := v 0 2 3, dirty := true }).disk ==
   { version := v 0 2 0, content := [(k0, 1)] }
 
+-- It drops the status section, so writes of one configuration are alike.
+#guard (writeDisk { plain with cib.content := [(k0, 1), (s0, 2)] }).disk ==
+  (writeDisk { plain with cib.content := [(k0, 1)] }).disk
+-- A transaction is to be written to disk whatever it changed, another change of the status
+-- section is not, and one of the configuration is.
+#guard (processRequest plain 1 (.transaction [[(s0, some 1)]])).node.dirty
+#guard (processRequest plain 1 (.transaction [[(k0, some 1)]])).node ==
+  { plain with pingModified := true, dirty := true }
+#guard !(processRequest plain 1 (.patch [(s0, some 1)])).node.dirty
+#guard (processRequest plain 1 (.patch [(k0, some 2)])).node.dirty
+-- So is a replacement or a copy that is taken, even one that changes nothing, but not one that
+-- is refused as older.
+#guard (processRequest plain 1 (.replace plain.cib)).node.dirty &&
+  (processCopy plain 1 plain.cib).node.dirty
+#guard !(processRequest plain 1 (.replace initialCib)).node.dirty &&
+  !(processCopy plain 1 initialCib).node.dirty
+-- A node that starts is to write the CIB it read to disk again.
+#guard (startFromDisk plain.disk).dirty
 -- Starting from disk drops the status section.
 #guard (startFromDisk { version := v 0 2 3, content := [(k0, 1), (s0, 2)] }).cib ==
   { version := v 0 2 3, content := [(k0, 1)] }

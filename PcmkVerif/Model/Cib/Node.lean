@@ -19,9 +19,12 @@ model always finds intact. The arithmetic does not overflow here: the versions o
 exploration stay far below `INT_MAX` (finding F-0011 is outside this model).
 
 **Disk.** The CIB manager writes its CIB to disk after a change of the configuration
-section and after a replacement (an operation with `cib__op_attr_writes_through`), in a
-later step (`cib_writer`, a low-priority trigger): the write takes the CIB as it is then,
-with `num_updates` 0, so that a node started from disk holds the version `a.e.0`.
+section, after every replacement of the whole CIB and every transaction that succeeds,
+whatever it changed (operations with `cib__op_attr_writes_through`), and when it starts
+(`startCib`), in a later step (`cib_writer`, a low-priority trigger): the write takes the CIB
+as it is then, with `num_updates` 0 and without the status section, so that a node started
+from disk holds the version `a.e.0`. The model takes the write in one step, where upstream a child process
+writes while the CIB manager goes on, and leaves out writes that fail.
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -104,9 +107,9 @@ def applyClientReplace (existing input : Cib) : Option Cib :=
 
 /-- Process a client's request that `src` broadcast: the node applies it to its CIB. Any
 request it processes may change the CIB, so the digest of a running ping no longer counts
-(`ping_modified_since`); a change of the configuration section, or any replacement taken,
-is to be written to disk. It logs the version it reached (`Note.applied`, the line of
-`cib_process_request`), or what became of a replacement.
+(`ping_modified_since`); a change of the configuration section, or any replacement taken or
+transaction, even one that changes nothing, is to be written to disk. It logs the version it
+reached (`Note.applied`, the line of `cib_process_request`), or what became of a replacement.
 
 upstream: daemons/based/based_callbacks.c:cib_process_command @ Pacemaker-2.1.11 (and
 `cib_process_request`, which logs) -/
@@ -122,8 +125,8 @@ def processRequest (n : Node) (src : NodeId) (r : Request) : Out :=
     { node := { n with cib := c, dirty := n.dirty || config },
       notes := [.applied src c.version] }
   | .transaction subs =>
-    let (c, config) := applyTransaction n.cib subs
-    { node := { n with cib := c, dirty := n.dirty || config },
+    let (c, _) := applyTransaction n.cib subs
+    { node := { n with cib := c, dirty := true },
       notes := [.applied src c.version] }
   | .replace input =>
     match applyClientReplace n.cib input with
@@ -191,19 +194,22 @@ def pingTimer (n : Node) : Out :=
   { node := { n with pingSeq := seq, pingModified := false }, sends := [(none, .ping seq)] }
 
 /-- The pending write to disk takes place: the disk holds the CIB as it is now, with
-`num_updates` 0 (as `cib_file_prepare_xml` writes it out, in `cib_file_write_with_digest`).
+`num_updates` 0 and without its status section (as `cib_file_prepare_xml` writes it out, in
+`cib_file_write_with_digest`).
 
 upstream: daemons/based/based_io.c:write_cib_contents @ Pacemaker-2.1.11 -/
 def writeDisk (n : Node) : Node :=
-  { n with disk := { n.cib with version := { n.cib.version with numUpdates := 0 } },
+  { n with disk := { version := { n.cib.version with numUpdates := 0 },
+                     content := configOf n.cib.content },
            dirty := false }
 
 /-- The CIB manager starts: it reads the CIB from disk without its status section (which the
-cluster rebuilds), and holds nothing else.
+cluster rebuilds), holds nothing else, and is to write that CIB to disk again.
 
-upstream: daemons/based/based_io.c:readCibXmlFile @ Pacemaker-2.1.11 (with `discard_status`) -/
+upstream: daemons/based/pacemaker-based.c:startCib @ Pacemaker-2.1.11 (with `readCibXmlFile`,
+which discards the status section, and `activateCibXml` with `to_disk`) -/
 def startFromDisk (disk : Cib) : Node :=
-  { cib := { disk with content := configOf disk.content }, disk }
+  { cib := { disk with content := configOf disk.content }, disk, dirty := true }
 
 /-- Compare two versions as the DC compares generation tuples: the first of `admin_epoch`,
 `epoch`, `num_updates` that differs decides; negative when `a` is lower.
