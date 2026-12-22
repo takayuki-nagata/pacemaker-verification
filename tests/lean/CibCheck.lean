@@ -510,7 +510,7 @@ def j₁ : Join := { members := [0, 1], offered := [(0, ⟨0, 1, 0⟩), (1, ⟨0
   (j₁.offerOne 0 2 true).offered == [(1, ⟨0, 1, 0⟩)]
 #guard (j₁.offerOne 0 2 false).offered == [(0, ⟨0, 1, 0⟩), (1, ⟨0, 1, 0⟩)]
 
-/-! ## A copy of the DC's own CIB taken late (`Kind.syncOwn`) -/
+/-! ## A copy of the DC's own CIB taken late (`Kind.syncLate`) -/
 
 -- Without a budget (`Bounds.lateSyncs`), as in explorations, a DC that finalizes with its own
 -- CIB takes the copy in that step; with one, it may also leave it to its CIB manager, and the
@@ -520,14 +520,14 @@ def ownJoin (b : Bounds) : State :=
     { members := [0], offered := [(0, initialCib.version)], best := some (0, initialCib.version) }
   (initial b).modifyNode 0 fun n => { n with join := some j }
 #guard (gen (ownJoin {}) (.finalize 0)).length == 1
-#guard !(kinds {} (gen (ownJoin {}) (.finalize 0)).head!.2).contains (.syncOwn 0)
+#guard !(kinds {} (gen (ownJoin {}) (.finalize 0)).head!.2).contains (.syncLate 0)
 def bl : Bounds := { lateSyncs := 1 }
 def lateJoin : State := ((gen (ownJoin bl) (.finalize 0))[1]?.map (·.2)).get!
 #guard (lateJoin.node 0).outbox.isEmpty && lateJoin.budget.lateSyncs == 0
-#guard !lateJoin.settled && (kinds bl lateJoin).contains (.syncOwn 0)
-def lateTaken : State := ((gen lateJoin (.syncOwn 0)).head?.map (·.2)).get!
+#guard !lateJoin.settled && (kinds bl lateJoin).contains (.syncLate 0)
+def lateTaken : State := ((gen lateJoin (.syncLate 0)).head?.map (·.2)).get!
 #guard (lateTaken.node 0).outbox == [(none, .replace initialCib)]
-#guard (lateTaken.node 0).ownSyncs == 0 && !(kinds bl lateTaken).contains (.syncOwn 0)
+#guard (lateTaken.node 0).lateSyncs.isEmpty && !(kinds bl lateTaken).contains (.syncLate 0)
 
 /-! ## Requests that need an element -/
 
@@ -620,3 +620,18 @@ def versions (s : State) : List (List Version) :=
 -- A move counted in the configuration makes the CIB due for the disk, as any transaction.
 #guard ((gen ((gen (refusing 1 [.transaction [[]]]) (.deliver 0)).head!.2) (.deliver 0)).all
   fun (_, t) => (t.node 0).dirty)
+
+-- The request to sync that a DC makes for the CIB of another node may leave late as well: the DC
+-- waits for the copy from the step that finalizes, and its CIB manager sends the request later,
+-- after requests of other daemons.
+def farJoin (b : Bounds) : State :=
+  let j : Join := { members := [0, 1], best := some (1, initialCib.version),
+                    offered := [(0, initialCib.version), (1, initialCib.version)] }
+  (initial b).modifyNode 0 fun n => { n with join := some j }
+#guard (gen (farJoin {}) (.finalize 0)).length == 1
+def farLate : State := ((gen (farJoin bl) (.finalize 0))[1]?.map (·.2)).get!
+#guard (farLate.node 0).lateSyncs == [1] && (farLate.node 0).outbox.isEmpty
+#guard ((farLate.node 0).join.bind (·.syncFrom)) == some 1 && !farLate.settled
+def farSent : State := ((gen farLate (.syncLate 0)).head?.map (·.2)).get!
+#guard (farSent.node 0).lateSyncs.isEmpty
+#guard (farSent.node 0).outbox.map (·.2) == [.syncToAll 1 (farLate.held 0)]

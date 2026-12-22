@@ -182,31 +182,30 @@ observations is only known up to the version it wrote), and the faults. A DC may
 election again (a full join anew) up to as many times as the trace shows DCs taking over, which
 loses no run: each needs a DC elected since, and every election shows. A DC may offer a join
 again up to as many times as the trace shows it accepting offers, a bound not shown to lose no
-run. When a DC finalizes a join with its own CIB, its CIB manager may take the copy later than
-that, after more updates, as upstream (the request reaches it over IPC). Only trace validation
-allows this; the explorations take the copy at once and do not cover a late one. A trace that
-ends with a copy still to come is accepted only if it ends within 15 seconds of the last
-finalization that asked for that node's CIB, which also excuses an earlier copy of that node
-that never came. The search tries first the orderings, copies and offers that fit what the
-trace shows next and puts off what the trace shows comes too early or does not fit (a split, a
-merge, a start of a node, an election) (`Config.rank`, `Config.turn`), which changes only the
-order of the search. The model's join makes some traces of correct runs rejected: the model
-takes a node's offer with its version when the DC accepts it, not when the node sent it; it
-puts a request that another node send its CIB in the DC's order of messages when the DC
-finalizes, where upstream the DC's CIB manager may first forward another request of its node; a
-copy that takes longer than those 15 seconds at the end of a trace is taken for one that never
-comes; a node that crashes between the log line of a write to disk and the write taking effect
-starts from an older disk than the trace's; an update whose element only some nodes have is
-taken to change it on every node, if it is in a transaction or its XPath has a form that
-`testbed/reduce_cib.py` does not read; and the model has neither two acceptances of one
-node after one offer nor requests the DC refuses (see `PcmkVerif.Model.Cib.Trace`). The same
-holds as above: an accepted trace is a run of the model, replayed
-(`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
-chooses the keys and values the requests set. A commit of a transaction that counts the version
-for changes of the order of elements alone makes a trace rejected, as the model leaves them out
-(`applyTransaction`), except in the first transaction after a node refused a replacement, which
-may count the version for moves that no request made (`movedTransactions`,
-`findings/F-0014.md`). Only trace validation allows that; the explorations do not cover it.
+run. When a DC finalizes a join, its CIB manager may act on the request to sync later than
+that, after more updates, as upstream (the request reaches it over IPC): take the copy of its
+own CIB, or forward the request to the node with the best one. Only trace validation allows
+this; the explorations let it act at once and do not cover a late one. A trace that ends with a
+copy still to come is accepted only if it ends within 15 seconds of the last finalization that
+asked for that node's CIB, which also excuses an earlier copy of that node that never came. The
+search tries first the orderings, copies and offers that fit what the trace shows next and puts
+off what the trace shows comes too early or does not fit (a split, a merge, a start of a node,
+an election) (`Config.rank`, `Config.turn`), which changes only the order of the search. The
+model's join makes some traces of correct runs rejected: the model takes a node's offer with
+its version when the DC accepts it, not when the node sent it; a copy that takes longer than
+those 15 seconds at the end of a trace is taken for one that never comes; a node that crashes
+between the log line of a write to disk and the write taking effect starts from an older disk
+than the trace's; an update whose element only some nodes have is taken to change it on every
+node, if it is in a transaction or its XPath has a form that `testbed/reduce_cib.py` does not
+read; and the model has neither two acceptances of one node after one offer nor requests the DC
+refuses (see `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run
+of the model, replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds
+the reducer, which chooses the keys and values the requests set. A commit of a transaction that
+counts the version for changes of the order of elements alone makes a trace rejected, as the
+model leaves them out (`applyTransaction`), except in the first transaction after a node
+refused a replacement, which may count the version for moves that no request made
+(`movedTransactions`, `findings/F-0014.md`). Only trace validation allows that; the
+explorations do not cover it.
 
 ## What is checked
 

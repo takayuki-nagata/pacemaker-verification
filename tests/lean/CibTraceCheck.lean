@@ -208,13 +208,13 @@ def runAt (b : Bounds) : State → List (Kind × Nat) → Nat → Option (List (
     else none
 
 -- The first node, DC of itself, finalizes with its own CIB, and its CIB manager processes a
--- request before it takes the copy (`syncOwn`): the copy has the version after the request, and
--- replaces it. The trace is accepted with the late copies from its bounds (one for each such
+-- request before it takes the copy (`syncLate`): the copy has the version after the request, and
+-- replaces it. The trace is accepted with the late copies from its bounds (one for each
 -- finalization) and rejected without them: a copy taken when the DC finalizes is older, and
 -- would be refused.
 def script₄ : List (Kind × Nat) :=
   [(.boot 0 [] true, 0), (.elect 0, 0), (.offer 0 0, 0), (.finalize 0, 1), (.daemon 0 1, 0),
-   (.order 0, 0), (.deliver 0, 0), (.syncOwn 0, 0), (.order 0, 0), (.deliver 0, 0)]
+   (.order 0, 0), (.deliver 0, 0), (.syncLate 0, 0), (.order 0, 0), (.deliver 0, 0)]
 def b₄ : Bounds := { base.bounds with lateSyncs := 1 }
 def tr₄ : Trace := traceOf ((runAt b₄ (initialDown b₄) script₄ 0).getD [])
 #guard ((tr₄.seqs.getD 0 []).map (·.obs)) ==
@@ -227,6 +227,35 @@ def b₄₀ : Bounds := { tr₄.bounds with lateSyncs := 0 }
 #guard (match search (validatorWith b₄₀ tr₄) (initialDown b₄₀) tr₄.start.2 100000 with
   | .rejected .. => true
   | _ => false)
+
+-- So it is when the DC asks the second node, one request ahead, for its CIB: its CIB manager forwards a request of
+-- its node before the request to sync, so the copy has the version after that request.
+def scriptLate : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.daemon 0 0, 0),
+   (.order 0, 0), (.deliver 1, 0), (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 1),
+   (.daemon 0 1, 0), (.syncLate 0, 0), (.order 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 0, 0), (.deliver 1, 0), (.deliver 0, 0), (.deliver 1, 0), (.order 1, 0),
+   (.deliver 0, 0), (.deliver 1, 0)]
+def trLate : Trace := traceOf ((runAt b₄ (initialDown b₄) scriptLate 0).getD [])
+#guard (runAt b₄ (initialDown b₄) scriptLate 0).isSome &&
+  (trLate.seqs.getD 1 []).any (·.obs == .replaced 1 ⟨0, 0, 3⟩ ⟨0, 0, 3⟩)
+#guard result trLate == "accepted"
+#guard guideComplete trLate
+def bLate₀ : Bounds := { trLate.bounds with lateSyncs := 0 }
+#guard (match search (validatorWith bLate₀ trLate) (initialDown bLate₀) trLate.start.2 100000 with
+  | .rejected .. => true
+  | _ => false)
+-- The request to sync is due once the request before it has been made; and the starts of the
+-- nodes fit, while the other node has still to start, and when it has, only in its part.
+def afterLate (n : Nat) : State × Config :=
+  (scriptLate.take n).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator trLate).step c s e t).map (t, ·)).getD (s, c))
+    trLate.start
+#guard !(afterLate 10).2.syncDue trLate (afterLate 10).1 0 1
+#guard (afterLate 11).2.syncDue trLate (afterLate 11).1 0 1
+#guard !(afterLate 0).2.bootMisfit trLate (afterLate 0).1 0 []
+#guard !(afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 [0]
+#guard (afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 []
 
 -- A trace that goes on for more than `copyGrace` after the finalization without the copy is
 -- rejected, though the model could leave the copy untaken (`Trace.copiesCame`), and so is one
@@ -249,8 +278,8 @@ def tr₅ : Trace := alter (noCopy (slow tr₄)) 2 fun s => s ++ [{ t := 200000,
 def lateB : Bounds := { b₄ with crashReboot := 1 }
 def lateS : State := (script₄.take 4).foldl
   (fun s (k, x) => ((gen s k)[x]?.map (·.2)).getD s) (initialDown lateB)
-#guard (lateS.node 0).ownSyncs == 1
-#guard ((gen lateS (.crash 0)).map fun (_, t) => (t.node 0).ownSyncs) == [0]
+#guard (lateS.node 0).lateSyncs == [0]
+#guard ((gen lateS (.crash 0)).map fun (_, t) => (t.node 0).lateSyncs) == [[]]
 
 -- The copy of a node that another DC asked for is on its way when the trace ends: what counts is
 -- that DC's finalization, 5 s before the end, not the node's own as DC, 16 s before.

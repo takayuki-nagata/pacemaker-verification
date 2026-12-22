@@ -205,8 +205,8 @@ join uses, and what corosync has delivered to it but it has not processed yet.
 * `pingSeq`: the last round of digests it requested (`ping_seq`); `pingModified`: whether
   its CIB may have changed since (`ping_modified_since`);
 * `dc`: whether its controller is the DC; `join`: the join it runs as DC, if any;
-* `ownSyncs`: how many requests to send its own CIB to all nodes its controller, as DC, has
-  made that its CIB manager has not processed yet (`Bounds.lateSyncs`);
+* `lateSyncs`: the nodes whose CIB its controller, as DC, has asked to be sent to all nodes, in
+  order, by requests that its CIB manager has not processed yet (`Bounds.lateSyncs`);
 * `refused`: whether its CIB manager refused a replacement as older, and since then neither
   changed its CIB, nor took a copy, nor processed a transaction (`Bounds.moves`; false when that
   is 0);
@@ -226,7 +226,7 @@ structure Node where
   pingModified : Bool := false
   dc : Bool := false
   join : Option Join := none
-  ownSyncs : Nat := 0
+  lateSyncs : List NodeId := []
   refused : Bool := false
   inbox : List Delivery := []
   outbox : List (Option NodeId × Msg) := []

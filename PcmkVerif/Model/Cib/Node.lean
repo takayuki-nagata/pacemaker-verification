@@ -274,7 +274,8 @@ no node acts on it), with the versions `held` that the running nodes of its part
 for the property `join-highest` only), and records that node until the answer arrives
 (`Join.syncFrom`). The request reaches the DC's own CIB
 manager over IPC, so upstream it may take its snapshot after other steps; the model takes it
-in this step, or, in trace validation, may take it later (`Kind.syncOwn`).
+in this step, or, in trace validation, may take it later (`Kind.syncLate`), as it may forward
+the request for the CIB of another node later.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 (with
 `cib_sync_from` and daemons/based/based_callbacks.c:parse_local_options_v2) -/

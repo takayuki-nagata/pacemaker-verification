@@ -23,7 +23,7 @@ node that won an election taking over as DC (`setDc`), the DC accepting a node's
 CIB to disk that changes the version there (`wrote`), and the faults. Other transitions make none
 (corosync ordering a message, a DC starting an election again, a CIB manager stepping down from
 primary, the primary's digests, writes to disk that leave the version there, a DC offering a join
-again, a DC's CIB manager taking the copy of its own CIB that a join asked for): the trace does
+again, a DC's CIB manager acting on a request to sync late that a join asked for): the trace does
 not constrain them, but what they lead to shows in the copies the nodes receive and in the
 versions they reach.
 
@@ -61,9 +61,6 @@ than accepted wrongly:
 * the join, where the model is coarser than the controller, makes a trace rejected: the model
   takes a node's offer with the version of its CIB when the DC accepts it (`offered`), where
   upstream the node read it when it sent its request, which an update in between makes older;
-  the DC's request that another node send its CIB is ordered from the step that finalizes on,
-  where upstream it reaches the DC's CIB manager over IPC, which may forward another request of
-  a daemon of its node first;
   it has the DC accept each request once after it offers the join (two requests in flight are
   both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
   DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`);
@@ -145,11 +142,11 @@ structure Trace where
 rounds of digests, as many faults of each kind as it shows, as many elections that a DC
 starts again as there are DCs taking over (each needs an election since, which shows, so
 this loses no run), and as many offers that a DC makes again to a node and to itself as there
-are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and as many copies
-of a DC's own CIB taken after the step that finalizes (`Bounds.lateSyncs`) as there are
-finalizations with it (each such copy needs one, so this loses no run), and as many
-transactions that count moves (`Bounds.moves`) as there are refused replacements (each needs
-one before it, so this loses no run either). Clients make no other
+are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and as many requests
+to sync that a DC's CIB manager acts on after the step that finalizes (`Bounds.lateSyncs`) as
+there are finalizations (each needs one, so this loses no run), and as many transactions that
+count moves (`Bounds.moves`) as there are refused replacements (each needs one before it, so
+this loses no run either). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -164,7 +161,7 @@ def Trace.bounds (tr : Trace) : Bounds :=
     reelections := count fun | .setDc _ => true | _ => false,
     reoffers := count fun | .offered .. => true | _ => false,
     moves := count fun | .notApplied .. => true | _ => false,
-    lateSyncs := count fun | .finalized dc host => dc == host | _ => false }
+    lateSyncs := count fun | .finalized .. => true | _ => false }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -293,7 +290,7 @@ an election only as the next `setDc` of its node, a DC's acceptance of an offer 
 to disk that changes the version there only as the next `wrote` of its node, and a fault only as
 the next of its kind on the driver's sequence. Other kinds pass, among them the steps that no
 observation shows (a write to disk that leaves the version, a DC starting an election again or
-offering a join again, or its CIB manager taking the copy of its own CIB). The monitor refuses
+offering a join again, or its CIB manager acting on a request to sync late). The monitor refuses
 every transition of a kind this refuses, so the search need not try them (`Validator.guide`).
 
 upstream: none (the monitor of trace validation) -/
@@ -399,6 +396,22 @@ def Config.copyDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
   !inFlight && c.copyFits tr n 0 node.cib.version && before.all fun o => o.request.all
     fun (src, i) => src != n || (s.budget.daemon[i]?.bind id).isNone
 
+/-- Whether the CIB manager of the DC `d` should act now on a request to sync from `host`: for its
+own CIB, when the copy is due (`Config.copyDue`); for that of another node, when `d` has made
+every request of its own that the trace shows `host` processing until its CIB has the version of
+its next copy, as the request to sync goes after them.
+
+upstream: none (the monitor of trace validation) -/
+def Config.syncDue (tr : Trace) (c : Config) (s : State) (d host : NodeId) : Bool :=
+  if host == d then c.copyDue tr s d else
+    let ahead := c.ahead tr host 0
+    match ahead.findSome? (Obs.copyFrom host) with
+    | none => true
+    | some v => (s.node host).cib.version == v ||
+      let before := ahead.takeWhile fun o => !o.processed.any (·.2 == v)
+      (ahead.take (before.length + 1)).all fun o => o.request.all fun (src, i) =>
+        src != d || (s.budget.daemon[i]?.bind id).isNone
+
 /-- Whether corosync ordering a message now, which takes the cluster from `s` to `t`, fits what
 the trace shows next: every node whose inbox the message reaches shows it as the next message
 it processes after those in its inbox (a message that no observation shows, except a request to
@@ -464,26 +477,28 @@ def Config.reofferDue (tr : Trace) (c : Config) (s : State) (d n : NodeId) : Boo
     (n != d || coming.all fun m => m == d || waits m)
 
 /-- How much the search prefers a transition among those that consume as much (`Validator.rank`).
-First a DC's CIB manager taking a copy of its own CIB, in the step that finalizes or later, when
-that copy is due (`Config.copyDue`), then corosync ordering a message that fits what the trace
-shows (`Config.orderFits`), then the other steps, then a DC starting an election again, then the
-steps that no observation shows and that a run rarely needs to explain the trace (a digest round,
-a write to disk that leaves the version there, a primary stepping down), and last a copy that is
-not due, an ordering that does not fit and an offer of a join made again that is not due
-(`Config.reofferDue`; a due one goes before all others, `Config.turn`). The trace shows neither
-when a message was ordered nor when a copy was taken, only what came of it, often many
-observations later: a wrong guess sends the search far down a path that the trace refutes only
-there. These are guesses, as a message may be lost at a change of membership: only the order of
-the search changes.
+First a DC's CIB manager acting on a request to sync, in the step that finalizes or later, when
+that is due (`Config.syncDue`), then corosync ordering a message that fits what the trace shows
+(`Config.orderFits`), then the other steps, then a DC starting an election again, then the steps
+that no observation shows and that a run rarely needs to explain the trace (a digest round, a
+write to disk that leaves the version there, a primary stepping down), and last acting on a
+request to sync that is not due, an ordering that does not fit and an offer of a join made again
+that is not due (`Config.reofferDue`; a due one goes before all others, `Config.turn`). The trace
+shows neither when a message was ordered nor when a copy was taken, only what came of it, often
+many observations later: a wrong guess sends the search far down a path that the trace refutes
+only there. These are guesses, as a message may be lost at a change of membership: only the order
+of the search changes.
 
 upstream: none (the monitor of trace validation) -/
 def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
-  let copy (d : NodeId) : Nat := if c.copyDue tr s d then 5 else 0
+  let sync (d host : NodeId) : Nat := if c.syncDue tr s d host then 5 else 0
   match e.action with
   | .finalize d =>
-    if (t.node d).ownSyncs > (s.node d).ownSyncs then 3
-    else if e.notes.contains (.finalized d d) then copy d else 3
-  | .syncOwn d => copy d
+    if (t.node d).lateSyncs.length > (s.node d).lateSyncs.length then 3
+    else (e.notes.findSome? fun
+      | .finalized _ host => some (sync d host)
+      | _ => none).getD 3
+  | .syncLate d => ((s.node d).lateSyncs.head?.map (sync d)).getD 0
   | .order _ => if c.orderFits tr s t then 4 else 0
   | .reoffer d n => if c.reofferDue tr s d n then 4 else 0
   | .ping _ | .write _ | .demote _ => 1
@@ -515,9 +530,10 @@ def Obs.sameMessage (o o' : Obs Nat) : Bool :=
 
 /-- Whether a start of node `n` in `part` does not fit the first message that the trace shows `n`
 processing after it: its sender is not in the part; or it is a request, which every node of the
-part gets, and a node of the part does not show it; or the start comes too early, as a node of
-the part shows that it processes another message, not in its inbox yet, before that one, so
-corosync ordered it before `n` was there.
+part gets, and a node of the part does not show it, or a running node of another part does (a
+guess: that node may join the part before the request is ordered); or the start
+comes too early, as a node of the part shows that it processes another message, not in its inbox
+yet, before that one, so corosync ordered it before `n` was there.
 
 upstream: none (the monitor of trace validation) -/
 def Config.bootMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part : List NodeId) :
@@ -525,6 +541,8 @@ def Config.bootMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part :
   match c.ahead tr n 0 with
   | [] => false
   | first :: _ => first.processed.any (fun (src, _) => src != n && !part.contains src) ||
+      (first.request.isSome && (List.range tr.nodes).any fun m =>
+        m != n && s.running m && !part.contains m && (c.ahead tr m 0).any first.sameMessage) ||
       part.any fun m =>
     match (c.ahead tr m (shown (s.node m).inbox)).findIdx? first.sameMessage with
     | some i => i != 0
@@ -555,7 +573,7 @@ def Config.electMisfit (tr : Trace) (c : Config) (part : List NodeId) : Bool :=
   | some t => (next (· matches .offered .. | .finalized ..)).any (· < t)
 
 /-- The turn of a transition in the search (`Validator.turn`). Before those that consume more
-(turn 2) go a DC's CIB manager taking a copy of its own CIB that is due (`Config.copyDue`), as a
+(turn 2) go a DC's CIB manager acting on a request to sync that is due (`Config.syncDue`), as a
 request the node makes before that would go before the copy in the total order; and a DC offering
 a join again when it is due (`Config.reofferDue`), as an offer accepted before that would have to
 be made again; and a write to disk that the trace shows next, which changes nothing but what the
@@ -571,7 +589,7 @@ soon as the times allow. The trace refutes a wrong guess only later.
 upstream: none (the monitor of trace validation) -/
 def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
   match e.action with
-  | .syncOwn d => if c.copyDue tr s d then 2 else 1
+  | .syncLate d => if (s.node d).lateSyncs.head?.any (c.syncDue tr s d) then 2 else 1
   | .reoffer d n => if c.reofferDue tr s d n then 2 else 0
   | .partition part g => if c.splitEarly tr s part g then 0 else 1
   | .boot n part reoffer =>
@@ -592,7 +610,7 @@ def copyGrace : Nat := 15000
 
 /-- Whether node `d` has a copy of its own CIB for all nodes that its CIB manager has not taken
 yet, that corosync has not ordered yet or that the node itself has not processed yet: a pending
-`Node.ownSyncs`, a request to sync from it in its inbox or in the outbox of a node of its part,
+`Node.lateSyncs`, a request to sync from it in its inbox or in the outbox of a node of its part,
 or the copy itself in its outbox or inbox.
 
 upstream: none (the monitor of trace validation) -/
@@ -600,7 +618,7 @@ def State.copyOwed (s : State) (d : NodeId) : Bool :=
   let asks : Msg → Bool := fun
     | .syncToAll h _ => h == d
     | _ => false
-  (s.node d).ownSyncs != 0 ||
+  (List.range s.nodes.length).any (fun n => (s.node n).lateSyncs.contains d) ||
     (s.node d).outbox.any (fun
       | (none, .replace _) => true
       | _ => false) ||
