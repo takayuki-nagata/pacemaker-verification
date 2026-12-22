@@ -528,3 +528,18 @@ def lateJoin : State := ((gen (ownJoin bl) (.finalize 0))[1]?.map (·.2)).get!
 def lateTaken : State := ((gen lateJoin (.syncOwn 0)).head?.map (·.2)).get!
 #guard (lateTaken.node 0).outbox == [(none, .replace initialCib)]
 #guard (lateTaken.node 0).ownSyncs == 0 && !(kinds bl lateTaken).contains (.syncOwn 0)
+
+/-! ## Requests that need an element -/
+
+-- A request that needs an element (`needs`) does nothing where the element is missing or has
+-- another value: it fails if it is `strict`, and succeeds otherwise; where the element is, it is
+-- applied as any other. Each node notes the version its CIB keeps or reaches.
+def outcome (o : Out) : Node × List Note := (o.node, o.notes)
+def held : Node := { cib := { version := v 0 1 4, content := [(s0, 1)] }, disk := initialCib }
+#guard outcome (processRequest held 2 (.patch [(s0, none)] [(s0, 1)])) ==
+  ({ held with cib := { version := v 0 1 5 }, pingModified := true }, [.applied 2 (v 0 1 5)])
+#guard outcome (processRequest held 2 (.patch [(s0, none)] [(s0, 2)])) ==
+  ({ held with pingModified := true }, [.applied 2 (v 0 1 4)])
+#guard outcome (processRequest held 2 (.patch [(s1, some 3)] [(s1, 7)] true)) ==
+  ({ held with pingModified := true }, [.failed 2 (v 0 1 4)])
+#guard (processRequest held 2 (.patch [(s1, some 3)] [(s0, 1)] true)).notes == [.applied 2 (v 0 1 5)]

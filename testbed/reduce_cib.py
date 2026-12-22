@@ -17,7 +17,7 @@ it).
 
     kind of line (testbed/logcat.py)    observation
     cib-forwarded, to all, of an update forwarded
-    cib-completed of an update from a node  applied, with the version
+    cib-completed of an update from a node  applied, with the version, or failed (rc=-6)
     cib-replaced, cib-replace-rejected  replaced, not-applied
     cib-wrote                           wrote, if it changes the version on the node's disk
     dc-set, naming the node itself      set-dc (on the DC only)
@@ -52,8 +52,27 @@ origin `local` before its commit, each with its own patchset; the commit becomes
 `transaction` of them, and every other update a `patch`. Forwardings of a `cib_sync` to one
 node or of an upgrade (`cib_upgrade`), processings of `cib_replace` (whose outcome `cib-replaced`
 and `cib-replace-rejected` show) and of other operations that change nothing are left out.
-An update that failed or was forwarded to one node, a processing that no forwarding explains,
+An update that failed otherwise than below or was forwarded to one node, a processing that no
+forwarding explains,
 and another operation that changes the CIB (CHANGING) make the run unsupported.
+
+**Conditions.** A node may lack an element that the others have, above all after a restart, which
+drops the status section, and one request then does different things. Two forms are recognized,
+and the request gets the element it needs (`needs`), taken from the changes of the nodes that
+have it:
+- a `cib_modify` that failed on a node with "No such device or address" (rc=-6): the element of
+  its section that the other nodes changed something in (`/cib/status/node_state[@id='2']`) was
+  missing there, and the request is `strict`. The log does not show what the request named: it
+  may be an element deeper in the section, unless the others changed an attribute of that element
+  itself or created a child of it, for which it has to be in the request. When they did
+  neither, changed several elements of the section or created that element, or
+  when every node refused the request, the run is not supported;
+- a `cib_delete` by an XPath with one condition `//TAG[@ATTR='VALUE']/...`: the element TAG that
+  the other nodes removed something in must have that attribute with that value. When there are
+  several, the run is not supported.
+Other conditions make no `needs`, among them those in a transaction and the XPaths with another
+form (`/cib/status/node_state[@uname='node2']/...`, `[@id='a' and @call-id='3']`): where the nodes
+differ in what matches, the trace is rejected.
 
 **Keys and values.** An attribute of an element, by the element's XPath as the patchset
 writes it (`/cib/status/node_state[@id='1']`, an element with an ID by it), is one key, and the
@@ -131,6 +150,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -153,6 +173,10 @@ VOLATILE = {"admin_epoch", "epoch", "num_updates", "cib-last-written", "update-o
             "update-client", "update-user"}
 # the daemons whose kill the model does not cover
 KILLED = {"pacemakerd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd"}
+# rc of an update of an element that is missing (-ENXIO, "No such device or address")
+MISSING = "-6"
+# a condition on an element in the XPath of a cib_delete
+CONDITION = re.compile(r"//([\w-]+)\[@([\w-]+)='([^']*)'\]")
 GROUP = "cib"
 NODE_DOWN, NODE_UP, PROC_JOIN = " via cluster exit", " via cluster join", " via cpg_join"
 # How long (ms) after its first line a line of the process group belongs to the same change.
@@ -250,7 +274,8 @@ def patchset_changes(lines: list[str]) -> list[Change]:
 
 def changes_disk(lines: list[str]) -> bool:
     """Whether the lines of a patchset change what a write to disk holds besides the versions:
-    anything but the status section (and but the order of elements)."""
+    anything but the status section (and but the order of elements). A change of `dc-uuid`
+    counts, though a CIB manager drops that attribute when it starts."""
     for line in lines:
         if not line.startswith(("+  /", "++ /", "-- /")):
             continue
@@ -285,24 +310,29 @@ Content = list[Change] | list[list[Change]]
 
 class Processing(NamedTuple):
     """A node's processing of a request: when (ms), the operation, what it did, the position
-    of its `applied` observation in the node's sequence, and the `seq` of its line."""
+    of its observation in the node's sequence, the `seq` of its line, the section it names, and
+    whether the node refused it as an element was missing."""
 
     t: int
     op: str
     content: Content
     pos: int
     seq: int
+    section: str = ""
+    failed: bool = False
 
 
 def compatible(a: Processing, b: Processing) -> bool:
     """Whether two processings of one operation may be of one request: with no key given two
-    values (and for a transaction, as many requests, each so)."""
+    values (and for a transaction, as many requests, each so). One that failed shows no value."""
     def agree(x: list[Change], y: list[Change]) -> bool:
         try:
             merged([x, y])
         except UnsupportedError:
             return False
         return True
+    if a.section != b.section:
+        return False
     if a.op != "cib_commit_transact":
         return agree(a.content, b.content)  # type: ignore[arg-type]
     return len(a.content) == len(b.content) and all(
@@ -317,6 +347,31 @@ class Request:
         self.op = op
         self.changes: dict[str, list[Change]] = {}
         self.subs: dict[str, list[list[Change]]] = {}
+        self.section = ""
+        self.failed = False  # on some node
+
+    def needs(self, changes: list[Change]) -> list[Change]:
+        """The elements without which the request does nothing (the module's documentation),
+        with their values, from the `changes` it made."""
+        if self.failed:
+            root = "/cib/status/" if self.section == "status" else f"/cib/configuration/{self.section}/"
+            tops = {root + path[len(root):].split("/", 1)[0] for path, _, _ in changes
+                    if path.startswith(root)}
+            own = {attr for path, attr, _ in changes if path in tops}
+            child = any(attr == "" and path.rpartition("/")[0] in tops for path, attr, _ in changes)
+            if len(tops) != 1 or not (own or child) or own & {"", "*"}:
+                raise UnsupportedError(f"a failed {self.op} of section {self.section}, whose missing "
+                                       "element the other nodes do not show")
+            return [(tops.pop(), "", "")]
+        conditions = set(CONDITION.findall(self.section)) if self.op == "cib_delete" else set()
+        if len(conditions) != 1:
+            return []
+        tag, attr, value = conditions.pop()
+        at = re.compile(rf"(.*?/{re.escape(tag)}(?:\[@id='[^']*'\])?)/")
+        found = {m[1] for path, _, _ in changes if (m := at.match(path + "/"))}
+        if len(found) > 1:
+            raise UnsupportedError(f"a cib_delete of {self.section}, which matched several elements")
+        return [] if attr == "id" else [(path, attr, value) for path in found]
 
 
 class Keys:
@@ -470,7 +525,8 @@ class Node:
                     self.replaced = not self.overtaken
                 self.replacing = self.overtaken = False
             return
-        if f["rc"] != "0":
+        failed = f["rc"] == MISSING and op == "cib_modify" and origin != "local"
+        if f["rc"] != "0" and not failed:
             raise UnsupportedError(f"a failed {op} on {self.name}: {f['result']}")
         if origin == "local":  # a request of a transaction
             self.subs.append(patchset_changes(block))
@@ -478,9 +534,10 @@ class Node:
         base = f"{origin}/{f['client']}/{f['call']}"
         content: Content = self.subs if op == "cib_commit_transact" else patchset_changes(block)
         self.subs = []
-        self.procs.setdefault(base, []).append(Processing(t, op, content, len(self.seq), self.at))
-        self.add(t, version(f), kind="applied", **{"from": self.node(origin)}, rid=None,
-                 version=version(f))
+        self.procs.setdefault(base, []).append(
+            Processing(t, op, content, len(self.seq), self.at, f["section"], failed))
+        self.add(t, version(f), kind="failed" if failed else "applied",
+                 **{"from": self.node(origin)}, rid=None, version=version(f))
 
     def crashed(self) -> None:
         """The node booted after a crash: what its daemons had begun before is lost (the
@@ -885,6 +942,8 @@ def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, 
             rids = assign(r.name, base, procs, fws, at, got)
         for rid, pr in zip(rids, procs, strict=True):
             req = requests[rid]
+            req.section = pr.section
+            req.failed = req.failed or pr.failed
             if pr.op == "cib_commit_transact":
                 req.subs[r.name] = pr.content  # type: ignore[assignment]
             else:
@@ -985,8 +1044,13 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             out_requests.append({"op": "transaction", "requests": [
                 keys.json(merged([s[i] for s in subs])) for i in range(count)]})
         else:
-            out_requests.append({"op": "patch",
-                                 "changes": keys.json(merged(list(req.changes.values())))})
+            changes_ = merged(list(req.changes.values()))
+            out: dict[str, Any] = {"op": "patch", "changes": keys.json(changes_)}
+            if needs := req.needs(changes_):
+                out["needs"] = keys.json(needs)
+            if req.failed:
+                out["strict"] = True
+            out_requests.append(out)
     for seq in seqs:
         for o in seq:
             if "rid" in o:

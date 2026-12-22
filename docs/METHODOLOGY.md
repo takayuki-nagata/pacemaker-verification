@@ -172,30 +172,33 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
 The CIB managers have a validator too (`PcmkVerif.Model.Cib.Trace`, `pcmk-model validate
 --model cib`), fed by `testbed/reduce_cib.py` (the claims are under "CIB versions" below). A
 trace of them lists every update the daemons made as a request of the model (a daemon's request
-or transaction of the elements it set or removed, with numbers standing for their contents),
-and the observations are each node's sending and processing of every update with the version
-its CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
-the offers the DC accepts in its join and its finalization with the CIB of a node, every write
-to disk that changes the version there (its place among the node's other observations is only
-known up to the version it wrote), and the faults. A DC may start an election again (a full join anew) up to as many times as the trace
-shows DCs taking over, which loses no run: each needs a DC elected since, and every election
-shows. A DC may offer a join again up to as many times as the trace shows it accepting offers,
-a bound not shown to lose no run. When a DC finalizes a join with its own CIB, its CIB manager
-may take the copy later than that, after more updates, as upstream (the request reaches it over
-IPC). Only trace validation allows this; the explorations take the copy at once and do not
-cover a late one. A trace that ends with a copy still to come is accepted only if it ends
-within 15 seconds of the last finalization that asked for that node's CIB, which also excuses
-an earlier copy of that node that never came. The search tries first the orderings, copies and
-offers that fit what the trace shows next and puts off a split or a start of a node that the
-trace shows comes too early (`Config.rank`, `Config.turn`), which changes only the order of the search. The model's
-join makes some traces of correct runs rejected: the model takes a node's offer with its
-version when the DC accepts it, not when the node sent it; it puts a request that another node
-send its CIB in the DC's order of messages when the DC finalizes, where upstream the DC's CIB
-manager may first forward another request of its node; a copy that takes longer than those 15
-seconds at the end of a trace is taken for one that never comes; a node that crashes between
-the log line of a write to disk and the write taking effect starts from an older disk than the
-trace's; and the model has neither two
-acceptances of one node after one offer nor requests the DC refuses (see
+or transaction of the elements it set or removed, with numbers standing for their contents,
+and, where some nodes lack an element that it changes, the element it needs), and the
+observations are each node's sending and processing of every update with the version its CIB
+reached or that it failed, what became of every copy of a CIB that replaced a node's, the DC
+taking over, the offers the DC accepts in its join and its finalization with the CIB of a node,
+every write to disk that changes the version there (its place among the node's other
+observations is only known up to the version it wrote), and the faults. A DC may start an
+election again (a full join anew) up to as many times as the trace shows DCs taking over, which
+loses no run: each needs a DC elected since, and every election shows. A DC may offer a join
+again up to as many times as the trace shows it accepting offers, a bound not shown to lose no
+run. When a DC finalizes a join with its own CIB, its CIB manager may take the copy later than
+that, after more updates, as upstream (the request reaches it over IPC). Only trace validation
+allows this; the explorations take the copy at once and do not cover a late one. A trace that
+ends with a copy still to come is accepted only if it ends within 15 seconds of the last
+finalization that asked for that node's CIB, which also excuses an earlier copy of that node
+that never came. The search tries first the orderings, copies and offers that fit what the
+trace shows next and puts off a split or a start of a node that the trace shows comes too early
+(`Config.rank`, `Config.turn`), which changes only the order of the search. The model's join
+makes some traces of correct runs rejected: the model takes a node's offer with its version
+when the DC accepts it, not when the node sent it; it puts a request that another node send its
+CIB in the DC's order of messages when the DC finalizes, where upstream the DC's CIB manager
+may first forward another request of its node; a copy that takes longer than those 15 seconds
+at the end of a trace is taken for one that never comes; a node that crashes between the log
+line of a write to disk and the write taking effect starts from an older disk than the trace's;
+an update whose element only some nodes have is taken to change it on every node, if it is in a
+transaction or its XPath has a form that `testbed/reduce_cib.py` does not read; and the model
+has neither two acceptances of one node after one offer nor requests the DC refuses (see
 `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run of the model,
 replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer,
 which chooses the keys and values the requests set. A commit of a transaction that counts the
@@ -372,27 +375,30 @@ Pacemaker compares their digests), the body of a patchset, and replacing a secti
 XPath.
 
 Modeled as well, and explored within bounds below, with no tested claim yet
-(`PcmkVerif.Model.Cib.Types`, `Node` and `Cluster`): the copies of the CIB that the CIB managers of a cluster keep alike, as a
-transition system to be explored. Each node applies every client's change (`cibadmin
---modify`, `--replace`, and a daemon's request or transaction that sets or removes several
-elements, which explorations do not use) itself, in the order corosync delivers it, and counts its
-own version; the DC's join collects the nodes' versions and has the node with the best one
-send its CIB to all (`sync_our_cib`); the primary requests digests and sends its CIB to a
-node whose digest differs; a node writes its CIB to disk in a later step and starts again
-from disk, without the status section. The content of a CIB is abstracted to a map from
-elements of the configuration and status sections to values. Which controller is the DC,
-and when it runs a full join, is over-approximated (any node of a part without a DC, after a
-change of membership; and a DC may start an election again, as when a client other than the
-cluster's daemons changes the nodes or status section, which explorations do not use); the
-other CIB managers stop being primary in later steps of their own. A join offered to a node that starts keeps the best offer of the last round, and is
-offered to that node alone (on the change of membership) or to it and the DC again (on the
-node's request to join; upstream both often happen in turn, and the model takes one of
-them; a DC may also offer a join again to a node and to itself, or to itself alone, at any
-time while it runs a join, as on another request to join, which explorations do not use); a join goes on without the nodes that part from the DC; when the
-node of its best offer has left by the time it finalizes, or the DC's CIB manager refuses as
-older the copy it asked for, the join starts again. The rest of the join, other failures of a sync,
-`cibadmin --modify` of a missing element without `--allow-create`, and the arithmetic at
-`INT_MAX` are left out. The faults are partition, merge, and crash with a later start.
+(`PcmkVerif.Model.Cib.Types`, `Node` and `Cluster`): the copies of the CIB that the CIB
+managers of a cluster keep alike, as a transition system to be explored. Each node applies
+every client's change (`cibadmin --modify`, `--replace`, and a daemon's request or transaction
+that sets or removes several elements, which may need an element with a value and otherwise
+does nothing or fails; explorations do not use them) itself, in the order corosync delivers it,
+and counts its own version; the DC's join collects the nodes' versions and has the node with
+the best one send its CIB to all (`sync_our_cib`); the primary requests digests and sends its
+CIB to a node whose digest differs; a node writes its CIB to disk in a later step and starts
+again from disk, without the status section. The content of a CIB is abstracted to a map from
+elements of the configuration and status sections to values. Which controller is the DC, and
+when it runs a full join, is over-approximated (any node of a part without a DC, after a change
+of membership; and a DC may start an election again, as when a client other than the cluster's
+daemons changes the nodes or status section, which explorations do not use); the other CIB
+managers stop being primary in later steps of their own. A join offered to a node that starts
+keeps the best offer of the last round, and is offered to that node alone (on the change of
+membership) or to it and the DC again (on the node's request to join; upstream both often
+happen in turn, and the model takes one of them; a DC may also offer a join again to a node and
+to itself, or to itself alone, at any time while it runs a join, as on another request to join,
+which explorations do not use); a join goes on without the nodes that part from the DC; when
+the node of its best offer has left by the time it finalizes, or the DC's CIB manager refuses
+as older the copy it asked for, the join starts again. The rest of the join, other failures of
+a sync, a client's `cibadmin --modify` of a missing element without `--allow-create`, and the
+arithmetic at `INT_MAX` are left out. The faults are partition, merge, and crash with a later
+start.
 
 **Specified** (`PcmkVerif.Spec.Cib`, from *Pacemaker Explained*, "CIB Properties": "the
 cluster asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to

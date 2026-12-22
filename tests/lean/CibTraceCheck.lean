@@ -40,6 +40,7 @@ def script : List Kind :=
 /-- The trace's form of an observation: the request's number. -/
 def conv : Obs Request → Obs Nat
   | .applied s r v => .applied s ((reqs.findIdx? (· == r)).getD 99) v
+  | .failed s r v => .failed s ((reqs.findIdx? (· == r)).getD 99) v
   | .forwarded i => .forwarded i
   | .replaced s o n => .replaced s o n
   | .notApplied s n o => .notApplied s n o
@@ -343,7 +344,9 @@ def after₉ (n : Nat) : State × Config :=
 #guard Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.applied 1 2 ⟨0, 3, 0⟩) &&
   !Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.applied 1 1 ⟨0, 1, 0⟩) &&
   Obs.sameMessage (.replaced 1 ⟨0, 1, 0⟩ ⟨0, 3, 0⟩) (.notApplied 1 ⟨0, 3, 0⟩ ⟨0, 4, 0⟩) &&
-  !Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.setDc 1)
+  !Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.setDc 1) &&
+  Obs.sameMessage (.applied 1 2 ⟨0, 1, 0⟩) (.failed 1 2 ⟨0, 3, 0⟩) &&
+  !Obs.sameMessage (.failed 1 2 ⟨0, 1, 0⟩) (.failed 0 2 ⟨0, 1, 0⟩)
 -- A write that the trace does not show, one with a version the node did not hold, one shown
 -- before the change it writes, and one shown again though the disk holds that version already:
 -- each is rejected. So is the trace that shows the second change written as well: the

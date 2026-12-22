@@ -14,12 +14,16 @@ The trace that `pcmk-model validate --model cib` reads (`PcmkVerif.Model.Cib.Tra
                   {"op": "transaction", "requests": [[{"key": K, "value": null}], ...]}, ...],
      "sequences": [[OBS, ...], ..., [FAULT, ...]]}
 
+where a patch may have `"needs"`, elements `{"key": K, "value": 7}` without which it changes nothing,
+and `"strict": true` if it then fails;
+
 with keys `{"section": "status" | "configuration", "id": n}`, a value `null` for a removed
 element, versions as strings `"admin_epoch.epoch.num_updates"`, one sequence per node and then
 the driver's, and each observation an object with `"t"` (milliseconds), `"span"` (optional,
 for a fault) and `"kind"`:
 
     forwarded {"request": i}            applied {"from": n, "request": i, "version": V}
+    failed {"from": n, "request": i, "version": V}
     replaced {"from": n, "old": V, "new": V}   not-applied {"from": n, "new": V, "old": V}
     wrote {"version": V}
     set-dc {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
@@ -73,7 +77,17 @@ def parseChanges (cs : List Json) : Except String (List (Key × Option Val)) :=
 def parseRequest (j : Json) : Except String Request := do
   let op : String ← field j "op"
   match op with
-  | "patch" => .patch <$> parseChanges (← field j "changes")
+  | "patch" =>
+    let needs : List Json ← match j.getObjVal? "needs" with
+      | .ok _ => field j "needs"
+      | .error _ => pure []
+    let needs ← (← parseChanges needs).mapM fun
+      | (k, some v) => pure (k, v)
+      | (_, none) => throw "needs: an element without a value"
+    let strict : Bool ← match j.getObjVal? "strict" with
+      | .ok _ => field j "strict"
+      | .error _ => pure false
+    pure (.patch (← parseChanges (← field j "changes")) needs strict)
   | "transaction" =>
     let subs : List (List Json) ← field j "requests"
     .transaction <$> subs.mapM parseChanges
@@ -89,6 +103,7 @@ def parseObs (j : Json) : Except String Timed := do
   let obs : Obs Nat ← match kind with
     | "forwarded" => .forwarded <$> field j "request"
     | "applied" => pure (.applied (← field j "from") (← field j "request") (← versionField j "version"))
+    | "failed" => pure (.failed (← field j "from") (← field j "request") (← versionField j "version"))
     | "replaced" => pure (.replaced (← field j "from") (← versionField j "old") (← versionField j "new"))
     | "not-applied" =>
       pure (.notApplied (← field j "from") (← versionField j "new") (← versionField j "old"))
@@ -117,7 +132,7 @@ def parseTrace (j : Json) : Except String Trace := do
       throw "sequences: times must not decrease within a sequence"
   for o in seqs.flatten do
     match o.obs with
-    | .forwarded i | .applied _ i _ =>
+    | .forwarded i | .applied _ i _ | .failed _ i _ =>
       unless i < requests.length do throw s!"request {i} is not in the trace's requests"
     | _ => pure ()
   pure { nodes, requests, pings, seqs }
@@ -126,6 +141,8 @@ def parseTrace (j : Json) : Except String Trace := do
 def obsJson {R : Type} (req : R → Json) : Obs R → Json
   | .forwarded i => Json.mkObj [("kind", "forwarded"), ("request", toJson i)]
   | .applied s r v => Json.mkObj [("kind", "applied"), ("from", toJson s), ("request", req r),
+      ("version", versionJson v)]
+  | .failed s r v => Json.mkObj [("kind", "failed"), ("from", toJson s), ("request", req r),
       ("version", versionJson v)]
   | .replaced s o n => Json.mkObj [("kind", "replaced"), ("from", toJson s),
       ("old", versionJson o), ("new", versionJson n)]

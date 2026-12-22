@@ -75,8 +75,9 @@ class Events:
             self.log(host, line, t, func="cib_perform_op")
         return self
 
-    def done(self, host: str, op: str, origin: str, version: str, t: int, rc: int = 0) -> Events:
-        return self.log(host, f"Completed {op} operation for section status: OK (rc={rc}, "
+    def done(self, host: str, op: str, origin: str, version: str, t: int, rc: int = 0,
+             section: str = "status") -> Events:
+        return self.log(host, f"Completed {op} operation for section {section}: OK (rc={rc}, "
                         f"origin={origin}, version={version})", t)
 
     def wrote(self, host: str, version: str, t: int) -> Events:
@@ -216,7 +217,13 @@ class Requests(unittest.TestCase):
         cases.append((ev, "a cib_bump on node1"))
         ev = self.two().forward("node1", "cib_modify", "c/1", 100)
         ev.done("node1", "cib_modify", "node1/c/1", "0.1.0", 101, rc=-6)
+        cases.append((ev, "whose missing element the other nodes do not show"))
+        ev = self.two().forward("node1", "cib_modify", "c/1", 100)
+        ev.done("node1", "cib_modify", "node1/c/1", "0.1.0", 101, rc=-203)
         cases.append((ev, "a failed cib_modify on node1"))
+        ev = self.two().forward("node1", "cib_delete", "c/1", 100)
+        ev.done("node1", "cib_delete", "node1/c/1", "0.1.0", 101, rc=-6)
+        cases.append((ev, "a failed cib_delete on node1"))
         ev = self.two().done("node1", "cib_modify", "node2/c/1", "0.1.1", 100)
         cases.append((ev, "node1 processed node2/c/1 at 100 ms, which no forwarding explains"))
         ev = self.two().forward("node1", "cib_modify", "c/1", 100)
@@ -269,6 +276,86 @@ class Requests(unittest.TestCase):
             ev.log(h, "Reporting our current digest to node1: abc for 0.1.0", 100)
         ev.log("node1", "Reporting our current digest to node2: abc for 0.1.0", 100)
         self.assertEqual(ev.trace()["pings"], 3)
+
+
+class Conditions(unittest.TestCase):
+    """Requests that need an element that some nodes lack."""
+
+    def one(self, op: str, section: str, *lines: str, rc: int = 0, version: str = "0.1.1") \
+            -> Events:
+        """node1 changes an element with a request that makes no change on node2."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", op, "crmd/1", 100)
+        ev.patch("node1", 101, *lines)
+        ev.done("node1", op, "node1/crmd/1", version, 101, section=section)
+        return ev.done("node2", op, "node1/crmd/1", "0.1.0", 102, rc=rc, section=section)
+
+    def test_a_modification_that_failed(self) -> None:
+        tr = self.one("cib_modify", "status",
+                      "+  /cib/status/node_state[@id='2']:  @join=down",
+                      "+  /cib/status/node_state[@id='2']/lrm[@id='2']:  @x=y", rc=-6).trace()
+        ids = [{"section": "status", "id": i} for i in range(3)]
+        self.assertEqual(tr["requests"], [{
+            "op": "patch", "strict": True,
+            "changes": [{"key": ids[0], "value": 1}, {"key": ids[1], "value": 2}],
+            "needs": [{"key": ids[2], "value": 3}]}])
+        self.assertEqual([o for j in (0, 1) for o in tr["sequences"][j] if "version" in o], [
+            {"t": 101, "kind": "applied", "from": 0, "request": 0, "version": "0.1.1"},
+            {"t": 102, "kind": "failed", "from": 0, "request": 0, "version": "0.1.0"}])
+
+    def test_a_modification_that_failed_and_created_a_child_elsewhere(self) -> None:
+        # The request names the element it creates a child of, here with nothing else changed.
+        [req] = self.one("cib_modify", "status", "++ /cib/status/node_state[@id='2']:  "
+                         "<transient_attributes id=\"2\"/>", rc=-6).trace()["requests"]
+        self.assertTrue(req["strict"])
+        self.assertEqual(len(req["needs"]), 1)
+
+    def test_what_was_missing_is_not_clear(self) -> None:
+        for lines in (
+                ("+  /cib/status/node_state[@id='1']:  @a=b",
+                 "+  /cib/status/node_state[@id='2']:  @a=b"),
+                ("+  /cib/configuration/nodes/node[@id='2']:  @a=b",),
+                ("+  /cib/status/node_state[@id='2']/x[@id='y']:  @value=1",),
+                ("-- /cib/status/node_state[@id='2']",),
+                ("++ /cib/status/node_state[@id='2']/x[@id='y']:  <z id=\"w\"/>",),
+                ("++ /cib/status:  <node_state id=\"2\"/>",)):
+            with self.subTest(lines=lines), \
+                    self.assertRaisesRegex(UnsupportedError, "whose missing element"):
+                self.one("cib_modify", "status", *lines, rc=-6).trace()
+
+    def test_a_removal_by_a_condition(self) -> None:
+        section = "//node_state[@uname='node2']/transient_attributes"
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_modify", "crmd/0", 90)
+        ev.patch("node1", 91, "++ /cib/status:  <node_state id=\"2\" uname=\"node2\"/>")
+        ev.done("node1", "cib_modify", "node1/crmd/0", "0.1.1", 91)
+        ev.forward("node1", "cib_delete", "crmd/1", 100)
+        ev.patch("node1", 101, "-- /cib/status/node_state[@id='2']/transient_attributes[@id='2']")
+        ev.done("node1", "cib_delete", "node1/crmd/1", "0.1.2", 101, section=section)
+        ev.done("node2", "cib_delete", "node1/crmd/1", "0.1.0", 102, section=section)
+        created, removal = ev.trace()["requests"]
+        # one of the values that the creation set: the element, its id or its uname
+        self.assertEqual(removal["needs"], [created["changes"][2]])
+        self.assertNotIn("strict", removal)
+
+    def test_a_removal_of_several_elements(self) -> None:
+        with self.assertRaisesRegex(UnsupportedError, "which matched several elements"):
+            self.one("cib_delete", "//rsc_location[@rsc='p']/rule",
+                     "-- /cib/configuration/constraints/rsc_location[@id='a']/rule[@id='r']",
+                     "-- /cib/configuration/constraints/rsc_location[@id='b']/rule[@id='s']").trace()
+
+    def test_the_section_tells_requests_apart(self) -> None:
+        a, b = (reduce_cib.Processing(0, "cib_delete", [], 0, 0, x) for x in ("//a", "//b"))
+        self.assertTrue(reduce_cib.compatible(a, a))
+        self.assertFalse(reduce_cib.compatible(a, b))
+
+    def test_removals_without_a_condition(self) -> None:
+        for section in ("status", "/cib/status/node_state[@id='2']/lrm[@id='2']",
+                        "//node_state[@id='2']/lrm", "//rsc_location[@id='a'][rule[@id='b']]"):
+            with self.subTest(section=section):
+                tr = self.one("cib_delete", section,
+                              "-- /cib/status/node_state[@id='2']/lrm[@id='2']").trace()
+                self.assertNotIn("needs", tr["requests"][0])
 
 
 class RepeatedIds(unittest.TestCase):

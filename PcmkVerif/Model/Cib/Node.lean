@@ -109,7 +109,10 @@ def applyClientReplace (existing input : Cib) : Option Cib :=
 request it processes may change the CIB, so the digest of a running ping no longer counts
 (`ping_modified_since`); a change of the configuration section, or any replacement taken or
 transaction, even one that changes nothing, is to be written to disk. It logs the version it
-reached (`Note.applied`, the line of `cib_process_request`), or what became of a replacement.
+reached (`Note.applied`, the line of `cib_process_request`), or what became of a replacement. A
+request whose elements are not there (`Request.patch`'s `needs`) changes nothing: it fails if it
+is `strict` (`cib_process_modify` answers `-ENXIO`), and succeeds otherwise (`cib_process_delete`
+by an XPath that matches nothing).
 
 upstream: daemons/based/based_callbacks.c:cib_process_command @ Pacemaker-2.1.11 (and
 `cib_process_request`, which logs) -/
@@ -120,10 +123,14 @@ def processRequest (n : Node) (src : NodeId) (r : Request) : Out :=
     let (c, config) := applyModify n.cib k v
     { node := { n with cib := c, dirty := n.dirty || config },
       notes := [.applied src c.version] }
-  | .patch changes =>
-    let (c, config) := applyPatch n.cib changes
-    { node := { n with cib := c, dirty := n.dirty || config },
-      notes := [.applied src c.version] }
+  | .patch changes needs strict =>
+    if needs.all fun (k, v) => lookup n.cib.content k == some v then
+      let (c, config) := applyPatch n.cib changes
+      { node := { n with cib := c, dirty := n.dirty || config },
+        notes := [.applied src c.version] }
+    else
+      { node := n,
+        notes := [if strict then .failed src n.cib.version else .applied src n.cib.version] }
   | .transaction subs =>
     let (c, _) := applyTransaction n.cib subs
     { node := { n with cib := c, dirty := true },

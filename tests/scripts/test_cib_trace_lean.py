@@ -111,6 +111,23 @@ class ValidateCib(unittest.TestCase):
         out = json.loads(validate(trace).stdout)
         self.assertEqual(out["result"], "accepted")
 
+    def test_needs(self) -> None:
+        key, other = ({"section": "status", "id": i} for i in (0, 1))
+        for needs, strict, kind, version in (
+                ([], False, "applied", "0.0.1"), ([other], False, "applied", "0.0.0"),
+                ([other], True, "failed", "0.0.0")):
+            trace = one_node(version)
+            trace["requests"] = [{"op": "patch", "changes": [{"key": key, "value": 1}],
+                                  "needs": [{"key": k, "value": 2} for k in needs],
+                                  "strict": strict}]
+            trace["sequences"][0][-1]["kind"] = kind
+            with self.subTest(needs=needs, strict=strict):
+                result = validate(trace)
+                self.assertEqual(json.loads(result.stdout)["result"], "accepted", result.stderr)
+            trace["sequences"][0][-1]["kind"] = "failed" if kind == "applied" else "applied"
+            with self.subTest(needs=needs, strict=strict, altered=True):
+                self.assertEqual(json.loads(validate(trace).stdout)["result"], "rejected")
+
     def test_bad_traces(self) -> None:
         cases: list[tuple[object, str]] = [
             ("[]", "the trace must be a JSON object"),
@@ -121,6 +138,9 @@ class ValidateCib(unittest.TestCase):
              "key: unknown section nodes"),
             ({**one_node(), "requests": [{"op": "patch", "changes": [
                 {"key": {"section": "status", "id": 0}}]}]}, "change: missing value"),
+            ({**one_node(), "requests": [{"op": "patch", "changes": [], "needs": [
+                {"key": {"section": "status", "id": 0}, "value": None}]}]},
+             "needs: an element without a value"),
             ({**one_node(), "requests": []}, "request 0 is not in the trace's requests"),
         ]
         bad_version = one_node("1.2")

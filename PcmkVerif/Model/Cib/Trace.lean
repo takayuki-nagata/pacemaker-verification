@@ -40,6 +40,12 @@ than accepted wrongly:
   to the same contents set its key to the same number. A request that the reducer maps to the
   wrong keys or values makes the trace rejected where the model counts the version otherwise,
   or accepted with a content that differs from the real one in elements whose versions agree;
+* an update may name elements by a condition that holds on some nodes only, as after a restart,
+  which drops the status section: one that refuses the update where the element is missing, or a
+  removal by an XPath that matches nothing there. The reducer gives the request that condition
+  (`needs` of `Request.patch`) for the forms its documentation lists, from the changes the other
+  nodes made; an update with another condition, or one in a transaction, whose outcome differs
+  between the nodes makes the trace rejected;
 * a request of a transaction logs a line of its own, with the version of the working copy
   (`Note.applied`): the reducer drops those lines and keeps the commit's. It drops as well the
   lines of the observed forms that are not updates: the forwarding of a request to sync from
@@ -86,6 +92,8 @@ trace's requests (`R` is `Nat`) where it is applied:
 * `forwarded req`: the node sent request number `req` to every node;
 * `applied src req ver`: the node processed request `req`, which `src` sent, and its CIB
   reached version `ver`;
+* `failed src req ver`: the node refused request `req` of `src`, as an element it changes is
+  missing (`Note.failed`), and its CIB stayed at version `ver`;
 * `replaced src old new` and `notApplied src new old`: `Note.replaced` and `Note.notApplied`;
 * `setDc dc`: the node's controller took over as DC (`dc` is the node);
 * `offered dc member` and `finalized dc host`: `Note.offered` and `Note.finalized`, on the DC's
@@ -98,6 +106,7 @@ upstream: none (the observations trace validation compares) -/
 inductive Obs (R : Type) where
   | forwarded (req : Nat)
   | applied (src : NodeId) (req : R) (ver : Version)
+  | failed (src : NodeId) (req : R) (ver : Version)
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
   | setDc (dc : NodeId)
@@ -180,6 +189,7 @@ def usedRequest (s t : State) : Option Nat :=
 upstream: none (the observations trace validation compares) -/
 def noteObs (r : Option Request) : Note → Option (Obs Request)
   | .applied src ver => r.map fun r => .applied src r ver
+  | .failed src ver => r.map fun r => .failed src r ver
   | .replaced src o nw => some (.replaced src o nw)
   | .notApplied src nw o => some (.notApplied src nw o)
   | .setDc dc => some (.setDc dc)
@@ -223,6 +233,7 @@ upstream: none (the monitor of trace validation) -/
 def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
   | .forwarded i, .forwarded j => i == j
   | .applied s r v, .applied s' i v' => s == s' && v == v' && tr.requests[i]? == some r
+  | .failed s r v, .failed s' i v' => s == s' && v == v' && tr.requests[i]? == some r
   | .replaced s o n, .replaced s' o' n' => s == s' && o == o' && n == n'
   | .notApplied s n o, .notApplied s' n' o' => s == s' && n == n' && o == o'
   | .setDc d, .setDc d' => d == d'
@@ -308,14 +319,21 @@ upstream: none (the monitor of trace validation) -/
 def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
   (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
 
-/-- An observation of what a node did with a message that every node shows (`applied`,
+/-- An observation of what a node did with a message that every node shows (`applied`, `failed`,
 `replaced`, `notApplied`): the node that sent it, and the version of the node's CIB after.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.processed {R : Type} : Obs R → Option (NodeId × Version)
-  | .applied src _ v => some (src, v)
+  | .applied src _ v | .failed src _ v => some (src, v)
   | .replaced src _ new => some (src, new)
   | .notApplied src _ old => some (src, old)
+  | _ => none
+
+/-- The request that an observation shows a node processing, with the node that sent it.
+
+upstream: none (the monitor of trace validation) -/
+def Obs.request {R : Type} : Obs R → Option (NodeId × R)
+  | .applied src r _ | .failed src r _ => some (src, r)
   | _ => none
 
 /-- The version of the copy that an observation shows from node `src`, if it shows one.
@@ -374,9 +392,8 @@ def Config.copyDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
       | (none, .replace _) => true
       | _ => false)
   let before := (c.ahead tr n 0).takeWhile fun o => (o.copyFrom n).isNone
-  !inFlight && c.copyFits tr n 0 node.cib.version && before.all fun
-    | .applied src i _ => src != n || (s.budget.daemon[i]?.bind id).isNone
-    | _ => true
+  !inFlight && c.copyFits tr n 0 node.cib.version && before.all fun o => o.request.all
+    fun (src, i) => src != n || (s.budget.daemon[i]?.bind id).isNone
 
 /-- Whether corosync ordering a message now, which takes the cluster from `s` to `t`, fits what
 the trace shows next: every node whose inbox the message reaches shows it as the next message
@@ -393,8 +410,7 @@ def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
     if (t.node j).inbox.length ≤ inbox.length then true
     else match (t.node j).inbox.getLast? with
       | some (.msg src (.request r) _) => match c.ahead tr j (shown inbox) with
-        | .applied src' i _ :: _ => src == src' && tr.requests[i]? == some r
-        | _ :: _ => false
+        | o :: _ => o.request.any fun (src', i) => src == src' && tr.requests[i]? == some r
         | [] => true
       | some (.msg src (.replace x) _) => match c.ahead tr j (shown inbox) with
         | o :: _ => o.copyFrom src == some x.version
@@ -469,12 +485,10 @@ def Config.splitEarly (tr : Trace) (c : Config) (s : State) (part g : List NodeI
 or a copy of the same version from the same node.
 
 upstream: none (the monitor of trace validation) -/
-def Obs.sameMessage : Obs Nat → Obs Nat → Bool
-  | .applied s i _, .applied s' i' _ => s == s' && i == i'
-  | .applied .., _ | _, .applied .. => false
-  | o, o' => match o.processed with
-    | some (src, _) => (o.copyFrom src).isSome && o.copyFrom src == o'.copyFrom src
-    | none => false
+def Obs.sameMessage (o o' : Obs Nat) : Bool :=
+  if o.request.isSome || o'.request.isSome then o.request == o'.request
+  else o.processed.any fun (src, _) =>
+    (o.copyFrom src).isSome && o.copyFrom src == o'.copyFrom src
 
 /-- Whether a start of node `n` in `part` does not fit the first message that the trace shows `n`
 processing after it: its sender is not in the part, or the start comes too early, as a node of

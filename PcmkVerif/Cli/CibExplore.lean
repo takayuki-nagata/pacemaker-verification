@@ -47,7 +47,10 @@ def changesJson (cs : List (Key × Option Val)) : Json :=
 def requestJson : Request → Json
   | .modify k v => Json.mkObj [("op", "modify"), ("key", keyJson k), ("value", toJson v)]
   | .replace c => Json.mkObj [("op", "replace"), ("cib", cibJson c)]
-  | .patch cs => Json.mkObj [("op", "patch"), ("changes", changesJson cs)]
+  | .patch cs needs strict => Json.mkObj ([("op", toJson "patch"), ("changes", changesJson cs)] ++
+      (if needs.isEmpty then [] else
+        [("needs", changesJson (needs.map fun (k, v) => (k, some v)))]) ++
+      if strict then [("strict", toJson true)] else [])
   | .transaction subs => Json.mkObj [("op", "transaction"),
       ("requests", Json.arr (subs.map changesJson).toArray)]
 
@@ -75,6 +78,8 @@ def noteJson : Note → Json
       ("version", versionJson ver)]
   | .offered dc m => Json.mkObj [("note", "offered"), ("dc", toJson dc), ("member", toJson m)]
   | .finalized dc h => Json.mkObj [("note", "finalized"), ("dc", toJson dc), ("host", toJson h)]
+  | .failed src ver => Json.mkObj [("note", "failed"), ("from", toJson src),
+      ("version", versionJson ver)]
   | .wrote ver => Json.mkObj [("note", "wrote"), ("version", versionJson ver)]
 
 def actionJson : Action → Json

@@ -104,11 +104,14 @@ def configOf (content : List (Key × Val)) : List (Key × Val) :=
 
 * `modify k v`: `cibadmin --modify` of the element `k`, which sets it to `v`;
 * `replace c`: `cibadmin --replace` of the whole CIB with `c`;
-* `patch changes`: one request of a daemon that sets several elements, or removes them (none),
-  as the controller removes a node's transient attributes (`cib_delete` with `cib_multiple`);
-* `transaction subs`: a daemon's transaction (`cib_commit_transact`) of requests `subs`, each
-  of them a `patch`, as the attribute manager writes the values of an attribute for every
-  node.
+* `patch changes needs strict`: one request of a daemon that sets several elements, or removes
+  them (none), as the controller removes a node's transient attributes (`cib_delete` with
+  `cib_multiple`), and that changes nothing in a CIB without the elements `needs`, each with its
+  value: it then fails if it is `strict` (`cib_modify` of a missing element without
+  `cib_can_create`), and else succeeds (`cib_delete` by an XPath that names an attribute's value);
+* `transaction subs`: a daemon's transaction (`cib_commit_transact`) of requests `subs`, each of
+  them the changes of a `patch` without conditions, as the attribute manager writes the values of
+  an attribute for every node.
 
 upstream: lib/cib/cib_ops.c:cib_process_modify @ Pacemaker-2.1.11
 (and `cib_process_replace`, `cib_process_delete` and
@@ -116,7 +119,8 @@ daemons/based/based_messages.c:cib_process_commit_transaction, the operations of
 inductive Request where
   | modify (k : Key) (v : Val)
   | replace (c : Cib)
-  | patch (changes : List (Key × Option Val))
+  | patch (changes : List (Key × Option Val)) (needs : List (Key × Val) := [])
+      (strict : Bool := false)
   | transaction (subs : List (List (Key × Option Val)))
   deriving BEq, Hashable, Repr
 
@@ -250,7 +254,10 @@ structure Node where
 * `wrote ver`: the CIB manager wrote its CIB to disk, and the disk now holds version `ver`, which
   it did not before (`cib_file_write_with_digest`, "Wrote version %s.%s.0 of the CIB to disk
   (digest: %s)", logged at info for every write; the model notes no write that leaves the
-  version on disk).
+  version on disk);
+* `failed src ver`: the CIB manager refused a daemon's or client's request that `src` broadcast,
+  as an element it changes is missing, leaving its CIB at version `ver` (`cib_process_request`,
+  the line of `applied` with rc=-6, "No such device or address").
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
 daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request,
@@ -265,6 +272,7 @@ inductive Note where
   | offered (dc member : NodeId)
   | finalized (dc host : NodeId)
   | wrote (ver : Version)
+  | failed (src : NodeId) (ver : Version)
   deriving BEq, Repr
 
 end PcmkVerif.Model.Cib
