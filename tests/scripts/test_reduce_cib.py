@@ -1,0 +1,562 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Tests of testbed/reduce_cib.py on synthetic events."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from testbed import reduce_cib
+from testbed.reduce_cib import UnsupportedError, patchset_changes, reduce
+from tests.scripts import logsite
+
+MS = 1_000_000
+BASED, CONTROLD = "pacemaker-based", "pacemaker-controld"
+
+
+class Events:
+    """Builds events.jsonl contents: log lines of the CIB managers and controllers, and driver
+    events."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.seq: dict[str, int] = {}
+        self.cpg: dict[str, int] = {}
+
+    def log(self, host: str, msg: str, t: int, daemon: str = BASED, sev: str = "info",
+            func: str | None = None, pid: int | None = None) -> Events:
+        seq = self.seq.get(host, 0)
+        self.seq[host] = seq + 1
+        self.events.append({"type": "log", "src": f"{host}/{daemon}", "host": host,
+                            **logsite.stamp(msg, func), "msg": msg, "t": t * MS, "seq": seq,
+                            "sev": sev, **({} if pid is None else {"pid": pid})})
+        return self
+
+    def ctl(self, host: str, msg: str, t: int, sev: str = "debug") -> Events:
+        return self.log(host, msg, t, CONTROLD, sev)
+
+    def driver(self, type: str, t: int, **fields: Any) -> Events:
+        self.events.append({"src": "driver", "type": type, "t": t * MS, **fields})
+        return self
+
+    def nodes(self, *names: str) -> Events:
+        """The nodes start, and each one's controller logs a line at debug level of its own."""
+        for n in names:
+            self.driver("power", 0, node=n, state="on", reason="start")
+            self.events.append({"type": "log", "src": f"{n}/{CONTROLD}", "host": n,
+                                "func": "s_crmd_fsa", "loc": "controld_fsa.c:230",
+                                "msg": "Processing I_STARTUP", "t": MS, "seq": -1, "sev": "debug"})
+        return self
+
+    def group(self, host: str, t: int, members: list[str], joined: dict[str, str] | None = None,
+              left: dict[str, str] | None = None) -> Events:
+        """`host`'s CIB manager logs a change of its process group."""
+        e = self.cpg.get(host, 0)
+        self.cpg[host] = e + 1
+        for n, why in (left or {}).items():
+            self.log(host, f"Group cib event {e}: {n} (node {n[4:]} pid 9) left{why}", t)
+        for n, why in (joined or {}).items():
+            self.log(host, f"Group cib event {e}: node {n[4:]} pid 9 joined{why}", t)
+        for n in members:
+            self.log(host, f"Group cib event {e}: {n} (node {n[4:]} pid 9) is member", t)
+        return self
+
+    def forward(self, host: str, op: str, call: str, t: int, to: str = "all") -> Events:
+        return self.log(host, f"Forwarding {op} operation for section status to {to} "
+                        f"(origin={host}/{call})", t)
+
+    def patch(self, host: str, t: int, *lines: str) -> Events:
+        for line in ("Diff: --- 0.1.0 2", "Diff: +++ 0.1.1 (null)", *lines):
+            self.log(host, line, t, func="cib_perform_op")
+        return self
+
+    def done(self, host: str, op: str, origin: str, version: str, t: int, rc: int = 0) -> Events:
+        return self.log(host, f"Completed {op} operation for section status: OK (rc={rc}, "
+                        f"origin={origin}, version={version})", t)
+
+    def started(self, *hosts: str) -> Events:
+        """The CIB managers of `hosts` join the group one after the other, from t=10, and the
+        controller of the first takes over as DC and finalizes a join with its own CIB."""
+        for i, h in enumerate(hosts):
+            members = list(hosts[:i + 1])
+            for other in hosts[:i]:
+                self.group(other, 10 * (i + 1), members, joined={h: " via cpg_join"})
+            self.group(h, 10 * (i + 1), members, joined={h: " via cpg_join"})
+        dc = hosts[0]
+        self.ctl(dc, "Starting new join round join-1", 50)
+        self.ctl(dc, f"Set DC to {dc} (3.19.6)", 51, "info")
+        for i, h in enumerate(hosts):
+            form = " (with first CIB generation)" if i == 0 else ""
+            self.ctl(dc, f"Accepting join-1 request from {h}{form} | ref=r{i}", 52)
+        return self.ctl(dc, f"Finalizing join-1 for {len(hosts)} nodes (sync'ing from local CIB)", 53)
+
+    def trace(self) -> dict[str, Any]:
+        return reduce(self.events)
+
+
+def kinds(trace: dict[str, Any], j: int) -> list[str]:
+    return [o["kind"] for o in trace["sequences"][j]]
+
+
+class Patchsets(unittest.TestCase):
+    def test_lines(self) -> None:
+        self.assertEqual(patchset_changes([
+            "Diff: --- 0.1.0 2", "Diff: +++ 0.1.1 (null)",
+            "+  /cib:  @num_updates=1, @have-quorum=1",
+            "+  /cib/status/node_state[@id='1']:  @crmd=member, @join=down",
+            "-- /cib/status/node_state[@id='1']:  @expected",
+            "-- /cib/status/node_state[@id='2']",
+            "-- /cib/configuration/nodes/node[@id='3'] (2)",
+            "+~ /cib/configuration/nodes/node[@id='1'] moved to offset 0",
+            "++ /cib/status:  <node_state id=\"2\"/>",
+            "++                 <transient_attributes id=\"2\">",
+            "++                   <instance_attributes/>",
+            "++                 </transient_attributes>",
+            "++               </node_state>",
+            "++ /cib/configuration/nodes:  <node id=\"4\" uname=\"node4\"/>",
+        ]), [
+            ("/cib", "have-quorum", "1"),
+            ("/cib/status/node_state[@id='1']", "crmd", "member"),
+            ("/cib/status/node_state[@id='1']", "join", "down"),
+            ("/cib/status/node_state[@id='1']", "expected", None),
+            ("/cib/status/node_state[@id='2']", "*", None),
+            ("/cib/configuration/nodes/node[@id='3']", "*", None),
+            ("/cib/status/node_state[@id='2']", "", ""),
+            ("/cib/status/node_state[@id='2']", "id", "2"),
+            ("/cib/status/node_state[@id='2']/transient_attributes[@id='2']", "", ""),
+            ("/cib/status/node_state[@id='2']/transient_attributes[@id='2']", "id", "2"),
+            ("/cib/status/node_state[@id='2']/transient_attributes[@id='2']/instance_attributes",
+             "", ""),
+            ("/cib/configuration/nodes/node[@id='4']", "", ""),
+            ("/cib/configuration/nodes/node[@id='4']", "id", "4"),
+            ("/cib/configuration/nodes/node[@id='4']", "uname", "node4"),
+        ])
+
+    def test_bad_lines(self) -> None:
+        for lines in (["Local-only Change: 0.1.1"], ["+  /cib/status"], ["+  /cib:  @a"],
+                      ["++ /cib/status <x/>"], ["++ /cib/status:  <x"], ["-- /cib:  a"]):
+            with self.subTest(lines=lines), self.assertRaises(UnsupportedError):
+                patchset_changes(lines)
+
+
+class Requests(unittest.TestCase):
+    def two(self) -> Events:
+        return Events().nodes("node1", "node2").started("node1", "node2")
+
+    def test_patch_transaction_and_removal(self) -> None:
+        ev = self.two()
+        ev.forward("node2", "cib_modify", "crm_attribute/3", 100)
+        for h in ("node1", "node2"):
+            ev.patch(h, 101, "+  /cib/status/node_state[@id='2']:  @a=x")
+            ev.done(h, "cib_modify", "node2/crm_attribute/3", "0.1.1", 101)
+        ev.forward("node1", "cib_commit_transact", "attrd/5", 110)
+        for h in ("node1", "node2"):
+            ev.patch(h, 111, "++ /cib/status/node_state[@id='2']:  <lrm id=\"2\"/>")
+            ev.done(h, "cib_modify", "local/attrd/5", "0.1.1", 111)
+            ev.patch(h, 111, "+  /cib/status/node_state[@id='2']:  @a=y")
+            ev.done(h, "cib_delete", "local/attrd/5", "0.1.2", 111)
+            ev.done(h, "cib_commit_transact", "node1/attrd/5", "0.1.3", 112)
+        ev.forward("node1", "cib_delete", "crmd/7", 120)
+        ev.patch("node1", 121, "-- /cib/status/node_state[@id='2']/lrm[@id='2']")
+        ev.done("node1", "cib_delete", "node1/crmd/7", "0.1.4", 121)
+        # a sync to one node, a replacement and another operation are left out
+        ev.forward("node1", "cib_sync", "crmd/8", 130, to="node2")
+        ev.done("node2", "cib_replace", "node1/crmd/8", "0.1.4", 131)
+        ev.done("node1", "cib_master", "local/crmd/9", "0.1.4", 132)
+        ev.log("node2", "Replaced 0.1.3 with 0.1.4 from node1", 131)
+        ev.log("node2", "Replacement 0.1.2 from node1 not applied to 0.1.4: current version "
+                        "is greater than the replacement", 133)
+        tr = ev.trace()
+        a, lrm = {"section": "status", "id": 0}, [{"section": "status", "id": i} for i in (1, 2)]
+        self.assertEqual(tr["requests"], [
+            {"op": "patch", "changes": [{"key": a, "value": 1}]},
+            {"op": "transaction", "requests": [
+                [{"key": lrm[0], "value": 2}, {"key": lrm[1], "value": 3}],
+                [{"key": a, "value": 4}]]},
+            {"op": "patch", "changes": [{"key": lrm[0], "value": None},
+                                        {"key": lrm[1], "value": None}]}])
+        self.assertEqual(kinds(tr, 0), ["set-dc", "offered", "offered", "finalized", "applied",
+                                        "forwarded", "applied", "forwarded", "applied"])
+        self.assertEqual(tr["sequences"][1][-2:], [
+            {"t": 131, "kind": "replaced", "from": 0, "old": "0.1.3", "new": "0.1.4"},
+            {"t": 133, "kind": "not-applied", "from": 0, "new": "0.1.2", "old": "0.1.4"}])
+        self.assertEqual([o for o in tr["sequences"][1] if o["kind"] == "applied"], [
+            {"t": 101, "kind": "applied", "from": 1, "request": 0, "version": "0.1.1"},
+            {"t": 112, "kind": "applied", "from": 0, "request": 1, "version": "0.1.3"}])
+        self.assertEqual(tr["sequences"][0][:4], [
+            {"t": 51, "kind": "set-dc", "dc": 0},
+            {"t": 52, "kind": "offered", "dc": 0, "member": 0},
+            {"t": 52, "kind": "offered", "dc": 0, "member": 1},
+            {"t": 53, "kind": "finalized", "dc": 0, "host": 0}])
+        self.assertEqual((tr["nodes"], tr["node_names"], tr["pings"]), (2, ["node1", "node2"], 0))
+
+    def test_ids_repeat_and_are_numbered_by_forwarding(self) -> None:
+        ev = self.two()
+        for i, t in enumerate((100, 110)):
+            ev.forward("node2", "cib_modify", "cibadmin/2", t)
+            ev.patch("node1", t + 1, f"+  /cib/status/node_state[@id='2']:  @w={i}")
+            ev.done("node1", "cib_modify", "node2/cibadmin/2", f"0.1.{i + 1}", t + 1)
+        tr = ev.trace()
+        self.assertEqual([o["request"] for o in tr["sequences"][0] if o["kind"] == "applied"], [0, 1])
+        self.assertEqual([r["changes"][0]["value"] for r in tr["requests"]], [1, 2])
+
+    def test_unsupported(self) -> None:
+        cases: list[tuple[Events, str]] = []
+        ev = self.two().forward("node1", "cib_erase", "c/1", 100)
+        cases.append((ev, "a forwarded cib_erase"))
+        ev = self.two().done("node1", "cib_bump", "node1/c/1", "0.2.0", 100)
+        cases.append((ev, "a cib_bump on node1"))
+        ev = self.two().forward("node1", "cib_modify", "c/1", 100)
+        ev.done("node1", "cib_modify", "node1/c/1", "0.1.0", 101, rc=-6)
+        cases.append((ev, "a failed cib_modify on node1"))
+        ev = self.two().done("node1", "cib_modify", "node2/c/1", "0.1.1", 100)
+        cases.append((ev, "node1 processed node2/c/1 at 100 ms, which no forwarding explains"))
+        ev = self.two().forward("node1", "cib_modify", "c/1", 100)
+        for h, v in (("node1", "x"), ("node2", "y")):
+            ev.patch(h, 101, f"+  /cib:  @have-quorum={v}")
+            ev.done(h, "cib_modify", "node1/c/1", "0.1.1", 101)
+        cases.append((ev, "node2 processed node1/c/1 at 101 ms, which no forwarding explains"))
+        # the origin did not process its request (it crashed), and the others disagree
+        ev = Events().nodes("node1", "node2", "node3").started("node1", "node2", "node3")
+        ev.forward("node1", "cib_modify", "c/1", 100)
+        for h, v in (("node2", "x"), ("node3", "y")):
+            ev.patch(h, 101, f"+  /cib:  @have-quorum={v}")
+            ev.done(h, "cib_modify", "node1/c/1", "0.1.1", 101)
+        cases.append((ev, "nodes made one request differently"))
+        ev = self.two().forward("node1", "cib_modify", "c/1", 100, to="node2")
+        cases.append((ev, "a cib_modify forwarded to node2 on node1"))
+        ev = self.two().log("node1", "Replaced 0.1.0 with 0.1.1 from node9", 100)
+        cases.append((ev, "a node the run does not have: 'node9'"))
+        ev = self.two()
+        ev.events.append({"type": "log", "src": "node1/pacemaker-based", "host": "node1",
+                          "raw": "x", "t": 100 * MS, "seq": 99})
+        cases.append((ev, "a line on node1 names no call"))
+        ev = self.two().log("node1", "Forwarding x", 100, func="forward_request")
+        ev.events[-1]["loc"] = "based_callbacks.c:952"
+        cases.append((ev, "does not fit"))
+        cases.append((Events(), "no nodes"))
+        for ev, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(UnsupportedError) as e:
+                    ev.trace()
+                self.assertIn(message, str(e.exception))
+
+    def test_controller_without_debug(self) -> None:
+        ev = Events().nodes("node1").ctl("node1", "Set DC to node1 (3.19.6)", 5, "info")
+        ev.events = [e for e in ev.events if e.get("sev") != "debug"]
+        with self.assertRaisesRegex(UnsupportedError, "did not log at debug level"):
+            ev.trace()
+
+    def test_times_do_not_decrease_and_the_trace_ends_with_the_activity(self) -> None:
+        ev = self.two()
+        ev.forward("node1", "cib_modify", "c/1", 100).forward("node1", "cib_modify", "c/2", 99)
+        ev.driver("activity-end", 200).forward("node1", "cib_modify", "c/3", 201)
+        tr = ev.trace()
+        self.assertEqual([o["t"] for o in tr["sequences"][0] if o["kind"] == "forwarded"], [100, 100])
+        self.assertEqual(len(tr["requests"]), 2)
+
+    def test_digests_bound_the_pings(self) -> None:
+        ev = self.two()
+        for h in ("node1", "node2", "node2"):
+            ev.log(h, "Reporting our current digest to node1: abc for 0.1.0", 100)
+        ev.log("node1", "Reporting our current digest to node2: abc for 0.1.0", 100)
+        self.assertEqual(ev.trace()["pings"], 3)
+
+
+class RepeatedIds(unittest.TestCase):
+    """Request IDs that repeat, with nodes that processed some of their forwardings only."""
+
+    def parted(self) -> Events:
+        """node1 is parted from node2 and node3 from 1000 to 3000 ms."""
+        ev = Events().nodes("node1", "node2", "node3").started("node1", "node2", "node3")
+        ev.driver("fault", 1000, id="partition", begun=1000 * MS, groups=[["node1"], ["node2", "node3"]])
+        ev.group("node1", 1010, ["node1"], left={"node2": " via cluster exit", "node3": " via cluster exit"})
+        for h in ("node2", "node3"):
+            ev.group(h, 1010, ["node2", "node3"], left={"node1": " via cluster exit"})
+        ev.driver("heal", 3000, id="partition", begun=3000 * MS)
+        for h in ("node1", "node2", "node3"):
+            back = ("node2", "node3") if h == "node1" else ("node1",)
+            ev.group(h, 3010, ["node1", "node2", "node3"], joined=dict.fromkeys(back, " via cluster join"))
+        return ev
+
+    def update(self, ev: Events, hosts: tuple[str, ...], t: int, value: str) -> None:
+        for h in hosts:
+            ev.patch(h, t, f"+  /cib/status/node_state[@id='1']:  @w={value}")
+            ev.done(h, "cib_modify", "node1/cibadmin/3", "0.1.1", t)
+
+    def test_a_forwarding_missed_in_a_partition(self) -> None:
+        # node1 forwards cibadmin/3 during the partition and again after it; node2 and node3
+        # processed only the second, which the order alone would take for the first
+        ev = self.parted()
+        ev.forward("node1", "cib_modify", "cibadmin/3", 2000)
+        self.update(ev, ("node1",), 2001, "a")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 4000)
+        self.update(ev, ("node1", "node2", "node3"), 4001, "b")
+        tr = ev.trace()
+        for j in (1, 2):
+            self.assertEqual([o["request"] for o in tr["sequences"][j] if o["kind"] == "applied"], [1])
+        self.assertEqual([r["changes"][0]["value"] for r in tr["requests"]], [1, 2])
+
+    def test_a_late_view_of_the_merge(self) -> None:
+        # node1 forwards crm_attribute/4 in a partition not yet seen (both views still have
+        # each other), and again after the merge, which node2 logs 400 ms later, just before it
+        # processes the second: not the first, which did something else that does not conflict
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("fault", 90, id="partition", begun=90 * MS, groups=[["node1"], ["node2"]])
+        ev.forward("node1", "cib_modify", "crm_attribute/4", 500)
+        ev.patch("node1", 501, "+  /cib/status/node_state[@id='1']:  @a=1")
+        ev.done("node1", "cib_modify", "node1/crm_attribute/4", "0.1.1", 501)
+        ev.group("node1", 1010, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 1010, ["node2"], left={"node1": " via cluster exit"})
+        ev.group("node1", 3010, ["node1", "node2"], joined={"node2": " via cluster join"})
+        ev.forward("node1", "cib_modify", "crm_attribute/4", 3100)
+        ev.patch("node1", 3101, "+  /cib/status/node_state[@id='1']:  @b=2")
+        ev.done("node1", "cib_modify", "node1/crm_attribute/4", "0.1.2", 3101)
+        ev.group("node2", 3500, ["node1", "node2"], joined={"node1": " via cluster join"})
+        ev.patch("node2", 3501, "+  /cib/status/node_state[@id='1']:  @b=2")
+        ev.done("node2", "cib_modify", "node1/crm_attribute/4", "0.1.2", 3501)
+        tr = ev.trace()
+        self.assertEqual([o["request"] for o in tr["sequences"][1] if o["kind"] == "applied"], [1])
+        self.assertEqual([len(r["changes"]) for r in tr["requests"]], [1, 1])
+
+    def test_a_late_view_of_the_origin(self) -> None:
+        # node1 forwards crm_attribute/4 while node2 is down (node1 has not seen it leave), and
+        # again after node2 rejoined, before it logs the join: node2 processed the second
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("fault", 1000, id="crash-reboot", begun=1000 * MS, node="node2", disk="keep")
+        ev.forward("node1", "cib_modify", "crm_attribute/4", 1200)
+        ev.patch("node1", 1201, "+  /cib/status/node_state[@id='1']:  @a=1")
+        ev.done("node1", "cib_modify", "node1/crm_attribute/4", "0.1.1", 1201)
+        ev.group("node1", 2000, ["node1"], left={"node2": " via cluster exit"})
+        ev.driver("heal", 3000, id="crash-reboot", begun=3000 * MS, node="node2")
+        ev.group("node2", 3500, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        ev.forward("node1", "cib_modify", "crm_attribute/4", 3600)
+        ev.group("node1", 3950, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        for h, t in (("node1", 3951), ("node2", 3952)):
+            ev.patch(h, t, "+  /cib/status/node_state[@id='1']:  @b=2")
+            ev.done(h, "cib_modify", "node1/crm_attribute/4", "0.1.2", t)
+        tr = ev.trace()
+        self.assertEqual([o["request"] for o in tr["sequences"][1] if o["kind"] == "applied"], [1])
+        self.assertEqual([len(r["changes"]) for r in tr["requests"]], [1, 1])
+
+    def test_content_tells_forwardings_apart(self) -> None:
+        # the two forwardings come before node2's processings, which did what the second did
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 100)
+        self.update(ev, ("node1",), 101, "a")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 110)
+        self.update(ev, ("node1",), 111, "b")
+        self.update(ev, ("node2",), 120, "b")
+        tr = ev.trace()
+        self.assertEqual([o["request"] for o in tr["sequences"][1] if o["kind"] == "applied"], [1])
+
+    def test_not_clear_which(self) -> None:
+        # the origin did not process them (no content to go by), and node2 processed one
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 100)
+        ev.forward("node1", "cib_modify", "cibadmin/3", 110)
+        self.update(ev, ("node2",), 120, "b")
+        with self.assertRaisesRegex(UnsupportedError, "node2 processed node1/cibadmin/3 1 of 2 times"):
+            ev.trace()
+
+    def test_a_processing_before_its_forwarding(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        self.update(ev, ("node2",), 100, "a")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 110)
+        with self.assertRaisesRegex(UnsupportedError, "at 100 ms, which no forwarding explains"):
+            ev.trace()
+
+    def test_transactions_of_different_requests(self) -> None:
+        ev = Events().nodes("node1", "node2", "node3").started("node1", "node2", "node3")
+        ev.forward("node1", "cib_commit_transact", "attrd/5", 100)
+        for h, n in (("node2", 1), ("node3", 2)):
+            for _ in range(n):
+                ev.patch(h, 101, "+  /cib:  @have-quorum=1")
+                ev.done(h, "cib_modify", "local/attrd/5", "0.1.1", 101)
+            ev.done(h, "cib_commit_transact", "node1/attrd/5", "0.1.2", 101)
+        with self.assertRaisesRegex(UnsupportedError, "of different requests"):
+            ev.trace()
+
+    def test_lines_after_the_cut(self) -> None:
+        # a line before the cut that the log has after one past it is left out, its
+        # forwarding included
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("activity-end", 200)
+        ev.forward("node1", "cib_modify", "c/1", 201).forward("node1", "cib_modify", "c/2", 199)
+        tr = ev.trace()
+        self.assertEqual(tr["requests"], [])
+        self.assertNotIn("forwarded", kinds(tr, 0))
+
+
+class Join(unittest.TestCase):
+    def test_offers_of_an_unfinalized_round_are_left_out(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.ctl("node1", "Starting new join round join-2", 60)
+        ev.ctl("node1", "Accepting join-2 request from node2 (with first CIB generation) | ref=a", 61)
+        ev.ctl("node1", "Starting new join round join-3", 62)
+        ev.ctl("node1", "Accepting join-3 request from node2 (with first CIB generation) | ref=b", 63)
+        ev.ctl("node1", "Accepting join-3 request from node1 (with better CIB generation than "
+                        "current best from node2) | ref=c", 64)
+        ev.ctl("node1", "Finalizing join-3 for 2 nodes (sync'ing CIB from node2)", 65, "notice")
+        ev.ctl("node1", "Accepting join-3 request from node2 | ref=d", 66)
+        ev.ctl("node2", "Set DC to node1 (3.19.6)", 67, "info")
+        tr = ev.trace()
+        self.assertEqual([o for o in tr["sequences"][0] if o["t"] >= 60], [
+            {"t": 63, "kind": "offered", "dc": 0, "member": 1},
+            {"t": 64, "kind": "offered", "dc": 0, "member": 0},
+            {"t": 65, "kind": "finalized", "dc": 0, "host": 1}])
+        self.assertEqual(tr["sequences"][1], [])
+
+
+class Faults(unittest.TestCase):
+    def test_boots_partition_merge_crash(self) -> None:
+        ev = Events().nodes("node1", "node2", "node3")
+        # the CIB managers join in another order than the nodes started: the boots are in the
+        # order of their joining
+        ev.group("node1", 10, ["node1"], joined={"node1": " via cpg_join"})
+        ev.group("node1", 20, ["node1", "node3"], joined={"node3": " via cpg_join"})
+        ev.group("node3", 20, ["node1", "node3"], joined={"node3": " via cpg_join"})
+        for h in ("node1", "node3", "node2"):
+            ev.group(h, 30, ["node1", "node2", "node3"], joined={"node2": " via cpg_join"})
+        ev.ctl("node1", "Starting new join round join-1", 40)
+        ev.driver("fault", 100, id="partition", begun=99 * MS, groups=[["node1"], ["node2", "node3"]])
+        ev.group("node1", 3000, ["node1"], left={"node2": " via cluster exit", "node3": " via cluster exit"})
+        for h in ("node2", "node3"):
+            ev.group(h, 3001, ["node2", "node3"], left={"node1": " via cluster exit"})
+        ev.driver("heal", 5000, id="partition", begun=5000 * MS)
+        for h in ("node1", "node2", "node3"):
+            back = "node2" if h == "node1" else "node1"
+            ev.group(h, 5100, ["node1", "node2", "node3"], joined={back: " via cluster join"})
+        ev.driver("fault", 6000, id="crash-reboot", begun=6000 * MS, node="node2", disk="keep")
+        for h in ("node1", "node3"):
+            ev.group(h, 6500, ["node1", "node3"], left={"node2": " via cluster exit"})
+        ev.driver("heal", 7000, id="crash-reboot", begun=7000 * MS, node="node2")
+        for h in ("node1", "node3", "node2"):
+            ev.group(h, 7400, ["node1", "node2", "node3"], joined={"node2": " via cpg_join"})
+        ev.driver("fault", 8000, id="hang", begun=8000 * MS, node="node3")
+        ev.group("node1", 9000, ["node1", "node2"], left={"node3": " via cluster exit"})
+        ev.group("node2", 9000, ["node1", "node2"], left={"node3": " via cluster exit"})
+        ev.driver("power", 9500, node="node3", state="off", reason="fencing")
+        ev.driver("power", 9600, node="node3", state="on", reason="fencing reboot")
+        ev.driver("fault", 9700, id="daemon-crash", daemon="pacemaker-attrd", node="node1")
+        for h in ("node1", "node2", "node3"):
+            ev.group(h, 9900, ["node1", "node2", "node3"], joined={"node3": " via cpg_join"})
+        self.assertEqual(ev.trace()["sequences"][3], [
+            {"t": 0, "kind": "boot", "node": 0, "span": 10},
+            {"t": 0, "kind": "boot", "node": 2, "span": 20},
+            {"t": 0, "kind": "boot", "node": 1, "span": 30},
+            {"t": 99, "kind": "partition", "groups": [[0], [1, 2]], "span": 2902},
+            {"t": 5100, "kind": "merge", "part": [0, 1, 2]},
+            {"t": 6000, "kind": "crash", "node": 1, "span": 500},
+            {"t": 7000, "kind": "boot", "node": 1, "span": 400},
+            {"t": 8000, "kind": "partition", "groups": [[0, 1], [2]], "span": 1000},
+            {"t": 9500, "kind": "crash", "node": 2},
+            {"t": 9600, "kind": "boot", "node": 2, "span": 300}])
+
+    def test_boots_in_the_order_of_joining(self) -> None:
+        # node3 powers on last but its CIB manager joins before node2's: its boot comes first,
+        # and node2's begins where node3's does
+        ev = Events().nodes("node1", "node2")
+        ev.driver("power", 100, node="node3", state="on", reason="start")
+        ev.events.append({**ev.events[-2], "src": f"node3/{CONTROLD}", "host": "node3"})
+        ev.group("node1", 10, ["node1"], joined={"node1": " via cpg_join"})
+        for h in ("node1", "node3"):
+            ev.group(h, 150, ["node1", "node3"], joined={"node3": " via cpg_join"})
+        for h in ("node1", "node3", "node2"):
+            ev.group(h, 300, ["node1", "node2", "node3"], joined={"node2": " via cpg_join"})
+        self.assertEqual(ev.trace()["sequences"][3], [
+            {"t": 0, "kind": "boot", "node": 0, "span": 10},
+            {"t": 100, "kind": "boot", "node": 2, "span": 50},
+            {"t": 100, "kind": "boot", "node": 1, "span": 200}])
+
+    def test_a_crash_without_lines_ends_before_the_next_boot(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("fault", 1000, id="partition", begun=1000 * MS, groups=[["node1"], ["node2"]])
+        ev.group("node1", 1010, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 1010, ["node2"], left={"node1": " via cluster exit"})
+        ev.driver("power", 2000, node="node2", state="off", reason="fencing")
+        ev.driver("power", 2100, node="node2", state="on", reason="fencing reboot")
+        ev.group("node2", 2200, ["node2"], joined={"node2": " via cpg_join"})
+        ev.driver("fault", 5000, id="crash-reboot", begun=5000 * MS, node="node2", disk="keep")
+        ev.group("node1", 5500, ["node1"], left={"node2": " via cluster exit"})
+        crash = [o for o in ev.trace()["sequences"][2] if o["kind"] == "crash"]
+        self.assertEqual(crash[0], {"t": 2000, "kind": "crash", "node": 1})
+
+    def test_three_way_split_and_merge(self) -> None:
+        ev = Events().nodes("node1", "node2", "node3").started("node1", "node2", "node3")
+        for h in ("node1", "node2", "node3"):
+            ev.group(h, 1000, [h], left={o: " via cluster exit" for o in ("node1", "node2", "node3") if o != h})
+        for h in ("node1", "node2", "node3"):
+            ev.group(h, 2000, ["node1", "node2", "node3"],
+                     joined={o: " via cluster join" for o in ("node1", "node2", "node3") if o != h})
+        out = ev.trace()["sequences"][3][3:]
+        self.assertEqual(out, [
+            {"t": 1000, "kind": "partition", "groups": [[0], [1, 2]]},
+            {"t": 1000, "kind": "partition", "groups": [[1], [2]]},
+            {"t": 2000, "kind": "merge", "part": [0, 1]},
+            {"t": 2000, "kind": "merge", "part": [0, 1, 2]}])
+
+    def test_unsupported(self) -> None:
+        def base() -> Events:
+            return Events().nodes("node1", "node2").started("node1", "node2")
+        cases: list[tuple[Events, str]] = [
+            (base().driver("fault", 100, id="crash-reboot", node="node1", disk="old"),
+             "a crash-reboot with the disk old"),
+            (base().driver("fault", 100, id="daemon-crash", daemon="pacemaker-based", node="node1"),
+             "a kill of pacemaker-based"),
+            (base().driver("fault", 100, id="daemon-crash", daemon="pacemaker-execd", node="node1"),
+             "a kill of pacemaker-execd"),
+            (base().driver("fault", 100, id="partition", groups=[["node1"], ["node2"]], asymmetric=True),
+             "an asymmetric partition"),
+            (base().log("node1", "Reporting our current digest to node2: abc for 0.1.0", 100, pid=7)
+             .log("node1", "Reporting our current digest to node2: abc for 0.1.0", 200, pid=8),
+             "pacemaker-based of node1 started again (pid 7 to 8) while the node ran"),
+            (base().group("node1", 100, ["node1"], left={"node2": " for unknown reason"}),
+             "node2 left the CIB managers' group for unknown reason on node1"),
+            (base().group("node1", 100, ["node1"], left={"node3": " via cluster exit"}),
+             "['node3'] left a part they were not in"),
+            (base().group("node1", 100, ["node1", "node2"], left={"node2": " via cluster exit"}),
+             "do not split the part"),
+            (base().group("node1", 100, ["node1", "node2", "node3"], joined={"node3": " via cluster join"}),
+             "merged, not whole parts"),
+        ]
+        ev = Events().nodes("node1", "node2")
+        ev.group("node1", 10, ["node1"], joined={"node1": " via cpg_join"})
+        ev.group("node2", 20, ["node2", "node3"], joined={"node2": " via cpg_join"})
+        cases.append((ev, "node2 joined the CIB managers ['node3'], not a part"))
+        for ev, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(UnsupportedError) as e:
+                    ev.trace()
+                self.assertIn(message, str(e.exception))
+
+    def test_merge_within_a_part_changes_nothing(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.group("node1", 100, ["node1", "node2"], joined={"node2": " via cluster join"})
+        self.assertEqual(kinds(ev.trace(), 2), ["boot", "boot"])
+
+
+class Main(unittest.TestCase):
+    def test_main(self) -> None:
+        ev = Events().nodes("node1").started("node1")
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ev.events))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(reduce_cib.main([str(run)]), 0)
+            self.assertEqual(json.loads(out.getvalue())["nodes"], 1)
+            (run / "events.jsonl").write_text("")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(reduce_cib.main([str(run)]), 2)
+            self.assertIn("reduce_cib: unsupported: no nodes", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

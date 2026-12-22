@@ -1,0 +1,898 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Reduce a run of the test bed to the trace of its CIB managers that
+`pcmk-model validate --model cib` reads (the form is in PcmkVerif/Cli/CibTrace.lean, what it
+means in PcmkVerif/Model/Cib/Trace.lean).
+
+For every node, the lines of pacemaker-based and pacemaker-controld in the order of the
+node's log become observations; only lines of the calls testbed/logcat.py lists are read, by
+their kind there, and every other line is left out. A line of those daemons that names no
+call (logcat.names_call) makes the run one the reducer cannot read, and so does a controller
+that logged nothing at debug level from its own files (testbed/lab.py's PCMK_debug names it
+since the join is observed): the trace would miss lines of its join. The driver's faults and
+the changes of the CIB managers' process group become one more sequence. Times are in
+milliseconds and do not decrease within a sequence (a node's log is in the order of `seq`,
+and a line may carry a time a little before the line above it: it gets that line's time). The
+trace ends where the driver's activity ends (`activity-end`, or `heal-all` in a run without
+it).
+
+    kind of line (testbed/logcat.py)    observation
+    cib-forwarded, to all, of an update forwarded
+    cib-completed of an update from a node  applied, with the version
+    cib-replaced, cib-replace-rejected  replaced, not-applied
+    dc-set, naming the node itself      set-dc (on the DC only)
+    join-accepted                       offered, if a join-finalized follows before the next
+                                        join-round of the node, else nothing
+    join-finalized                      finalized, with the node it syncs from (the node
+                                        itself for "from local CIB")
+
+**Requests.** The updates are `cib_modify`, `cib_delete`, `cib_create` and
+`cib_commit_transact` (UPDATES). Every forwarding of one to all is a request of the trace of
+its own, numbered in the order of the forwardings. The ID of a request (origin/client/call)
+is not unique: a client's call IDs start again in every process, and the daemons' after a
+reboot. A node processes the requests of one origin in the order the origin forwarded them
+(corosync's total order), but not all of them: not those forwarded while the two did not see
+each other in the group. So a node's processings of an ID are matched to its forwardings in
+order: the origin's own, each to the first forwarding before it of its operation; another
+node's, each to a forwarding before it of its operation that it could have received: made
+while the node was not down; the node had the origin in its view at the processing and logged
+no view without it from the forwarding on (a member gets the messages of a configuration
+before the change that ends it); and, where the origin processed it, the origin had the node
+in its view at that processing (it gets its own message in the configuration it sent it in),
+and the two gave no key different values, else the origin had the node in a view that held
+within VIEW ms of the forwarding (a member logs a change some time after it: a heuristic, for
+an origin that crashed before it processed its own request). When the
+first and the last such matching differ, which forwarding a processing was is not clear, and
+the run is not supported. A request is what the patchsets of its processing show (the lines of
+`cib-patchset` since the last `Diff: ---` line before its `cib-completed`), joined over the
+nodes that processed it: they must give no key two values, and a transaction as many requests
+on every node, but a node may show a change that another's patchset does not (the element was
+already there). A transaction's requests are the processings with
+origin `local` before its commit, each with its own patchset; the commit becomes a
+`transaction` of them, and every other update a `patch`. Forwardings of a `cib_sync` to one
+node or of an upgrade (`cib_upgrade`), processings of `cib_replace` (whose outcome `cib-replaced`
+and `cib-replace-rejected` show) and of other operations that change nothing are left out.
+An update that failed or was forwarded to one node, a processing that no forwarding explains,
+and another operation that changes the CIB (CHANGING) make the run unsupported.
+
+**Keys and values.** An attribute of an element, by the element's XPath as the patchset
+writes it (`/cib/status/node_state[@id='1']`, an element with an ID by it), is one key, and the
+element itself one more (attribute ""); a key is in the configuration section when its path is
+under `/cib/configuration` (upstream's `is_config_change`), else in the status section. The
+values are numbered in order of appearance, the same text the same number. A patchset line
+
+    +  PATH:  @a=v, @b=w       sets attributes      -- PATH:  @a, @b     removes attributes
+    ++ PATH:  <element .../>   creates an element under PATH, with its attributes and the
+                               elements in it, on the lines that follow (`++` and indented)
+    -- PATH, -- PATH (n)       removes an element: every key of the trace under PATH
+    +~ PATH moved to offset n  nothing (the model has no order)
+    Diff: --- and Diff: +++    the versions (left out)
+
+The attributes of `/cib` that record versions and who made the last change (VOLATILE) are
+left out, even when a client set one. Values are read as the patchset writes them: one that contains `, @` would be cut
+there; the test bed's workloads use no such values.
+
+**The join.** The offers a DC accepts in a round that it starts again (`join-round`) before it
+finalizes, or that the trace ends in, are left out: the next round forgets the best offer they
+made, so they have no effect on the CIBs, and the model need not run such a round, which may
+not even show the DC taking over.
+
+**Faults.** From the driver: a node powered off (fencing) or crashed (`crash-reboot`) while it
+runs is `crash`; a node powered on, or started again by the heal of a `crash-reboot` while it
+was not powered off, is `boot`. A `crash-reboot` that does not keep the disk, and a
+`daemon-crash` of a daemon in KILLED (pacemaker-execd for the controller it takes along), a
+pacemaker-based or pacemaker-controld that started again (another pid) while its node ran, and
+an asymmetric partition make the run unsupported (a kill of another daemon, a `delay`, and the
+driver's partitions and hangs as such, nothing).
+From the CIB managers' process group (`cpg-left`, `cpg-joined` and `cpg-member` of group
+`cib`): members that left it " via cluster exit" while they ran make a `partition`, and members
+that joined it " via cluster join" a `merge`, each from the first line about the change to the
+last within CHANGE ms of it (a partition from the begin of a driver's `partition`, `hang` or
+`delay` before it, if one is not longer ago than STALE ms, as the members went on alone from
+then). A `crash` takes effect by the last line of a member about the node leaving, and a
+`boot` by the last line about the node's CIB manager joining " via cpg_join". The groups of a
+partition are the members' views after it (the members that logged nothing, as a frozen node,
+one more group), split off one at a time when there are more than two; the part of a merge is
+the members' view after it, merged from the parts it covers one at a time. A node that leaves
+the group for another reason while it runs, a joining node whose view is not a part of the
+others, or views that do not fit the parts make the run unsupported. A member's lines of one
+change are those of one event number of one process. The node named `node<i>` has the node ID
+i, as in the test bed, and the nodes are numbered in that order. The driver's observations are
+in the order they took effect (a boot when the node's CIB manager joined the group), and one
+that begins before the observation above it begins with that one instead.
+
+**Digests.** The bound on the rounds of digests (`pings`) is, for every node, the most
+answers (`cib-digest`) any node logged to it, summed over the nodes.
+
+    python3 -I testbed/reduce_cib.py RUN_DIR
+
+prints the trace of the run (its events.jsonl) as JSON; the exit status is 2, with the
+reason, when the run is not supported.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from testbed import logcat  # noqa: E402
+from testbed.trace import read_jsonl  # noqa: E402
+
+DAEMONS = ("pacemaker-based", "pacemaker-controld")
+UPDATES = {"cib_modify", "cib_delete", "cib_create", "cib_commit_transact"}
+# operations that change the CIB other than the updates and the replacement of a copy
+CHANGING = {"cib_erase", "cib_bump", "cib_apply_diff", "cib_upgrade"}
+# attributes of /cib that record versions and who made the last change
+VOLATILE = {"admin_epoch", "epoch", "num_updates", "cib-last-written", "update-origin",
+            "update-client", "update-user"}
+# the daemons whose kill the model does not cover
+KILLED = {"pacemakerd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd"}
+GROUP = "cib"
+NODE_DOWN, NODE_UP, PROC_JOIN = " via cluster exit", " via cluster join", " via cpg_join"
+# How long (ms) after its first line a line of the process group belongs to the same change.
+CHANGE = 1000
+# How long (ms) a change of the group may take to reach every member, for which members saw
+# one another when a request was forwarded.
+VIEW = 300
+# How long (ms) before a partition the begin of a driver's fault may be its cause.
+STALE = 30000
+
+# A change of a key: (path, attribute or "" for the element itself or "*" for the removal of the
+# element and everything under it, value or None for none).
+Change = tuple[str, str, str | None]
+
+
+class UnsupportedError(Exception):
+    """The run has something the model does not cover."""
+
+
+def parsed(ev: dict[str, Any]) -> logcat.Line | None:
+    try:
+        return logcat.parse(ev)
+    except logcat.LogFormatError as e:
+        raise UnsupportedError(str(e)) from e
+
+
+def element_changes(parent: str, xml: list[str]) -> list[Change]:
+    """The keys an element created under `parent` sets, from the lines of its XML."""
+    if len(xml) > 1 and xml[0].endswith("/>"):
+        xml = [xml[0][:-2] + ">", *xml[1:]]  # the start tag of an element with children
+    try:
+        root = ET.fromstring("".join(xml))
+    except ET.ParseError as e:
+        raise UnsupportedError(f"a created element that does not parse ({e}): {''.join(xml)[:200]!r}") from e
+    out: list[Change] = []
+
+    def walk(at: str, e: ET.Element) -> None:
+        path = at + "/" + e.tag + (f"[@id='{e.get('id')}']" if e.get("id") is not None else "")
+        out.append((path, "", ""))
+        out.extend((path, k, v) for k, v in e.attrib.items())
+        for child in e:
+            walk(path, child)
+
+    walk(parent, root)
+    return out
+
+
+def path_and_attrs(rest: str) -> tuple[str, list[str]]:
+    """`PATH:  @a=v, @b=w` taken apart: the path and the items after `@`."""
+    path, sep, attrs = rest.partition(":  ")
+    if not sep or not attrs.startswith("@"):
+        raise UnsupportedError(f"a patchset line without attributes: {rest[:200]!r}")
+    return path, attrs[1:].split(", @")
+
+
+def patchset_changes(lines: list[str]) -> list[Change]:
+    """The changes the lines of a patchset make, in order."""
+    out: list[Change] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if line.startswith(("Diff: ", "+~ ")):
+            continue
+        if line.startswith("++ /"):
+            parent, sep, first = line[3:].partition(":  ")
+            if not sep:
+                raise UnsupportedError(f"a patchset line {line[:200]!r}")
+            xml = [first.strip()]
+            while i < len(lines) and lines[i].startswith("++ ") and not lines[i].startswith("++ /"):
+                xml.append(lines[i][3:].strip())
+                i += 1
+            out += element_changes(parent, xml)
+        elif line.startswith("+  /"):
+            path, items = path_and_attrs(line[3:])
+            for item in items:
+                name, eq, value = item.partition("=")
+                if not eq:
+                    raise UnsupportedError(f"a patchset line {line[:200]!r}")
+                if not (path == "/cib" and name in VOLATILE):
+                    out.append((path, name, value))
+        elif line.startswith("-- /") and ":  " in line:
+            path, items = path_and_attrs(line[3:])
+            out += [(path, name, None) for name in items if not (path == "/cib" and name in VOLATILE)]
+        elif line.startswith("-- /"):
+            path = line[3:].strip()
+            head, sep, tail = path.rpartition(" (")
+            if sep and tail.endswith(")") and tail[:-1].isdigit():
+                path = head
+            out.append((path, "*", None))
+        else:
+            raise UnsupportedError(f"a patchset line {line[:200]!r}")
+    return out
+
+
+def merged(changes: list[list[Change]]) -> list[Change]:
+    """The changes of one request as several nodes made them, which must agree."""
+    out: list[Change] = []
+    seen: dict[tuple[str, str], str | None] = {}
+    for one in changes:
+        for path, attr, value in one:
+            if (path, attr) in seen:
+                if seen[(path, attr)] != value:
+                    raise UnsupportedError(f"nodes made one request differently: {path} {attr!r}")
+                continue
+            seen[(path, attr)] = value
+            out.append((path, attr, value))
+    return out
+
+
+# What a node's processing of a request did: the changes of a patch, or of each request of a
+# transaction.
+Content = list[Change] | list[list[Change]]
+
+
+class Processing(NamedTuple):
+    """A node's processing of a request: when (ms), the operation, what it did, the position
+    of its `applied` observation in the node's sequence, and the `seq` of its line."""
+
+    t: int
+    op: str
+    content: Content
+    pos: int
+    seq: int
+
+
+def compatible(a: Processing, b: Processing) -> bool:
+    """Whether two processings of one operation may be of one request: with no key given two
+    values (and for a transaction, as many requests, each so)."""
+    def agree(x: list[Change], y: list[Change]) -> bool:
+        try:
+            merged([x, y])
+        except UnsupportedError:
+            return False
+        return True
+    if a.op != "cib_commit_transact":
+        return agree(a.content, b.content)  # type: ignore[arg-type]
+    return len(a.content) == len(b.content) and all(
+        agree(x, y) for x, y in zip(a.content, b.content, strict=True))  # type: ignore[arg-type]
+
+
+class Request:
+    """A request of the trace: its operation, its origin, and the changes each node that
+    processed it made (for a transaction, of each of its requests)."""
+
+    def __init__(self, op: str) -> None:
+        self.op = op
+        self.changes: dict[str, list[Change]] = {}
+        self.subs: dict[str, list[list[Change]]] = {}
+
+
+class Keys:
+    """The keys and values of a trace, numbered in order of appearance."""
+
+    def __init__(self, known: set[tuple[str, str]]) -> None:
+        self.known = sorted(known)
+        self.ids: dict[tuple[str, str], dict[str, Any]] = {}
+        self.count = {"configuration": 0, "status": 0}
+        self.values: dict[str, int] = {}
+
+    def key(self, path: str, attr: str) -> dict[str, Any]:
+        if (path, attr) not in self.ids:
+            section = "configuration" if path.startswith("/cib/configuration") else "status"
+            self.ids[(path, attr)] = {"section": section, "id": self.count[section]}
+            self.count[section] += 1
+        return self.ids[(path, attr)]
+
+    def value(self, text: str) -> int:
+        return self.values.setdefault(text, len(self.values) + 1)
+
+    def json(self, changes: list[Change]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for path, attr, value in changes:
+            if attr == "*":
+                out += [{"key": self.key(p, a), "value": None} for p, a in self.known
+                        if p == path or p.startswith(path + "/")]
+            else:
+                out.append({"key": self.key(path, attr),
+                            "value": None if value is None else self.value(value)})
+        return out
+
+
+class Node:
+    """The reduction of one node's lines of pacemaker-based and pacemaker-controld."""
+
+    def __init__(self, name: str, index: dict[str, int], requests: dict[str, Request],
+                 forwards: dict[str, list[str]]) -> None:
+        self.name, self.index, self.requests, self.forwards = name, index, requests, forwards
+        self.seq: list[dict[str, Any] | None] = []
+        self.block: list[str] = []
+        self.subs: list[list[Change]] = []
+        self.forwarded: Counter[str] = Counter()
+        # the processings of each request ID: (when, operation, content, position in seq)
+        self.procs: dict[str, list[Processing]] = {}
+        self.offers: list[int] = []  # the positions of the offers of the current round
+        self.at = 0  # the `seq` of the line being read
+
+    def node(self, name: str) -> int:
+        if name not in self.index:
+            raise UnsupportedError(f"a node the run does not have: {name!r}")
+        return self.index[name]
+
+    def add(self, t: int, **obs: Any) -> None:
+        self.seq.append({"t": t, **obs})
+
+    def line(self, t: int, line: logcat.Line) -> None:
+        f, kind = line.fields, line.kind
+        if kind == "cib-patchset":
+            if f["text"].startswith("Diff: ---"):
+                self.block = []
+            self.block.append(f["text"])
+        elif kind == "cib-forwarded":
+            if f["host"] != "all" and f["op"] == "cib_sync" or f["op"] == "cib_upgrade":
+                return
+            if f["host"] != "all":
+                raise UnsupportedError(f"a {f['op']} forwarded to {f['host']} on {self.name}")
+            if f["op"] not in UPDATES:
+                raise UnsupportedError(f"a forwarded {f['op']} on {self.name}")
+            base = f"{f['origin']}/{f['client']}/{f['call']}"
+            rid = self.forwards[base][self.forwarded[base]]
+            self.forwarded[base] += 1
+            self.add(t, kind="forwarded", rid=rid)
+        elif kind == "cib-completed":
+            self.completed(t, f)
+        elif kind == "cib-replaced":
+            self.add(t, kind="replaced", **{"from": self.node(f["peer"])},
+                     old=version(f, "old_"), new=version(f))
+        elif kind == "cib-replace-rejected":
+            self.add(t, kind="not-applied", **{"from": self.node(f["peer"])}, new=version(f),
+                     old=version(f, "cur_"))
+        elif kind == "dc-set" and f["dc"] == self.name:
+            self.add(t, kind="set-dc", dc=self.node(self.name))
+        elif kind == "join-round":
+            for i in self.offers:
+                self.seq[i] = None
+            self.offers = []
+        elif kind == "join-accepted":
+            self.offers.append(len(self.seq))
+            self.add(t, kind="offered", dc=self.node(self.name), member=self.node(f["node"]))
+        elif kind == "join-finalized":
+            self.offers = []
+            self.add(t, kind="finalized", dc=self.node(self.name),
+                     host=self.node(f.get("host", self.name)))
+
+    def completed(self, t: int, f: dict[str, str]) -> None:
+        op, origin = f["op"], f["origin"]
+        block, self.block = self.block, []
+        if op in CHANGING:
+            raise UnsupportedError(f"a {op} on {self.name}")
+        if op not in UPDATES:
+            if op == "cib_replace":
+                self.subs = []
+            return
+        if f["rc"] != "0":
+            raise UnsupportedError(f"a failed {op} on {self.name}: {f['result']}")
+        if origin == "local":  # a request of a transaction
+            self.subs.append(patchset_changes(block))
+            return
+        base = f"{origin}/{f['client']}/{f['call']}"
+        content: Content = self.subs if op == "cib_commit_transact" else patchset_changes(block)
+        self.subs = []
+        self.procs.setdefault(base, []).append(Processing(t, op, content, len(self.seq), self.at))
+        self.add(t, kind="applied", **{"from": self.node(origin)}, rid=None, version=version(f))
+
+    def end(self) -> list[dict[str, Any]]:
+        for i in self.offers:
+            self.seq[i] = None
+        return [o for o in self.seq if o is not None]
+
+
+def version(f: dict[str, str], prefix: str = "") -> str:
+    return ".".join(f[prefix + k] for k in ("admin_epoch", "epoch", "num_updates"))
+
+
+class GroupChange(NamedTuple):
+    """One member's line about a change of the process group: when (ms), the member, the
+    nodes that left and joined (with the reasons), the members after it, and the `seq` of its
+    last line."""
+
+    t: int
+    seq: int
+    observer: str
+    left: dict[str, str]
+    joined: dict[str, str]
+    members: frozenset[str]
+
+
+def group_changes(logs: dict[str, list[dict[str, Any]]]) -> list[GroupChange]:
+    """The changes of the CIB managers' process group, as each member logged them, by time."""
+    out = []
+    for observer, lines in logs.items():
+        current: dict[str, Any] | None = None
+        for ev in lines:
+            line = parsed(ev)
+            if line is None or not line.kind.startswith("cpg-") or line.fields.get("group") != GROUP:
+                continue
+            f = line.fields
+            event = (ev.get("pid"), f["event"])  # the counter starts again in a new process
+            if current is None or current["event"] != event:
+                if current is not None:
+                    out.append(finish(observer, current))
+                current = {"event": event, "t": 0, "left": {}, "joined": {}, "members": set()}
+            current["t"], current["seq"] = ev["t"] // 1_000_000, ev["seq"]
+            name = f"node{f['node']}"  # the test bed's node<i> has the node ID i
+            if line.kind == "cpg-left":
+                current["left"][name] = f["reason"]
+            elif line.kind == "cpg-joined":
+                current["joined"][name] = f["reason"]
+            else:
+                current["members"].add(name)
+        if current is not None:
+            out.append(finish(observer, current))
+    return sorted(out, key=lambda c: c.t)
+
+
+def finish(observer: str, c: dict[str, Any]) -> GroupChange:
+    return GroupChange(c["t"], c["seq"], observer, c["left"], c["joined"], frozenset(c["members"]))
+
+
+def spanned(t: int, until: int, **obs: Any) -> dict[str, Any]:
+    """An observation of the driver's sequence that took effect between `t` and `until` (ms)."""
+    return {"t": t, **obs, **({"span": until - t} if until > t else {})}
+
+
+class Faults:
+    """The faults of a run for the driver's sequence, and the parts of the CIB managers'
+    process group that they leave, to tell the groups of a partition and the parts a merge
+    covers."""
+
+    def __init__(self, nodes: list[str], driver: list[dict[str, Any]], changes: list[GroupChange]) -> None:
+        self.index = {n: i for i, n in enumerate(nodes)}
+        self.driver, self.changes = driver, changes
+        self.parts: list[set[str]] = []
+        self.out: list[dict[str, Any]] = []
+        self.down_at: dict[str, list[tuple[int, int]]] = {}
+
+    def events(self, cut: int | None) -> list[tuple[int, str, Any]]:
+        """The faults to make, by the time they began: (t, kind, what)."""
+        out: list[tuple[int, str, Any]] = []
+        up: set[str] = set()
+        fenced: set[str] = set()
+        anchors: list[int] = []
+        for ev in self.driver:
+            t, typ, node = ev["t"] // 1_000_000, ev["type"], str(ev.get("node"))
+            begun = ev.get("begun", ev["t"]) // 1_000_000
+            if cut is not None and ev["t"] >= cut:
+                break
+            if typ == "power" and ev.get("state") == "on" and node not in up:
+                up.add(node)
+                fenced.discard(node)
+                out.append((t, "boot", node))
+            elif typ == "power" and ev.get("state") == "off":
+                fenced.add(node)
+                if node in up:
+                    up.discard(node)
+                    out.append((t, "crash", node))
+            elif typ in ("fault", "heal") and ev.get("id") == "crash-reboot":
+                if typ == "fault":
+                    if ev.get("disk", "keep") != "keep":
+                        raise UnsupportedError(f"a crash-reboot with the disk {ev.get('disk')}")
+                    if node in up:
+                        up.discard(node)
+                        out.append((begun, "crash", node))
+                elif node not in up and node not in fenced:
+                    up.add(node)
+                    out.append((begun, "boot", node))
+            elif typ == "fault" and ev.get("id") == "daemon-crash" and ev.get("daemon") in KILLED:
+                raise UnsupportedError(f"a kill of {ev.get('daemon')}")
+            elif typ == "fault" and ev.get("id") in ("partition", "hang", "delay"):
+                if ev.get("asymmetric"):
+                    raise UnsupportedError("an asymmetric partition")
+                anchors.append(begun)
+        down_at: dict[str, list[tuple[int, int]]] = {}
+        for t, kind, node in out:
+            if kind == "crash":
+                down_at.setdefault(node, []).append((t, next(
+                    (b for b, k, n in out if n == node and k == "boot" and b > t), 2**62)))
+        self.down_at = down_at
+        lefts = [c for c in self.changes if any(r == NODE_DOWN and not crashed(down_at, n, c.t)
+                                                for n, r in c.left.items())]
+        for first, group in clusters(lefts):
+            begun = max((a for a in anchors if first - STALE <= a <= first), default=first)
+            out.append((begun, "partition", group))
+        joins = [c for c in self.changes if NODE_UP in c.joined.values()]
+        for _, group in clusters(joins):
+            out.append((group[0].t, "merge", group))
+        unexplained = [(c.observer, n, r) for c in self.changes for n, r in c.left.items()
+                       if r != NODE_DOWN and not crashed(down_at, n, c.t)]
+        if unexplained:
+            observer, n, r = unexplained[0]
+            raise UnsupportedError(f"{n} left the CIB managers' group{r} on {observer}")
+        cut_ms = None if cut is None else cut // 1_000_000
+        return sorted((e for e in out if cut_ms is None or e[0] < cut_ms), key=lambda e: e[0])
+
+    def make(self, cut: int | None) -> list[dict[str, Any]]:
+        """The driver's sequence. The parts change, and the observations are made, in the
+        order the changes took effect: a boot when the node's CIB manager joined the group,
+        which need not be the order of the boots. An observation whose begin is before the one
+        above it begins with that one instead (its window ends where it did)."""
+        events = self.events(cut)
+        when = [self.joined(t, what) if kind == "boot" else t for t, kind, what in events]
+        for _, (t, kind, what) in sorted(zip(when, events, strict=True), key=lambda x: x[0]):
+            getattr(self, kind)(t, what)
+        for above, o in zip(self.out, self.out[1:], strict=False):
+            if o["t"] < above["t"]:
+                end = o["t"] + o.pop("span", 0)
+                o["t"] = above["t"]
+                if end > o["t"]:
+                    o["span"] = end - o["t"]
+        return self.out
+
+    def joined(self, t: int, node: str) -> int:
+        """When (ms) the CIB manager of `node`, started at `t`, had joined the group, as its
+        last member said so."""
+        return max((c.t for c in self.changes if t <= c.t <= first_after(self.changes, node, t)
+                    and c.joined.get(node) == PROC_JOIN), default=t)
+
+    def ids(self, nodes: set[str] | frozenset[str]) -> list[int]:
+        return sorted(self.index[n] for n in nodes)
+
+    def part_of(self, node: str) -> set[str] | None:
+        return next((p for p in self.parts if node in p), None)
+
+    def boot(self, t: int, node: str) -> None:
+        until = self.joined(t, node)
+        own = next((c for c in self.changes if t <= c.t <= until and c.observer == node
+                    and c.joined.get(node) == PROC_JOIN), None)
+        others = set() if own is None else set(own.members) - {node}
+        if others:
+            part = next((p for p in self.parts if p == others), None)
+            if part is None:
+                raise UnsupportedError(f"{node} joined the CIB managers {sorted(others)}, not a part")
+            part.add(node)
+        else:
+            self.parts.append({node})
+        self.out.append(spanned(t, until, kind="boot", node=self.index[node]))
+
+    def crash(self, t: int, node: str) -> None:
+        part = self.part_of(node)
+        if part is not None:
+            part.discard(node)
+            if not part:
+                self.parts.remove(part)
+        back = next((b for a, b in self.down_at.get(node, []) if a == t), 2**62)  # its next boot
+        seen = [c.t for c in self.changes if t <= c.t < back and node in c.left]
+        until = max((x for x in seen if x <= (seen[0] if seen else t) + CHANGE), default=t)
+        self.out.append(spanned(t, until, kind="crash", node=self.index[node]))
+
+    def partition(self, t: int, group: list[GroupChange]) -> None:
+        gone = {n for c in group for n, r in c.left.items() if r == NODE_DOWN}
+        part = next((p for p in self.parts if gone & p), None)
+        if part is None:
+            raise UnsupportedError(f"{sorted(gone)} left a part they were not in")
+        views = {c.observer: c.members for c in group if c.observer in part}
+        groups = sorted({frozenset(v & part) for v in views.values()}, key=lambda g: sorted(g))
+        rest = part - set().union(*groups)
+        if rest:
+            groups.append(frozenset(rest))
+        if sum(len(g) for g in groups) != len(part) or len(groups) < 2:
+            raise UnsupportedError(f"views {sorted(map(sorted, groups))} do not split the part {sorted(part)}")
+        until = group[-1].t
+        self.parts.remove(part)
+        left = set(part)
+        for g in groups[:-1]:
+            left -= g
+            self.out.append(spanned(t, until, kind="partition",
+                                    groups=sorted([self.ids(g), self.ids(left)])))
+        self.parts += [set(g) for g in groups]
+
+    def merge(self, t: int, group: list[GroupChange]) -> None:
+        view = frozenset().union(*(c.members for c in group))
+        covered = [p for p in self.parts if p & view]
+        if set().union(*covered) != view:
+            raise UnsupportedError(f"the CIB managers {sorted(view)} merged, not whole parts")
+        if len(covered) < 2:
+            return
+        covered.sort(key=lambda p: min(self.index[n] for n in p))
+        joined = set(covered[0])
+        for p in covered[1:]:
+            joined |= p
+            self.out.append(spanned(t, group[-1].t, kind="merge", part=self.ids(joined)))
+        self.parts = [p for p in self.parts if not p & view] + [joined]
+
+
+def crashed(down_at: dict[str, list[tuple[int, int]]], node: str, t: int) -> bool:
+    """Whether `node` was down (from its crash to its next boot) at `t` (ms)."""
+    return any(a <= t <= b for a, b in down_at.get(node, []))
+
+
+def first_after(changes: list[GroupChange], node: str, t: int) -> int:
+    """When (ms) `node` next left the group after `t`, or a time after every change."""
+    return next((c.t for c in changes if c.t > t and node in c.left), 2**62)
+
+
+def clusters(changes: list[GroupChange]) -> list[tuple[int, list[GroupChange]]]:
+    """Lines of the group grouped into changes: each with the lines within CHANGE ms of its first."""
+    out: list[tuple[int, list[GroupChange]]] = []
+    for c in changes:
+        if out and c.t - out[-1][0] <= CHANGE:
+            out[-1][1].append(c)
+        else:
+            out.append((c.t, [c]))
+    return out
+
+
+def node_order(name: str) -> tuple[int, str]:
+    """Nodes in the order of their IDs (node<i> has ID i, as in the test bed)."""
+    tail = name.removeprefix("node")
+    return (int(tail), "") if tail.isdigit() else (2**31, name)
+
+
+def restarts(n: str, logs: list[dict[str, Any]], driver: list[dict[str, Any]]) -> None:
+    """Raise if a daemon of node `n` started again with no reboot of the node: a restart the
+    model does not have, as of a daemon that exited by itself or with another it depends on."""
+    boots = [ev["t"] for ev in driver if ev.get("node") == n and (
+        ev.get("type") == "power" or ev.get("id") == "crash-reboot")]
+    last: dict[str, tuple[Any, int]] = {}
+    for ev in logs:
+        if "pid" not in ev:
+            continue
+        daemon = ev["src"].split("/", 1)[1]
+        if daemon in last and last[daemon][0] != ev["pid"] and not any(
+                last[daemon][1] <= b <= ev["t"] for b in boots):
+            raise UnsupportedError(f"{daemon} of {n} started again (pid {last[daemon][0]} to "
+                                   f"{ev['pid']}) while the node ran")
+        last[daemon] = (ev["pid"], ev["t"])
+
+
+# A node's view of the group from a point of its log on: (ms, seq, members).
+View = tuple[int, int, frozenset[str]]
+
+
+def views(logs: dict[str, list[dict[str, Any]]], changes: list[GroupChange],
+          down_at: dict[str, list[tuple[int, int]]]) -> dict[str, list[View]]:
+    """Each node's view of the CIB managers' group over its log: the members after each change
+    it logged, and none from a crash of it on (from its first line after the crash: the driver's
+    begin of a crash is a little before the node stops)."""
+    out: dict[str, list[View]] = {n: [] for n in logs}
+    for c in changes:
+        out[c.observer].append((c.t, c.seq, c.members))
+    for n, downs in down_at.items():
+        for a, b in downs:
+            first = next((ev for ev in logs.get(n, []) if ev["t"] // 1_000_000 >= a), None)
+            t, seq = (b, 2**62) if first is None else (max(a, first["t"] // 1_000_000), first["seq"])
+            out.setdefault(n, []).append((t, seq, frozenset()))
+    for v in out.values():
+        v.sort(key=lambda x: (x[1], bool(x[2])))  # a crash before a change logged at its line
+    return out
+
+
+def saw(view: list[View], node: str, t: int) -> bool:
+    """Whether `node` was in a view that held within VIEW ms of `t` (ms): a member logs a change
+    of the group some time after the configuration it was in changed."""
+    held = [m for at, _, m in view if at <= t - VIEW][-1:] + [
+        m for at, _, m in view if t - VIEW < at <= t + VIEW]
+    return any(node in m for m in held)
+
+
+def down(view: list[View], downs: list[tuple[int, int]], t: int) -> bool:
+    """Whether a node with `view` and `downs` (its crashes and next boots, ms) was down at `t`:
+    from its first line after a crash (its empty view) to the boot."""
+    starts = [at for at, _, m in view if not m]
+    return any(next((x for x in starts if x >= a), b) <= t <= b for a, b in downs)
+
+
+def held(view: list[View], node: str, seq: int) -> bool:
+    """Whether `node` was in the view a node had at its line `seq`."""
+    before = [m for _, s, m in view if s < seq]
+    return bool(before) and node in before[-1]
+
+
+def received(view: list[View], origin: str, t: int, seq: int) -> bool:
+    """Whether a node with `view` may have received at its line `seq` a message `origin` sent at
+    `t` (ms): the node had the origin in its view at that line, and logged no view without it
+    from `t` to there. A member gets the messages of a configuration before the change that
+    ends it, and those of a later one only in a view that has the sender again."""
+    before = [(at, m) for at, s, m in view if s < seq]
+    return bool(before) and origin in before[-1][1] and all(origin in m for at, m in before if at > t)
+
+
+def assign(n: str, base: str, procs: list[Processing], fws: list[str], at: dict[str, int],
+           allowed: Callable[[int, Processing], bool]) -> list[str]:
+    """The forwardings of request ID `base` (`fws`, in order) that node `n`'s processings of it
+    were: each after its forwarding, in order, and `allowed(i, proc)`. When that leaves more
+    than one choice, the run is not supported."""
+    def ok(i: int, pr: Processing) -> bool:
+        return at[fws[i]] <= pr.t and allowed(i, pr)
+    left: list[int] = []
+    for pr in procs:
+        i = next((i for i in range(left[-1] + 1 if left else 0, len(fws)) if ok(i, pr)), None)
+        if i is None:
+            raise UnsupportedError(f"{n} processed {base} at {pr.t} ms, which no forwarding explains")
+        left.append(i)
+    right: list[int] = []
+    for pr in reversed(procs):
+        i = next(i for i in range((right[-1] if right else len(fws)) - 1, -1, -1) if ok(i, pr))
+        right.append(i)
+    if left != right[::-1]:
+        raise UnsupportedError(f"{n} processed {base} {len(procs)} of {len(fws)} times: "
+                               "which forwardings is not clear")
+    return [fws[i] for i in left]
+
+
+def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, Request],
+            at: dict[str, int], seen: dict[str, list[View]],
+            down_at: dict[str, list[tuple[int, int]]]) -> None:
+    """Which forwarding of request ID `base` each node's processing of it was, recorded in the
+    request and the node's `applied` observation. The origin processes its own forwardings in
+    the order it made them (unless it crashed first); another node, those it received
+    (`received`), not made while it was down, of those the origin sent to it: that the origin
+    processed in a view with the node (`held`) and did the same with, or else made while it saw
+    the node in the group (`saw`)."""
+    origin = base.split("/", 1)[0]
+    mine: dict[int, Processing] = {}
+
+    def by_origin(i: int, pr: Processing) -> bool:
+        return requests[fws[i]].op == pr.op
+
+    for r in sorted(readers, key=lambda r: r.name != origin):
+        procs = r.procs.get(base)
+        if not procs:
+            continue
+        if r.name == origin:
+            rids = assign(r.name, base, procs, fws, at, by_origin)
+            mine = {fws.index(rid): pr for rid, pr in zip(rids, procs, strict=True)}
+        else:
+            def got(i: int, pr: Processing, n: str = r.name,
+                    mine: dict[int, Processing] = mine) -> bool:
+                t = at[fws[i]]
+                if not (by_origin(i, pr) and received(seen[n], origin, t, pr.seq)
+                        and not down(seen[n], down_at.get(n, []), t)):
+                    return False
+                if i in mine:  # the origin received it in the view it sent it in
+                    return held(seen[origin], n, mine[i].seq) and compatible(mine[i], pr)
+                return saw(seen[origin], n, t)
+            rids = assign(r.name, base, procs, fws, at, got)
+        for rid, pr in zip(rids, procs, strict=True):
+            req = requests[rid]
+            if pr.op == "cib_commit_transact":
+                req.subs[r.name] = pr.content  # type: ignore[assignment]
+            else:
+                req.changes[r.name] = pr.content  # type: ignore[assignment]
+            obs = r.seq[pr.pos]
+            assert obs is not None
+            obs["rid"] = rid
+
+
+def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """The trace of a run's events (events.jsonl)."""
+    driver = [ev for ev in events if ev.get("src") == "driver"]
+    nodes = sorted({ev["node"] for ev in driver if ev.get("type") == "power"}, key=node_order)
+    if not nodes:
+        raise UnsupportedError("no nodes")
+    cut = next((ev["t"] for ev in driver if ev.get("type") == "activity-end"),
+               next((ev["t"] for ev in driver if ev.get("type") == "heal-all"), None))
+    logs: dict[str, list[dict[str, Any]]] = {}
+    kept: dict[str, list[dict[str, Any]]] = {}  # the lines before the cut
+    for n in nodes:
+        lines = [ev for ev in events if ev.get("type") == "log"
+                 and ev.get("src") in tuple(f"{n}/{d}" for d in DAEMONS)]
+        if (bad := next((ev for ev in lines if not logcat.names_call(ev)), None)) is not None:
+            text = bad.get("msg", bad.get("raw", ""))
+            raise UnsupportedError(f"a line on {n} names no call: {text[:200]!r}")
+        logs[n] = sorted(lines, key=lambda ev: ev["seq"])
+        if not any(ev.get("sev") == "debug" and str(ev.get("loc")).startswith("controld_")
+                   for ev in lines if ev["src"].endswith("/pacemaker-controld")):
+            # the DC's acceptances of offers and finalizations from its own CIB would be missing
+            raise UnsupportedError(f"the controller of {n} did not log at debug level")
+        stop = next((i for i, ev in enumerate(logs[n]) if cut is not None and ev["t"] >= cut),
+                    len(logs[n]))
+        kept[n] = logs[n][:stop]
+        restarts(n, kept[n], driver)
+    changes = group_changes({n: [ev for ev in logs[n] if ev["src"].endswith("/pacemaker-based")]
+                             for n in nodes})
+    faults = Faults(nodes, driver, changes)
+    driver_seq = faults.make(cut)
+    index = {n: i for i, n in enumerate(nodes)}
+    # A node processes a request only after its origin forwarded it, which may come later in
+    # the order of the nodes: every forwarding is numbered first, in the order of its origin.
+    requests: dict[str, Request] = {}
+    forwards: dict[str, list[str]] = {}
+    at: dict[str, int] = {}  # when each request was forwarded (ms)
+    for n in nodes:
+        for ev in kept[n]:
+            line = parsed(ev)
+            if line is not None and line.kind == "cib-forwarded" and line.fields["host"] == "all" \
+                    and line.fields["op"] in UPDATES:
+                f = line.fields
+                base = f"{f['origin']}/{f['client']}/{f['call']}"
+                rid = f"{base}#{len(forwards.setdefault(base, []))}"
+                forwards[base].append(rid)
+                requests[rid] = Request(f["op"])
+                at[rid] = ev["t"] // 1_000_000
+    digests: dict[str, Counter[str]] = {}
+    readers: dict[str, Node] = {}
+    for n in nodes:
+        r = readers[n] = Node(n, index, requests, forwards)
+        last = 0
+        for ev in kept[n]:
+            line = parsed(ev)
+            if line is None:
+                continue
+            t = last = max(last, ev["t"] // 1_000_000)
+            if line.kind == "cib-digest":
+                digests.setdefault(n, Counter())[line.fields["host"]] += 1
+            else:
+                r.at = ev["seq"]
+                r.line(t, line)
+    # Which forwarding each processing was. The origin processes its own forwardings in the
+    # order it made them (unless it crashed first); another node, those it received, which
+    # did what the origin's did, while it saw the origin in the group.
+    seen = views(logs, changes, faults.down_at)
+    for base in sorted({b for r in readers.values() for b in r.procs}):
+        resolve(base, [readers[n] for n in nodes], forwards.get(base, []), requests, at, seen,
+                faults.down_at)
+    seqs = [readers[n].end() for n in nodes]
+    known = {(p, a) for req in requests.values()
+             for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]
+             for p, a, _ in ch if a != "*"}
+    keys = Keys(known)
+    order = sorted(requests, key=lambda rid: at[rid])  # stable: a node's own order
+    number = {rid: i for i, rid in enumerate(order)}
+    out_requests: list[dict[str, Any]] = []
+    for rid in order:
+        req = requests[rid]
+        if req.op == "cib_commit_transact":
+            subs = list(req.subs.values())
+            if len({len(x) for x in subs}) > 1:
+                raise UnsupportedError(f"nodes made transaction {rid} of different requests")
+            count = len(subs[0]) if subs else 0
+            out_requests.append({"op": "transaction", "requests": [
+                keys.json(merged([s[i] for s in subs])) for i in range(count)]})
+        else:
+            out_requests.append({"op": "patch",
+                                 "changes": keys.json(merged(list(req.changes.values())))})
+    for seq in seqs:
+        for o in seq:
+            if "rid" in o:
+                o["request"] = number[o.pop("rid")]
+    pings = sum(max((digests[x][n] for x in digests), default=0) for n in nodes)
+    seqs.append(driver_seq)
+    return {"nodes": len(nodes), "pings": pings, "requests": out_requests, "sequences": seqs,
+            "node_names": nodes}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="testbed/reduce_cib.py",
+                                 description=__doc__.split("\n\n")[0])
+    ap.add_argument("run", type=Path, help="a run directory of testbed/run.py")
+    args = ap.parse_args(argv)
+    try:
+        trace = reduce(read_jsonl(args.run / "events.jsonl"))
+    except UnsupportedError as e:
+        print(f"reduce_cib: unsupported: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(trace))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

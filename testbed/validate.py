@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Validate runs of the test bed against the model of the attribute manager.
+"""Validate runs of the test bed against the model of the attribute manager or of the CIB
+managers.
 
-    python3 -I testbed/validate.py RUN_DIR... [--max-configs N] [--pcmk-model PATH]
-        [--campaign FILE --area AREA --target T ... [--commit SHA] [--image TAG]]
+    python3 -I testbed/validate.py RUN_DIR... [--model attrd|cib] [--max-configs N]
+        [--pcmk-model PATH] [--campaign FILE --area AREA --target T ... [--commit SHA]
+        [--image TAG]]
 
 For each run (a directory testbed/run.py wrote), reduces its events.jsonl to the trace of
-its attribute managers (testbed/reduce_attrd.py), writes it as `trace.json` in the run's
-directory, runs `pcmk-model validate --model attrd` on it and writes the verdict as
-`validation.json` there:
+the daemons of the model (`--model`, the attribute managers by default: testbed/reduce_attrd.py;
+`cib`, the CIB managers and the controllers' join: testbed/reduce_cib.py), writes it as
+`trace.json` (`cib-trace.json` for `cib`) in the run's directory, runs `pcmk-model validate
+--model MODEL` on it and writes the verdict as `validation.json` (`cib-validation.json`) there:
 
-    {"result": "accepted" | "rejected" | "inconclusive" | "unsupported", "observations": n,
-     "consumed": n, "configs": n, "reason": ...}
+    {"model": MODEL, "result": "accepted" | "rejected" | "inconclusive" | "unsupported",
+     "observations": n, "consumed": n, "configs": n, "reason": ...}
 
 (`reason` for an unsupported run, why the reducer does not take it; the whole answer of
-pcmk-model is in `validate.out.json`). It prints one line per run. Exit status: 0 when every
-run was accepted, 1 when some run was rejected (and none was inconclusive or unsupported),
-2 when some run was inconclusive or unsupported, or on a usage or setup error.
+pcmk-model is in `validate.out.json`, `cib-validate.out.json`). The files of the two models
+are named apart so that a run validated against both keeps both; a validation that ends with
+no verdict or with a run the reducer does not take keeps nothing of an earlier one but what it
+wrote. It prints one
+line per run. Exit status: 0 when every run was accepted, 1 when some run was rejected (and
+none was inconclusive or unsupported), 2 when some run was inconclusive or unsupported, or on
+a usage or setup error.
 
 `--campaign FILE` writes the validation as a `trace` campaign record (coverage/README.md)
 without an id, for `scripts/inventory add-campaign`, crediting the given targets of the area,
@@ -33,6 +40,7 @@ import datetime
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,42 +48,57 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from difftest.run import campaign_commit  # noqa: E402
-from testbed import workload  # noqa: E402
-from testbed.reduce_attrd import UnsupportedError, reduce  # noqa: E402
+from testbed import reduce_attrd, reduce_cib, workload  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
 VERDICTS = ("accepted", "rejected", "inconclusive")
+# the reducer of each model, with the error it raises for a run it does not take
+REDUCERS: dict[str, tuple[Callable[[list[dict[str, Any]]], dict[str, Any]], type[Exception]]] = {
+    "attrd": (reduce_attrd.reduce, reduce_attrd.UnsupportedError),
+    "cib": (reduce_cib.reduce, reduce_cib.UnsupportedError),
+}
 
 
-def validate_run(run_dir: Path, exe: Path, max_configs: int) -> dict[str, Any]:
-    """Reduce and validate one run, writing trace.json, validate.out.json and
-    validation.json in its directory; returns the verdict. Raises ValueError when pcmk-model
-    does not give one (a usage error, or the replay refused the witness)."""
+def files(model: str) -> tuple[str, str, str]:
+    """The names of the trace, pcmk-model's answer and the verdict of a validation."""
+    prefix = "" if model == "attrd" else f"{model}-"
+    return f"{prefix}trace.json", f"{prefix}validate.out.json", f"{prefix}validation.json"
+
+
+def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd") -> dict[str, Any]:
+    """Reduce and validate one run against `model`, writing the trace, pcmk-model's answer and
+    the verdict in its directory (`files`); returns the verdict. Raises ValueError when
+    pcmk-model does not give one (a usage error, or the replay refused the witness)."""
+    reduce, unsupported = REDUCERS[model]
+    trace_file, out_file, verdict_file = (run_dir / f for f in files(model))
+    for f in (trace_file, out_file, verdict_file):
+        f.unlink(missing_ok=True)
     try:
         trace = reduce(read_jsonl(run_dir / "events.jsonl"))
-    except UnsupportedError as e:
-        verdict: dict[str, Any] = {"result": "unsupported", "reason": str(e)}
+    except unsupported as e:
+        verdict: dict[str, Any] = {"model": model, "result": "unsupported", "reason": str(e)}
     else:
-        (run_dir / "trace.json").write_text(json.dumps(trace) + "\n", encoding="utf-8")
-        done = subprocess.run([str(exe), "validate", "--model", "attrd", "--max-configs",
+        trace_file.write_text(json.dumps(trace) + "\n", encoding="utf-8")
+        done = subprocess.run([str(exe), "validate", "--model", model, "--max-configs",
                                str(max_configs)], input=json.dumps(trace), capture_output=True,
                               text=True, check=False)
         if done.returncode != 0:
             raise ValueError(f"{run_dir}: pcmk-model exited with {done.returncode}: "
                              f"{done.stderr.strip()}")
-        (run_dir / "validate.out.json").write_text(done.stdout, encoding="utf-8")
+        out_file.write_text(done.stdout, encoding="utf-8")
         out = json.loads(done.stdout)
         if out["result"] not in VERDICTS:
             raise ValueError(f"{run_dir}: unexpected result {out['result']}")
-        verdict = {k: out[k] for k in ("result", "observations", "consumed", "configs")}
-    (run_dir / "validation.json").write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
+        verdict = {"model": model, **{k: out[k] for k in ("result", "observations", "consumed",
+                                                          "configs")}}
+    verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
     return verdict
 
 
 def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targets: list[str],
-             commit: str, image: str | None, max_configs: int) -> dict[str, Any]:
+             commit: str, image: str | None, max_configs: int, model: str = "attrd") -> dict[str, Any]:
     """A trace campaign record (without an id) of runs, each its summary.json and verdict."""
     scenarios = {s["scenario"] for s, _ in runs}
     if len(scenarios) != 1:
@@ -89,7 +112,7 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
         "commit": commit,
         "pacemaker": "2.1.11",
         "params": {
-            "model": "attrd",
+            "model": model,
             "scenario": scenario,
             "faults": sorted({f for s, _ in runs for f in s.get("faults", [])}),
             "workload": workload.workload_names(workload.load(scenario)),
@@ -113,6 +136,8 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="testbed/validate.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("runs", nargs="+", type=Path, help="run directories of testbed/run.py")
+    ap.add_argument("--model", choices=sorted(REDUCERS), default="attrd",
+                    help="the model to validate against (default attrd)")
     ap.add_argument("--max-configs", type=int, default=2_000_000,
                     help="limit on the configurations of a search")
     ap.add_argument("--campaign", type=Path, help="write a campaign record here")
@@ -145,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         summary = json.loads(summary_file.read_text(encoding="utf-8"))
         try:
-            verdict = validate_run(run_dir, args.pcmk_model, args.max_configs)
+            verdict = validate_run(run_dir, args.pcmk_model, args.max_configs, args.model)
         except ValueError as e:
             print(f"validate: {e}", file=sys.stderr)
             return 2
@@ -161,7 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.campaign:
         assert commit is not None
         try:
-            record = campaign(runs, args.area, args.target, commit, args.image, args.max_configs)
+            record = campaign(runs, args.area, args.target, commit, args.image, args.max_configs,
+                              args.model)
         except (ValueError, workload.ScenarioError) as e:
             print(f"validate: --campaign: {e}", file=sys.stderr)
             return 2

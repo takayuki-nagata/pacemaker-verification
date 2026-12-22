@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from testbed import validate
+from testbed import reduce_cib, validate
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-5"
@@ -64,7 +64,7 @@ class Validate(unittest.TestCase):
                 self.assertEqual(rc, status)
                 self.assertIn(f"{result}: {result} (100/147 observations, 7 configurations)", out)
                 verdict = json.loads((d / "validation.json").read_text())
-                self.assertEqual(verdict, self.answer(result))
+                self.assertEqual(verdict, {"model": "attrd", **self.answer(result)})
                 self.assertEqual(json.loads((d / "trace.json").read_text())["nodes"], 3)
                 self.assertEqual(json.loads((d / "validate.out.json").read_text())["result"], result)
 
@@ -75,13 +75,14 @@ class Validate(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("unsupported (no nodes)", out)
         self.assertEqual(json.loads((d / "validation.json").read_text()),
-                         {"result": "unsupported", "reason": "no nodes"})
+                         {"model": "attrd", "result": "unsupported", "reason": "no nodes"})
 
     def test_errors(self) -> None:
         d = self.run_dir()
         rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(None, status=2)))
         self.assertEqual(rc, 2)
         self.assertIn("pcmk-model exited with 2: a problem", err)
+        self.assertFalse((d / "validate.out.json").exists() or (d / "validation.json").exists())
         rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("replay-refused"))))
         self.assertEqual(rc, 2)
         self.assertIn("unexpected result replay-refused", err)
@@ -119,6 +120,39 @@ class Validate(unittest.TestCase):
             "testbed_commits": ["c" * 40], "max_configs": 99})
         self.assertEqual(record["result"], {"events": 2 * 9163, "observations": 294,
                                             "accepted": 2, "rejected": 0})
+
+    def test_model_cib(self) -> None:
+        # The CIB managers' reducer and model: the run's trace is the CIB reducer's, written
+        # beside the attribute manager's, and pcmk-model is asked for that model, which the
+        # verdict and the campaign record.
+        d = self.run_dir()
+        (d / "trace.json").write_text("{}")
+        args = self.dir / "args"
+        exe = self.fake(self.answer("accepted"))
+        exe.write_text(exe.read_text().replace("cat > /dev/null", f'echo "$@" > {args}; cat > /dev/null'))
+        trace = {"nodes": 1, "pings": 0, "requests": [], "sequences": [[], []]}
+        path = self.dir / "c.json"
+        with mock.patch.dict(validate.REDUCERS, {"cib": (lambda _: trace, reduce_cib.UnsupportedError)}), \
+                mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, out, _ = self.main(str(d), "--model", "cib", "--pcmk-model", str(exe), "--campaign",
+                                   str(path), "--area", "cluster", "--target", "cluster/t")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(args.read_text().split()[:3], ["validate", "--model", "cib"])
+        self.assertEqual(json.loads((d / "cib-trace.json").read_text()), trace)
+        self.assertEqual((d / "trace.json").read_text(), "{}")
+        self.assertEqual(json.loads((d / "cib-validation.json").read_text())["model"], "cib")
+        self.assertTrue((d / "cib-validate.out.json").exists())
+        self.assertEqual(json.loads(path.read_text())["params"]["model"], "cib")
+        # a run the reducer does not take: no trace or answer is left from before
+        def refuse(_: object) -> dict[str, Any]:
+            raise reduce_cib.UnsupportedError("a reason")
+        with mock.patch.dict(validate.REDUCERS, {"cib": (refuse, reduce_cib.UnsupportedError)}):
+            rc, out, _ = self.main(str(d), "--model", "cib", "--pcmk-model", str(exe))
+        self.assertEqual(rc, 2)
+        self.assertIn("unsupported (a reason)", out)
+        self.assertFalse((d / "cib-trace.json").exists() or (d / "cib-validate.out.json").exists())
+        self.assertEqual(json.loads((d / "cib-validation.json").read_text()),
+                         {"model": "cib", "result": "unsupported", "reason": "a reason"})
 
     def test_no_campaign_without_verdicts(self) -> None:
         path = self.dir / "c.json"

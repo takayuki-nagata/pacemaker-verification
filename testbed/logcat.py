@@ -28,6 +28,9 @@ names the line of the call that made the message (`built`) and that call's forma
 of an XML tree (`crm_log_xml_trace(xml, "Reply")`) logs one line per element, `Reply` then
 the element's line as the XML is printed: its sites have `xml` set and the text as `fmt`,
 and its lines parse into the element's name (`element`, "" for an end tag) and attributes.
+A dump of a patchset (`pcmk__log_xml_patchset`) logs one line per line of its text, which
+has no single format: its site has `raw` set and no format, and its lines parse into the
+whole message (`text`), for the reader to take apart (testbed/reduce_cib.py).
 
 The lines of corosync name no call and are not here (testbed/reduce_attrd.py reads its
 membership lines), nor are the words testbed/checks.py looks for in every line of every
@@ -65,6 +68,7 @@ class Site(NamedTuple):
     values: dict[str, tuple[str, ...]] = {}
     built: int | None = None  # the line of the call that formatted the message logged here
     xml: bool = False
+    raw: bool = False  # a dump of a patchset: the message is kept whole, as `text`
 
 
 # The table is not mutated: it is built when the module is imported, where mutmut sees no
@@ -174,6 +178,18 @@ def _sites() -> list[Site]:
         Site("cpg-send", cpg, "send_cpg_text", 1066,
              "Queueing CPG message %u to %s (%llu bytes, %d bytes payload): %.200s",
              ("id", "target", "bytes", "size", "payload")),
+        # the process group's changes of membership, as a process sees them: a member that
+        # left, one that joined (with the reason, " via cpg_join" for a process that joined
+        # it), and then every member
+        Site("cpg-left", cpg, "node_left", 651,
+             "Group %s event %d: %s (node %u pid %u) left%s",
+             ("group", "event", "name", "node", "pid", "reason")),
+        Site("cpg-joined", cpg, "pcmk__cpg_confchg_cb", 723,
+             "Group %s event %d: node %u pid %u joined%s",
+             ("group", "event", "node", "pid", "reason")),
+        Site("cpg-member", cpg, "pcmk__cpg_confchg_cb", 739,
+             "Group %s event %d: %s (node %u pid %u) is member",
+             ("group", "event", "name", "node", "pid")),
         Site("cpg-deliver", cpg, "check_message_sanity", 405,
              "Verified %d-byte %sCPG message %d from %s[%u]@%s to %s@%s",
              ("bytes", "compressed", "id", "sender_type", "pid", "sender", "host_type", "host"),
@@ -189,6 +205,21 @@ def _sites() -> list[Site]:
              "Replaced %d.%d.%d with %d.%d.%d from %s",
              ("old_admin_epoch", "old_epoch", "old_num_updates", "admin_epoch", "epoch",
               "num_updates", "peer")),
+        # the CIB manager: a request it sends to every node (or one), one it processed (with
+        # the version its CIB reached), the lines of the patchset of a change it made, and its
+        # answer to a request for digests
+        Site("cib-forwarded", "daemons/based/based_callbacks.c", "forward_request", 952,
+             "Forwarding %s operation for section %s to %s (origin=%s/%s/%s)",
+             ("op", "section", "host", "origin", "client", "call")),
+        Site("cib-completed", "daemons/based/based_callbacks.c", "cib_process_request", 1211,
+             "Completed %s operation for section %s: %s (rc=%d, origin=%s/%s/%s,"
+             " version=%s.%s.%s)",
+             ("op", "section", "result", "rc", "origin", "client", "call", "admin_epoch",
+              "epoch", "num_updates")),
+        Site("cib-patchset", "lib/cib/cib_utils.c", "cib_perform_op", 535, "", raw=True),
+        Site("cib-digest", "daemons/based/based_messages.c", "cib_process_ping", 174,
+             "Reporting our current digest to %s: %s for %s.%s.%s",
+             ("host", "digest", "admin_epoch", "epoch", "num_updates")),
         Site("dc-set", "daemons/controld/controld_utils.c", "update_dc", 739, "Set DC to %s (%s)",
              ("dc", "version")),
         Site("dc-unset", "daemons/controld/controld_utils.c", "update_dc", 745,
@@ -196,6 +227,8 @@ def _sites() -> list[Site]:
         # the DC's join (at debug, but for a finalization that syncs from another node): an
         # offer it accepted, in three forms (the first of the round, better than the best so
         # far, another), and its finalization, which syncs from its own CIB or another node's
+        Site("join-round", join_dc, "start_join_round", 159, "Starting new join round join-%d",
+             ("join",)),
         Site("join-accepted", join_dc, "do_dc_join_filter_offer", 498,
              "Accepting join-%d request from %s (with first CIB generation) | ref=%s",
              ("join", "node", "ref")),
@@ -304,6 +337,8 @@ def parse(ev: dict[str, Any]) -> Line | None:
     if site is None:
         return None
     msg = str(ev.get("msg", ""))
+    if site.raw:
+        return Line(site, {"text": msg})
     if site.xml:
         fields = _xml_line(site.fmt, msg)
         if fields is None:

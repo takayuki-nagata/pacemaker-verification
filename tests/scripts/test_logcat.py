@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LOGGING = {"crm_trace", "crm_debug", "crm_info", "crm_notice", "crm_warn", "crm_err", "crm_crit",
            "do_crm_log", "do_crm_log_unlikely"}
 UPSTREAM = ROOT / "upstream" / "pacemaker"
+# the macro that logs a patchset, one line per line of its text
+RAW = {"pcmk__log_xml_patchset"}
 
 
 @cache
@@ -131,6 +133,10 @@ def site_errors(site: Site) -> list[str]:
         return [f"{len(calls)} calls begin on line {site.line}"]
     fmt, args = _format(calls[0])
     callee = _callee(calls[0])
+    if site.raw or callee in RAW:
+        if not site.raw or callee not in RAW:
+            return [f"the call {callee} is {'not ' if site.raw else ''}a dump of a patchset"]
+        return [] if not site.fmt and not site.fields else ["a dump of a patchset has no format"]
     if site.xml != callee.startswith("crm_log_xml_"):
         return [f"the call {callee} is {'not ' if site.xml else ''}a dump of XML"]
     if not site.xml and callee not in LOGGING:
@@ -194,6 +200,16 @@ class Catalog(unittest.TestCase):
                 self.assertNotEqual(site_errors(w), [])
         x = site("reply")
         for w in (x._replace(fmt="Request"), x._replace(xml=False)):
+            with self.subTest(site=w):
+                self.assertNotEqual(site_errors(w), [])
+
+    def test_a_dump_of_a_patchset(self) -> None:
+        p = site("cib-patchset")
+        line = logcat.parse(ev(p, "+  /cib:  @num_updates=1"))
+        assert line is not None
+        self.assertEqual(line.fields, {"text": "+  /cib:  @num_updates=1"})
+        for w in (p._replace(raw=False), p._replace(fmt="x"), p._replace(line=p.line + 1),
+                  site("cib-completed")._replace(raw=True)):
             with self.subTest(site=w):
                 self.assertNotEqual(site_errors(w), [])
 

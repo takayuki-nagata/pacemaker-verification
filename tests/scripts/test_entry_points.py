@@ -21,6 +21,7 @@ ENTRY_POINTS = [
     "explore/run.py",
     "testbed/run.py",
     "testbed/reduce_attrd.py",
+    "testbed/reduce_cib.py",
     "testbed/validate.py",
 ]
 
