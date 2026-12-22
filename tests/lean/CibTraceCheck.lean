@@ -274,3 +274,26 @@ def tr₇ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₇ 0).getD [
 #guard (runAt b₆ (initialDown b₆) script₇ 0).isSome
 #guard result (slow tr₇ 100) == "accepted"
 #guard result (slow tr₇) == "rejected"
+
+/-! ## A split that the trace shows comes too early -/
+
+-- The first node's request reaches both nodes, and then the membership splits; the split's span
+-- begins before the request. The search puts the split off until the request is ordered.
+def script₈ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.daemon 0 1, 0),
+   (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.partition [0, 1] [1], 0)]
+def b₈ : Bounds := { base.bounds with partition := 1 }
+def tr₈ : Trace := alter (traceOf ((runAt b₈ (initialDown b₈) script₈ 0).getD [])) 2 fun s =>
+  s.map fun o => match o.obs with
+    | .partition _ => { o with t := 35, span := 60 }
+    | _ => o
+#guard (tr₈.seqs.getD 2 []).length == 3
+/-- The state and the configuration after the first `n` steps of the script. -/
+def after₈ (n : Nat) : State × Config :=
+  (script₈.take n).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr₈).step c s e t).map (t, ·)).getD (s, c))
+    tr₈.start
+#guard (after₈ 5).2.splitEarly tr₈ (after₈ 5).1 [0, 1] [1]
+#guard !(after₈ 6).2.splitEarly tr₈ (after₈ 6).1 [0, 1] [1]
+#guard result tr₈ == "accepted"
+#guard guideComplete tr₈

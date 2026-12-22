@@ -185,8 +185,9 @@ request reaches it over IPC). Only trace validation allows this; the exploration
 at once and do not cover a late one. A trace that ends with a copy still to come is accepted
 only if it ends within 15 seconds of the last finalization that asked for that node's CIB,
 which also excuses an earlier copy of that node that never came. The search tries first the
-orderings, copies and offers that fit what the trace shows next (`Config.rank`,
-`Config.first`), which changes only the order of the search. The model's join makes some traces
+orderings, copies and offers that fit what the trace shows next and puts off a split that the
+trace shows comes too early (`Config.rank`, `Config.turn`), which changes only the order of the
+search. The model's join makes some traces
 of correct runs rejected: the model takes a node's offer with its version when the DC accepts
 it, not when the node sent it; it puts a request that another node send its CIB in the DC's
 order of messages when the DC finalizes, where upstream the DC's CIB manager may first forward

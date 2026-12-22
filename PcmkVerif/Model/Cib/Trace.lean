@@ -412,11 +412,11 @@ that fits what the trace shows (`Config.orderFits`), then the other steps, then 
 election again, then the steps that no observation shows and that a run rarely needs to explain
 the trace (a digest round, a write to disk, a primary stepping down), and last a copy that is
 not due, an ordering that does not fit and an offer of a join made again that is not due
-(`Config.reofferDue`; a due one goes first, `Config.first`). The trace shows neither when a
-message was ordered nor when a copy was taken, only what came of it, often many observations
-later: a wrong guess sends the search far down a path that the trace refutes only there. These
-are guesses, as a message may be lost at a change of membership: only the order of the search
-changes.
+(`Config.reofferDue`; a due one goes before all others, `Config.turn`). The trace shows neither
+when a message was ordered nor when a copy was taken, only what came of it, often many
+observations later: a wrong guess sends the search far down a path that the trace refutes only
+there. These are guesses, as a message may be lost at a change of membership: only the order of
+the search changes.
 
 upstream: none (the monitor of trace validation) -/
 def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
@@ -432,18 +432,35 @@ def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : 
   | .reelect _ => 2
   | _ => 3
 
-/-- The transitions the search tries before those that consume more (`Validator.first`): a DC's
-CIB manager taking a copy of its own CIB that is due (`Config.copyDue`), as a request the node
-makes before that would go before the copy in the total order; and a DC offering a join again
-when it is due (`Config.reofferDue`), as an offer accepted before that would have to be made
-again. The trace refutes either only later.
+/-- Whether a split of `part` into the group `g` and the rest comes too early: before the next
+fault of the driver that is not a split, the trace shows a node of one side processing a message that a node of the
+other sent and that is not in its inbox yet, so corosync ordered it before the split.
 
 upstream: none (the monitor of trace validation) -/
-def Config.first (tr : Trace) (c : Config) (s : State) (e : Event) : Bool :=
+def Config.splitEarly (tr : Trace) (c : Config) (s : State) (part g : List NodeId) : Bool :=
+  let driver := (tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)
+  let until_ := (driver.find? fun o => !(o.obs matches .partition _)).map (·.t)
+  part.any fun m =>
+    let coming := (((tr.seqs.getD m []).drop (c.pos.getD m 0)).takeWhile fun o =>
+      until_.all (o.t < ·)).filterMap (·.obs.processed)
+    (coming.drop (shown (s.node m).inbox)).any fun (src, _) =>
+      part.contains src && g.contains src != g.contains m
+
+/-- The turn of a transition in the search (`Validator.turn`). Before those that consume more
+(turn 2) go a DC's CIB manager taking a copy of its own CIB that is due (`Config.copyDue`), as
+a request the node makes before that would go before the copy in the total order; and a DC
+offering a join again when it is due (`Config.reofferDue`), as an offer accepted before that
+would have to be made again. After all others (turn 0) goes a split of the membership that
+comes too early (`Config.splitEarly`): it takes effect at some time in seconds, and the search
+would else take it as soon as the times allow. The trace refutes a wrong guess only later.
+
+upstream: none (the monitor of trace validation) -/
+def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
   match e.action with
-  | .syncOwn d => c.copyDue tr s d
-  | .reoffer d n => c.reofferDue tr s d n
-  | _ => false
+  | .syncOwn d => if c.copyDue tr s d then 2 else 1
+  | .reoffer d n => if c.reofferDue tr s d n then 2 else 1
+  | .partition part g => if c.splitEarly tr s part g then 0 else 1
+  | _ => 1
 
 /-- How long after a finalization a trace may end without the copy that it asked for, in
 milliseconds: longer than the test bed delays a node's messages (seconds) or stops a daemon
@@ -499,7 +516,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   done c s := ((List.range tr.seqs.length).all fun j => (c.head tr j).isNone) && tr.copiesCame s
   progress c := c.pos.foldl (· + ·) 0
   rank c s e t := c.rank tr s e t
-  first c s e _ := c.first tr s e
+  turn c s e _ := c.turn tr s e
 
 /-- The validator of a trace: the cluster within the trace's bounds, monitored.
 
