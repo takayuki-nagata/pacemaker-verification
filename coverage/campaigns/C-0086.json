@@ -1,0 +1,43 @@
+{
+  "id": "C-0086",
+  "date": "2026-12-22",
+  "kind": "explore",
+  "area": "cib",
+  "targets": [
+    "cib/agreement",
+    "cib/join-highest"
+  ],
+  "commit": "7985989aeb62ad647b2c1f9cd760190df427f892",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "properties": [
+      "agreement",
+      "join-highest"
+    ],
+    "bounds": {
+      "config_keys": 1,
+      "depth": 12,
+      "faults": {
+        "crash-reboot": 1,
+        "delay": 1
+      },
+      "modifies": 1,
+      "nodes": 3,
+      "pings": 0,
+      "replaces": 0,
+      "status_keys": 1
+    },
+    "max_states": 6000000
+  },
+  "result": {
+    "states": 520070,
+    "complete": true,
+    "exhausted": false,
+    "violations": 0,
+    "applicable": {
+      "agreement": 82,
+      "join-highest": 774
+    }
+  }
+}

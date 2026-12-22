@@ -13,10 +13,10 @@ tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epo
 version check of a patchset is modeled and tested, with proved properties beyond the
 documentation. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
 small bounds, and tested by validating the traces of test bed runs. The copies of the CIB
-among the nodes (the CIB managers and the controller's join) are modeled, specified and
-explored within small bounds. The cluster's daemons
-are checked in the scenarios of a multi-node test bed (`testbed/README.md`). See "Current
-claims" in `docs/METHODOLOGY.md`.
+among the nodes (the CIB managers and the controller's join) are modeled, specified, explored
+within small bounds, and tested by validating the traces of test bed runs in which no node
+restarts. The cluster's daemons are checked in the scenarios of a multi-node test bed
+(`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
@@ -24,8 +24,9 @@ What the project claims:
 - **explored** (exhaustive enumeration, so far for the attribute manager and the copies of
   the CIB): the model
   satisfies a property in every state reachable within stated bounds;
-- **tested** (differential tests, and trace validation for the attribute manager): the
-  model agrees with Pacemaker 2.1.11 on the inputs and the test bed runs that were made;
+- **tested** (differential tests, and trace validation for the attribute manager and the copies
+  of the CIB): the model agrees with Pacemaker 2.1.11 on the inputs and the test bed runs that
+  were made;
 - **checked** (the multi-node test bed, `testbed/`): Pacemaker 2.1.11 passed external
   checks, such as no sanitizer report and no resource active on two nodes, in the runs
   that were made; no model is involved.

@@ -170,35 +170,34 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 The CIB managers have a validator too (`PcmkVerif.Model.Cib.Trace`, `pcmk-model validate
---model cib`), fed by `testbed/reduce_cib.py`, with no tested claim yet: no campaign is
-recorded. A trace of them lists every update the daemons made as a request of the model (a
-daemon's request or transaction of the elements it set or removed, with numbers standing for
-their contents), and the observations are each node's sending and processing of every update
-with the version its CIB reached, what became of every copy of a CIB that replaced a node's,
-the DC taking over, the offers the DC accepts in its join and its finalization with the CIB of
-a node, and the faults. A DC may start an election again (a full join anew) up to as many times
-as the trace shows DCs taking over, which loses no run: each needs a DC elected since, and
-every election shows. A DC may offer a join again up to as many times as the trace shows it
-accepting offers, a bound not shown to lose no run. When a DC finalizes a join with its own
-CIB, its CIB manager may take the copy later than that, after more updates, as upstream (the
-request reaches it over IPC). Only trace validation allows this; the explorations take the copy
-at once and do not cover a late one. A trace that ends with a copy still to come is accepted
-only if it ends within 15 seconds of the last finalization that asked for that node's CIB,
-which also excuses an earlier copy of that node that never came. The search tries first the
-orderings, copies and offers that fit what the trace shows next and puts off a split that the
-trace shows comes too early (`Config.rank`, `Config.turn`), which changes only the order of the
-search. The model's join makes some traces
-of correct runs rejected: the model takes a node's offer with its version when the DC accepts
-it, not when the node sent it; it puts a request that another node send its CIB in the DC's
-order of messages when the DC finalizes, where upstream the DC's CIB manager may first forward
-another request of its node; a copy that takes longer than those 15 seconds at the end of a
-trace is taken for one that never comes; and the model has neither two acceptances of one node
-after one offer nor requests the DC refuses (see `PcmkVerif.Model.Cib.Trace`). The same holds
-as above: an accepted trace is a run of the model, replayed
-(`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
-chooses the keys and values the requests set. A commit of a transaction that counts the version
-for changes of the order of elements alone, which the model leaves out (`applyTransaction`),
-makes a trace rejected.
+--model cib`), fed by `testbed/reduce_cib.py` (the claims are under "CIB versions" below). A
+trace of them lists every update the daemons made as a request of the model (a daemon's request
+or transaction of the elements it set or removed, with numbers standing for their contents),
+and the observations are each node's sending and processing of every update with the version
+its CIB reached, what became of every copy of a CIB that replaced a node's, the DC taking over,
+the offers the DC accepts in its join and its finalization with the CIB of a node, and the
+faults. A DC may start an election again (a full join anew) up to as many times as the trace
+shows DCs taking over, which loses no run: each needs a DC elected since, and every election
+shows. A DC may offer a join again up to as many times as the trace shows it accepting offers,
+a bound not shown to lose no run. When a DC finalizes a join with its own CIB, its CIB manager
+may take the copy later than that, after more updates, as upstream (the request reaches it over
+IPC). Only trace validation allows this; the explorations take the copy at once and do not
+cover a late one. A trace that ends with a copy still to come is accepted only if it ends
+within 15 seconds of the last finalization that asked for that node's CIB, which also excuses
+an earlier copy of that node that never came. The search tries first the orderings, copies and
+offers that fit what the trace shows next and puts off a split that the trace shows comes too
+early (`Config.rank`, `Config.turn`), which changes only the order of the search. The model's
+join makes some traces of correct runs rejected: the model takes a node's offer with its
+version when the DC accepts it, not when the node sent it; it puts a request that another node
+send its CIB in the DC's order of messages when the DC finalizes, where upstream the DC's CIB
+manager may first forward another request of its node; a copy that takes longer than those 15
+seconds at the end of a trace is taken for one that never comes; and the model has neither two
+acceptances of one node after one offer nor requests the DC refuses (see
+`PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run of the model,
+replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer,
+which chooses the keys and values the requests set. A commit of a transaction that counts the
+version for changes of the order of elements alone, which the model leaves out
+(`applyTransaction`), makes a trace rejected.
 
 ## What is checked
 
@@ -483,17 +482,20 @@ the copies that a node other than the DC made at a join's request):
   <!-- inv {"C-0082": {"params.bounds.nodes": 2, "params.bounds.modifies": 1, "params.bounds.pings": 1, "params.bounds.depth": 14, "params.bounds.faults.partition": 1, "result.states": 641547, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 75, "result.applicable.join-highest": 220}} -->
 - C-0083: 3 nodes, 1 client change, no pings, 1 crash and restart, depth 12: 520,070
   states, agreement checked in 82 settled ones, the highest CIB at a join in 774 steps.
+  The same after the model was changed to write the CIB to disk with `num_updates` 0
+  (C-0086, commit `7985989`); the two explorations with a partition, in which no node
+  restarts, were not repeated.
+  <!-- inv {"C-0086": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 520070, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 82, "result.applicable.join-highest": 774}} -->
   <!-- inv {"C-0083": {"params.bounds.nodes": 3, "params.bounds.modifies": 1, "params.bounds.pings": 0, "params.bounds.depth": 12, "params.bounds.faults.crash-reboot": 1, "result.states": 520070, "result.complete": true, "result.violations": 0, "result.applicable.agreement": 82, "result.applicable.join-highest": 774}} -->
 
-With 2 nodes, 2 client changes and 1 crash and restart, depth 14 (C-0085: 866,083 states,
-complete), both checks fail (47 violating steps); the shortest counterexample of each
-property was read and triaged: a join offered to a node that
-restarted from an older disk alone asks that node for its CIB (`findings/F-0012.md`, also
-seen on the test bed; upstream's development branch has since fixed it when that CIB is
-older than the DC's own), and a node that lost a change in a crash and wins the election
-syncs its older CIB, which its peers reject, and its pings cannot repair the difference
-(`findings/F-0013.md`; it needs the peers' CIB managers to stay behind for seconds, and the
-restarted node to win the election). <!-- inv {"C-0085": {"params.bounds.modifies": 2, "result.states": 866083, "result.complete": true, "result.violations": 47}} -->
+With 2 nodes, 2 client changes and 1 crash and restart, depth 14 (C-0087, commit `2b49391`:
+863,689 states, complete), both checks fail (47 violating steps); the shortest counterexample
+of each property was read and triaged: a join offered to a node that restarted from an older
+disk alone asks that node for its CIB (`findings/F-0012.md`, also seen on the test bed;
+upstream's development branch has since fixed it when that CIB is older than the DC's own), and
+a node that lost a change in a crash and wins the election syncs its older CIB, which its peers
+reject, and its pings cannot repair the difference (`findings/F-0013.md`; it needs the peers'
+CIB managers to stay behind for seconds, and the restarted node to win the election). <!-- inv {"C-0087": {"params.bounds.modifies": 2, "result.states": 863689, "result.complete": true, "result.violations": 47}} -->
 The path of `findings/F-0010.md` takes 36 steps in the model, beyond what these bounds reach;
 the model's tests replay it (`tests/lean/CibCheck.lean`). The bounds are small: one client
 change, at most three nodes, and runs of 12 to 14 steps, so a join, a fault and a change
@@ -514,6 +516,37 @@ them, so which element of a patchset Pacemaker reads them from is not compared, 
 it reads; and since format 1 patchsets that pass the check are skipped, the comparison
 cannot tell format 1 from format 2 among the patchsets that pass.
 
+**Tested** also, by trace validation (`testbed/validate.py --model cib`, commit `7985989`,
+image `c3b9afde49ea`): the model of the copies has the traces of these 15 runs among its
+behaviours. The CIBs are compared by their versions, not their contents, and no node restarts
+in these runs.
+
+- `cib-partitions` (commands that change the CIB from every node; two partitions, a delay and
+  a kill of the attribute manager, which this model does not have, in each run; fencing
+  disabled): 5 of 5 runs accepted.
+  <!-- inv {"C-0089": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}} -->
+- `cib-merge-sync-stop` (the stop of a CIB manager after a merge that opens the window of
+  `findings/F-0010.md`): 10 of 10.
+  <!-- inv {"C-0088": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+
+So the model has runs in which a copy that lacks updates ordered before it replaces a node's
+CIB while its peers reject it, as F-0010 describes: this happened in every run of
+`cib-merge-sync-stop` and in 2 of `cib-partitions` (seeds 5813 and 5814). The runs were made
+at commit `2b49391`, with seeds not used before. The model, the reducer and the search had
+been corrected with other runs of the same scenarios. One run (seed 5813) still reached the
+limit of 200,000 configurations at that commit; the order in which the search tries splits was
+changed for it (`Config.turn`), nothing else, and all 15 were validated at `7985989`.
+An accepted run need not pass the test bed's external checks: besides these failures of
+`cib-replace-split`, seed 5811 failed `exclusive`, as can happen without fencing, and seed 5814
+failed `wait-local` (`findings/F-0004.md`).
+
+An acceptance is replayed, but a missing one says little. In a trial at commit `7985989`, seven
+changes each to the trace of a run of `cib-merge-sync-stop` (seed 642) and to the first 1,201
+observations of one of `cib-partitions` (seed 5801), a version raised or an observation removed,
+all ended without a verdict at 40,000 configurations: none was accepted, and none rejected. The
+intact traces were accepted within 17,669 and 13,672. So a trace without a verdict has to be
+triaged by hand like a rejected one. This trial is no campaign.
+
 Suspected bug of Pacemaker (`findings/F-0011.md`): the documentation gives the version
 fields the range of a 32-bit nonnegative integer, but does not say what happens when a
 field at the maximum, `INT_MAX`, is to be incremented. Three places add one without
@@ -527,8 +560,9 @@ the CIB would count as older than it is.
 Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
 format 1 patchsets that pass the check, patchsets applied without the version check,
 `num_updates` at `INT_MAX` in the check of a patchset, strings that are not ASCII or contain
-NUL, replacing a section or by XPath, the legacy mode of the CIB managers, and the
-validation of the model of the copies against the test bed's traces.
+NUL, replacing a section or by XPath, the legacy mode of the CIB managers, a crash of a CIB
+manager or a controller alone, and, in the trace validation, runs in which a node restarts and
+the contents of the CIBs beyond their versions.
 
 ### The attribute manager (`daemons/attrd/`)
 

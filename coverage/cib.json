@@ -100,7 +100,7 @@
       }
     }
   ],
-  "fault_model": ["delay", "partition", "crash-reboot"],
+  "fault_model": ["delay", "partition", "crash-reboot", "daemon-crash"],
   "out_of_scope": [
     "digests of replacements and patchsets, and the body of a patchset (its changes)",
     "format 1 patchsets that pass the version check (applying their body)",
@@ -109,6 +109,7 @@
     "strings that are not ASCII or contain NUL (the model answers unsupported)",
     "replacing a section of the CIB or by XPath",
     "in the traces of the test bed: runs in which a node restarts (the writes of the CIB to disk are not observed), the contents of the CIBs beyond their versions, and what the reducer testbed/reduce_cib.py finds unsupported",
+    "a crash of a CIB manager or a controller alone: the model has only crashes of whole nodes, and daemon-crash in the runs of the test bed takes only a daemon that is a client of the CIB managers (the attribute manager)",
     "the legacy mode of the CIB managers, in which only the primary applies requests and sends diffs"
   ]
 }
