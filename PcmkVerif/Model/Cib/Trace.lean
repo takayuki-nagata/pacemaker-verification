@@ -82,7 +82,8 @@ than accepted wrongly:
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-Two things make the monitor accept traces that no run of Pacemaker gives:
+Besides `copyGrace`, which excuses a copy that never came, two things make the monitor accept
+traces that no run of Pacemaker gives:
 
 * the trace does not show when the controller of a node starts, later than its CIB manager. After
   a start of a node, DCs may finalize joins without an offer of the node, any number of times

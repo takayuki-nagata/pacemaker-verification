@@ -514,7 +514,7 @@ update failed, among others (one that failed on some nodes only, as an element i
 missing there, is supported, and so is one that failed for that reason on every node that
 processed it, though nothing then checks that it had to fail). A run in which a write to disk failed, or a CIB
 manager could not use the CIB on its disk, is unsupported too: what it wrote is observed, since a
-node that restarts starts from it. No campaign has validated a run with a restart yet.
+node that restarts starts from it.
 
 To triage a run validated against the model of the attribute manager,
 `uv run --locked --group dev python scripts/spacetime.py RUN_DIR` draws it as a space-time diagram (`spacetime.html` in the run's directory, one file that opens

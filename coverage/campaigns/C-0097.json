@@ -1,0 +1,47 @@
+{
+  "id": "C-0097",
+  "date": "2026-12-23",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-partitions"
+  ],
+  "commit": "ba644c6a601e05c540a1a1ac6a9dbdb977658b7d",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-partitions",
+    "faults": [
+      "daemon-crash",
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 5,
+    "seeds": [
+      5810,
+      5811,
+      5812,
+      5813,
+      5814
+    ],
+    "testbed_commits": [
+      "2b493918bf33039a1f15430f1f5bd5b4d68a1403"
+    ],
+    "max_configs": 200000
+  },
+  "result": {
+    "events": 653126,
+    "observations": 26871,
+    "accepted": 5,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}

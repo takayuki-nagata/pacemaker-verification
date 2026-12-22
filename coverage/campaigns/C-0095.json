@@ -1,0 +1,54 @@
+{
+  "id": "C-0095",
+  "date": "2026-12-23",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-faults"
+  ],
+  "commit": "ba644c6a601e05c540a1a1ac6a9dbdb977658b7d",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5900,
+      5901,
+      5902,
+      5903,
+      5904,
+      5905,
+      5906,
+      5907,
+      5908,
+      5909
+    ],
+    "testbed_commits": [
+      "8cd9ce91c2253918f6dc5a5b925244609f658a97"
+    ],
+    "max_configs": 200000
+  },
+  "result": {
+    "events": 1262595,
+    "observations": 51366,
+    "accepted": 10,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}
