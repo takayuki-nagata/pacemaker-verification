@@ -63,9 +63,9 @@ than accepted wrongly:
   upstream the node read it when it sent its request, which an update in between makes older;
   it has the DC accept each request once after it offers the join (two requests in flight are
   both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
-  DC finalize); and the bound on offering a join again may be too low (`Bounds.reoffers`), or an offer
-  made to a node alone when its controller starts be one the model makes to the DC too
-  (`State.starting`);
+  DC finalize); the bound on offering a join again may be too low (`Bounds.reoffers`); and where
+  upstream offers the join to a node alone when its controller starts, the model offers it to
+  the DC too (`State.starting`);
 * a trace that ends with a copy of a CIB that a join asked for still to come is rejected when
   the join asked more than `copyGrace` before (`Trace.copiesCame`), also when the node was
   stopped or cut off for that long;
@@ -82,10 +82,15 @@ than accepted wrongly:
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-One thing makes the monitor accept traces that no run of Pacemaker gives: the trace does not show
-when the controller of a node starts, later than its CIB manager. After a start of a node, DCs
-may finalize joins without an offer of the node, any number of times until a DC accepts one or
-the node becomes the DC, also when its controller already ran (`State.starting`).
+Two things make the monitor accept traces that no run of Pacemaker gives:
+
+* the trace does not show when the controller of a node starts, later than its CIB manager. After
+  a start of a node, DCs may finalize joins without an offer of the node, any number of times
+  until a DC accepts one or the node becomes the DC, also when its controller already ran
+  (`State.starting`);
+* an update that every node that processed it refused, as an element was missing, does not show
+  which element. The reducer gives it one that no request creates, so the trace is accepted also
+  when the update should not have failed.
 -/
 
 namespace PcmkVerif.Model.Cib

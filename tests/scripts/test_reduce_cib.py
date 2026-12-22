@@ -216,7 +216,8 @@ class Requests(unittest.TestCase):
         ev = self.two().done("node1", "cib_bump", "node1/c/1", "0.2.0", 100)
         cases.append((ev, "a cib_bump on node1"))
         ev = self.two().forward("node1", "cib_modify", "c/1", 100)
-        ev.done("node1", "cib_modify", "node1/c/1", "0.1.0", 101, rc=-6)
+        for h, rc in (("node1", -6), ("node2", 0)):  # node2 changed nothing, but did not fail
+            ev.done(h, "cib_modify", "node1/c/1", "0.1.0", 101, rc=rc)
         cases.append((ev, "whose missing element the other nodes do not show"))
         ev = self.two().forward("node1", "cib_modify", "c/1", 100)
         ev.done("node1", "cib_modify", "node1/c/1", "0.1.0", 101, rc=-203)
@@ -309,6 +310,24 @@ class Conditions(unittest.TestCase):
                          "<transient_attributes id=\"2\"/>", rc=-6).trace()["requests"]
         self.assertTrue(req["strict"])
         self.assertEqual(len(req["needs"]), 1)
+
+    def test_a_modification_that_failed_everywhere(self) -> None:
+        for section, of in (("status", "status"), ("nodes", "configuration")):
+            for hosts in (("node1",), ("node1", "node2")):
+                ev = Events().nodes("node1", "node2").started("node1", "node2")
+                for i, t in enumerate((100, 110)):
+                    ev.forward("node1", "cib_modify", f"c/{i}", t)
+                    for h in hosts:
+                        ev.done(h, "cib_modify", f"node1/c/{i}", "0.1.0", t + 1, rc=-6,
+                                section=section)
+                tr = ev.trace()
+                missing = {"key": {"section": of, "id": 0}, "value": 1}
+                with self.subTest(section=section, hosts=hosts):
+                    self.assertEqual(tr["requests"], 2 * [
+                        {"op": "patch", "changes": [], "needs": [missing], "strict": True}])
+                    self.assertEqual([o["kind"] for s in tr["sequences"][:2] for o in s
+                                      if "request" in o and o["kind"] != "forwarded"],
+                                     2 * len(hosts) * ["failed"])
 
     def test_what_was_missing_is_not_clear(self) -> None:
         for lines in (

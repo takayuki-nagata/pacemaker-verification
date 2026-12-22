@@ -511,7 +511,8 @@ taking over, its acceptance of offers and its finalization, and the faults
 (`cib-trace.json`, `cib-validation.json`). The CIBs are compared by their versions, not their
 contents. A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
 update failed, among others (one that failed on some nodes only, as an element it changes was
-missing there, is supported). A run in which a write to disk failed, or a CIB
+missing there, is supported, and so is one that failed for that reason on every node that
+processed it, though nothing then checks that it had to fail). A run in which a write to disk failed, or a CIB
 manager could not use the CIB on its disk, is unsupported too: what it wrote is observed, since a
 node that restarts starts from it. No campaign has validated a run with a restart yet.
 

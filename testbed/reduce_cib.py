@@ -65,8 +65,10 @@ have it:
   missing there, and the request is `strict`. The log does not show what the request named: it
   may be an element deeper in the section, unless the others changed an attribute of that element
   itself or created a child of it, for which it has to be in the request. When they did
-  neither, changed several elements of the section or created that element, or
-  when every node refused the request, the run is not supported;
+  neither, changed several elements of the section or created that element, the run is not
+  supported. A request that failed on every node that processed it, as one of a node alone in
+  its part of a partition may, needs an element that no request creates: it changes no CIB,
+  as the log says, and nothing checks that it had to fail;
 - a `cib_delete` by an XPath with one condition `//TAG[@ATTR='VALUE']/...`: the element TAG that
   the other nodes removed something in must have that attribute with that value. When there are
   several, the run is not supported.
@@ -348,11 +350,13 @@ class Request:
         self.changes: dict[str, list[Change]] = {}
         self.subs: dict[str, list[list[Change]]] = {}
         self.section = ""
-        self.failed = False  # on some node
+        self.failed: set[str] = set()  # the nodes it failed on
 
     def needs(self, changes: list[Change]) -> list[Change]:
         """The elements without which the request does nothing (the module's documentation),
         with their values, from the `changes` it made."""
+        if self.failed and self.failed == set(self.changes):
+            return [("/cib/status/?" if self.section == "status" else "/cib/configuration/?", "", "")]
         if self.failed:
             root = "/cib/status/" if self.section == "status" else f"/cib/configuration/{self.section}/"
             tops = {root + path[len(root):].split("/", 1)[0] for path, _, _ in changes
@@ -945,7 +949,8 @@ def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, 
         for rid, pr in zip(rids, procs, strict=True):
             req = requests[rid]
             req.section = pr.section
-            req.failed = req.failed or pr.failed
+            if pr.failed:
+                req.failed.add(r.name)
             if pr.op == "cib_commit_transact":
                 req.subs[r.name] = pr.content  # type: ignore[assignment]
             else:
