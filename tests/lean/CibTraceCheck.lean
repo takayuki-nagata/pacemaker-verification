@@ -394,7 +394,7 @@ def tr₁₁ : Trace :=
 #guard (runAt b₁₁ (initialDown b₁₁) script₁₁ 0).isSome
 #guard result tr₁₁ == "accepted"
 #guard guideComplete tr₁₁
--- The hints at the merge: it is not early, though it is before the change that only the DC shows;
+-- The hints at the merge: it is early before the change that only the DC shows, and not after it;
 -- no node elects itself; and the DC accepts an offer of its own.
 def after₁₁ (n : Nat) : State × Config :=
   (script₁₁.take n).foldl (fun (s, c) (k, x) =>

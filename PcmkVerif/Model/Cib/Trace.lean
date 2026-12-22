@@ -56,7 +56,8 @@ than accepted wrongly:
   makes the model take it before steps the cluster still took in the old membership, and the
   trace is rejected;
 * a commit that counts the version for changes of order alone (`applyTransaction`) makes the
-  trace rejected;
+  trace rejected, except in the first transaction after a refused replacement
+  (`movedTransactions`);
 * the join, where the model is coarser than the controller, makes a trace rejected: the model
   takes a node's offer with the version of its CIB when the DC accepts it (`offered`), where
   upstream the node read it when it sent its request, which an update in between makes older;
@@ -146,7 +147,9 @@ starts again as there are DCs taking over (each needs an election since, which s
 this loses no run), and as many offers that a DC makes again to a node and to itself as there
 are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and as many copies
 of a DC's own CIB taken after the step that finalizes (`Bounds.lateSyncs`) as there are
-finalizations with it (each such copy needs one, so this loses no run). Clients make no other
+finalizations with it (each such copy needs one, so this loses no run), and as many
+transactions that count moves (`Bounds.moves`) as there are refused replacements (each needs
+one before it, so this loses no run either). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -160,6 +163,7 @@ def Trace.bounds (tr : Trace) : Bounds :=
     daemon := tr.requests.map some,
     reelections := count fun | .setDc _ => true | _ => false,
     reoffers := count fun | .offered .. => true | _ => false,
+    moves := count fun | .notApplied .. => true | _ => false,
     lateSyncs := count fun | .finalized dc host => dc == host | _ => false }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.

@@ -78,9 +78,9 @@ version there as `applyPatch` does (`cib_perform_op` without a copy, under `cib_
 committing the working copy then counts the version once more if any request changed it,
 because the commit finds the changes by comparing the copy with the CIB (it no longer tracks
 them), and the version the requests counted is among them. A transaction whose requests
-change nothing leaves the CIB as it was. (Upstream, that comparison also reports changes of
-the order of attributes and elements that no request made, and counts the version for them;
-the model, which has no order, does not.)
+change nothing leaves the CIB as it was. (Upstream, that comparison may also report moves of
+elements that no request made, and count the version for them; the model, which has no order,
+does so only in `movedTransactions`.)
 
 upstream: daemons/based/based_transaction.c:based_commit_transaction @ Pacemaker-2.1.11 (with
 `process_transaction_requests`, lib/cib/cib_utils.c:cib_perform_op, `xml_calculate_changes`
@@ -91,6 +91,24 @@ def applyTransaction (c : Cib) (subs : List (List (Key × Option Val))) : Cib ×
   else
     let config := configOf w.content != configOf c.content
     ({ w with version := bump w.version config }, config)
+
+/-- The other results that a transaction of requests `subs` may have when the node refused a
+replacement as older and has neither changed nor replaced its CIB since (`Node.refused`). To
+refuse it, `cib_perform_op` first compares the replacement with the CIB it keeps, which leaves
+marks (`pcmk__xf_skip`) on the elements of the kept CIB; when the transaction is committed,
+`xml_calculate_changes` leaves the marked elements out of the positions it compares, and so
+reports moves that no request made. They count the version once even if no request changed
+anything, and count it as a change of the configuration, which is new in no other way, if an
+element there is among them. Which elements do depends on their order, which the model does not
+have: it allows both.
+
+upstream: lib/common/xml.c:mark_xml_changes @ Pacemaker-2.1.11 (with `pcmk__xml_position`,
+`mark_child_moved` and lib/cib/cib_utils.c:cib_perform_op) -/
+def movedTransactions (c : Cib) (subs : List (List (Key × Option Val))) : List Cib :=
+  let w := subs.foldl (fun w ch => (applyPatch w ch).1) c
+  (if w == c then [{ w with version := bump w.version false }] else []) ++
+    if configOf w.content == configOf c.content then [{ w with version := bump w.version true }]
+    else []
 
 /-- Apply `cibadmin --replace` of the whole CIB with `input`: refused (none) when
 `replaceCheck` finds the input older; else the input, its version counted as a client's

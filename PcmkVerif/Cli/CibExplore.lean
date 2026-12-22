@@ -135,6 +135,7 @@ instance : ToJson State where
       ("ping_modified", toJson n.pingModified), ("dc", toJson n.dc),
       ("join", match n.join with | some j => joinJson j | none => Json.null),
       ("own_syncs", toJson n.ownSyncs),
+      ("refused", toJson n.refused),
       ("inbox", Json.arr (n.inbox.map deliveryJson).toArray),
       ("outbox", Json.arr (n.outbox.map fun (d, m) =>
         Json.mkObj [("to", toJson d), ("message", msgJson m)]).toArray)]).toArray),

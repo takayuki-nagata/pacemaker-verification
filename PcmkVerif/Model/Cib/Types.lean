@@ -207,6 +207,9 @@ join uses, and what corosync has delivered to it but it has not processed yet.
 * `dc`: whether its controller is the DC; `join`: the join it runs as DC, if any;
 * `ownSyncs`: how many requests to send its own CIB to all nodes its controller, as DC, has
   made that its CIB manager has not processed yet (`Bounds.lateSyncs`);
+* `refused`: whether its CIB manager refused a replacement as older, and since then neither
+  changed its CIB, nor took a copy, nor processed a transaction (`Bounds.moves`; false when that
+  is 0);
 * `inbox`: what corosync delivered and it has not processed yet;
 * `outbox`: the messages it sent that corosync has not put in its total order yet (`dest`
   none for a broadcast), lost when it stops.
@@ -224,6 +227,7 @@ structure Node where
   dc : Bool := false
   join : Option Join := none
   ownSyncs : Nat := 0
+  refused : Bool := false
   inbox : List Delivery := []
   outbox : List (Option NodeId × Msg) := []
   deriving BEq, Hashable, Repr

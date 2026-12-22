@@ -76,6 +76,12 @@ finalize without its CIB manager acting yet, which it does in a step of its own 
 Only trace validation allows it (`Bounds.lateSyncs`); in explorations the CIB manager takes
 its copy in the step that finalizes.
 
+**Moves.** After a CIB manager refuses a replacement as older, the next transaction may count a
+version, even an `epoch`, for moves of elements that no request made (`movedTransactions`). Only
+trace validation allows it (`Bounds.moves`). It also allows them after a request that changed
+nothing, where upstream a request outside the status section works on a copy, which has no marks
+any more; the model does not know the section of such a request.
+
 **Faults** (`coverage/faults.json`), each within its budget: a node crashes and later starts
 again (`crash`, `boot`: it loses everything but its disk, joins one of the parts or none,
 and reads its CIB from disk, which may be older than the CIB it held), a part splits
@@ -130,6 +136,9 @@ structure Bounds where
   the copy in the same step (`Kind.syncOwn` takes it later): none in explorations. Trace
   validation allows as many as the trace shows such finalizations, which loses no run. -/
   lateSyncs : Nat := 0
+  /-- How many transactions may count moves of elements that no request made, after a node
+  refused a replacement as older (`movedTransactions`): none in explorations. -/
+  moves : Nat := 0
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -561,7 +570,26 @@ def gen (s : State) : Kind → List (Event × State)
     match (s.node n).inbox with
     | d :: rest =>
       let out := deliver n { s.node n with inbox := rest } d
-      [({ action := .deliver n d, notes := out.notes }, afterSync n d out (s.apply n out))]
+      let to (out : Out) := ({ action := .deliver n d, notes := out.notes },
+        afterSync n d out (s.apply n out))
+      if s.budget.moves = 0 then [to out] else
+        -- Whether the node may keep the CIB that it compared with one it refused, neither changed
+        -- nor replaced since.
+        let refused := out.notes.any (· matches .notApplied ..) ||
+          ((s.node n).refused && out.node.cib == (s.node n).cib &&
+            !out.notes.any (· matches .replaced ..) &&
+            !d matches .msg _ (.request (.transaction _)) _)
+        let set (out : Out) (r : Bool) : Out := { out with node := { out.node with refused := r } }
+        let moved := match d with
+          | .msg src (.request (.transaction subs)) _ =>
+            if (s.node n).refused then (movedTransactions (s.node n).cib subs).map fun c =>
+              let (e, t) := to { set out false with
+                node := { out.node with cib := c, refused := false },
+                notes := [.applied src c.version] }
+              (e, { t with budget := { t.budget with moves := t.budget.moves - 1 } })
+            else []
+          | _ => []
+        to (set out refused) :: moved
     | [] => []
   | .order n => [({ action := .order n }, s.order n)]
   | .modify n k v =>

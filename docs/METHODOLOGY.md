@@ -203,8 +203,10 @@ node after one offer nor requests the DC refuses (see `PcmkVerif.Model.Cib.Trace
 holds as above: an accepted trace is a run of the model, replayed
 (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer, which
 chooses the keys and values the requests set. A commit of a transaction that counts the version
-for changes of the order of elements alone, which the model leaves out (`applyTransaction`),
-makes a trace rejected.
+for changes of the order of elements alone makes a trace rejected, as the model leaves them out
+(`applyTransaction`), except in the first transaction after a node refused a replacement, which
+may count the version for moves that no request made (`movedTransactions`,
+`findings/F-0014.md`). Only trace validation allows that; the explorations do not cover it.
 
 ## What is checked
 

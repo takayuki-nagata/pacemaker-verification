@@ -581,3 +581,42 @@ def askedAway : State :=
 -- When the DC offers to itself again, its own offer wins.
 #guard highestDuring ((replay away
   [.merge [0, 1] [2] (some true), .offer 0 2, .offer 0 0, .finalize 0]).get!)
+
+/-! ## A transaction after a refused replacement (`Bounds.moves`) -/
+
+-- After a node refused a replacement, a transaction that changes nothing may count
+-- `num_updates` or `epoch`; one that changes the status section may count `epoch`; one that
+-- changes the configuration counts it in any case.
+#guard movedTransactions { version := v 0 1 4, content := [(s0, 1)] } [[(s0, some 1)]] ==
+  [{ version := v 0 1 5, content := [(s0, 1)] }, { version := v 0 2 0, content := [(s0, 1)] }]
+#guard movedTransactions { version := v 0 1 4 } [[(s0, some 1)]] ==
+  [{ version := v 0 2 0, content := [(s0, 1)] }]
+#guard movedTransactions { version := v 0 1 4 } [[(k0, some 1)]] == []
+-- Only with a budget, only for the first transaction after the refusal, and not after a request
+-- that changed the CIB in between.
+def refusing (moves : Nat) (then_ : List Request) : State :=
+  let s := initial { nodes := 1, moves }
+  s.modifyNode 0 fun n => { n with
+    cib := { version := v 0 3 0 },
+    inbox := .msg 0 (.replace { version := v 0 2 0 }) false ::
+      then_.map fun r => .msg 0 (.request r) false }
+def versions (s : State) : List (List Version) :=
+  let step (s : State) : List State := (gen s (.deliver 0)).map (·.2)
+  let rec go : Nat → List State → List State
+    | 0, ss => ss
+    | n + 1, ss => go n (ss.flatMap step)
+  (go (s.node 0).inbox.length [s]).map fun t => [(t.node 0).cib.version]
+#guard versions (refusing 0 [.transaction [[]]]) == [[v 0 3 0]]
+#guard versions (refusing 1 [.transaction [[]]]) == [[v 0 3 0], [v 0 3 1], [v 0 4 0]]
+#guard versions (refusing 2 [.transaction [[]], .transaction [[]]]) ==
+  [[v 0 3 0], [v 0 3 1], [v 0 4 0]]
+#guard versions (refusing 1 [.patch [(s0, some 1)], .transaction [[]]]) == [[v 0 3 1]]
+#guard versions (refusing 1 [.patch [(s0, none)], .transaction [[]]]) ==
+  [[v 0 3 0], [v 0 3 1], [v 0 4 0]]
+-- A copy that the node takes, even one like its own CIB, ends it.
+#guard versions (let s := refusing 1 []
+  s.modifyNode 0 fun n => { n with inbox := n.inbox ++
+    [.msg 0 (.replace n.cib) false, .msg 0 (.request (.transaction [[]])) false] }) == [[v 0 3 0]]
+-- A move counted in the configuration makes the CIB due for the disk, as any transaction.
+#guard ((gen ((gen (refusing 1 [.transaction [[]]]) (.deliver 0)).head!.2) (.deliver 0)).all
+  fun (_, t) => (t.node 0).dirty)
