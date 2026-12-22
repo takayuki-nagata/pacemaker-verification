@@ -1,0 +1,62 @@
+{
+  "id": "C-0099",
+  "date": "2026-12-22",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/faults"
+  ],
+  "commit": "ba644c6a601e05c540a1a1ac6a9dbdb977658b7d",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5910,
+      5911,
+      5912,
+      5913,
+      5914,
+      5915,
+      5916,
+      5917,
+      5918,
+      5919
+    ]
+  },
+  "result": {
+    "events": 1262563,
+    "passed": 1,
+    "failed": 9
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0003"
+    },
+    {
+      "finding": "F-0004"
+    },
+    {
+      "finding": "F-0010"
+    },
+    {
+      "finding": "F-0012"
+    }
+  ]
+}
