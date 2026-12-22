@@ -214,7 +214,7 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .crash n => [(nodes, .crash n)]
   | .boot n _ _ => [(nodes, .boot n)]
   | .partition part g => [(nodes, .partition (normParts [g, part.filter (!g.contains ·)]))]
-  | .merge a b => [(nodes, .merge (sortNodes (a ++ b)))]
+  | .merge a b _ => [(nodes, .merge (sortNodes (a ++ b)))]
   | _ => []
 
 /-- How far the monitor has consumed each sequence.
@@ -423,6 +423,29 @@ def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
           c.copyFits tr j k v
       | _ => true
 
+/-- The nodes whose offers the trace shows the DC `d` accepting next, before it finalizes or takes
+over again.
+
+upstream: none (the monitor of trace validation) -/
+def Config.offersComing (tr : Trace) (c : Config) (d : NodeId) : List NodeId :=
+  ((tr.seqs.getD d []).drop (c.pos.getD d 0)).takeWhile (fun o => match o.obs with
+      | .finalized .. | .setDc _ => false
+      | _ => true) |>.filterMap fun o => match o.obs with
+    | .offered _ m => some m
+    | _ => none
+
+/-- Whether the DC of `part` offering a join to a node that appears, and to itself too if
+`reoffer`, does not fit the offers that the trace shows it accepting next.
+
+upstream: none (the monitor of trace validation) -/
+def Config.offerMisfit (tr : Trace) (c : Config) (s : State) (part : List NodeId)
+    (reoffer : Bool) : Bool :=
+  match s.dcOf part with
+  | some d =>
+    let coming := c.offersComing tr d
+    !coming.isEmpty && coming.contains d != reoffer
+  | none => false
+
 /-- Whether the DC `d` should offer its join to node `n` again now: the next observation of the
 DC is its acceptance of an offer, the trace shows it accepting one of `n` before it finalizes
 or takes over again, and the join does not wait for an offer of `n`. An offer to another node
@@ -430,11 +453,7 @@ makes the DC offer anew too, so the DC itself is offered to alone only when no o
 
 upstream: none (the monitor of trace validation) -/
 def Config.reofferDue (tr : Trace) (c : Config) (s : State) (d n : NodeId) : Bool :=
-  let coming := ((tr.seqs.getD d []).drop (c.pos.getD d 0)).takeWhile (fun o => match o.obs with
-      | .finalized .. | .setDc _ => false
-      | _ => true) |>.filterMap fun o => match o.obs with
-    | .offered _ m => some m
-    | _ => none
+  let coming := c.offersComing tr d
   let waits (m : NodeId) := (s.node d).join.any fun j =>
     !j.finalized && j.members.contains m && !j.offered.any (·.1 == m)
   ((c.head tr d).any fun o => o.obs matches .offered ..) && coming.contains n && !waits n &&
@@ -491,7 +510,8 @@ def Obs.sameMessage (o o' : Obs Nat) : Bool :=
     (o.copyFrom src).isSome && o.copyFrom src == o'.copyFrom src
 
 /-- Whether a start of node `n` in `part` does not fit the first message that the trace shows `n`
-processing after it: its sender is not in the part, or the start comes too early, as a node of
+processing after it: its sender is not in the part; or it is a request, which every node of the
+part gets, and a node of the part does not show it; or the start comes too early, as a node of
 the part shows that it processes another message, not in its inbox yet, before that one, so
 corosync ordered it before `n` was there.
 
@@ -504,7 +524,31 @@ def Config.bootMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part :
       part.any fun m =>
     match (c.ahead tr m (shown (s.node m).inbox)).findIdx? first.sameMessage with
     | some i => i != 0
+    | none => first.request.isSome
+
+/-- Whether a merge of `a` and `b` comes too early: the next request that a node of one side
+processes, after those in its inbox, is one that a node of the other does not show, so corosync
+ordered it before the merge.
+
+upstream: none (the monitor of trace validation) -/
+def Config.mergeEarly (tr : Trace) (c : Config) (s : State) (a b : List NodeId) : Bool :=
+  let early (p q : List NodeId) := p.any fun m =>
+    match (c.ahead tr m (shown (s.node m).inbox)).find? (·.request.isSome) with
+    | some o => q.any fun n => !(c.ahead tr n 0).any fun o' => o'.request == o.request
     | none => false
+  early a b || early b a
+
+/-- Whether the nodes of `part` should not elect a DC next: the trace shows a join go on (a DC of
+the part accepts an offer or finalizes) before one of them takes over as DC, or shows none of them
+taking over.
+
+upstream: none (the monitor of trace validation) -/
+def Config.electMisfit (tr : Trace) (c : Config) (part : List NodeId) : Bool :=
+  let next (p : Obs Nat → Bool) : Option Nat := (part.filterMap fun n =>
+    (((tr.seqs.getD n []).drop (c.pos.getD n 0)).find? fun o => p o.obs).map (·.t)).min?
+  match next (· matches .setDc _) with
+  | none => true
+  | some t => (next (· matches .offered .. | .finalized ..)).any (· < t)
 
 /-- The turn of a transition in the search (`Validator.turn`). Before those that consume more
 (turn 2) go a DC's CIB manager taking a copy of its own CIB that is due (`Config.copyDue`), as a
@@ -513,16 +557,25 @@ a join again when it is due (`Config.reofferDue`), as an offer accepted before t
 be made again; and a write to disk that the trace shows next, which changes nothing but what the
 node starts from after a crash. After all others (turn 0) goes a split of the membership that
 comes too early (`Config.splitEarly`), or a start of a node that does or that joins another part
-than the trace shows (`Config.bootMisfit`): it takes effect at some time in seconds, and the
-search would else take it as soon as the times allow. The trace refutes a wrong guess only later.
+than the trace shows (`Config.bootMisfit`), or a merge that comes too early (`Config.mergeEarly`);
+a DC starting an election again that the trace does not show, or a merge with an election where it
+shows none or the reverse (`Config.electMisfit`); an offer to the DC itself at a start or a merge
+that does not fit the offers it accepts next (`Config.offerMisfit`); and a join offered again that
+is not due: a fault takes effect at some time in seconds, and the search would else take it as
+soon as the times allow. The trace refutes a wrong guess only later.
 
 upstream: none (the monitor of trace validation) -/
 def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
   match e.action with
   | .syncOwn d => if c.copyDue tr s d then 2 else 1
-  | .reoffer d n => if c.reofferDue tr s d n then 2 else 1
+  | .reoffer d n => if c.reofferDue tr s d n then 2 else 0
   | .partition part g => if c.splitEarly tr s part g then 0 else 1
-  | .boot n part _ => if c.bootMisfit tr s n part then 0 else 1
+  | .boot n part reoffer =>
+    if c.bootMisfit tr s n part || c.offerMisfit tr s part reoffer then 0 else 1
+  | .reelect d => if c.electMisfit tr (s.partOf d) then 0 else 1
+  | .merge a b offers =>
+    if c.mergeEarly tr s a b || c.electMisfit tr (a ++ b) == offers.isNone ||
+        offers.any (c.offerMisfit tr s (a ++ b)) then 0 else 1
   | .write _ => if e.notes.isEmpty then 1 else 2
   | _ => 1
 

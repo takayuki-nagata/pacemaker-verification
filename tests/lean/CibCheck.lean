@@ -543,3 +543,41 @@ def held : Node := { cib := { version := v 0 1 4, content := [(s0, 1)] }, disk :
 #guard outcome (processRequest held 2 (.patch [(s1, some 3)] [(s1, 7)] true)) ==
   ({ held with pingModified := true }, [.failed 2 (v 0 1 4)])
 #guard (processRequest held 2 (.patch [(s1, some 3)] [(s0, 1)] true)).notes == [.applied 2 (v 0 1 5)]
+
+/-! ## A merge with a part that has no DC -/
+
+-- When node 2, alone and without a DC, merges with the part of the DC 0, node 0 may carry on: it
+-- offers a join to node 2 alone, or to itself again too, and keeps its best offer; or the part
+-- elects a DC anew.
+#guard split.carriesOn [0, 1] [2] == some (0, [2]) && split.carriesOn [2] [0, 1] == some (0, [2])
+#guard (kinds b split).filter (· matches .merge ..) ==
+  [.merge [0, 1] [2], .merge [0, 1] [2] (some true), .merge [0, 1] [2] (some false)]
+def carried (reoffer : Bool) : State := (replay split [.merge [0, 1] [2] (some reoffer)]).get!
+#guard (carried false).parts == [[0, 1, 2]] && (carried false).unjoined.isEmpty
+#guard ((carried false).node 0).join ==
+  some { members := [2], best := some (0, initialCib.version) }
+#guard ((carried true).node 0).join ==
+  some { members := [0, 2], best := some (0, initialCib.version) }
+#guard (kinds b (carried false)).filter (· matches .elect _) == []
+-- When both parts have a DC, or a node of the DC's part waits for an election, only the
+-- election is possible.
+#guard (kinds b apart).filter (· matches .merge ..) == [.merge [0, 1] [2]]
+#guard { split with unjoined := [0, 1, 2] }.carriesOn [0, 1] [2] == none
+-- A join that is not finished goes on, with the node that appeared as one more member.
+def joining : State := split.modifyNode 0 fun n =>
+  { n with join := some { members := [0, 1], offered := [(1, v 0 1 0)], best := some (1, v 0 1 0) } }
+#guard ((replay joining [.merge [0, 1] [2] (some false)]).bind fun s => (s.node 0).join) ==
+  some { members := [0, 1, 2], offered := [(1, v 0 1 0)], best := some (1, v 0 1 0) }
+-- As when a node starts (`askedOne`), the best offer kept from the last full join can hide the
+-- DC's CIB: the DC, at 0.3.0, asks the node that was away, whose 0.2.0 is better than the 0.1.0
+-- kept from before. This takes no restart.
+def away : State :=
+  settle ((replay (settle ((replay s₀ [.modify 0 k0 1]).get!) 50)
+    [.partition [0, 1, 2] [2], .modify 0 k0 2]).get!) 50
+#guard (cibOf away 0).version == v 0 3 0 && (cibOf away 2).version == v 0 2 0
+def askedAway : State :=
+  (replay away [.merge [0, 1] [2] (some false), .offer 0 2, .finalize 0]).get!
+#guard ((askedAway.node 0).join.bind (·.syncFrom)) == some 2 && !highestDuring askedAway
+-- When the DC offers to itself again, its own offer wins.
+#guard highestDuring ((replay away
+  [.merge [0, 1] [2] (some true), .offer 0 2, .offer 0 0, .finalize 0]).get!)

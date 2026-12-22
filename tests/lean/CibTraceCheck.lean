@@ -374,3 +374,35 @@ def tr₁₀ : Trace := trace₉ (start₉ ++ lost₉)
 def booted₉ : State := (((gen (initialDown b₉) (.boot 0 [] true)).head?).map (·.2)).getD (initialDown b₉)
 #guard (kinds b₉ booted₉).contains (.write 0)
 #guard ((gen booted₉ (.write 0)).map (·.1.notes)) == [[]]
+
+/-! ## A merge after which the DC carries on -/
+
+-- The second node parts from the DC, misses a change, and comes back: the DC offers the join to
+-- it and to itself again, without an election, and has its own CIB copied to it.
+def script₁₁ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.offer 0 0, 0),
+   (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0),
+   (.partition [0, 1] [1], 0), (.daemon 0 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 0, 0), (.merge [0] [1] (some true), 0), (.offer 0 0, 0), (.offer 0 1, 0),
+   (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.deliver 1, 0),
+   (.deliver 1, 0), (.deliver 1, 0)]
+def b₁₁ : Bounds := { base₉.bounds with partition := 1 }
+def tr₁₁ : Trace :=
+  let items := (runAt b₁₁ (initialDown b₁₁) script₁₁ 0).getD []
+  { base₉ with seqs := (List.range 3).map fun j =>
+      (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
+#guard (runAt b₁₁ (initialDown b₁₁) script₁₁ 0).isSome
+#guard result tr₁₁ == "accepted"
+#guard guideComplete tr₁₁
+-- The hints at the merge: it is not early, though it is before the change that only the DC shows;
+-- no node elects itself; and the DC accepts an offer of its own.
+def after₁₁ (n : Nat) : State × Config :=
+  (script₁₁.take n).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₁).step c s e t).map (t, ·)).getD (s, c))
+    tr₁₁.start
+#guard !(after₁₁ 15).2.mergeEarly tr₁₁ (after₁₁ 15).1 [0] [1]
+#guard (after₁₁ 11).2.mergeEarly tr₁₁ (after₁₁ 11).1 [0] [1]
+#guard (after₁₁ 15).2.electMisfit tr₁₁ [0, 1] && !(after₁₁ 3).2.electMisfit tr₁₁ [0, 1]
+def merged₁₁ : State := ((gen (after₁₁ 15).1 (.merge [0] [1] (some true))).head?.map (·.2)).getD (after₁₁ 15).1
+#guard !(after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] true &&
+  (after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] false

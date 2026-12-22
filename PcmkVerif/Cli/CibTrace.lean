@@ -179,7 +179,10 @@ def kindJson : Kind → Json
   | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
       ("reoffer", toJson r)]
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
-  | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
+  | .merge a b offers => Json.mkObj ([("event", toJson "merge"), ("parts", toJson [a, b])] ++
+      match offers with
+      | some r => [("reoffer", toJson r)]
+      | none => [])
 
 def moveJson : Move Kind → Json
   | .step k i => Json.mkObj [("kind", kindJson k), ("index", toJson i)]

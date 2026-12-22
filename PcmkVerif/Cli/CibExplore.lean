@@ -105,7 +105,10 @@ def actionJson : Action → Json
   | .boot n p r => Json.mkObj [("event", "boot"), ("node", toJson n), ("part", toJson p),
       ("reoffer", toJson r)]
   | .partition p g => Json.mkObj [("event", "partition"), ("part", toJson p), ("group", toJson g)]
-  | .merge a b => Json.mkObj [("event", "merge"), ("parts", toJson [a, b])]
+  | .merge a b offers => Json.mkObj ([("event", toJson "merge"), ("parts", toJson [a, b])] ++
+      match offers with
+      | some r => [("reoffer", toJson r)]
+      | none => [])
 
 instance : ToJson Event where
   toJson e := (actionJson e.action).mergeObj (Json.mkObj (

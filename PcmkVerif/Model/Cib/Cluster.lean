@@ -24,12 +24,13 @@ sent before the split, alike (`State.cuts`).
 controllers' election and their handling of membership, which the model does not follow; it
 over-approximates them instead:
 
-* after a change of membership that leaves a part without a DC, and after two parts merge,
-  the nodes of the part are *unjoined* (`State.unjoined`), and any running node of the part
-  may become its DC (`elect`): it makes its CIB manager the primary and starts a new round of
-  a join of every node of the part, which forgets the best offer; the CIB managers of the
-  other nodes become secondaries each in a later step of its own (`demote`), as their
-  controllers tell them over IPC, so that for a while a part may have two primaries;
+* after a change of membership that leaves a part without a DC, and after two parts merge (always
+  possible, and the only way when both have a DC or neither has), the nodes of the part are
+  *unjoined* (`State.unjoined`), and any running node of the part may become its DC (`elect`): it
+  makes its CIB manager the primary and starts a new round of a join of every node of the part,
+  which forgets the best offer; the CIB managers of the other nodes become secondaries each in a
+  later step of its own (`demote`), as their controllers tell them over IPC, so that for a while a
+  part may have two primaries;
 * nodes that part from the DC leave its join, which goes on with the best offer it had,
   even if a node that left made it;
 * a node that starts and joins a part whose DC is known is offered a join, keeping the best
@@ -39,6 +40,12 @@ over-approximates them instead:
   both often happen, one after the other; the model takes one of them at the start, and the
   DC may offer again later (`reoffer`). A node that joins a part without a DC, or a part that is
   unjoined, makes the part unjoined;
+* when a part without a DC, all its nodes unjoined, merges with one whose DC runs, that DC may
+  also carry on without an election, as for a node that starts: it offers a join to each node
+  that appeared (`peer_update_callback`, `I_NODE_JOIN`), to all of them in the same one of those
+  two ways and in one step (upstream learns of each separately, and may finalize in between). An
+  election that a vote starts after the DC has carried on is a `reelect`, so that explorations
+  have only the one or the other;
 * a DC may offer a join again to another node of its part and to itself, or to itself alone
   (`reoffer`), at any time while it runs a join, finalized or not, keeping the best offer and a
   pending request to sync, as it does on a node's request to join (a node may send more than
@@ -159,7 +166,7 @@ inductive Action where
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
-  | merge (a b : List NodeId)
+  | merge (a b : List NodeId) (offers : Option Bool := none)
   deriving Repr
 
 /-- An event with what its step logged, on the node that took it.
@@ -427,7 +434,7 @@ inductive Kind where
   | crash (node : NodeId)
   | boot (node : NodeId) (part : List NodeId) (reoffer : Bool)
   | partition (part group : List NodeId)
-  | merge (a b : List NodeId)
+  | merge (a b : List NodeId) (offers : Option Bool := none)
   deriving Hashable, Repr, DecidableEq
 
 /-- Whether the DC `d` may finalize its join: every node of it has offered.
@@ -450,6 +457,17 @@ def Join.offerOne (j : Join) (d n : NodeId) (reoffer : Bool) : Join :=
     else ((if reoffer then insertNode d else id) (insertNode n j.members),
       j.offered.filter fun (m, _) => !again m)
   { j with members, offered, finalized := false }
+
+/-- The DC that may carry on when `a` and `b` merge, and the nodes it offers a join to: the DC of
+one of them, a part with no unjoined node, when the other has no DC and only unjoined nodes.
+
+upstream: daemons/controld/controld_callbacks.c:peer_update_callback @ Pacemaker-2.1.11 -/
+def State.carriesOn (s : State) (a b : List NodeId) : Option (NodeId × List NodeId) :=
+  let side (p q : List NodeId) := match s.dcOf p, s.dcOf q with
+    | some d, none =>
+      if !p.any s.unjoined.contains && q.all s.unjoined.contains then some (d, q) else none
+    | _, _ => none
+  (side a b).orElse fun _ => side b a
 
 /-- The kinds of events enabled in `s`.
 
@@ -494,8 +512,11 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
       else [Kind.boot n part true]
   let partitions := if s.budget.partition = 0 then [] else
     s.parts.flatMap fun part => (splits part).map (Kind.partition part)
-  let merges := s.parts.flatMap fun a => s.parts.filterMap fun b =>
-    if a.head! < b.head! then some (Kind.merge a b) else none
+  let merges := s.parts.flatMap fun a => s.parts.flatMap fun b =>
+    if a.head! < b.head! then
+      Kind.merge a b :: if (s.carriesOn a b).isSome then
+        [Kind.merge a b (some true), Kind.merge a b (some false)] else []
+    else []
   delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
     demotes ++ offers ++ finalizes ++ reoffers ++ syncs ++ crashes ++ boots ++ partitions ++ merges
 
@@ -651,11 +672,23 @@ def gen (s : State) : Kind → List (Event × State)
       let s := (s.enqueue g .change).enqueue h .change
       ({ action := .partition part g, dropped := dr },
        ((s.afterLoss g).afterLoss h).forgetHeld [g, h])
-  | .merge a b =>
+  | .merge a b offers =>
+    let carries := s.carriesOn a b
     let joined := sortNodes (a ++ b)
     let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [joined]) }
     let s := s.enqueue joined .change
-    [({ action := .merge a b }, s.unjoin joined)]
+    let e : Event := { action := .merge a b offers }
+    match offers, carries with
+    | none, _ => [(e, s.unjoin joined)]
+    | some reoffer, some (d, new) =>
+      -- The DC carries on and offers a join to the nodes that appeared (and with `reoffer` to
+      -- itself again, as in `boot`), which are unjoined no more.
+      let join (j : Option Join) := new.foldl (fun j n => match j with
+        | some j => some (j.offerOne d n reoffer)
+        | none => some { members := if reoffer then sortNodes [d, n] else [n] }) j
+      [(e, { s.modifyNode d fun node => { node with join := join node.join } with
+        unjoined := s.unjoined.filter (!new.contains ·) })]
+    | some _, none => []
 
 /-- Every event enabled in `s`, with the state it leads to.
 

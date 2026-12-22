@@ -369,9 +369,11 @@ class Request:
         tag, attr, value = conditions.pop()
         at = re.compile(rf"(.*?/{re.escape(tag)}(?:\[@id='[^']*'\])?)/")
         found = {m[1] for path, _, _ in changes if (m := at.match(path + "/"))}
+        if attr == "id":  # part of the path, so of the key
+            return []
         if len(found) > 1:
             raise UnsupportedError(f"a cib_delete of {self.section}, which matched several elements")
-        return [] if attr == "id" else [(path, attr, value) for path in found]
+        return [(path, attr, value) for path in found]
 
 
 class Keys:
