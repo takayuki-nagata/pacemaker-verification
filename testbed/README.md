@@ -537,6 +537,9 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
 - `trace.py`: the trace.
 - `checks.py`: the checks.
 - `reduce_attrd.py`, `reduce_cib.py` and `validate.py`: validation against the models.
+- `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
+  ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
+  part in a run's verdict.
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself

@@ -108,4 +108,12 @@ def report(inv: Inventory) -> str:
             out.append("  (a fault counts as explored, traced or checked only through campaigns without failures)")
         for s in data.get("out_of_scope", []):
             out.append(f"  out of scope: {s}")
+    for name, (_, data) in sorted(inv.designs.items()):
+        out.append("")
+        out.append(f"Design properties of {name} (- : not shown, for the reason in coverage/design/{name}.json)")
+        for p in data["properties"]:
+            satisfied, happens = (f"{len(p[k]['theorems'])} theorems" if "theorems" in p[k] else "-"
+                                  for k in ("satisfied", "happens"))
+            logs = ", ".join(p["logs"].get("checks", ["-"]))
+            out.append(f"  {p['id']:<20} satisfied {satisfied:<11} happens {happens:<11} logs {logs}")
     return "\n".join(out)

@@ -112,6 +112,41 @@
           "PcmkVerif.Proofs.joinHighestB_sound"
         ]
       }
+    },
+    {
+      "id": "cib/design",
+      "kind": "proof",
+      "description": "steps of the model of the copies have the design properties read from the C code (PcmkVerif.Model.Cib.Design), and it has steps for what they say can happen; coverage/design/cib.json lists the theorems by property and what is not shown",
+      "upstream": [],
+      "goal": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_versionKept",
+          "PcmkVerif.Proofs.design_versionKept_copy",
+          "PcmkVerif.Proofs.design_counted",
+          "PcmkVerif.Proofs.design_commitCounted",
+          "PcmkVerif.Proofs.design_failureKeeps",
+          "PcmkVerif.Proofs.design_failureKeeps_copy",
+          "PcmkVerif.Proofs.design_missing",
+          "PcmkVerif.Proofs.design_replaced",
+          "PcmkVerif.Proofs.design_replaced_copy",
+          "PcmkVerif.Proofs.design_writePending",
+          "PcmkVerif.Proofs.design_writePending_copy",
+          "PcmkVerif.Proofs.design_written",
+          "PcmkVerif.Proofs.design_started",
+          "PcmkVerif.Proofs.design_bestOffer_accept",
+          "PcmkVerif.Proofs.design_bestOffer_offerOne",
+          "PcmkVerif.Proofs.design_bestOffer_leave",
+          "PcmkVerif.Proofs.design_bestOffer_round",
+          "PcmkVerif.Proofs.design_finalized",
+          "PcmkVerif.Proofs.can_missing",
+          "PcmkVerif.Proofs.can_replaced",
+          "PcmkVerif.Proofs.can_writePending",
+          "PcmkVerif.Proofs.can_table_nodeJoin",
+          "PcmkVerif.Proofs.can_table_joinRequest",
+          "PcmkVerif.Proofs.can_table_election",
+          "PcmkVerif.Proofs.can_table_phases"
+        ]
+      }
     }
   ],
   "fault_model": ["delay", "partition", "hang", "crash-reboot", "daemon-crash"],

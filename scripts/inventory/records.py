@@ -38,6 +38,7 @@ class Inventory:
     areas: dict[str, tuple[Path, Any]] = field(default_factory=dict)
     faults: Any = UNREAD
     campaigns: dict[str, tuple[Path, Any]] = field(default_factory=dict)
+    designs: dict[str, tuple[Path, Any]] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def rel(self, path: Path) -> str:
@@ -142,6 +143,9 @@ def load(root: Path, private: Path | None) -> Inventory:
     for path in sorted(cov.glob("*.json")) if cov.is_dir() else []:
         if path.name != "faults.json" and (data := _load_json(inv, path)) is not UNREAD:
             inv.areas[path.stem] = (path, data)
+    for path in sorted((cov / "design").glob("*.json")):
+        if (data := _load_json(inv, path)) is not UNREAD:
+            inv.designs[path.stem] = (path, data)
     for path in _records(inv, cov / "campaigns", "C", ".json"):
         if (data := _load_json(inv, path)) is not UNREAD:
             inv.campaigns[path.stem] = (path, data)

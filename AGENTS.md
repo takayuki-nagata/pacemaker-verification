@@ -46,7 +46,8 @@ with the transition graph).
 
 ```
 PcmkVerif/Spec/     specification: declarative statements (recorded in spec.lock)
-PcmkVerif/Model/    executable model that follows the C code
+PcmkVerif/Model/    executable model that follows the C code; Cib/Design.lean, a trial, holds
+                    properties read from the C code ("Design properties" in docs/METHODOLOGY.md)
 PcmkVerif/Proofs/   theorems: Model satisfies Spec
 PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
 PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
@@ -81,7 +82,8 @@ docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISH
                     REVIEWING.md (what a review of a change looks for)
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")
 coverage/           the scope of the search per area, the fault vocabulary, and campaigns/
-                    with a record of every run that was made (see "Inventory")
+                    with a record of every run that was made (see "Inventory"); design/ lists
+                    how each design property is checked (coverage/README.md)
 .githooks/          pre-commit, commit-msg, pre-push (enabled by scripts/setup_local.sh)
 pyproject.toml      the Python development tools (the dev group) and their settings; uv.lock
                     pins them

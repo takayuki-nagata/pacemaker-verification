@@ -18,6 +18,7 @@ from scripts.inventory import markdown
 from scripts.inventory.records import UNREAD, Finding, Inventory, load, read_text
 from scripts.inventory.refs import Commits, Refs
 from scripts.inventory.schema import problems
+from testbed import design_cib
 
 FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "rejected", "testbed": "failed"}
 # kind -> (key of the runs that succeeded, key of the runs that failed), for kinds counted in runs
@@ -26,6 +27,9 @@ RUN_KEYS = {"trace": ("accepted", "rejected"), "testbed": ("passed", "failed")}
 CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "explore/corpus/",
               "trace": "trace/corpus/", "testbed": "testbed/corpus/"}
 DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
+
+# area -> the checks of the logs that a design property of the area may name
+LOG_CHECKS = {"cib": design_cib.PROPERTIES}
 
 Target = tuple[str, str, set[str]]  # area, kind, fault model of the area
 
@@ -99,6 +103,47 @@ class Checker:
     def bound_faults(self, path: Path, where: str, bounds: dict[str, Any], fault_model: set[str]) -> None:
         for f in sorted(set(bounds.get("faults", {})) - fault_model):
             self.err(path, f"{where}: fault {f!r} is not in the area's fault_model")
+
+    # design properties
+
+    def designs(self) -> None:
+        """Every property of a design module has one record, and what a record names exists."""
+        for name in sorted(LOG_CHECKS.keys() & self.inv.areas.keys() - self.inv.designs.keys()):
+            self.err(self.inv.root / "coverage" / "design" / f"{name}.json",
+                     f"missing: area {name} has checks of the logs for design properties")
+        for name, (path, data) in self.inv.designs.items():
+            if not self.valid("design", path, data):
+                continue
+            if data["area"] != name:
+                self.err(path, f"'area' must be {name!r}, the file name")
+            if name not in self.inv.areas:
+                self.err(path, f"no coverage/{name}.json for area {name!r}")
+            checks = set(LOG_CHECKS.get(name, ()))
+            used: set[str] = set()
+            for p in data["properties"]:
+                pid = p["id"]
+                if not pid.startswith(name + "/"):
+                    self.err(path, f"property id {pid!r} must start with '{name}/'")
+                for way in ("satisfied", "happens"):
+                    for n in p[way].get("theorems", []):
+                        self.lean_name(path, n, f"property {pid}: {way}", theorem=True)
+                for c in p["logs"].get("checks", []):
+                    used.add(c)
+                    if c not in checks:
+                        self.err(path, f"property {pid}: no check {c!r} of the logs in area {name}")
+            for key in ("id", "lean"):
+                for v, n in sorted(Counter(p[key] for p in data["properties"]).items()):
+                    if n > 1:
+                        self.err(path, f"duplicate property {key} {v}")
+            listed = {p["lean"] for p in data["properties"]}
+            defined = self.refs.lean_under(data["module"] + ".design")
+            if defined is not None:
+                for lean in sorted(set(defined) - listed):
+                    self.err(path, f"no record of the design property {lean}")
+                for lean in sorted(listed - set(defined)):
+                    self.err(path, f"{lean} is no design property of {data['module']}")
+            for c in sorted(checks - used):
+                self.err(path, f"no property names the check {c!r} of the logs")
 
     # findings
 
@@ -375,6 +420,7 @@ def check(root: Path, private: Path | None = None,
     refs = Refs(root, lean_names)
     ck = Checker(inv, refs)
     targets = ck.areas(ck.faults())
+    ck.designs()
     findings = ck.findings()
     triaged_by = campaign_triage(inv)
     for f in findings.values():

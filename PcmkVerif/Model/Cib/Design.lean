@@ -13,7 +13,8 @@ They exist to find errors of the model of the copies (`PcmkVerif.Model.Cib.Node`
 `PcmkVerif.Model.Cib.Cluster`), which this module does not import: `PcmkVerif.Proofs.CibDesign`
 shows that steps of the model satisfy them, and that the model has steps for what they say can
 happen; `testbed/design_cib.py` checks those that the logs of the test bed show, without the
-model. The properties are the definitions with the prefix `design`.
+model. `coverage/design/cib.json` lists which of these checks each property has, and why one
+is missing. The properties are the definitions with the prefix `design`.
 
 Scope: the CIB managers outside the legacy mode (`cib_legacy_mode`), requests by privileged
 clients that no access control list restricts, that do not write the version attributes

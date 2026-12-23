@@ -22,7 +22,7 @@ from typing import Any
 from unittest import mock
 
 from scripts import inventory
-from scripts.inventory import cli, markdown, refs
+from scripts.inventory import checks, cli, markdown, refs
 from scripts.inventory.checks import markdown_files
 from scripts.inventory.report import bounds_reach
 from scripts.inventory.schema import is_id
@@ -124,6 +124,23 @@ TESTBED: dict[str, Any] = {
 }
 
 
+# not in the fixture by default; the fixture's names of the logs' checks are those of area cib
+DESIGN: dict[str, Any] = {
+    "area": "cib", "module": "PcmkVerif.Model.Cib.Design",
+    "properties": [
+        {"id": "cib/kept", "lean": "PcmkVerif.Model.Cib.Design.designKept", "statement": "kept",
+         "satisfied": {"theorems": ["PcmkVerif.Proofs.add_comm"]}, "happens": {"gap": "nothing to show"},
+         "logs": {"checks": ["kept"]}, "limits": []},
+        {"id": "cib/other", "lean": "PcmkVerif.Model.Cib.Design.designOther", "statement": "other",
+         "satisfied": {"gap": "not shown"}, "happens": {"theorems": ["PcmkVerif.Proofs.add_comm"]},
+         "logs": {"gap": "not logged"}, "limits": ["a limit"]},
+    ],
+}
+DESIGN_NAMES = {"PcmkVerif.Model.Cib.Design.designKept": "def",
+                "PcmkVerif.Model.Cib.Design.designOther": "def",
+                "PcmkVerif.Model.Cib.Design.Helper": "inductive"}
+
+
 def finding_text(meta: dict[str, Any], body: str = "## Summary\n\nText.\n") -> str:
     return "```json\n" + json.dumps(meta, indent=2) + "\n```\n\n" + body
 
@@ -143,6 +160,8 @@ class Fixture:
         ]
         # path -> record of explore/corpus/ or trace/corpus/
         self.model_corpus: dict[str, Any] = {}
+        self.designs: dict[str, Any] = {}
+        self.lean = dict(LEAN_NAMES)
         self.faults: dict[str, Any] = json.loads((ROOT / "coverage" / "faults.json").read_text(encoding="utf-8"))
         self.docs: dict[str, str] = {}
 
@@ -161,6 +180,10 @@ class Fixture:
         (r / "coverage/faults.json").write_text(json.dumps(self.faults))
         for name, data in self.areas.items():
             (r / "coverage" / f"{name}.json").write_text(json.dumps(data))
+        (r / "coverage/design").mkdir(exist_ok=True)
+        for name, data in self.designs.items():
+            (r / "coverage/design" / f"{name}.json").write_text(
+                data if isinstance(data, str) else json.dumps(data))
         for cid, data in self.campaigns.items():
             (r / "coverage/campaigns" / f"{cid}.json").write_text(json.dumps(data))
         for rel, record in self.model_corpus.items():
@@ -172,7 +195,7 @@ class Fixture:
         return r
 
     def check(self) -> inventory.Inventory:
-        return inventory.check(self.write(), self.private, lambda: LEAN_NAMES)
+        return inventory.check(self.write(), self.private, lambda: self.lean)
 
     def errors(self) -> list[str]:
         return self.check().errors
@@ -208,6 +231,81 @@ class InventoryTest(unittest.TestCase):
         self.assertRegex(text, r"attrd/trace\s+trace\s+open\s+runs 2/5")
         self.assertRegex(text, r"partition\s+explored\n")
         self.assertRegex(text, r"hang\s+explored and traced")
+
+    def design(self) -> list[dict[str, Any]]:
+        """Add the design record, whose area is one of the fixture, and return its properties."""
+        self.fx.areas["cib"] = {"area": "cib", "targets": [
+            {"id": "cib/proof", "kind": "proof", "description": "proofs", "upstream": [],
+             "goal": {"theorems": ["PcmkVerif.Proofs.add_comm"]}}]}
+        self.fx.designs["cib"] = copy.deepcopy(DESIGN)
+        self.fx.lean.update(DESIGN_NAMES)
+        patch = mock.patch.dict(checks.LOG_CHECKS, {"cib": ("kept",)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        properties: list[dict[str, Any]] = self.fx.designs["cib"]["properties"]
+        return properties
+
+    def test_design(self) -> None:
+        self.design()
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"cib/kept +satisfied 1 theorems +happens - +logs kept\n")
+        self.assertRegex(text, r"cib/other +satisfied - +happens 1 theorems +logs -$")
+
+    def test_design_names_what_exists(self) -> None:
+        for key, value, needle in (
+                ("lean", "PcmkVerif.Model.Cib.Design.designGone", "designGone is no design property"),
+                ("satisfied", {"theorems": ["PcmkVerif.Proofs.gone"]}, "satisfied: Lean declaration"),
+                ("happens", {"theorems": ["PcmkVerif.Model.add"]}, "is a def, not a theorem"),
+                ("logs", {"checks": ["kept", "gone"]}, "no check 'gone' of the logs in area cib"),
+                ("logs", {"gap": "forgotten"}, "no property names the check 'kept'"),
+                ("id", "attrd/kept", "must start with 'cib/'"),
+                ("id", "cib/other", "duplicate property id cib/other"),
+                ("lean", "PcmkVerif.Model.Cib.Design.designOther", "duplicate property lean"),
+                ("lean", "PcmkVerif.Model.Cib.Design.Helper", "Helper is no design property"),
+                ("lean", "PcmkVerif.Proofs.add_comm", "add_comm is no design property")):
+            with self.subTest(key=key, value=value):
+                self.design()[0][key] = value
+                self.assertProblem(needle)
+
+    def test_design_lists_every_property(self) -> None:
+        self.design()
+        self.fx.lean["PcmkVerif.Model.Cib.Design.designNew"] = "def"
+        self.assertEqual([e for e in self.fx.errors() if "designNew" in e],
+                         ["coverage/design/cib.json: no record of the design property "
+                          "PcmkVerif.Model.Cib.Design.designNew"])
+
+    def test_design_of_a_wrong_module(self) -> None:
+        self.design()
+        self.fx.designs["cib"]["module"] = "PcmkVerif.Model.Cib.Desing"
+        self.assertProblem("designKept is no design property of PcmkVerif.Model.Cib.Desing")
+
+    def test_design_record_is_missing(self) -> None:
+        self.design()
+        del self.fx.designs["cib"]
+        self.assertProblem("coverage/design/cib.json: missing")
+
+    def test_design_without_lean_names(self) -> None:
+        self.design()
+        errors = inventory.check(self.fx.write(), None, mock.Mock(side_effect=LookupError("no lake"))).errors
+        self.assertEqual(errors, ["cannot check the Lean declarations: no lake"])
+
+    def test_design_needs_a_reason_for_what_is_not_shown(self) -> None:
+        for way in ("satisfied", "happens", "logs"):
+            for value in ({}, {"gap": ""}, {"gap": "x", "theorems": ["PcmkVerif.Proofs.add_comm"]}, None):
+                with self.subTest(way=way, value=value):
+                    self.design()[0][way] = value
+                    self.assertProblem("coverage/design/cib.json: properties[0]" + f".{way}")
+
+    def test_design_of_its_area(self) -> None:
+        self.design()
+        self.fx.designs["scores"] = self.fx.designs.pop("cib")
+        self.assertProblem("'area' must be 'scores', the file name")
+        self.fx.designs["gone"] = self.fx.designs.pop("scores")
+        (self.fx.root / "coverage/design/scores.json").unlink()
+        self.assertProblem("no coverage/gone.json for area 'gone'")
+        self.fx.designs["gone"] = "{"
+        self.assertProblem("coverage/design/gone.json: not valid JSON")
 
     def test_explore_not_reached_when_incomplete(self) -> None:
         self.fx.campaigns["C-0002"]["result"]["complete"] = False

@@ -1,0 +1,299 @@
+{
+  "area": "cib",
+  "module": "PcmkVerif.Model.Cib.Design",
+  "properties": [
+    {
+      "id": "cib/version-kept",
+      "lean": "PcmkVerif.Model.Cib.Design.designVersionKept",
+      "statement": "the version of the CIB in memory never goes down while a CIB manager runs",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_versionKept",
+          "PcmkVerif.Proofs.design_versionKept_copy"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "version-kept"
+        ]
+      },
+      "limits": [
+        "requests that write the version attributes themselves are out of scope: num_updates can go down that way",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/counted",
+      "lean": "PcmkVerif.Model.Cib.Design.designCounted",
+      "statement": "a modify or delete counts the version once, by what it changed",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_counted"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "counted"
+        ]
+      },
+      "limits": [
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/commit-counted",
+      "lean": "PcmkVerif.Model.Cib.Design.designCommitCounted",
+      "statement": "a commit counts the requests of its transaction and once more, at least",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_commitCounted"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "commit-counted"
+        ]
+      },
+      "limits": [
+        "a lower bound, for a transaction of modify and delete requests; a commit that changes nothing is not bounded",
+        "not after a refused replacement, when a commit may count moves that no request made (F-0014); the model has them only in trace validation, outside the theorem",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/failure-keeps",
+      "lean": "PcmkVerif.Model.Cib.Design.designFailureKeeps",
+      "statement": "an operation that fails changes nothing",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_failureKeeps",
+          "PcmkVerif.Proofs.design_failureKeeps_copy"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_missing",
+          "PcmkVerif.Proofs.can_replaced"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "failure-keeps"
+        ]
+      },
+      "limits": [
+        "not for an operation of several elements in the status section, which the model does not have",
+        "the logs show only the version, and not whether a copy that a peer sent and that was refused left it, except by the next request",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/missing",
+      "lean": "PcmkVerif.Model.Cib.Design.designMissing",
+      "statement": "a modify of a missing element fails unless it may create it, a delete of one succeeds",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_missing"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_missing"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "missing"
+        ]
+      },
+      "limits": [
+        "only for a result that the schema allows and a feature set not newer: other requests are refused as well, which the model does not have",
+        "the logs do not show whether the element was there, and a refusal for the schema would be reported as a violation",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/replaced",
+      "lean": "PcmkVerif.Model.Cib.Design.designReplaced",
+      "statement": "a whole CIB is replaced exactly when the new version is not lower",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_replaced",
+          "PcmkVerif.Proofs.design_replaced_copy"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_replaced"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "replaced"
+        ]
+      },
+      "limits": [
+        "only for a result that the schema allows and a feature set not newer: other requests are refused as well, which the model does not have, and for a CIB with the digest it was sent with",
+        "not how a client's replacement counts after a refused one, when it may count moves that no request made, by the reading of the code behind F-0014; the model does not have that",
+        "the logs show whether the version was kept only for the copies of a join; other copies and a client's replacement are judged only for being taken or refused rightly and not lowering the version, and a section's only for the latter",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/write-pending",
+      "lean": "PcmkVerif.Model.Cib.Design.designWritePending",
+      "statement": "a write to disk becomes pending on a change of the configuration and on every success of a commit or a replacement",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_writePending",
+          "PcmkVerif.Proofs.design_writePending_copy"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_writePending"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "write-pending"
+        ]
+      },
+      "limits": [
+        "only while writes succeed and the CIB on disk is usable: after a failed write there are no more, and a start takes a backup of an unusable CIB; the model has neither",
+        "the logs show writes, which stand for several causes, not what made each pending",
+        "shown for one request or copy that a node processes, not for the model's transitions as a whole"
+      ]
+    },
+    {
+      "id": "cib/written",
+      "lean": "PcmkVerif.Model.Cib.Design.designWritten",
+      "statement": "a write leaves the configuration on disk with num_updates 0 and no status section",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_written"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "written"
+        ]
+      },
+      "limits": [
+        "only while writes succeed and the CIB on disk is usable: after a failed write there are no more, and a start takes a backup of an unusable CIB; the model has neither",
+        "the model writes in one step; Pacemaker writes the CIB that was in memory when the write began",
+        "the logs show only admin_epoch and epoch, and are judged against every version held since the last write"
+      ]
+    },
+    {
+      "id": "cib/started",
+      "lean": "PcmkVerif.Model.Cib.Design.designStarted",
+      "statement": "a CIB manager starts with the CIB on its disk, without a status section, and writes it again",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_started"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "started"
+        ]
+      },
+      "limits": [
+        "only while writes succeed and the CIB on disk is usable: after a failed write there are no more, and a start takes a backup of an unusable CIB; the model has neither",
+        "the logs show only the version of the first write"
+      ]
+    },
+    {
+      "id": "cib/best-offer",
+      "lean": "PcmkVerif.Model.Cib.Design.designBestOffer",
+      "statement": "only a new round of the whole join forgets the best offer that a DC holds",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_bestOffer_accept",
+          "PcmkVerif.Proofs.design_bestOffer_offerOne",
+          "PcmkVerif.Proofs.design_bestOffer_leave",
+          "PcmkVerif.Proofs.design_bestOffer_round"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_table_nodeJoin"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "best-offer"
+        ]
+      },
+      "limits": [
+        "shown for the functions that offer, accept and lose nodes, not for the model's transitions: the model drops the best offer already when nodes must elect a DC, before the new round that forgets it in Pacemaker",
+        "that a round forgets an offer that was held is therefore not shown to happen",
+        "the logs do not show the version of an offer"
+      ]
+    },
+    {
+      "id": "cib/finalized",
+      "lean": "PcmkVerif.Model.Cib.Design.designFinalized",
+      "statement": "a finalized join asks for the CIB of the node with the best offer",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_finalized"
+        ]
+      },
+      "happens": {
+        "gap": "the statement restricts a step and names none that must be possible"
+      },
+      "logs": {
+        "checks": [
+          "finalized"
+        ]
+      },
+      "limits": [
+        "when the node with the best offer is gone, the model starts over in the same step, without a request that fails"
+      ]
+    },
+    {
+      "id": "cib/table",
+      "lean": "PcmkVerif.Model.Cib.Design.designTable",
+      "statement": "the state and the action of the join that seven inputs lead to, in ten states of the controller",
+      "satisfied": {
+        "gap": "that the model has no other steps is not shown: it lets elections start and end freely, which the table does not"
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_table_nodeJoin",
+          "PcmkVerif.Proofs.can_table_joinRequest",
+          "PcmkVerif.Proofs.can_table_election",
+          "PcmkVerif.Proofs.can_table_phases"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "table"
+        ]
+      },
+      "limits": [
+        "I_FAIL, I_JOIN_RESULT, I_RESTART and I_RECOVERED, which can start or advance a join too, are not in the table",
+        "shown for fifteen of the pairs of a state and an input, and not where the model has no such state (S_POLICY_ENGINE, S_TRANSITION_ENGINE, S_PENDING, S_RELEASE_DC, S_RECOVERY)",
+        "a failed sync takes two steps in the model, an election and its end, not one",
+        "the logs show only the inputs that change the state, and of the actions the new round"
+      ]
+    }
+  ]
+}

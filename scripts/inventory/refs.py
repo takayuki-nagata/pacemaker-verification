@@ -87,6 +87,13 @@ class Refs:
                 self.lean_error = str(e)
         return None if self._lean is None else self._lean.get(name, "")
 
+    def lean_under(self, prefix: str) -> list[str] | None:
+        """The library's definitions whose names start with `prefix`; None when the names cannot be
+        listed, which `lean_error` tells."""
+        if self.lean_kind(prefix) is None:
+            return None
+        return [n for n, kind in (self._lean or {}).items() if n.startswith(prefix) and kind == "def"]
+
     def _upstream(self, rel: str) -> tuple[list[str], dict[str, list[tuple[int, int]]]] | None:
         if rel not in self._files:
             path = self.repo_file(str(UPSTREAM / rel)) if rel else None

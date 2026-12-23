@@ -228,6 +228,53 @@
       }
     },
 
+    "design": {
+      "type": "object",
+      "required": ["area", "module", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "area": {"type": "string", "format": "name"},
+        "module": {"$ref": "#/$defs/text"},
+        "properties": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/design_property"}}
+      }
+    },
+
+    "design_property": {
+      "type": "object",
+      "required": ["id", "lean", "statement", "satisfied", "happens", "logs", "limits"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "lean": {"$ref": "#/$defs/text"},
+        "statement": {"type": "string", "format": "one-line"},
+        "satisfied": {"$ref": "#/$defs/shown"},
+        "happens": {"$ref": "#/$defs/shown"},
+        "logs": {
+          "oneOf": [
+            {"type": "object", "required": ["checks"], "additionalProperties": false,
+             "properties": {"checks": {"$ref": "#/$defs/names"}}},
+            {"$ref": "#/$defs/gap"}
+          ]
+        },
+        "limits": {"$ref": "#/$defs/texts"}
+      }
+    },
+
+    "shown": {
+      "oneOf": [
+        {"type": "object", "required": ["theorems"], "additionalProperties": false,
+         "properties": {"theorems": {"$ref": "#/$defs/names"}}},
+        {"$ref": "#/$defs/gap"}
+      ]
+    },
+
+    "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+
+    "gap": {
+      "type": "object", "required": ["gap"], "additionalProperties": false,
+      "properties": {"gap": {"type": "string", "format": "one-line"}}
+    },
+
     "corpus_entry": {
       "type": "object",
       "required": ["request", "class", "note"],

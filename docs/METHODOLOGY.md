@@ -319,6 +319,37 @@ and total order of messages within a view), the absence of Byzantine behaviour, 
 reliable disks. Clock skew is not modeled yet. Asymmetric partitions may break corosync's
 assumptions; the test bed uses them as stress only.
 
+## Design properties (a trial)
+
+A correct model may violate the specification, when Pacemaker does, so the specification cannot
+tell an error of the model from one of Pacemaker. For the copies of the CIB, a third kind of
+statement is tried for that: *design properties* (`PcmkVerif.Model.Cib.Design`), which say what
+the C code does, read from it and written without a procedure, each about one step. They differ
+
+- from the specification: they say what Pacemaker does, not what it should do, rest on no
+  documentation, and are not in `spec.lock`. A design property may well describe a bug;
+- from the model: they do not say how a step computes its result, and leave open what they do
+  not name. The model is not used to write them, but both are readings of the same code.
+
+They are compared in two ways, listed by property in `coverage/design/cib.json` with the reason
+where one is missing:
+
+- **with the model**, by theorems (`PcmkVerif.Proofs.CibDesign`) in two directions: what the
+  model's functions for a request, a copy, a write, a start and the join do has the property,
+  and the model has a step for what the property says can happen. The second is needed because
+  a model that lacks a step has every property of that step. It is shown by examples, so only
+  for the cases they name. These theorems are about the model alone: they are not **proved**
+  claims in the sense above, which relate the model to the specification;
+- **with Pacemaker**, by checking the logs of runs of the test bed (`testbed/design_cib.py`), with
+  no model involved. The logs show less than the properties say.
+
+What this does not say: that the properties are complete, or that the model has no step beyond
+them (the table of the join is not shown to bound the model, which lets elections start and end
+freely). A property and the model may share a misreading of the code, which only the logs can
+show. The checks of the logs are no part of the test bed's external checks, and no campaign
+records them, so this document claims no result of them. The layers of `AGENTS.md` do not have
+design properties yet: whether they are kept, and for other parts of Pacemaker, is open.
+
 ## Inventory
 
 Suspected bugs are kept in `findings/` (one file each, with status, evidence and whether

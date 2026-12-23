@@ -98,6 +98,35 @@ finding makes its targets `failing` even if some of its failures went to the cor
 the fix replaces it. Records are never rewritten: a campaign run after the test bed or the
 model was fixed is a new campaign.
 
+## Design properties: `design/<area>.json`
+
+A trial (see "Design properties" in `docs/METHODOLOGY.md`): one record for every property of a
+design module, the definitions whose names start with `design`.
+
+```json
+{
+  "area": "cib",
+  "module": "PcmkVerif.Model.Cib.Design",
+  "properties": [
+    {"id": "cib/written", "lean": "PcmkVerif.Model.Cib.Design.designWritten", "statement": "...",
+     "satisfied": {"theorems": ["PcmkVerif.Proofs.design_written"]},
+     "happens": {"gap": "..."},
+     "logs": {"checks": ["written"]},
+     "limits": ["..."]}
+  ]
+}
+```
+
+- `satisfied`: the theorems that steps of the model have the property;
+- `happens`: the theorems that the model has a step for what the property says can happen;
+- `logs`: the checks of the test bed's logs for it (`testbed/design_cib.py` for the area `cib`).
+
+Each of the three is either such a list or `{"gap": <why there is none>}`. `limits` says what
+the theorems and checks named leave out. The place in the C code is in the docstring of the
+Lean definition, not here. The check requires that the names exist, that the records are
+exactly the properties of the module, and that every check of the logs belongs to one. It does
+not judge whether a theorem says what the property needs: that is for the review.
+
 ## Marks in documents
 
 A document that states numbers of a campaign (the README, `docs/`, a finding) marks them
