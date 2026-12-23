@@ -12,7 +12,8 @@ computes it. They are our reading of the implementation, **not** what Pacemaker 
 They exist to find errors of the model of the copies (`PcmkVerif.Model.Cib.Node` and
 `PcmkVerif.Model.Cib.Cluster`), which this module does not import: `PcmkVerif.Proofs.CibDesign`
 shows that steps of the model satisfy them, and that the model has steps for what they say can
-happen. The properties are the definitions with the prefix `design`.
+happen; `testbed/design_cib.py` checks those that the logs of the test bed show, without the
+model. The properties are the definitions with the prefix `design`.
 
 Scope: the CIB managers outside the legacy mode (`cib_legacy_mode`), requests by privileged
 clients that no access control list restricts, that do not write the version attributes
@@ -261,7 +262,7 @@ without an election and without a new round; a won election starts a new round, 
 does a failed sync.
 
 upstream: daemons/controld/controld_matrix.c:fsa_next_states @ Pacemaker-2.1.11 (and
-`fsa_actions`) -/
+`fsa_actions`; tests/scripts/test_design_cib.py compares every entry) -/
 def designTable : FsaState → Input → FsaState × JoinAction
   | .recovery, _ | .pending, .integrated | .pending, .finalized => (.recovery, .none)
   | .election, .nodeJoin | .election, .joinRequest => (.election, .none)

@@ -58,7 +58,8 @@ tests/scripts/      unit tests of the Python checks, the difftest driver and the
 tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests,
                     ExploreCheck.lean, the explorer's tests on small systems, and
                     TraceCheck.lean and CibTraceCheck.lean, the trace validators' tests on
-                    traces of model runs
+                    traces of model runs, and CibDesignTable.lean, which prints a table
+                    for a test to compare
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score

@@ -39,6 +39,7 @@ FLOORS = {
     "scripts/inventory/schema.py": 100,
     "scripts/spacetime.py": 97,
     "testbed/checks.py": 99,
+    "testbed/design_cib.py": 98,
     "testbed/logcat.py": 100,
     "testbed/probe.py": 100,
     "testbed/reduce_attrd.py": 97,

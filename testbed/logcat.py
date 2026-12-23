@@ -239,6 +239,10 @@ def _sites() -> list[Site]:
              ("dc", "version")),
         Site("dc-unset", "daemons/controld/controld_utils.c", "update_dc", 745,
              "Unset DC (was %s)", ("was",)),
+        # the controller going from one state to another, with the input that made it
+        Site("fsa-transition", "daemons/controld/controld_fsa.c", "do_state_transition", 612,
+             "State transition %s -> %s | input=%s cause=%s origin=%s",
+             ("from", "to", "input", "cause", "origin")),
         # the DC's join (at debug, but for a finalization that syncs from another node): an
         # offer it accepted, in three forms (the first of the round, better than the best so
         # far, another), and its finalization, which syncs from its own CIB or another node's
