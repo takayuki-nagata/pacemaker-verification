@@ -10,9 +10,11 @@ import PcmkVerif.Model.Validate
 import PcmkVerif.Model.Attrd
 import PcmkVerif.Model.Cib
 import PcmkVerif.Model.Cib.Design
+import PcmkVerif.Model.Cib.Expect
 import PcmkVerif.Proofs.Basic
 import PcmkVerif.Proofs.Score
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib
 import PcmkVerif.Proofs.CibDesign
+import PcmkVerif.Proofs.CibExpect
 import PcmkVerif.Proofs.Validate

@@ -658,3 +658,119 @@ def farLate : State := ((gen (farJoin bl) (.finalize 0))[1]?.map (·.2)).get!
 def farSent : State := ((gen farLate (.syncLate 0)).head?.map (·.2)).get!
 #guard (farSent.node 0).lateSyncs.isEmpty
 #guard (farSent.node 0).outbox.map (·.2) == [.syncToAll 1 (farLate.held 0)]
+
+/-! ## The expected properties -/
+
+/-- Whether every step `settle` takes from `s` satisfies `notRolledBackB`, and how many of them
+take a copy it judges. -/
+def keptDuring (s : State) : Bool × Nat :=
+  let run := settleRun s 50
+  (run.all fun (s, e, t) => notRolledBackB s e t,
+   (run.filter fun (s, e, _) => (copyTaken s e).isSome).length)
+
+-- A short run of the kind of F-0010, with two nodes: node 1 misses a change in a crash and
+-- starts from disk; the DC, node 0, sends its CIB to all; before that copy is ordered, node 1
+-- makes a change, which both apply. Node 0 then refuses its own copy as older, and node 1, whose
+-- version counted up to that of the copy, takes it and loses the change that node 0 has.
+def b2 : Bounds := { nodes := 2, modifies := 2, pings := 0, crashReboot := 1 }
+def replay2 (s : State) (ks : List Kind) : Option State := ks.foldlM (fun s k =>
+  if (kinds b2 s).contains k then (gen s k).head?.map (·.2) else none) s
+def sentOld : List Kind := [.modify 0 k0 1, .order 0, .deliver 0, .crash 1, .boot 1 [0] false,
+  .offer 0 1, .finalize 0, .modify 1 k0 2, .order 1, .order 0, .deliver 0, .deliver 0, .deliver 0,
+  .deliver 1]
+def beforeTaken : State := (replay2 (initial b2) sentOld).get!
+#guard sentOld.length == 14
+#guard (cibOf beforeTaken 0) == { version := v 0 3 0, content := [(k0, 2)] }
+#guard (cibOf beforeTaken 1) == { version := v 0 2 0, content := [(k0, 2)] }
+def takes := (gen beforeTaken (.deliver 1)).head!
+#guard (copyTaken beforeTaken takes.1) ==
+  some (1, 0, { version := v 0 2 0, content := [(k0, 1)] })
+#guard (cibOf takes.2 1) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard !notRolledBackB beforeTaken takes.1 takes.2
+-- Without the second change nothing is undone, and when node 0 has not applied it yet, the step
+-- is not seen to undo what both have.
+def unchanged : State := (replay2 (initial b2) [.modify 0 k0 1, .order 0, .deliver 0, .crash 1,
+  .boot 1 [0] false, .offer 0 1, .finalize 0, .order 0]).get!
+def takesFirst := (gen unchanged (.deliver 1)).head!
+#guard (copyTaken unchanged takesFirst.1).isSome &&
+  notRolledBackB unchanged takesFirst.1 takesFirst.2
+def behind : State := beforeTaken.modifyNode 0 fun n =>
+  { n with cib := { version := v 0 2 0, content := [(k0, 1)] } }
+def takesBehind := (gen behind (.deliver 1)).head!
+#guard (copyTaken behind takesBehind.1).isSome && notRolledBackB behind takesBehind.1 takesBehind.2
+-- Not judged: a sender that parted, that is down, or whose CIB is older than its copy, as after
+-- a start from disk (there the copy brings a change back).
+#guard (copyTaken { beforeTaken with parts := [[0], [1]] } takes.1).isNone
+#guard (copyTaken (beforeTaken.modifyNode 0 fun n => { n with status := .down }) takes.1).isNone
+#guard (copyTaken (beforeTaken.modifyNode 0 fun n => { n with cib := initialCib }) takes.1).isNone
+-- Nor is a node's own copy, or a copy that is refused.
+#guard (copyTaken beforeTaken { action := .deliver 0 (.msg 0 (.replace (cibOf beforeTaken 0)) false) }).isNone
+#guard (copyTaken (beforeTaken.modifyNode 1 fun n => { n with cib.version := v 0 2 1 })
+  takes.1).isNone
+-- An element that both removed and the copy brings back counts as undone too.
+def removed : State :=
+  let gone (n : Node) : Node := { n with cib.content := [] }
+  (beforeTaken.modifyNode 0 gone).modifyNode 1 gone
+def takesRemoved := (gen removed (.deliver 1)).head!
+#guard !notRolledBackB removed takesRemoved.1 takesRemoved.2
+
+-- The path of F-0010 with three nodes, (b) above, up to the copies: node 2 loses a change.
+def beforeB : State :=
+  let s := (replay (settle merged 20) [.elect 2, .offer 2 2, .offer 2 0, .offer 2 1,
+    .finalize 2, .order 2]).get!
+  let s := (replay s [.deliver 0, .deliver 1, .deliver 2]).get!
+  (replay s [.modify 1 k0 2, .order 1, .order 0]).get!
+#guard settle beforeB 50 == joinedB
+#guard !(keptDuring beforeB).1
+-- The join of (a) replaces the CIB of node 2, which was apart, and undoes nothing. Nor does the
+-- merge below, where node 2 changed the configuration alone: that loss is by design.
+#guard keptDuring (replay beforeFinalA [.finalize 0]).get! == (true, 2)
+def losing : State :=
+  let s := (replay (settle split 20) [.elect 2, .offer 2 2, .finalize 2, .modify 2 k0 1,
+    .modify 0 k0 2]).get!
+  let s := (replay (settle s 50) [.merge [0, 1] [2]]).get!
+  (replay (settle s 20) [.elect 0, .offer 0 0, .offer 0 1, .offer 0 2, .finalize 0]).get!
+#guard (cibOf losing 2) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard keptDuring losing == (true, 2)
+#guard (cibOf (settle losing 50) 2) == { version := v 0 2 0, content := [(k0, 2)] }
+
+-- Known violations that are none of what is meant (docstring of `expectNotRolledBack`). Values that
+-- agree by chance: node 1, apart, sets the value 2 and loses it by design to the copy of node 0,
+-- which has meanwhile processed a later request for the same value; node 1 has that still to come.
+def bv : Bounds := { nodes := 2, modifies := 3, pings := 0, partition := 1, values := [1, 2] }
+def replayV (s : State) (ks : List Kind) : State := ks.foldl (fun s k =>
+  if (kinds bv s).contains k then ((gen s k).head!).2 else panic! "not enabled") s
+def drain (n : NodeId) (s : State) : Nat → State
+  | 0 => s
+  | fuel + 1 => if (s.node n).inbox.isEmpty then s else drain n ((gen s (.deliver n)).head!.2) fuel
+def chance : State :=
+  let s := replayV (initial bv) [.partition [0, 1] [1], .modify 0 k0 1, .modify 1 k0 2, .order 0,
+    .order 1]
+  let s := replayV (drain 1 (drain 0 s 9) 9) [.merge [0] [1], .elect 0, .offer 0 0, .offer 0 1,
+    .finalize 0, .order 0, .modify 0 k0 2, .order 0]
+  replayV (drain 0 s 9) [.deliver 1]
+def takesChance := (gen chance (.deliver 1)).head!
+#guard (cibOf chance 0) == { version := v 0 3 0, content := [(k0, 2)] }
+#guard (cibOf chance 1) == { version := v 0 2 0, content := [(k0, 2)] }
+#guard !notRolledBackB chance takesChance.1 takesChance.2
+#guard (cibOf (drain 1 chance 9) 1) == cibOf chance 0
+-- A sender that started again from a CIB on its disk with the version of the copy: both nodes
+-- discarded their status section, and the copy brings it back.
+def discarded : State := beforeTaken.modifyNode 0 (fun n =>
+    { n with cib := { version := v 0 2 0, content := [(k0, 1)] } }) |>.modifyNode 1 fun n =>
+  { n with cib := { version := v 0 2 0, content := [(k0, 1)] },
+           inbox := [.msg 0 (.replace { version := v 0 2 0, content := [(k0, 1), (s0, 1)] }) false] }
+def takesDiscarded := (gen discarded (.deliver 1)).head!
+#guard !notRolledBackB discarded takesDiscarded.1 takesDiscarded.2
+
+-- The copies converge where the primary's digests repair them, and not where the primary is
+-- behind its peers (F-0010 once node 0 is primary no more, F-0013).
+#guard convergesB b s₀ && convergesB b joinedA && convergesB b joinedB
+#guard !convergesB b demotedB && !convergesB b restartedDc && !convergesB b settledStale
+-- A state where something is on its way is not judged.
+#guard !beforeTaken.settled && convergesB b2 beforeTaken
+-- Where no node is primary, no digests are compared and nothing repairs the copies.
+def noPrimary : State :=
+  let off (n : Node) : Node := { n with primary := false }
+  (joinedB.modifyNode 0 off).modifyNode 2 off
+#guard !convergesB b noPrimary

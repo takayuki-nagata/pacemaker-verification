@@ -11,6 +11,11 @@ of the state the primaries' digests lead to from every state where nothing is on
 CIB copies it to all nodes). `PcmkVerif.Proofs.Cib` shows that each, where
 it holds, establishes the statement.
 
+Two more are decided that the specification does not have, expectations of this project
+(`PcmkVerif.Model.Cib.Expect`): `notRolledBackB` (`expectNotRolledBack`, of every step in which a
+node takes a copy of a peer's CIB) and `convergesB` (`expectConverges`, of every state where
+nothing is on its way). `PcmkVerif.Proofs.CibExpect` shows the same of them.
+
 **Settled.** The specification counts a cluster as settled only if nothing Pacemaker does by
 itself would change a copy, its periodic comparison of the copies included. The model fires
 the primary's timer for digests only within a budget (`ping`), so a state in which that budget
@@ -140,12 +145,58 @@ def joinHighestB (s : State) (e : Event) (t : State) : Bool :=
   | some (held, asked) => held.all fun (_, v) => compareVersions asked v != .lt
   | none => true
 
-/-- The properties of the replicated CIB for its explorations, within `bounds`.
+/-- The copy that the step from `s` by `e` has a node take, if `Expect.expectNotRolledBack` says
+something of it: the receiver, the sender (another node) and the copy, when the receiver's version
+check takes the copy, and the sender runs in the receiver's part and its CIB is not lower than the
+copy. A sender whose CIB is lower has started again since from an older CIB on its disk.
+
+That the CIB is not lower stands for `Expect.Taken.ahead`, and holds in more cases: of a sender that
+started again from a CIB on its disk with the version of the copy (without its status section) or has
+counted up to it since, and of one that has taken the copy of a third node since. A violation may
+come from these, so it has to be read; that there is none covers them too.
+
+upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (the copy it takes, read from
+the model's step) -/
+def copyTaken (s : State) (e : Event) : Option (NodeId × NodeId × Cib) :=
+  match e.action with
+  | .deliver h (.msg src (.replace c) _) =>
+    if src != h && replaceCheck (s.node h).cib.version c.version == .ok && s.running src &&
+        (s.partOf h).contains src && compareVersions (s.node src).cib.version c.version != .lt
+    then some (h, src, c) else none
+  | _ => none
+
+/-- `Expect.expectNotRolledBack`, decided on a step: if a node takes a copy (`copyTaken`), every
+element that it held as the sender holds it now (or that neither held) is unchanged.
+
+upstream: none (the decision of an expected property) -/
+def notRolledBackB (s : State) (e : Event) (t : State) : Bool :=
+  match copyTaken s e with
+  | some (h, src, _) =>
+    let before := (s.node h).cib.content
+    let after := (t.node h).cib.content
+    (before ++ after).all fun (k, _) =>
+      lookup before k != lookup (s.node src).cib.content k || lookup after k == lookup before k
+  | none => true
+
+/-- `Expect.expectConverges` for every part, decided: from a state where nothing is on its way, no
+node is unjoined and no join is unfinished, the state that rounds of digests lead to has the running
+nodes of every part hold the same CIB. Unlike `agreementB`, it also judges a cluster that these
+rounds do not bring to rest.
+
+upstream: none (the decision of an expected property) -/
+def convergesB (bounds : Bounds) (s : State) : Bool :=
+  !s.settled || (repaired bounds s).agree
+
+/-- The properties of the replicated CIB for its explorations, within `bounds`: those of the
+specification, then the expected ones.
 
 upstream: none (the properties of the exploration) -/
 def properties (bounds : Bounds) : List (Explore.Property State Event) :=
   [{ name := "agreement", state := agreementB bounds, applies := agreementApplies bounds },
    { name := "join-highest", step := joinHighestB, applies := fun _ => false,
-     stepApplies := fun s e t => (joinSync s e t).isSome }]
+     stepApplies := fun s e t => (joinSync s e t).isSome },
+   { name := "not-rolled-back", step := notRolledBackB, applies := fun _ => false,
+     stepApplies := fun s e _ => (copyTaken s e).isSome },
+   { name := "converges", state := convergesB bounds, applies := State.settled }]
 
 end PcmkVerif.Model.Cib

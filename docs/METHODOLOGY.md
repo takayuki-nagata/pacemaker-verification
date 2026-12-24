@@ -354,6 +354,51 @@ show. The checks of the logs are no part of the test bed's external checks, and 
 records them, so this document claims no result of them. The layers of `AGENTS.md` do not have
 design properties yet: whether they are kept, and for other parts of Pacemaker, is open.
 
+## Expected properties (a trial)
+
+Some of what a user of a cluster would take for granted is not in the documentation of Pacemaker, as
+far as we know, or only in part: that any request that fails has no effect (documented for
+transactions), or that a change that two nodes made does not come undone on one of them. The
+specification has no place for it, as it rests on the documentation. For the copies of the CIB, four such statements are tried as *expected
+properties* (`PcmkVerif.Model.Cib.Expect`). They are expectations of this project: they have no
+authority, are not in `spec.lock`, and were not approved by the maintainer. That Pacemaker violates
+one is an observation, not a proof that it has a bug. Each names the harm of a violation and the
+faults under which it is expected.
+
+`expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
+nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
+the side of a partition that is replaced at the merge), but also other losses, such as the second
+ending of `findings/F-0010.md`, where the node that lost updates replaces the CIBs of its peers. And
+it compares elements, not changes, so it also fails in some cases without such a change (its
+docstring names them); a violation has to be read.
+
+| Property | Statement, in short | How it is compared |
+|---|---|---|
+| `expectFailureKeeps` | a request that fails changes nothing | a theorem for the requests the model has, which are not all (no `cib_create`); the test bed's check `cib-failed-create` |
+| `expectEpochAsked` | `epoch` rises only for a change of the configuration that the request makes | a theorem, and an example of the model that violates it (after a refused replacement) |
+| `expectNotRolledBack` | a copy of a peer's CIB undoes nothing that both nodes have | to be explored (`not-rolled-back`) |
+| `expectConverges` | once nothing else happens, a few comparisons of digests leave the copies alike | to be explored (`converges`); at the end of a run, the test bed's check `cib-agree` |
+
+The theorems are in `PcmkVerif.Proofs.CibExpect`. They are about the model and are not **proved**
+claims in the sense above, which relate it to the specification. An exploration of these
+properties is an explored claim about an expectation of ours, and is to be named as such.
+
+The findings about the CIB that violate a statement of either kind:
+
+| Finding | Specification (documentation) | Expected property |
+|---|---|---|
+| F-0010 | `Agreement`, where the copies stay apart | `expectNotRolledBack`; `expectConverges`, where they stay apart |
+| F-0012 | `JoinHighest`; `Agreement`, where the DC is left behind (read from the code) | `expectConverges` in that case |
+| F-0013 (in the model only) | `Agreement` | `expectConverges` |
+| F-0014 | none | `expectEpochAsked` |
+| F-0017 | none | `expectFailureKeeps` |
+
+F-0014 and F-0017 thus have a statement that they violate, which the specification does not give
+them. `expectConverges` adds little to `Agreement`: only a cluster whose copies would keep
+changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
+use after free) violate no statement here. As with the design properties, whether this kind of
+statement is kept is open.
+
 ## Inventory
 
 Suspected bugs are kept in `findings/` (one file each, with status, evidence and whether

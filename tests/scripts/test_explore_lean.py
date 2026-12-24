@@ -64,7 +64,8 @@ class Explore(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual(out["model"], "cib")
-        self.assertEqual(out["properties"], ["agreement", "join-highest"])
+        self.assertEqual(out["properties"], ["agreement", "join-highest", "not-rolled-back",
+                                             "converges"])
         self.assertEqual(out["bounds"], {
             "nodes": 2, "config_keys": 1, "status_keys": 1, "modifies": 1, "replaces": 0,
             "pings": 1, "depth": 6, "faults": {"delay": 1, "partition": 1}})

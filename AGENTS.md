@@ -47,7 +47,9 @@ with the transition graph).
 ```
 PcmkVerif/Spec/     specification: declarative statements (recorded in spec.lock)
 PcmkVerif/Model/    executable model that follows the C code; Cib/Design.lean, a trial, holds
-                    properties read from the C code ("Design properties" in docs/METHODOLOGY.md)
+                    properties read from the C code ("Design properties" in docs/METHODOLOGY.md),
+                    and Cib/Expect.lean, another, expectations of ours that go beyond the
+                    documentation ("Expected properties" there)
 PcmkVerif/Proofs/   theorems: Model satisfies Spec
 PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
 PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)

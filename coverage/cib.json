@@ -52,6 +52,28 @@
       "goal": {"nodes": 3, "depth": 12, "modifies": 1, "faults": {"partition": 1}}
     },
     {
+      "id": "cib/not-rolled-back",
+      "kind": "explore",
+      "description": "a node that takes a peer's copy of the CIB keeps every element that it and the peer hold alike (an expectation of this project, PcmkVerif.Model.Cib.Expect.expectNotRolledBack, not of the specification), in the model of PcmkVerif.Model.Cib.Cluster",
+      "upstream": [
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"}
+      ],
+      "goal": {"nodes": 2, "depth": 15, "modifies": 2, "faults": {"crash-reboot": 1}}
+    },
+    {
+      "id": "cib/converges",
+      "kind": "explore",
+      "description": "once nothing is on its way, a few rounds of pings leave every running node of a part with the same CIB (an expectation of this project, PcmkVerif.Model.Cib.Expect.expectConverges, not of the specification), in the model of PcmkVerif.Model.Cib.Cluster",
+      "upstream": [
+        {"path": "daemons/based/based_callbacks.c", "function": "process_ping_reply"},
+        {"path": "daemons/based/based_messages.c", "function": "sync_our_cib"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"}
+      ],
+      "goal": {"nodes": 2, "depth": 15, "modifies": 2, "faults": {"crash-reboot": 1}}
+    },
+    {
       "id": "cib/trace-partitions",
       "kind": "trace",
       "description": "the traces of commands that change the CIB from every node under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the copies",
