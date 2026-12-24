@@ -130,6 +130,8 @@ class ScenarioTest(unittest.TestCase):
             "unknown node": self.steps_scenario([{**cmd, "node": "node4"}]),
             "empty command": self.steps_scenario([{**cmd, "command": []}]),
             "rc not an integer": self.steps_scenario([{**cmd, "rc": "0"}]),
+            "no rc allowed": self.steps_scenario([{**cmd, "rc": []}]),
+            "one of the rc not an integer": self.steps_scenario([{**cmd, "rc": [0, "1"]}]),
             "fault without id": self.steps_scenario([{"fault": {"node": "node1"}}]),
             "unknown fault": self.steps_scenario([{"fault": {"id": "meteor", "node": "node1"}}]),
             "fault without its fields": self.steps_scenario([{"fault": {"id": "daemon-crash", "node": "node1"}}]),
@@ -193,6 +195,7 @@ class ScenarioTest(unittest.TestCase):
             {"fault": {**self.PAUSE, "name": "a"}},
             {"heal": "a"},
             {**cmd, "background": False},
+            {**cmd, "rc": [0, 105]},
             {"fault": {**self.PAUSE, "name": "c"}},
             {"fault": {"id": "delay", "node": "node1", "ms": 5}},  # netem and a pause on one node
             {"wait": "log", "node": "node2", "daemon": "pacemakerd", "text": "x", "timeout": 1},
@@ -697,6 +700,125 @@ class ChecksTest(unittest.TestCase):
             f"n3: 2 lines of pacemaker-controld name no call, the first: {'y' * 200!r}"]))
         self.assertEqual(checks.cib_replace_split([{"src": "n3/pacemaker-based", "type": "log"}]),
                          (False, ["n3: 1 lines of pacemaker-based name no call, the first: ''"]))
+
+    QUERY = ("cibadmin", "-Q", "-l", "-A", "//x")
+    CREATE = ("cibadmin", "--create", "--scope", "status", "--xml-text", "<x/>")
+
+    @staticmethod
+    def commands(*cmds: tuple[Any, ...]) -> list[dict[str, Any]]:
+        """The driver's events of commands (node, argv, rc, stdout[, start, end]); by default the
+        k-th runs from 10k to 10k + 5."""
+        evs: list[dict[str, Any]] = []
+        for k, (node, argv, rc, out, *when) in enumerate(cmds):
+            start, end = when or (10 * k, 10 * k + 5)
+            common = {"src": "driver", "op_id": k, "node": node}
+            evs.append({**common, "type": "op-start", "t": start, "argv": list(argv)})
+            evs.append({**common, "type": "op-end", "t": end, "rc": rc, "stdout": out})
+        return evs
+
+    def failed_create(self, *cmds: tuple[Any, ...]) -> tuple[bool, list[str]]:
+        return checks.cib_failed_create(self.commands(*cmds))
+
+    def test_cib_failed_create(self) -> None:
+        q, c = self.QUERY, self.CREATE
+        none, found = ("n2", q, 105, ""), ("n2", q, 0, "<x/>\n")
+        create = ("n1", c, 108, "")
+        problem = ("n2: cibadmin --create --scope status --xml-text <x/> on n1 failed with 108, but "
+                   "cibadmin -Q -l -A //x changed: exit 105 '' before, exit 0 '<x/>' after")
+        self.assertEqual(self.failed_create(none, create, found), (False, [problem]))
+        self.assertEqual(self.failed_create(none, create, none), (True, []))
+        self.assertEqual(self.failed_create(found, create, found), (True, []))
+        # what was there may also go or change; long outputs are cut
+        self.assertFalse(self.failed_create(found, create, none)[0])
+        long = self.failed_create(("n2", q, 0, "a" * 300), create, ("n2", q, 0, "b" * 300))[1]
+        self.assertEqual(long, [problem.split("exit 105")[0]
+                                + f"exit 0 '{'a' * 200}' before, exit 0 '{'b' * 200}' after"])
+        # the long and the short spelling
+        self.assertFalse(self.failed_create(
+            ("n2", ("cibadmin", "--query", "--xpath", "//x"), 105, ""), ("n1", ("cibadmin", "-C"), 108, ""),
+            ("n2", ("cibadmin", "--query", "--xpath", "//x"), 0, "<x/>"))[0])
+        # other events do not count, nor does the order of the list
+        evs = self.commands(none, create, found)
+        noise: list[dict[str, Any]] = [{"src": "n1/pacemaker-based", "type": "op-start"},
+                                       {"src": "driver", "type": "power", "t": 1}]
+        self.assertFalse(checks.cib_failed_create([*noise, *reversed(evs)])[0])
+
+    def test_cib_failed_create_judges_only_what_it_can(self) -> None:
+        q, c = self.QUERY, self.CREATE
+        none, found = ("n2", q, 105, ""), ("n2", q, 0, "<x/>")
+        create, other = ("n1", c, 108, ""), ("n1", ("crm_attribute", "-n", "a"), 0, "")
+        shallow = ("n1", ("cibadmin", "-Q", "-l", "-n"), 0, "<cib/>")
+        not_judged: dict[str, list[tuple[Any, ...]]] = {
+            "a create that succeeded": [none, ("n1", c, 0, ""), found],
+            "a create without an end": [none, ("n1", c, None, ""), found],
+            "a create whose daemon went": [none, ("n1", c, 71, ""), found],
+            "a create that lost its connection": [none, ("n1", c, 102, ""), found],
+            "a create that gave up waiting": [none, ("n1", c, 124, ""), found],
+            "a command that gave up waiting before": [("n1", other[1], 124, ""), none, create, found],
+            "another failed change": [none, ("n1", ("cibadmin", "--modify"), 108, ""), found],
+            "another program": [none, ("n1", ("x", "--create"), 108, ""), found],
+            "no query before": [create, found],
+            "no query after": [none, create],
+            "a query on another node": [none, create, ("n3", q, 0, "<x/>")],
+            "another query": [none, create, ("n2", (*q[:-1], "//y"), 0, "<x/>")],
+            "a query not by XPath": [("n1", shallow[1], 0, "<cib a='1'/>"), create, shallow],
+            "a query that failed before": [("n2", q, 1, ""), create, found],
+            "a query that failed after": [none, create, ("n2", q, 1, "")],
+            "a query without an end": [none, create, ("n2", q, None, "")],
+            "a command after the query before": [none, other, create, found],
+            "a command before the query after": [none, create, other, found],
+            "a command that ran during the query before":
+                [("n1", other[1], 0, "", 0, 12), ("n2", q, 105, "", 11, 13),
+                 (*create, 20, 25), (*found, 30, 35)],
+            "a command without an end before": [("n1", other[1], None, ""), none, create, found],
+            "a command that began during the query after":
+                [(*none, 0, 5), (*create, 10, 15), (*found, 20, 30), (*other, 25, 35)],
+            "a query that ran into the create": [(*none, 0, 11), (*create, 10, 15), (*found, 20, 25)],
+            "a query that began during the create": [(*none, 0, 5), (*create, 10, 15), (*found, 12, 20)],
+            "an earlier command that outlasts the create":
+                [("n1", other[1], 0, "", 0, 40), (*none, 5, 8), (*create, 10, 15), (*found, 20, 25)],
+        }
+        for why, cmds in not_judged.items():
+            with self.subTest(why):
+                self.assertEqual(self.failed_create(*cmds), (True, []))
+        # the commands around do not stop the judging; other queries in between do not either
+        self.assertFalse(self.failed_create(other, none, shallow, create, shallow, found, other)[0])
+        # the last query before and the last one after are compared
+        self.assertTrue(self.failed_create(none, found, create, found)[0])
+        self.assertTrue(self.failed_create(none, create, found, none)[0])
+        # every create is judged by the queries around it, and one query may serve two
+        ok, d = self.failed_create(none, create, found, create, none, create, none)
+        self.assertEqual((ok, len(d)), (False, 2))
+        # an earlier command that ended is no obstacle, even if a shorter one came after it
+        self.assertFalse(self.failed_create(
+            ("n1", other[1], 0, "", 0, 9), ("n1", other[1], 0, "", 2, 4), (*none, 10, 12),
+            (*create, 20, 25), (*found, 30, 35))[0])
+        self.assertTrue(self.failed_create(
+            ("n1", other[1], 0, "", 0, 11), ("n1", other[1], 0, "", 2, 4), (*none, 10, 12),
+            (*create, 20, 25), (*found, 30, 35))[0])
+        # at most 50 problems
+        ok, d = self.failed_create(none, *(create, found, create, none) * 30)
+        self.assertEqual((ok, len(d)), (False, 50))
+
+    def test_the_scenario_cib_failed_create_is_judged(self) -> None:
+        """Every create of the scenario is judged on every node: what it could leave behind is
+        found by the queries the steps make."""
+        steps = [s for s in workload.load("cib-failed-create")["steps"] if "command" in s]
+        creates = [i for i, s in enumerate(steps) if "--create" in s["command"]]
+        self.assertEqual(len(creates), 3)
+        first = ("tb-twice", "tb-first", "tb-location")  # the first object of each create
+        for left in ((), first[:2], first):
+            cmds: list[tuple[Any, ...]] = []
+            for i, s in enumerate(steps):
+                xpath = s["command"][-1] if "-A" in s["command"] else ""
+                there = any(f"'{o}'" in xpath and i > at for o, at in zip(first, creates, strict=True)
+                            if o in left)
+                allowed = workload.allowed_statuses(s)
+                rc = 0 if there else allowed[-1]
+                self.assertIn(rc, allowed)
+                cmds.append((s["node"], s["command"], rc, "<x/>" if there else ""))
+            ok, d = self.failed_create(*cmds)
+            self.assertEqual((ok, len(d)), (not left, 3 * len(left)))
 
     def test_attrd_converge(self) -> None:
         snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}
@@ -1385,6 +1507,9 @@ class StepsTest(unittest.TestCase):
         with self.assertRaisesRegex(lab.LabError, "step 0: crm_attribute .* exited with 1, not 0"):
             self.run_steps([ScenarioTest.STEPS[2]])
         self.run_steps([{**ScenarioTest.STEPS[2], "rc": 1}])
+        self.run_steps([{**ScenarioTest.STEPS[2], "rc": [0, 1]}])
+        with self.assertRaisesRegex(lab.LabError, "exited with 1, not 0 or 2"):
+            self.run_steps([{**ScenarioTest.STEPS[2], "rc": [0, 2]}])
 
     def test_settled_that_times_out_ends_the_run(self) -> None:
         with mock.patch.object(tbrun, "wait_settled", lambda *_: False), \

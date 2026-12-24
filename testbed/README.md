@@ -139,9 +139,9 @@ boots a fenced node again 5 s after the fencing, whatever the steps do).
 The forms are in `workload.py`:
 
 - `command`: runs a command on a node. An exit status other than the step's `rc` (0 by
-  default) is an error of the run. With `background`, the command is started and the next
-  step follows at once; a later `wait` for it (`command`, with `of` the command's step)
-  checks its exit status.
+  default; a list allows several) is an error of the run. With `background`, the command is
+  started and the next step follows at once; a later `wait` for it (`command`, with `of` the
+  command's step) checks its exit status.
 - `fault`: injects a fault, written as the planned faults are, with an optional `name`. A
   `delay` with a `daemon`, a `point` and candidate `nodes` (instead of a `node`) stops the
   daemon of whichever of those nodes first reaches the point (next section).
@@ -250,6 +250,18 @@ The run is expected to fail `cib-replace-split`. It can also fail `cib-agree`, n
 when node1 is the DC after the merge (F-0010: the DC's ping does not repair a DC that is
 behind its peers) and no later sync repairs it; which node wins the election, the steps
 cannot set. A node1 that is not the DC is repaired by the DC's next ping.
+
+`cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
+without faults: three creates of two objects each, which fail because the second object exists
+already.
+1. Two new objects of the `status` section have the same id.
+2. The second object of the `status` section is node1's state, which the section has.
+3. For comparison, two new constraints have the same id.
+
+Every node is asked for the first object before each create and, once the cluster has
+settled, after it. The run is expected to fail `cib-failed-create` on every node for the first
+two and not for the third. The version of node1's CIB is queried around each create as well,
+for the reader of the trace: no check judges it, since other updates may raise it.
 
 `attrd-rejoin-restart` and `attrd-rejoin-fenced` are such scenarios, written to reproduce
 `findings/F-0003.md`. In each, the other nodes hold a reboot-lifetime value for node1 that
@@ -387,6 +399,18 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
     restarting) while the sender sends one of the same version again counts them apart from
     the others, and a ping's replacement of the same sender and version as a sync to all is
     counted with it.
+- **`cib-failed-create`:** a `cibadmin --create` that failed left nothing behind (finding
+  F-0017): a query by XPath (`cibadmin -Q -A`) gives the same after it as before it.
+  - It is judged only where the driver made the same query on the same node before and after
+    the create, with no command in between that is not a query of the CIB. So it says
+    something only of scenarios written for it, such as `cib-failed-create`.
+  - It cannot tell who changed the CIB: the queries must select only what the scenario's own
+    commands write. They must match little, too: the trace keeps the last 2000 characters
+    of an output.
+  - A create that lost its connection or gave up waiting for the answer is not judged, since
+    it may still be carried out.
+  - That a failed change has no effect is this project's expectation, which the sections
+    other than `status` meet. Pacemaker's documentation is not known to promise it.
 - **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
   applies an update of its own. The attribute manager logs each value it applies with the
   node the update came from, then answers the waiting client, then `Processed <operation>

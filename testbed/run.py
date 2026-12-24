@@ -269,9 +269,10 @@ def run_steps(lab: Lab, rec: trace.Recorder, inj: Injector, steps: list[dict[str
     sizes = previous = log_sizes(lab)
 
     def ended(i: int, cmd: dict[str, Any], rc: int | None) -> None:
-        if rc != cmd.get("rc", 0):
+        allowed = workload.allowed_statuses(cmd)
+        if rc not in allowed:
             raise LabError(f"step {i}: {' '.join(cmd['command'])} on {cmd['node']} "
-                           f"exited with {rc}, not {cmd.get('rc', 0)}")
+                           f"exited with {rc}, not {' or '.join(map(str, allowed))}")
 
     try:
         for i, step in enumerate(steps):

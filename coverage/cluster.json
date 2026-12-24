@@ -105,6 +105,19 @@
       }
     },
     {
+      "id": "cluster/cib-failed-create",
+      "kind": "testbed",
+      "description": "A create of several objects that fails because one of them exists already leaves none of them in the CIB of any node, in the status section as in the constraints section (testbed/scenarios/cib-failed-create.json: three nodes, no faults)",
+      "upstream": [
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_create"},
+        {"path": "lib/cib/cib_utils.c", "function": "should_copy_cib"},
+        {"path": "lib/cib/cib_utils.c", "function": "cib_perform_op"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/attrd-rejoin-hang",
       "kind": "testbed",
       "description": "A node rejoins after a hang, without a restart, while its peers hold a reboot-lifetime value for it that it does not have; whether the values agree again depends on the writer election after the merge (testbed/scenarios/attrd-rejoin-hang.json: hung and thawed, fencing disabled)",

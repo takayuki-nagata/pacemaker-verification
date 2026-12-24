@@ -1,0 +1,42 @@
+{
+  "name": "cib-failed-create",
+  "description": "Three creates of several objects, without faults, each of which fails because an object it adds exists already (File exists): two new objects of the status section with the same id, a new object of the status section followed by one that the section has, and, for comparison, two new constraints with the same id. Every node is asked for the first object before the create and after it. Finding F-0017 expects the first object of the two creates in the status section to stay, and nothing of the one in the constraints section",
+  "target": "cluster/cib-failed-create",
+  "nodes": 3,
+  "attributes": [
+    "a1"
+  ],
+  "steps": [
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node1", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node2", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node3", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"command": ["cibadmin", "--create", "--scope", "status", "--xml-text", "<status><node_state id=\"tb-twice\"/><node_state id=\"tb-twice\"/></status>"], "node": "node1", "rc": 108},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node1", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node2", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-twice']"], "node": "node3", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node1", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node2", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node3", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"command": ["cibadmin", "--create", "--scope", "status", "--xml-text", "<status><node_state id=\"tb-first\"/><node_state id=\"1\"/></status>"], "node": "node1", "rc": 108},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node1", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node2", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@id='tb-first']"], "node": "node3", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node1", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node2", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node3", "rc": 105},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"command": ["cibadmin", "--create", "--scope", "constraints", "--xml-text", "<constraints><rsc_location id=\"tb-location\" rsc=\"p1\" node=\"node1\" score=\"0\"/><rsc_location id=\"tb-location\" rsc=\"p1\" node=\"node1\" score=\"0\"/></constraints>"], "node": "node1", "rc": 108},
+    {"command": ["cibadmin", "-Q", "-l", "-n"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node1", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node2", "rc": [0, 105]},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//rsc_location[@id='tb-location']"], "node": "node3", "rc": [0, 105]}
+  ],
+  "quiesce_timeout": 180
+}

@@ -16,7 +16,8 @@ step after the other (testbed/run.py run_steps), for a reproduction that should 
 on timing. A step is one of:
 
     {"command": [argv...], "node": N, "rc": 0}  run a command on node N; another exit
-                                                 status ends the run with an error
+                                                 status ends the run with an error ("rc"
+                                                 may be a list of the statuses allowed)
     {"command": ..., "background": true}         start it and go on; a later wait of kind
                                                  "command" waits for it and checks "rc"
     {"fault": {"id": ..., ...}}                  inject a fault, given as fault_instance
@@ -147,6 +148,12 @@ def fault_fields(f: dict[str, Any]) -> set[str]:
     return FAULT_FIELDS[f["id"]]
 
 
+def allowed_statuses(step: dict[str, Any]) -> list[Any]:
+    """The exit statuses a command step may end with: its `rc`, one or a list (0 by default)."""
+    rc = step.get("rc", 0)
+    return rc if isinstance(rc, list) else [rc]
+
+
 def check_steps(s: dict[str, Any], name: str) -> None:
     """Refuses steps a run could not carry out as written (see the module's docstring)."""
     if s.get("ops") or s.get("faults"):
@@ -179,8 +186,8 @@ def check_steps(s: dict[str, Any], name: str) -> None:
             if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
                 bad(i, "'command' must be a non-empty list of strings")
             node(i, step.get("node"))
-            if not isinstance(step.get("rc", 0), int):
-                bad(i, "'rc' must be an integer")
+            if not allowed_statuses(step) or not all(isinstance(rc, int) for rc in allowed_statuses(step)):
+                bad(i, "'rc' must be an integer or a non-empty list of integers")
             if not isinstance(step.get("background", False), bool):
                 bad(i, "'background' must be true or false")
             if step.get("background"):

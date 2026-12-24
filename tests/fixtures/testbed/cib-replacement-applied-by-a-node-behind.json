@@ -290,6 +290,7 @@
   "single-dc": true,
   "cib-agree": true,
   "cib-replace-split": false,
+  "cib-failed-create": true,
   "attrd-converge": true,
   "wait-local": true,
   "wait-cluster-stable": true,

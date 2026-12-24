@@ -23,6 +23,13 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     another rejected because its own CIB was newer: the one that applied it
                     lost updates the other kept (finding F-0010). Read from the CIB
                     managers' logs, in the order of each node's file
+    cib-failed-create
+                    a `cibadmin --create` that failed left nothing behind: a query by XPath
+                    gives the same after it as before it (finding F-0017). Judged only where
+                    the driver made the same query on the same node before and after, with no
+                    other command than queries of the CIB in between. That a failed change has
+                    no effect is this project's expectation (it holds for the sections other
+                    than status), not something Pacemaker's documentation is known to promise
     attrd-converge  at the end every node gives the same value of every attribute used
     wait-local      a client of attrd_updater --wait=local is answered only while its node
                     applies an update of its own, never one that came from another node:
@@ -339,6 +346,93 @@ def cib_replace_split(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     return not found, found[:50]
 
 
+class Command(NamedTuple):
+    """A command of the driver: `end` is None when it may still have an effect after it."""
+    node: str
+    argv: list[str]
+    start: int
+    end: int | None
+    rc: int | None
+    stdout: str
+
+
+# What a command exits with that lost its connection, or gave up waiting for the answer
+# (CRM_EX_OSERR for ECOMM, when the daemon goes before it answers, CRM_EX_DISCONNECT,
+# CRM_EX_TIMEOUT): its request may still be carried out
+UNANSWERED = (71, 102, 124)
+
+
+def _commands(events: list[dict[str, Any]]) -> list[Command]:
+    """The commands the driver issued, in the order they began."""
+    driver = [ev for ev in events if ev.get("src") == "driver"]
+    ends = {ev["op_id"]: ev for ev in driver if ev.get("type") == "op-end"}
+    out = []
+    for ev in driver:
+        if ev.get("type") == "op-start":
+            end = ends.get(ev["op_id"], {})
+            # one that timed out, here or by itself, may still have its effect
+            done = end.get("rc") not in (None, *UNANSWERED)
+            out.append(Command(ev["node"], ev["argv"], ev["t"], end["t"] if done else None,
+                               end.get("rc"), end.get("stdout", "")))
+    return sorted(out, key=lambda c: c.start)
+
+
+def _cibadmin(c: Command, *options: str) -> bool:
+    """Whether the command is a cibadmin with one of the options, spelled as given."""
+    return c.argv[0] == "cibadmin" and any(o in c.argv for o in options)
+
+
+FOUND, NO_SUCH = 0, 105  # what a query of cibadmin exits with (CRM_EX_OK, CRM_EX_NOSUCH)
+
+
+def _queries(commands: list[Command]) -> dict[tuple[str, tuple[str, ...]], Command]:
+    """The queries by XPath that were answered (that something matches, or that nothing does),
+    by node and command line; the last of each."""
+    return {(c.node, tuple(c.argv)): c for c in commands
+            if _cibadmin(c, "-A", "--xpath") and c.rc in (FOUND, NO_SUCH)}
+
+
+def cib_failed_create(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Failed `cibadmin --create` commands after which a query by XPath gives something else
+    than before.
+
+    The commands are split by those that are not queries of the CIB. For a failed create, the
+    last of each query between the command before it and the create is compared with the last of
+    the same query on the same node between the create and the command after it: exit status
+    (matches or none) and output. Not judged: a query that overlaps a command that is not a query,
+    or follows one without a normal end (it may take effect at any time), one that failed
+    otherwise, and one without its counterpart.
+
+    What else changes the CIB is not told apart: the query must select only what the test
+    bed's own commands write. A peer processes the create a little later than the node that
+    answers the client, so a query on a peer must leave it time (a wait for the cluster to
+    settle does). The trace keeps the last 2000 characters of an output, so a difference before
+    them is not seen: the query must match little."""
+    commands, found = _commands(events), []
+    others = [i for i, c in enumerate(commands) if not _cibadmin(c, "-Q", "--query")]
+    busy = float("-inf")  # until when the commands before the create that are not queries ran
+    for k, i in enumerate(others):
+        create = commands[i]
+        first = others[k - 1] + 1 if k else 0
+        last = others[k + 1] if k + 1 < len(others) else len(commands)
+        free, busy = busy, max(busy, float("inf") if create.end is None else create.end)
+        if create.end is None or create.rc == 0 or not _cibadmin(create, "-C", "--create"):
+            continue
+        until = commands[last].start if last < len(commands) else float("inf")
+        before = _queries([q for q in commands[first:i]
+                           if q.start > free and q.end is not None and q.end < create.start])
+        after = _queries([q for q in commands[i + 1:last]
+                          if q.start > busy and q.end is not None and q.end < until])
+        for key, was in sorted(before.items()):
+            now = after.get(key)
+            if now is not None and (was.rc, was.stdout) != (now.rc, now.stdout):
+                found.append(f"{was.node}: {' '.join(create.argv)} on {create.node} failed with "
+                             f"{create.rc}, but {' '.join(was.argv)} changed: exit {was.rc} "
+                             f"{was.stdout.strip()[:200]!r} before, exit {now.rc} "
+                             f"{now.stdout.strip()[:200]!r} after")
+    return not found, found[:50]
+
+
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Clients waiting for the local sync point answered while their node applied an update
     from another node. The attribute manager logs each value it applies (`Setting ...` or,
@@ -572,6 +666,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
         results[name] = {"ok": ok, "details": d}
     ok, d = cib_replace_split(events)
     results["cib-replace-split"] = {"ok": ok, "details": d}
+    ok, d = cib_failed_create(events)
+    results["cib-failed-create"] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
     ok, d = wait_cluster(events)
