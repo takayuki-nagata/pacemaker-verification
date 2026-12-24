@@ -848,7 +848,7 @@ again; two also had a client answered before a peer rebooted after fencing had t
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098`, `C-0099` in
+`C-0098`, `C-0099`, `C-0100` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1012,6 +1012,21 @@ point of code:
   node1, so `cib-agree` passed.
   <!-- inv {"C-0080": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
+Campaign `C-0100` (commit `5bad471`, same image) is the external checks of 10 runs of
+`cib-transaction-invalid`, which reproduces `findings/F-0015.md` by committing a CIB
+transaction whose intermediate result fails schema validation (a libcib client on node1
+creates a schema-invalid resource inside the transaction):
+
+- `cib-transaction-invalid`: all 10 failed, each at least `crash` and `bad-news` (F-0015).
+  In every run the commit made `pacemaker-based` hit the fatal assertion at
+  `based_callbacks.c:1539` and abort on all three nodes; pacemakerd respawned it on all
+  three in 9 runs, but in seed 8 node2 lost its cluster connection and pacemakerd did not
+  respawn node2's `pacemaker-based` (nor `pacemaker-attrd`) before the run ended. The other
+  failures, as the cluster did not always recover: `quiesce` (seeds 0, 3, 4, 5, 8),
+  `single-dc` (3, 8), `cib-agree` (8), and `exclusive` (8: with fencing disabled, `p1` was
+  judged active on two nodes).
+  <!-- inv {"C-0100": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
 Campaign `C-0098` (commit `8cd9ce9`, same image) is the external checks of the 10 runs of
 `cib-faults` above:
 
@@ -1041,7 +1056,7 @@ Campaign `C-0099` (commit `ba644c6`, same image) is the external checks of the t
   - 2 failed `attrd-converge` (seeds 5913 and 5919; F-0003).
   - 2 failed `wait-local` (seeds 5911 and 5915; F-0004).
 
-The failures were triaged, and every failure in these twenty-seven campaigns is accounted for:
+The failures were triaged, and every failure in these twenty-eight campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1070,6 +1085,9 @@ The failures were triaged, and every failure in these twenty-seven campaigns is 
   - `findings/F-0014.md`: a CIB manager that refuses an older copy leaves marks on its CIB, so
     that its next transaction can take elements for moved and raise `epoch` without a change
     of the configuration.
+  - `findings/F-0015.md`: a CIB transaction one of whose intermediate results fails schema
+    validation makes `pacemaker-based` hit a failing assertion and abort; the commit is
+    broadcast, so every node's CIB manager aborts at once.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -1082,7 +1100,8 @@ F-0010 and F-0012 (`C-0098`, `C-0099`) and F-0014 (`C-0098`), with the scenario 
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails
 on F-0003 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`)
 and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`).
-`cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`). Among the test bed's campaigns, the
+`cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), and `cluster/cib-transaction-invalid`
+on F-0015 (`C-0100`). Among the test bed's campaigns, the
 faults `hang`, `fence-failure` and `agent-failure` have a campaign without failures. `delay`,
 `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
 (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, for
