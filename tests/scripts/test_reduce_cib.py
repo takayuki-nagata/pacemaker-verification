@@ -311,6 +311,24 @@ class Conditions(unittest.TestCase):
         self.assertTrue(req["strict"])
         self.assertEqual(len(req["needs"]), 1)
 
+    def test_a_modification_that_failed_and_changed_deeper_elements_elsewhere(self) -> None:
+        # As crm_attribute does: it may name the nvpair or everything from the node_state on, and
+        # the request needs the node_state, without which either is missing.
+        at = "/cib/status/node_state[@id='2']/transient_attributes[@id='2']"
+        for line in (f"+  {at}/nvpair[@id='y']:  @value=1", f"++ {at}:  <nvpair id=\"y\"/>"):
+            ev = Events().nodes("node1", "node2").started("node1", "node2")
+            for i, (change, rc) in enumerate((
+                    ("++ /cib/status:  <node_state id=\"2\"/>", 0), (line, -6))):
+                t = 100 + 10 * i
+                ev.forward("node1", "cib_modify", f"crm_attribute/{i}", t)
+                ev.patch("node1", t + 1, change)
+                ev.done("node1", "cib_modify", f"node1/crm_attribute/{i}", f"0.1.{i + 1}", t + 1)
+                ev.done("node2", "cib_modify", f"node1/crm_attribute/{i}", "0.1.0", t + 2, rc=rc)
+            with self.subTest(line=line):
+                created, failed = ev.trace()["requests"]
+                self.assertTrue(failed["strict"])
+                self.assertEqual(failed["needs"], [created["changes"][0]])
+
     def test_a_modification_that_failed_everywhere(self) -> None:
         for section, of in (("status", "status"), ("nodes", "configuration")):
             for hosts in (("node1",), ("node1", "node2")):
@@ -334,9 +352,7 @@ class Conditions(unittest.TestCase):
                 ("+  /cib/status/node_state[@id='1']:  @a=b",
                  "+  /cib/status/node_state[@id='2']:  @a=b"),
                 ("+  /cib/configuration/nodes/node[@id='2']:  @a=b",),
-                ("+  /cib/status/node_state[@id='2']/x[@id='y']:  @value=1",),
                 ("-- /cib/status/node_state[@id='2']",),
-                ("++ /cib/status/node_state[@id='2']/x[@id='y']:  <z id=\"w\"/>",),
                 ("++ /cib/status:  <node_state id=\"2\"/>",)):
             with self.subTest(lines=lines), \
                     self.assertRaisesRegex(UnsupportedError, "whose missing element"):
@@ -463,6 +479,43 @@ class RepeatedIds(unittest.TestCase):
         self.update(ev, ("node2",), 120, "b")
         tr = ev.trace()
         self.assertEqual([o["request"] for o in tr["sequences"][1] if o["kind"] == "applied"], [1])
+
+    def crashed_origin(self) -> Events:
+        """node1 forwards cibadmin/3 at 990 and crashes, seen by node2 at 1300, and is back at 3500."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_modify", "cibadmin/3", 990)
+        ev.driver("fault", 1000, id="crash-reboot", begun=1000 * MS, node="node1", disk="keep")
+        ev.group("node2", 1300, ["node2"], left={"node1": " via cluster exit"})
+        ev.driver("heal", 3000, id="crash-reboot", begun=3000 * MS, node="node1")
+        for h in ("node1", "node2"):
+            ev.group(h, 3500, ["node1", "node2"], joined={"node1": " via cpg_join"})
+        return ev
+
+    def test_a_forwarding_lost_in_a_crash_of_its_origin(self) -> None:
+        ev = self.crashed_origin()
+        ev.forward("node1", "cib_modify", "cibadmin/3", 4000)
+        self.update(ev, ("node1", "node2"), 4001, "b")
+        tr = ev.trace()
+        for j in (0, 1):
+            self.assertEqual([o["request"] for o in tr["sequences"][j] if o["kind"] == "applied"], [1])
+
+    def test_a_forwarding_processed_as_its_origin_crashes(self) -> None:
+        # after the driver began the crash: by node2, or by node1 itself before it stopped
+        for j, host in enumerate(("node1", "node2")):
+            ev = Events().nodes("node1", "node2").started("node1", "node2")
+            ev.forward("node1", "cib_modify", "cibadmin/3", 990)
+            ev.driver("fault", 1000, id="crash-reboot", begun=1000 * MS, node="node1", disk="keep")
+            self.update(ev, (host,), 1002, "a")
+            ev.group("node2", 1300, ["node2"], left={"node1": " via cluster exit"})
+            with self.subTest(host=host):
+                self.assertEqual([o["request"] for o in ev.trace()["sequences"][j]
+                                  if o["kind"] == "applied"], [0])
+
+    def test_a_forwarding_does_not_survive_a_crash_of_its_origin(self) -> None:
+        ev = self.crashed_origin()
+        self.update(ev, ("node1",), 4001, "a")
+        with self.assertRaisesRegex(UnsupportedError, "at 4001 ms, which no forwarding explains"):
+            ev.trace()
 
     def test_not_clear_which(self) -> None:
         # the origin did not process them (no content to go by), and node2 processed one

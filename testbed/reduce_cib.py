@@ -33,7 +33,8 @@ is not unique: a client's call IDs start again in every process, and the daemons
 reboot. A node processes the requests of one origin in the order the origin forwarded them
 (corosync's total order), but not all of them: not those forwarded while the two did not see
 each other in the group. So a node's processings of an ID are matched to its forwardings in
-order: the origin's own, each to the first forwarding before it of its operation; another
+order: the origin's own, each to the first forwarding before it of its operation that the
+origin made since it last booted (what it had sent and not received is lost); another
 node's, each to a forwarding before it of its operation that it could have received: made
 while the node was not down; the node had the origin in its view at the processing and logged
 no view without it from the forwarding on (a member gets the messages of a configuration
@@ -63,11 +64,15 @@ have it:
 - a `cib_modify` that failed on a node with "No such device or address" (rc=-6): the element of
   its section that the other nodes changed something in (`/cib/status/node_state[@id='2']`) was
   missing there, and the request is `strict`. The log does not show what the request named: it
-  may be an element deeper in the section, unless the others changed an attribute of that element
-  itself or created a child of it, for which it has to be in the request. When they did
-  neither, changed several elements of the section or created that element, the run is not
-  supported. A request that failed on every node that processed it, as one of a node alone in
-  its part of a partition may, needs an element that no request creates: it changes no CIB,
+  may be an element deeper in the section, as when `crm_attribute` changes an attribute that it
+  found (its nvpair alone; else everything from the `node_state` on). Without the element of the
+  section the deeper one is missing too, so on a node that failed, a request that fails in the
+  model had to fail; where only the deeper one is missing there, the model makes the change, and
+  the trace is not accepted. Of a node that made the change nothing checks that the deeper element
+  was there, as nothing does for a request that failed on no node.
+  When the others changed several elements of the section, or created or removed that element,
+  the run is not supported. A request that failed on every node that processed it, as one of a
+  node alone in its part of a partition may, needs an element that no request creates: it changes no CIB,
   as the log says, and nothing checks that it had to fail;
 - a `cib_delete` by an XPath with one condition `//TAG[@ATTR='VALUE']/...`: the element TAG that
   the other nodes removed something in must have that attribute with that value. When there are
@@ -361,9 +366,7 @@ class Request:
             root = "/cib/status/" if self.section == "status" else f"/cib/configuration/{self.section}/"
             tops = {root + path[len(root):].split("/", 1)[0] for path, _, _ in changes
                     if path.startswith(root)}
-            own = {attr for path, attr, _ in changes if path in tops}
-            child = any(attr == "" and path.rpartition("/")[0] in tops for path, attr, _ in changes)
-            if len(tops) != 1 or not (own or child) or own & {"", "*"}:
+            if len(tops) != 1 or any(path in tops and attr in ("", "*") for path, attr, _ in changes):
                 raise UnsupportedError(f"a failed {self.op} of section {self.section}, whose missing "
                                        "element the other nodes do not show")
             return [(tops.pop(), "", "")]
@@ -918,7 +921,7 @@ def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, 
             reboots: dict[str, list[tuple[int, int]]]) -> None:
     """Which forwarding of request ID `base` each node's processing of it was, recorded in the
     request and the node's `applied` observation. The origin processes its own forwardings in
-    the order it made them (unless it crashed first); another node, those it received
+    the order it made them, and none of them after its next boot; another node, those it received
     (`received`), not made while it was down, of those the origin sent to it: that the origin
     processed in a view with the node (`held`) and did the same with, or else made while it saw
     the node in the group (`saw`)."""
@@ -928,12 +931,16 @@ def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, 
     def by_origin(i: int, pr: Processing) -> bool:
         return requests[fws[i]].op == pr.op
 
+    def own(i: int, pr: Processing) -> bool:
+        return by_origin(i, pr) and not any(at[fws[i]] <= boot <= pr.t
+                                            for _, boot in reboots.get(origin, []))
+
     for r in sorted(readers, key=lambda r: r.name != origin):
         procs = r.procs.get(base)
         if not procs:
             continue
         if r.name == origin:
-            rids = assign(r.name, base, procs, fws, at, by_origin)
+            rids = assign(r.name, base, procs, fws, at, own)
             mine = {fws.index(rid): pr for rid, pr in zip(rids, procs, strict=True)}
         else:
             def got(i: int, pr: Processing, n: str = r.name,
@@ -1027,7 +1034,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                 r.at = ev["seq"]
                 r.line(t, line)
     # Which forwarding each processing was. The origin processes its own forwardings in the
-    # order it made them (unless it crashed first); another node, those it received, which
+    # order it made them (none after its next boot); another node, those it received, which
     # did what the origin's did, while it saw the origin in the group.
     seen = views(logs, changes, faults.down_at)
     for base in sorted({b for r in readers.values() for b in r.procs}):

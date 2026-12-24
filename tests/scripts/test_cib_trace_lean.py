@@ -128,6 +128,20 @@ class ValidateCib(unittest.TestCase):
             with self.subTest(needs=needs, strict=strict, altered=True):
                 self.assertEqual(json.loads(validate(trace).stdout)["result"], "rejected")
 
+    def test_needs_an_element_that_is_there(self) -> None:
+        # A strict request whose needed element an earlier one created cannot have failed.
+        key, other = ({"section": "status", "id": i} for i in (0, 1))
+        for kind, version, verdict in (("applied", "0.0.2", "accepted"),
+                                       ("failed", "0.0.1", "rejected")):
+            trace = one_node()
+            trace["requests"].append({"op": "patch", "changes": [{"key": other, "value": 2}],
+                                      "needs": [{"key": key, "value": 1}], "strict": True})
+            trace["sequences"][0] += [
+                {"t": 7, "kind": "forwarded", "request": 1},
+                {"t": 8, "kind": kind, "from": 0, "request": 1, "version": version}]
+            with self.subTest(kind=kind):
+                self.assertEqual(json.loads(validate(trace).stdout)["result"], verdict)
+
     def test_bad_traces(self) -> None:
         cases: list[tuple[object, str]] = [
             ("[]", "the trace must be a JSON object"),
