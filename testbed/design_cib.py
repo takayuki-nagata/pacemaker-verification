@@ -50,7 +50,7 @@ import argparse
 import json
 import sys
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -109,10 +109,10 @@ def version(f: dict[str, str], prefix: str = "") -> Version:
 class Report:
     """What the checks found, by property."""
 
-    def __init__(self) -> None:
-        self.judged = dict.fromkeys(PROPERTIES, 0)
-        self.open = dict.fromkeys(PROPERTIES, 0)
-        self.violations: dict[str, list[str]] = {p: [] for p in PROPERTIES}
+    def __init__(self, properties: tuple[str, ...] = PROPERTIES) -> None:
+        self.judged = dict.fromkeys(properties, 0)
+        self.open = dict.fromkeys(properties, 0)
+        self.violations: dict[str, list[str]] = {p: [] for p in properties}
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
         self.judged[prop] += 1
@@ -120,14 +120,14 @@ class Report:
             self.violations[prop].append(f"{where}: {what}")
 
     def add(self, other: Report) -> None:
-        for p in PROPERTIES:
+        for p in self.judged:
             self.judged[p] += other.judged[p]
             self.open[p] += other.open[p]
             self.violations[p] += other.violations[p]
 
     def to_json(self) -> dict[str, Any]:
         return {p: {"judged": self.judged[p], "open": self.open[p],
-                    "violations": self.violations[p]} for p in PROPERTIES}
+                    "violations": self.violations[p]} for p in self.judged}
 
 
 class Manager:
@@ -358,12 +358,14 @@ def check_run(run_dir: Path) -> Report:
     return check(read_jsonl(run_dir / "events.jsonl"), run_dir.name)
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Check runs against the design properties of the CIB.")
+def run_checks(description: str, check_run: Callable[[Path], Report], properties: tuple[str, ...],
+               argv: list[str] | None) -> int:
+    """The command line of a check of runs: prints the sum of their reports."""
+    ap = argparse.ArgumentParser(description=description)
     ap.add_argument("runs", nargs="+", type=Path, metavar="RUN_DIR")
     ap.add_argument("--jobs", type=int, default=1, help="runs to check at the same time")
     args = ap.parse_args(argv)
-    total = Report()
+    total = Report(properties)
     if args.jobs > 1:
         with ProcessPoolExecutor(args.jobs) as pool:
             for report in pool.map(check_run, args.runs):
@@ -373,6 +375,10 @@ def main(argv: list[str] | None = None) -> int:
             total.add(check_run(run))
     print(json.dumps(total.to_json(), indent=2))
     return 1 if any(total.violations.values()) else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_checks("Check runs against the design properties of the CIB.", check_run, PROPERTIES, argv)
 
 
 if __name__ == "__main__":

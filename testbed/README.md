@@ -573,6 +573,8 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
+- `expect_cib.py`: the same for two of the expected properties of the CIB ("Expected properties"
+  there).
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `clients/`: client helpers a scenario step builds and runs on a node (see "How a node is
   built"); `cib-txn-invalid.c` and its build script reproduce finding F-0015.

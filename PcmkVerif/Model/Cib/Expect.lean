@@ -18,8 +18,9 @@ Pacemaker violates one is therefore an observation, and no proof of a bug. They 
 
 Each says what harm its violation does, and under which faults it is expected. The properties are
 the definitions with the prefix `expect`. Like the design properties they do not import the model of
-the copies: `PcmkVerif.Proofs.CibExpect` relates the two, and `PcmkVerif.Model.Cib.Properties`
-decides two of them for explorations ("Expected properties" in `docs/METHODOLOGY.md`).
+the copies: `PcmkVerif.Proofs.CibExpect` relates the two, `PcmkVerif.Model.Cib.Properties` decides
+two of them for explorations, and `testbed/expect_cib.py` looks for violations of two of them in
+the logs of the test bed ("Expected properties" in `docs/METHODOLOGY.md`).
 -/
 
 namespace PcmkVerif.Model.Cib.Expect

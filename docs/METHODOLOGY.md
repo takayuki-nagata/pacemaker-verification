@@ -375,13 +375,18 @@ docstring names them); a violation has to be read.
 | Property | Statement, in short | How it is compared |
 |---|---|---|
 | `expectFailureKeeps` | a request that fails changes nothing | a theorem for the requests the model has, which are not all (no `cib_create`); the test bed's check `cib-failed-create` |
-| `expectEpochAsked` | `epoch` rises only for a change of the configuration that the request makes | a theorem, and an example of the model that violates it (after a refused replacement) |
-| `expectNotRolledBack` | a copy of a peer's CIB undoes nothing that both nodes have | to be explored (`not-rolled-back`) |
+| `expectEpochAsked` | `epoch` rises only for a change of the configuration that the request makes | a theorem, and an example of the model that violates it (after a refused replacement); the logs of the test bed |
+| `expectNotRolledBack` | a copy of a peer's CIB undoes nothing that both nodes have | to be explored (`not-rolled-back`); the logs of the test bed |
 | `expectConverges` | once nothing else happens, a few comparisons of digests leave the copies alike | to be explored (`converges`); at the end of a run, the test bed's check `cib-agree` |
 
 The theorems are in `PcmkVerif.Proofs.CibExpect`. They are about the model and are not **proved**
 claims in the sense above, which relate it to the specification. An exploration of these
 properties is an explored claim about an expectation of ours, and is to be named as such.
+
+`testbed/expect_cib.py` looks for violations of two of them in the logs of runs, with no model
+involved. It sees changes, not the elements the statement is about, and tells which change is the
+same on two nodes by its message. Like the checks of the design properties, it is no part of the
+test bed's external checks, no campaign records it, and this document claims no result of it.
 
 The findings about the CIB that violate a statement of either kind:
 
