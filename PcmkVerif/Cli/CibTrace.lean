@@ -19,7 +19,8 @@ and `"strict": true` if it then fails;
 
 with keys `{"section": "status" | "configuration", "id": n}`, a value `null` for a removed
 element, versions as strings `"admin_epoch.epoch.num_updates"`, one sequence per node and then
-the driver's, and each observation an object with `"t"` (milliseconds), `"span"` (optional,
+the driver's (the nodes are numbered from 0 in that order, and a trace with an observation that
+names another node cannot be read), and each observation an object with `"t"` (milliseconds), `"span"` (optional,
 for a fault) and `"kind"`:
 
     forwarded {"request": i}            applied {"from": n, "request": i, "version": V}
@@ -119,6 +120,15 @@ def parseObs (j : Json) : Except String Timed := do
     | k => throw s!"unknown kind {k}"
   pure { t, span, obs }
 
+/-- The nodes an observation names. -/
+def obsNodes {R : Type} : Obs R → List NodeId
+  | .applied n _ _ | .failed n _ _ | .replaced n _ _ | .notApplied n _ _ => [n]
+  | .setDc n | .answered n | .crash n | .boot n => [n]
+  | .offered d n | .finalized d n => [d, n]
+  | .partition g => g.flatten
+  | .merge p => p
+  | .forwarded _ | .wrote _ => []
+
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do
   let nodes ← field j "nodes"
@@ -132,6 +142,8 @@ def parseTrace (j : Json) : Except String Trace := do
     unless (s.zip s.tail).all (fun (a, b) => a.t ≤ b.t) do
       throw "sequences: times must not decrease within a sequence"
   for o in seqs.flatten do
+    for n in obsNodes o.obs do
+      unless n < nodes do throw s!"node {n} is not one of the trace's {nodes} nodes"
     match o.obs with
     | .forwarded i | .applied _ i _ | .failed _ i _ =>
       unless i < requests.length do throw s!"request {i} is not in the trace's requests"

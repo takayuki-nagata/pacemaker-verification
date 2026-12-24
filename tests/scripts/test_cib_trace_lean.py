@@ -178,6 +178,33 @@ class ValidateCib(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout)
                 self.assertIn(message, result.stderr)
 
+    def test_nodes_out_of_range(self) -> None:
+        """A node the trace does not have is a trace that cannot be read, in every place that
+        names one; the last is read."""
+        v = {"version": "0.0.1"}
+        kinds: list[tuple[dict[str, Any], str]] = [
+            ({"kind": "applied", "from": 1, "request": 0, **v}, "from"),
+            ({"kind": "failed", "from": 1, "request": 0, **v}, "from"),
+            ({"kind": "replaced", "from": 1, "old": "0.0.0", "new": "0.0.1"}, "from"),
+            ({"kind": "not-applied", "from": 1, "new": "0.0.0", "old": "0.0.1"}, "from"),
+            ({"kind": "set-dc", "dc": 1}, "dc"), ({"kind": "answered", "dc": 1}, "dc"),
+            ({"kind": "offered", "dc": 1, "member": 0}, "dc"),
+            ({"kind": "offered", "dc": 0, "member": 1}, "member"),
+            ({"kind": "finalized", "dc": 1, "host": 0}, "dc"),
+            ({"kind": "finalized", "dc": 0, "host": 1}, "host"),
+            ({"kind": "crash", "node": 1}, "node"), ({"kind": "boot", "node": 1}, "node"),
+            ({"kind": "partition", "groups": [[0], [1]]}, "groups"),
+            ({"kind": "merge", "part": [0, 1]}, "part"),
+        ]
+        bad_values: dict[str, Any] = {"groups": [[0], [2]], "part": [0, 2]}
+        for good, k in kinds:
+            with self.subTest(kind=good["kind"], key=k):
+                for obs, status in ((good, 0), ({**good, k: bad_values.get(k, 2)}, 2)):
+                    trace = {**one_node(), "nodes": 2, "sequences": [[], [], [{"t": 0, **obs}]]}
+                    result = validate(trace, "--max-configs", "10")
+                    self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn("node 2 is not one of the trace's 2 nodes", result.stderr)
+
     def test_every_kind_is_parsed(self) -> None:
         trace = one_node()
         trace["nodes"] = 2

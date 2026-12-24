@@ -82,10 +82,19 @@ class Validate(unittest.TestCase):
         rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(None, status=2)))
         self.assertEqual(rc, 2)
         self.assertIn("pcmk-model exited with 2: a problem", err)
-        self.assertFalse((d / "validate.out.json").exists() or (d / "validation.json").exists())
-        rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("replay-refused"))))
+        exe = self.fake(None, status=1)  # it ended without an answer
+        rc, _, err = self.main(str(d), "--pcmk-model", str(exe))
         self.assertEqual(rc, 2)
-        self.assertIn("unexpected result replay-refused", err)
+        self.assertIn("pcmk-model exited with 1: a problem", err)
+        self.assertFalse((d / "validate.out.json").exists() or (d / "validation.json").exists())
+        # an answer that does not go with the exit status, or that is not known
+        for result, status in [("replay-refused", 0), ("accepted", 1), ("other", 0)]:
+            with self.subTest(result=result):
+                rc, _, err = self.main(str(d), "--pcmk-model",
+                                       str(self.fake(self.answer(result), status=status)))
+                self.assertEqual(rc, 2)
+                self.assertIn(f"unexpected result {result} with exit status {status}", err)
+                self.assertFalse((d / "validation.json").exists())
         rc, _, err = self.main(str(self.dir), "--pcmk-model", str(self.fake(None)))
         self.assertEqual(rc, 2)
         self.assertIn("no summary.json", err)
@@ -100,6 +109,24 @@ class Validate(unittest.TestCase):
                                    "--target", "a/t")
         self.assertEqual(rc, 2)
         self.assertIn("--campaign: dirty", err)
+
+    def test_replay_refused(self) -> None:
+        # The answer is kept, the runs after it are validated, and no campaign is recorded.
+        runs = [self.run_dir("run-0", 0), self.run_dir("run-1", 1)]
+        path = self.dir / "c.json"
+        exe = self.fake(self.answer("replay-refused"), status=1)
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, out, err = self.main(*map(str, runs), "--pcmk-model", str(exe), "--campaign",
+                                     str(path), "--area", "attrd", "--target", "attrd/t")
+        self.assertEqual(rc, 2)
+        self.assertIn("no campaign", err)
+        self.assertFalse(path.exists())
+        for d in runs:
+            self.assertIn(f"{d.name}: replay-refused (100/147", out)
+            self.assertEqual(json.loads((d / "validate.out.json").read_text()),
+                             self.answer("replay-refused"))
+            self.assertEqual(json.loads((d / "validation.json").read_text())["result"],
+                             "replay-refused")
 
     def test_campaign(self) -> None:
         runs = [self.run_dir("run-0", 0), self.run_dir("run-1", 1)]

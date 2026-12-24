@@ -148,6 +148,44 @@ class Validate(unittest.TestCase):
                 # what was read is printed back as it was
                 self.assertEqual(out["next"][0], {"t": 0, **obs})
 
+    def test_numbers_out_of_range(self) -> None:
+        """A node or an attribute the trace does not have is a trace that cannot be read, in
+        every place that names one; the last of each is read."""
+        value = {"attr": 1, "host": 1, "value": "x"}
+        client = {"kind": "client", "request": 1, **value, "wait": "no", "task": "update",
+                  "delay": None, "writer": True}
+        kinds: list[tuple[dict[str, Any], list[str]]] = [
+            ({"kind": "set", "attr": 1, "host": 1, "old": None, "new": "x"}, ["attr", "host"]),
+            ({"kind": "same", **value}, ["attr", "host"]),
+            ({"kind": "kept", "attr": 1, "host": 1, "mine": "x", "theirs": "y"}, ["attr", "host"]),
+            (client, ["attr", "host"]),
+            ({"kind": "delay", "attr": 1, "delay": 3}, ["attr"]),
+            ({"kind": "query", "attr": 1, "host": 1, "values": []}, ["attr", "host"]),
+            ({"kind": "processed", "task": "update", "peer": 1}, ["peer"]),
+            ({"kind": "peer", "node": 1, "joined": True}, ["node"]),
+            ({"kind": "counted", "peer": 1, "round": 1, "no_vote": True, "result": "recorded"},
+             ["peer"]),
+            ({"kind": "sent", "to": 1, "msg": "update"}, ["to"]),
+            ({"kind": "delivered", "peer": 1, "msg": "update"}, ["peer"]),
+            *(({"kind": k, "peer": 1}, ["peer"]) for k in
+              ("new-writer", "other-writer", "lost-writer", "presumed", "sync-to", "protocol-to")),
+            *(({"kind": k, "node": 1}, ["node"]) for k in ("crash", "daemon-crash", "hang", "resume")),
+        ]
+        cases = [(good, {**good, k: 2}, "attribute 2" if k == "attr" else "node 2")
+                 for good, keys in kinds for k in keys]
+        query = {"kind": "query", "attr": 1, "host": None}
+        cases += [({"kind": "partition", "groups": [[0], [1]]},
+                   {"kind": "partition", "groups": [[0], [2]]}, "node 2"),
+                  ({**query, "values": [[1, "x"]]}, {**query, "values": [[2, "x"]]}, "node 2")]
+        for good, bad, reason in cases:
+            with self.subTest(bad=bad):
+                for obs, status in ((good, 0), (bad, 2)):
+                    trace = {"nodes": 2, "attrs": 1, "protocol": "5",
+                             "sequences": [[{"t": 0, **obs}], [], []]}
+                    result = validate(trace, "--model", "attrd", "--max-configs", "10")
+                    self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(f"{reason} is not one of the trace's", result.stderr)
+
     def test_usage_errors(self) -> None:
         good = one_node()
         bad_seqs = dict(good, sequences=[[]])

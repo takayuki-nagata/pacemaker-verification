@@ -13,22 +13,25 @@ the daemons of the model (`--model`, the attribute managers by default: testbed/
 `trace.json` (`cib-trace.json` for `cib`) in the run's directory, runs `pcmk-model validate
 --model MODEL` on it and writes the verdict as `validation.json` (`cib-validation.json`) there:
 
-    {"model": MODEL, "result": "accepted" | "rejected" | "inconclusive" | "unsupported",
+    {"model": MODEL,
+     "result": "accepted" | "rejected" | "inconclusive" | "unsupported" | "replay-refused",
      "observations": n, "consumed": n, "configs": n, "reason": ...}
 
 (`reason` for an unsupported run, why the reducer does not take it; the whole answer of
-pcmk-model is in `validate.out.json`, `cib-validate.out.json`). The files of the two models
+pcmk-model is in `validate.out.json`, `cib-validate.out.json`). `replay-refused` is a bug of the
+validator: its search found a witness that the replay refused; the answer is kept to look into
+it, and the other runs are still validated. The files of the two models
 are named apart so that a run validated against both keeps both; a validation that ends with
 no verdict or with a run the reducer does not take keeps nothing of an earlier one but what it
 wrote. It prints one
 line per run. Exit status: 0 when every run was accepted, 1 when some run was rejected (and
-none was inconclusive or unsupported), 2 when some run was inconclusive or unsupported, or on
-a usage or setup error.
+every run has a verdict), 2 when some run was inconclusive, unsupported or replay-refused, or
+on a usage or setup error.
 
 `--campaign FILE` writes the validation as a `trace` campaign record (coverage/README.md)
 without an id, for `scripts/inventory add-campaign`, crediting the given targets of the area,
-only when every run was accepted or rejected: an inconclusive or unsupported run is not a
-verdict. The runs must be of one scenario. The commit is the validator's, checked as for
+only when every run was accepted or rejected: an inconclusive, unsupported or replay-refused
+run has no verdict. The runs must be of one scenario. The commit is the validator's, checked as for
 difftest/run.py (HEAD of a clean work tree); the commits the runs were made with are listed
 in `params.testbed_commits`.
 """
@@ -53,7 +56,8 @@ from testbed.trace import read_jsonl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
-VERDICTS = ("accepted", "rejected", "inconclusive")
+# pcmk-model's exit status for each result
+STATUS = {"accepted": 0, "rejected": 0, "inconclusive": 0, "replay-refused": 1}
 # the reducer of each model, with the error it raises for a run it does not take
 REDUCERS: dict[str, tuple[Callable[[list[dict[str, Any]]], dict[str, Any]], type[Exception]]] = {
     "attrd": (reduce_attrd.reduce, reduce_attrd.UnsupportedError),
@@ -70,7 +74,7 @@ def files(model: str) -> tuple[str, str, str]:
 def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd") -> dict[str, Any]:
     """Reduce and validate one run against `model`, writing the trace, pcmk-model's answer and
     the verdict in its directory (`files`); returns the verdict. Raises ValueError when
-    pcmk-model does not give one (a usage error, or the replay refused the witness)."""
+    pcmk-model gives no answer (a usage error, or it was killed) or an unexpected one."""
     reduce, unsupported = REDUCERS[model]
     trace_file, out_file, verdict_file = (run_dir / f for f in files(model))
     for f in (trace_file, out_file, verdict_file):
@@ -84,13 +88,14 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
         done = subprocess.run([str(exe), "validate", "--model", model, "--max-configs",
                                str(max_configs)], input=json.dumps(trace), capture_output=True,
                               text=True, check=False)
-        if done.returncode != 0:
+        if done.returncode not in STATUS.values() or not done.stdout.strip():
             raise ValueError(f"{run_dir}: pcmk-model exited with {done.returncode}: "
                              f"{done.stderr.strip()}")
         out_file.write_text(done.stdout, encoding="utf-8")
         out = json.loads(done.stdout)
-        if out["result"] not in VERDICTS:
-            raise ValueError(f"{run_dir}: unexpected result {out['result']}")
+        if STATUS.get(out["result"]) != done.returncode:
+            raise ValueError(f"{run_dir}: unexpected result {out['result']} with exit status "
+                             f"{done.returncode}")
         verdict = {"model": model, **{k: out[k] for k in ("result", "observations", "consumed",
                                                           "configs")}}
     verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
@@ -179,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{run_dir.name}: {verdict['result']} ({detail})")
         runs.append((summary, verdict))
     results = {v["result"] for _, v in runs}
-    if results & {"inconclusive", "unsupported"}:
+    if results & {"inconclusive", "unsupported", "replay-refused"}:
         if args.campaign:
             print("validate: no campaign: some run has no verdict", file=sys.stderr)
         return 2

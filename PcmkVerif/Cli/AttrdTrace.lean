@@ -14,7 +14,8 @@ it:
      "sequences": [[OBS, ...], ..., [OBS, ...]]}
 
 with one sequence per node (node `i` is the `i`-th of the run's nodes, sorted by name) and
-the driver's last. Attribute 0 is `#attrd-protocol`, and attributes `1..a` the others.
+the driver's last. Attribute 0 is `#attrd-protocol`, and attributes `1..a` the others. A trace
+with an observation that names another node or attribute than these cannot be read.
 Each observation is an object with its time `t` in milliseconds, optionally the `span` of
 milliseconds after `t` within which it happened (for the driver's faults), optionally
 `stopped` (true for a `daemon-crash` that is the manager stopping by itself), and its `kind`:
@@ -205,6 +206,28 @@ def parseObs (j : Json) : Except String Timed := do
     | .error _ => pure false
   pure { t, span, obs := ← parseKind j kind, stopped }
 
+/-- The nodes an observation names. -/
+def obsNodes {V : Type} : Obs V → List NodeId
+  | .set _ h _ _ | .same _ h _ | .kept _ h _ _ | .client _ _ h _ _ _ _ => [h]
+  | .processed _ p | .newWriter p | .otherWriter p | .lostWriter p | .presumed p
+  | .counted p _ _ _ | .delivered p _ => [p]
+  | .syncTo p | .protocolTo p | .sent p _ => p.toList
+  | .peer n _ | .crash n | .daemonCrash n | .hang n | .resume n => [n]
+  | .partition g => g.flatten
+  | .query _ h vs => h.toList ++ vs.map (·.1)
+  | .alert _ _ | .timedOut _ | .gaveUp _ | .won | .electionStarted | .voteStarted _
+  | .waiting _ _ | .electionTimedOut | .delay _ _ | .merge => []
+
+/-- The attribute an observation names. -/
+def obsAttr {V : Type} : Obs V → Option AttrId
+  | .set a _ _ _ | .same a _ _ | .kept a _ _ _ | .client _ a _ _ _ _ _ | .delay a _
+  | .query a _ _ => some a
+  | .processed _ _ | .peer _ _ | .alert _ _ | .timedOut _ | .gaveUp _ | .won | .newWriter _
+  | .otherWriter _ | .lostWriter _ | .electionStarted | .voteStarted _ | .counted _ _ _ _
+  | .waiting _ _ | .electionTimedOut | .presumed _ | .syncTo _ | .protocolTo _ | .crash _
+  | .daemonCrash _ | .hang _ | .resume _ | .partition _ | .merge | .sent _ _
+  | .delivered _ _ => none
+
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do
   let nodes ← field j "nodes"
@@ -216,6 +239,11 @@ def parseTrace (j : Json) : Except String Trace := do
   for s in seqs do
     unless (s.zip s.tail).all (fun (a, b) => a.t ≤ b.t) do
       throw "sequences: times must not decrease within a sequence"
+  for o in seqs.flatten do
+    for n in obsNodes o.obs do
+      unless n < nodes do throw s!"node {n} is not one of the trace's {nodes} nodes"
+    for a in obsAttr o.obs do
+      unless a ≤ attrs do throw s!"attribute {a} is not one of the trace's (0 to {attrs})"
   pure { nodes, attrs, protocol, seqs }
 
 def kindJson : Kind → Json
