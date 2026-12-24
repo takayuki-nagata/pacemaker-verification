@@ -198,16 +198,18 @@ copy still to come is accepted only if it ends within 15 seconds of the last fin
 asked for that node's CIB, which also excuses an earlier copy of that node that never came. The
 search tries first the orderings, copies and offers that fit what the trace shows next and puts
 off what the trace shows comes too early or does not fit (a split, a merge, a start of a node,
-an election) (`Config.rank`, `Config.turn`), which changes only the order of the search. The
-model makes some traces of correct runs rejected: it takes a node's offer with the version at the
-log line of the answer, a little after the node read it (the run is unsupported instead when the
-DC logs the version it got); a copy that takes longer than
-those 15 seconds at the end of a trace is taken for one that never comes; a node that crashes
-between the log line of a write to disk and the write taking effect starts from an older disk
-than the trace's; an update whose element only some nodes have is taken to change it on every
-node, if it is in a transaction or its XPath has a form that `testbed/reduce_cib.py` does not
-read; and the model has neither two acceptances of one node after one offer nor requests the DC
-refuses (see `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run
+an election; a request that, by the trace, a node made only after it sent its CIB to all, while
+that copy is not sent yet) (`Config.rank`, `Config.turn`), which changes only the order of the
+search. The model makes some traces of correct runs rejected: it takes a node's offer with the
+version at the log line of the answer, a little after the node read it (the run is unsupported
+instead when the DC logs the version it got); a copy that takes longer than those 15 seconds at
+the end of a trace is taken for one that never comes; a node that crashes between the log line
+of a write to disk and the write taking effect starts from an older disk than the trace's; an
+update whose element only some nodes have is taken to change it on every node, if it is in a
+transaction or its XPath has a form that `testbed/reduce_cib.py` does not read; and the model
+has neither two acceptances of one node after one offer nor requests the DC refuses (see
+`PcmkVerif.Model.Cib.Trace`).
+The same holds as above: an accepted trace is a run
 of the model, replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds
 the reducer, which chooses the keys and values the requests set. A commit of a transaction that
 counts the version for changes of the order of elements alone makes a trace rejected, as the

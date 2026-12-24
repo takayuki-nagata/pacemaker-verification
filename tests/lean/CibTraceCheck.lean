@@ -493,6 +493,29 @@ def answered : State := ((script₁₅.take 4).foldl
 #guard (answered.node 1).answers == [(0, ⟨0, 0, 0⟩)]
 #guard ((gen answered (.crash 1)).map fun (_, t) => (t.node 1).answers) == [[]]
 
+/-! ## A request that would overtake the copy of its node -/
+
+-- The DC's CIB manager takes the copy late, and then forwards a request: until the copy is on its
+-- way, the search puts the request off.
+def script₁₆ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.elect 0, 0), (.answer 0 0, 0), (.offer 0 0, 0), (.finalize 0, 1),
+   (.syncLate 0, 0), (.daemon 0 1, 0), (.order 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 0, 0)]
+def tr₁₆ : Trace := traceOf ((runAt b₄ (initialDown b₄) script₁₆ 0).getD [])
+def after₁₆ (n : Nat) : State × Config :=
+  (script₁₆.take n).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₆).step c s e t).map (t, ·)).getD (s, c))
+    tr₁₆.start
+/-- The turn of the DC's request after `n` steps of the script. -/
+def turn₁₆ (tr : Trace) (n : Nat) : List Nat :=
+  let (s, c) := after₁₆ n
+  (gen s (.daemon 0 1)).map fun (e, t) => c.turn tr s e t
+#guard turn₁₆ tr₁₆ 5 == [0] && turn₁₆ tr₁₆ 6 == [1]
+-- Not so for a request processed before the copy (`tr₄`), or when no copy comes.
+#guard turn₁₆ tr₄ 5 == [1] && turn₁₆ (noCopy tr₁₆) 5 == [1]
+#guard result tr₁₆ == "accepted"
+#guard guideComplete tr₁₆
+
 /-! ## A merge after which the DC carries on -/
 
 -- The second node parts from the DC, misses a change, and comes back: the DC offers the join to

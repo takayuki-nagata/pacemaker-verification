@@ -408,6 +408,27 @@ def Config.copyFits (tr : Trace) (c : Config) (n k : Nat) (v : Version) : Bool :
   | some v' => v == v'
   | none => false
 
+/-- Whether a copy of the CIB of node `n` to all nodes is on its way that `n` has not processed yet.
+
+upstream: none (the monitor of trace validation) -/
+def Node.copySent (node : Node) (n : NodeId) : Bool :=
+  node.inbox.any (fun
+      | .msg src (.replace _) false => src == n
+      | _ => false) || node.outbox.any (fun
+      | (none, .replace _) => true
+      | _ => false)
+
+/-- Whether node `n` making request `i` now comes too early: the trace shows `n` processing it only
+after the next copy of its own CIB, which is not on its way yet. A node's messages keep their
+order, so the copy goes first.
+
+upstream: none (the monitor of trace validation) -/
+def Config.beforeCopy (tr : Trace) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
+  let mine (o : Obs Nat) : Bool := o.request == some (n, i)
+  let ahead := c.ahead tr n 0
+  let before := ahead.takeWhile fun o => (o.copyFrom n).isNone
+  !before.any mine && (ahead.drop before.length).any mine && !(s.node n).copySent n
+
 /-- Whether the CIB manager of node `n` should take the copy of its CIB now that the trace shows
 next from it: the CIB has the version of that copy, and the node has made every request of its
 own that the trace shows it processing before the copy (a node's messages keep their order, so
@@ -417,13 +438,8 @@ nodes from it is on its way.
 upstream: none (the monitor of trace validation) -/
 def Config.copyDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
   let node := s.node n
-  let inFlight := node.inbox.any (fun
-      | .msg src (.replace _) false => src == n
-      | _ => false) || node.outbox.any (fun
-      | (none, .replace _) => true
-      | _ => false)
   let before := (c.ahead tr n 0).takeWhile fun o => (o.copyFrom n).isNone
-  !inFlight && c.copyFits tr n 0 node.cib.version && before.all fun o => o.request.all
+  !node.copySent n && c.copyFits tr n 0 node.cib.version && before.all fun o => o.request.all
     fun (src, i) => src != n || (s.budget.daemon[i]?.bind id).isNone
 
 /-- Whether the CIB manager of the DC `d` should act now on a request to sync from `host`: for its
@@ -644,10 +660,12 @@ shows none or the reverse (`Config.electMisfit`); an offer to the DC itself at a
 that does not fit the offers it accepts next (`Config.offerMisfit`), or an offer to a node that
 starts whose controller the join does not wait for (`Config.bootOfferMisfit`); and a join offered
 again that is not due: a fault takes effect at some time in seconds, and the search would else
-take it as soon as the times allow. The trace refutes a wrong guess only later.
+take it as soon as the times allow. So does a request that a node makes before the copy of its CIB
+that goes first (`Config.beforeCopy`), as it would precede the copy in the total order. The trace
+refutes a wrong guess only later.
 
 upstream: none (the monitor of trace validation) -/
-def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
+def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
   match e.action with
   | .syncLate d => if (s.node d).lateSyncs.head?.any (c.syncDue tr s d) then 2 else 1
   | .reoffer d n => if c.reofferDue tr s d n then 2 else 0
@@ -659,6 +677,7 @@ def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) : Nat :=
     if c.mergeEarly tr s a b || c.electMisfit tr (a ++ b) == offers.isNone ||
         offers.any (c.offerMisfit tr s (a ++ b)) then 0 else 1
   | .write _ => if e.notes.isEmpty then 1 else 2
+  | .daemon n _ => if (usedRequest s t).any (c.beforeCopy tr s n) then 0 else 1
   | _ => 1
 
 /-- How long after a finalization a trace may end without the copy that it asked for, in
@@ -715,7 +734,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   done c s := ((List.range tr.seqs.length).all fun j => (c.head tr j).isNone) && tr.copiesCame s
   progress c := c.pos.foldl (· + ·) 0
   rank c s e t := c.rank tr s e t
-  turn c s e _ := c.turn tr s e
+  turn c s e t := c.turn tr s e t
 
 /-- The validator of a trace: the cluster within the trace's bounds, monitored.
 
