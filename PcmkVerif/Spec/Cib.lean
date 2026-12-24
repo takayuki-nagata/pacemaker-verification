@@ -89,14 +89,19 @@ says about the copies:
 * "CIB Properties", `admin_epoch` (quoted above): "When a node joins the cluster, the cluster
   asks the node with the highest (`admin_epoch`, `epoch`, `num_updates`) tuple to replace the
   configuration on all the nodes".
+* *Pacemaker Administration* (`configuring.rst`), a note on changing the configuration: "It is not
+  necessary to update the configuration on all cluster nodes. Pacemaker immediately synchronizes
+  changes to all active members of the cluster. To reduce bandwidth, the cluster only broadcasts
+  the incremental updates that result from your changes and uses checksums to ensure that each
+  copy is consistent."
 
 The statements below are our reading of these, not their words:
 
 * "keeps the CIB synchronized" is read as: once nothing more happens, the nodes that can
-  communicate hold the same CIB, version and content (`Agreement`). The documentation does
-  not say when the copies are alike, so the statement is only about a cluster that has
-  settled; it covers the whole CIB, the status section included, as the intro speaks of "the
-  CIB".
+  communicate hold the same CIB, version and content (`Agreement`). The documentation says
+  "immediately", but not within what time or after which faults, so the statement is only about
+  a cluster that has settled; it covers the whole CIB, the status section included, as the intro
+  speaks of "the CIB".
 * "the node with the highest tuple" is read as the highest among the tuples of the nodes that
   can communicate when the cluster asks (`JoinHighest`): the CIB that the node asked copies to
   all nodes, as it is copied, is not lower than the CIB any of them held then, whether or not
@@ -135,14 +140,19 @@ structure Snapshot (Node Content : Type) where
 content.
 
 Read from "The *CIB manager* (`pacemaker-based`) keeps the CIB synchronized across the
-cluster". What this reads into those words, beyond them:
+cluster" (*Pacemaker Explained*) and, of changes to the configuration, "Pacemaker immediately
+synchronizes changes to all active members of the cluster" and "uses checksums to ensure that
+each copy is consistent" (*Pacemaker Administration*). What this reads into those words, beyond
+them:
 
-* when: the documentation does not say when the copies are alike; this says nothing while
-  anything is still happening, and requires them alike once the cluster has settled;
-* what: the whole CIB, the status section included, since the sentence speaks of "the CIB";
+* when: "immediately" gives no time, and nothing is said of faults; this says nothing while
+  anything is still happening, and requires the copies alike once the cluster has settled;
+* where: "active members" are read as the nodes that can communicate and whose CIB manager runs;
+* what: the whole CIB, the status section included, since the first sentence speaks of "the
+  CIB"; the others are about the configuration only;
 * how alike: the same content, not only the same version, so two copies with the same
-  version and different contents violate it (Pacemaker compares copies by digests, which
-  cover the content).
+  version and different contents violate it. That checksums are to ensure that each copy is
+  consistent supports this.
 
 Example: three nodes that hold 0.12.97 with the same content after a merge and its join
 satisfy it; a settled cluster in which one node holds 0.12.95 and the others 0.12.97, or in

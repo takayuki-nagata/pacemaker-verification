@@ -3,9 +3,9 @@
 ## Three artifacts
 
 1. **Specification** (`PcmkVerif.Spec`): what Pacemaker should do, stated declaratively
-   from its documentation (*Pacemaker Explained* and the man pages of the tools). It is
-   small and meant to be readable. It is the project's reading of the documentation, and
-   its changes are approved by the maintainer as "Who checks what" below describes, not by
+   from its documentation (*Pacemaker Explained*, *Pacemaker Administration* and the man pages of
+   the tools). It is small and meant to be readable. It is the project's reading of the
+   documentation, and its changes are approved by the maintainer as "Who checks what" below describes, not by
    Pacemaker's developers; `spec.lock` records every statement so that a change cannot pass
    unnoticed.
 2. **Model** (`PcmkVerif.Model`): an executable Lean program that follows the C code of
@@ -525,15 +525,17 @@ specification.
 
 Of the copies among the nodes (`PcmkVerif.Spec.Cib.Agreement` and `JoinHighest`, from the
 same sentence and from the introduction: "The *CIB manager* (`pacemaker-based`) keeps the
-CIB synchronized across the cluster"), also approved on the strength of its explanation:
+CIB synchronized across the cluster"; for `Agreement` also from the note in *Pacemaker
+Administration*: "Pacemaker immediately synchronizes changes to all active members of the
+cluster"), also approved on the strength of its explanation:
 once a cluster has settled, the running nodes of each part hold the same CIB, version and
 content, the status section included; and the CIB that a node a join asked copies to all
 nodes, as it is copied, is not lower than the CIB any node that can communicate with the DC
 held when the DC asked for it, whether or not that node answered the join (less nodes that
 part from the node asked in between).
 Settled means that nothing more happens without a new request or fault, the CIB managers'
-periodic comparison of the copies included. The documentation does not say when the copies
-are alike, nor at what moment "the highest tuple" is measured (an update some node had
+periodic comparison of the copies included. The documentation says "immediately" of changes
+to the configuration, but not within what time or after which faults, nor at what moment "the highest tuple" is measured (an update some node had
 applied when the DC asked comes before the request in corosync's order, so a node that only
 lags behind in delivery does not count as older, unless it parts from the node asked in
 between); which of the nodes with the highest tuple is
