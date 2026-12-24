@@ -1,0 +1,60 @@
+{
+  "id": "C-0103",
+  "date": "2026-12-24",
+  "kind": "explore",
+  "area": "cib",
+  "targets": [
+    "cib/agreement",
+    "cib/converges",
+    "cib/join-highest",
+    "cib/not-rolled-back"
+  ],
+  "commit": "ec590da4b3e271289ef3794a71b3e2bbe3afedf8",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "properties": [
+      "agreement",
+      "join-highest",
+      "not-rolled-back",
+      "converges"
+    ],
+    "bounds": {
+      "config_keys": 1,
+      "depth": 15,
+      "faults": {
+        "delay": 1,
+        "partition": 1
+      },
+      "modifies": 2,
+      "nodes": 2,
+      "pings": 0,
+      "replaces": 0,
+      "status_keys": 1
+    },
+    "max_states": 10000000
+  },
+  "result": {
+    "states": 1518607,
+    "complete": true,
+    "exhausted": false,
+    "violations": 73,
+    "applicable": {
+      "agreement": 336,
+      "converges": 336,
+      "join-highest": 4800,
+      "not-rolled-back": 10075
+    }
+  },
+  "triage": [
+    {
+      "finding": "F-0010"
+    },
+    {
+      "finding": "F-0012"
+    },
+    {
+      "finding": "F-0013"
+    }
+  ]
+}

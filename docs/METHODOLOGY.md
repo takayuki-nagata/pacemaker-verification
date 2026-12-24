@@ -376,12 +376,29 @@ docstring names them); a violation has to be read.
 |---|---|---|
 | `expectFailureKeeps` | a request that fails changes nothing | a theorem for the requests the model has, which are not all (no `cib_create`); the test bed's check `cib-failed-create` |
 | `expectEpochAsked` | `epoch` rises only for a change of the configuration that the request makes | a theorem, and an example of the model that violates it (after a refused replacement); the logs of the test bed |
-| `expectNotRolledBack` | a copy of a peer's CIB undoes nothing that both nodes have | to be explored (`not-rolled-back`); the logs of the test bed |
-| `expectConverges` | once nothing else happens, a few comparisons of digests leave the copies alike | to be explored (`converges`); at the end of a run, the test bed's check `cib-agree` |
+| `expectNotRolledBack` | a copy of a peer's CIB undoes nothing that both nodes have | explored (`not-rolled-back`), violated; the logs of the test bed |
+| `expectConverges` | once nothing else happens, a few comparisons of digests leave the copies alike | explored (`converges`), violated; at the end of a run, the test bed's check `cib-agree` |
 
 The theorems are in `PcmkVerif.Proofs.CibExpect`. They are about the model and are not **proved**
 claims in the sense above, which relate it to the specification. An exploration of these
 properties is an explored claim about an expectation of ours, and is to be named as such.
+
+Two explorations checked these two properties together with the two of the specification
+(`python3 -I explore/run.py cib`, commit `ec590da`; both complete), with 2 nodes, 2 client changes, no
+pings and depth 15, and otherwise the bounds given under "CIB versions" below. All four are violated in both. The shortest counterexample of each
+property was read and triaged; the other violations were not read one by one.
+
+- C-0102, 1 crash and restart: 2,398,090 states, 209 violations. `not-rolled-back` was checked in
+  62,914 steps at which a node takes a peer's copy, `converges` in 875 settled states.
+  <!-- inv {"C-0102": {"params.bounds.nodes": 2, "params.bounds.modifies": 2, "params.bounds.pings": 0, "params.bounds.depth": 15, "params.bounds.faults.crash-reboot": 1, "result.states": 2398090, "result.complete": true, "result.violations": 209, "result.applicable.not-rolled-back": 62914, "result.applicable.converges": 875}} -->
+- C-0103, 1 partition: 1,518,607 states, 73 violations. `not-rolled-back` was checked in 10,075
+  steps, `converges` in 336 states.
+  <!-- inv {"C-0103": {"params.bounds.nodes": 2, "params.bounds.modifies": 2, "params.bounds.pings": 0, "params.bounds.depth": 15, "params.bounds.faults.partition": 1, "result.states": 1518607, "result.complete": true, "result.violations": 73, "result.applicable.not-rolled-back": 10075, "result.applicable.converges": 336}} -->
+
+The shortest counterexamples of `not-rolled-back` take 15 steps in both: a node that is behind takes
+a copy that the DC made before a change of the configuration that both have since made
+(`findings/F-0010.md`). Those of `converges` are those of `agreement` (`findings/F-0013.md`), and
+those of `join-highest` have the form of `findings/F-0012.md`.
 
 `testbed/expect_cib.py` looks for violations of two of them in the logs of runs, with no model
 involved. It sees changes, not the elements the statement is about, and tells which change is the
@@ -609,9 +626,11 @@ Earlier versions of the model gave other results. C-0082 (the bounds of C-0091) 
 (those of C-0090) found no violation, as every merge ended in an election there; C-0083,
 C-0086 and C-0087 are superseded by C-0092 and C-0093.
 
-The path of `findings/F-0010.md` takes 36 steps in the model, beyond what these bounds reach;
-the model's tests replay it (`tests/lean/CibCheck.lean`). The bounds are small: one client
-change, at most three nodes, and runs of 12 to 14 steps, so a join, a fault and a change
+No exploration was seen to reach the path of `findings/F-0010.md` to copies that stay apart. The
+model's tests (`tests/lean/CibCheck.lean`) replay two such runs, of 36 steps with three nodes and of
+24 with two; neither is known to be the shortest. Its first part, a copy that undoes a change on one
+node, was found by exploration ("Expected properties" above). The bounds are small: one or two client
+changes, at most three nodes, and runs of 12 to 14 steps, so a join, a fault and a change
 fit in one run only in few orders.
 
 **Tested** (`python3 -I difftest/run.py cib`, harness `oracle/harness/cib.c` linked with

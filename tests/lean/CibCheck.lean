@@ -774,3 +774,17 @@ def noPrimary : State :=
   let off (n : Node) : Node := { n with primary := false }
   (joinedB.modifyNode 0 off).modifyNode 2 off
 #guard !convergesB b noPrimary
+
+-- F-0010 to copies that stay apart, in 24 steps with two nodes: node 1, which missed the first
+-- change, is the DC after the merge; the copy that node 0 makes for it lacks the second change.
+def bApart : Bounds := { nodes := 2, modifies := 2, pings := 0, partition := 1 }
+def apartRun : List Kind := [.partition [0, 1] [1], .modify 0 k0 1, .order 0, .deliver 0, .deliver 0,
+  .deliver 1, .merge [0] [1], .deliver 0, .deliver 1, .elect 1, .demote 0, .offer 1 1, .offer 1 0,
+  .finalize 1, .order 1, .deliver 0, .deliver 1, .modify 1 k0 2, .order 1, .order 0, .deliver 0,
+  .deliver 0, .deliver 1, .deliver 1]
+def apartEnd : State := apartRun.foldl (fun s k =>
+  if (kinds bApart s).contains k then ((gen s k).head!).2 else panic! "not enabled") (initial bApart)
+#guard apartRun.length == 24
+#guard (cibOf apartEnd 0) == { version := v 0 3 0, content := [(k0, 2)] }
+#guard (cibOf apartEnd 1) == { version := v 0 2 0, content := [(k0, 1)] }
+#guard (apartEnd.node 1).dc && !agreementB bApart apartEnd && !convergesB bApart apartEnd
