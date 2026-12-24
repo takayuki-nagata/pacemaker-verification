@@ -46,11 +46,11 @@ with the transition graph).
 
 ```
 PcmkVerif/Spec/     specification: declarative statements (recorded in spec.lock)
-PcmkVerif/Model/    executable model that follows the C code; Cib/Design.lean, a trial, holds
-                    properties read from the C code ("Design properties" in docs/METHODOLOGY.md),
-                    and Cib/Expect.lean, another, expectations of ours that go beyond the
-                    documentation ("Expected properties" there)
-PcmkVerif/Proofs/   theorems: Model satisfies Spec
+PcmkVerif/Model/    executable model that follows the C code; <Area>/Design.lean holds properties
+                    read from the C code, and <Area>/Expect.lean expectations of ours that go
+                    beyond the documentation (see "Order of writing"; so far for Cib)
+PcmkVerif/Proofs/   theorems: Model satisfies Spec, and how it relates to the design and expected
+                    properties
 PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
 PcmkVerif.lean      library root (imports Spec, Model, Proofs; not Cli)
 spec.lock           pretty-printed statements of every Spec declaration
@@ -154,15 +154,52 @@ bundles (it refuses another version until then). Patches to Pacemaker go in
 
 | Layer | Contents | Rules |
 |---|---|---|
-| `Spec` | Types and propositions saying what Pacemaker should do, written from the documentation (*Pacemaker Explained*), not from the C code | Imports neither `Model`, `Proofs` nor `Cli`. Every declaration is recorded in `spec.lock`. Changes need the maintainer's approval |
-| `Model` | Computable functions that follow the C implementation | May import `Spec`. No `partial`; every definition is total and computable |
-| `Proofs` | `theorem`s relating `Model` to `Spec` | Only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`) |
+| `Spec` | Types and propositions saying what Pacemaker should do, written from the documentation (*Pacemaker Explained*, *Pacemaker Administration*, the man pages), not from the C code | Imports neither `Model`, `Proofs` nor `Cli`. Every declaration is recorded in `spec.lock`. Changes need the maintainer's approval |
+| `Model` | Computable functions that follow the C implementation; in `<Area>/Design.lean` and `<Area>/Expect.lean`, statements of what the C code does and of what we expect of Pacemaker (see "Order of writing") | May import `Spec`. No `partial`; every definition is total and computable |
+| `Proofs` | `theorem`s relating `Model` to `Spec`, or to the design and expected properties (these are not **proved** claims) | Only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`) |
 | `Cli` | `pcmk-model`: reads `{"op": ..., "input": ...}` per line, answers `{"ok": ...}`, `{"unsupported": ...}` or `{"error": ...}`; `pcmk-model explore` explores a model within bounds | Nothing imports it. `partial` is allowed here (I/O loops) |
 
 When the model and the specification disagree, do not bend either to match the other
 without recording why: the disagreement is a finding about Pacemaker or about our reading of
 its documentation. The model answers `unsupported` for inputs outside the modeled subset;
 it never guesses.
+
+### Order of writing
+
+A new model of an area, or a new part of one, is written in this order, so that each step is
+written without knowing what the later ones say:
+
+1. **Expected properties** (`Model/<Area>/Expect.lean`, prefix `expect`): what somebody who runs a
+   cluster would take for granted, written before the documentation and the C code of that part are
+   read for it. Each names the harm of a violation and the faults under which it is expected.
+   Write only those whose violation would hurt a user; there may be none.
+2. **Specification** (`Spec`): from the documentation. What the documentation supports of an
+   expectation is stated there, with the quotation and the maintainer's approval as for any change
+   of `Spec`; what goes beyond it stays in `Expect.lean`, whose docstring quotes the text and says
+   what it adds. An expectation never enters `Spec` without a text it rests on.
+3. **Design properties** (`Model/<Area>/Design.lean`, prefix `design`): what the C code does, read
+   from it and written without a procedure, before the model. They say also what can happen, not
+   only what always holds, since a model that lacks a step satisfies every property of that step.
+   `coverage/design/<area>.json` records how each is checked; until the model exists, it gives
+   that as the gap.
+4. **Model**, then the proofs, explorations and tests that compare it with the three.
+
+What a later step teaches may correct an earlier one; the commit message says what was learned.
+So the losses that are by design are known only after steps 2 and 3: an expectation that counts one
+as a violation is narrowed, and its docstring says by what and on which source; or, where that
+cannot be stated simply, its docstring names the cases, and every violation is read. That Pacemaker or
+the model violates a statement is by itself no reason to weaken it. When the model turns out to
+misread the C code, first ask which design property should have shown it, and add or correct that
+property before the model is fixed. A disagreement with the design properties is an error of the
+model or of our reading of the code; one with `Spec` or an expectation may be a finding, and the
+finding says which of the two it is.
+
+Neither kind of property is in `spec.lock` or needs the maintainer's approval, and no document may
+present one as approved, or as documented beyond the text it quotes ("Design properties" and
+"Expected properties" in `docs/METHODOLOGY.md`). Models written before this rule (the scores, the
+attribute manager) get these properties when they are extended, for the part that is added. An area
+that is a single module (`Model/Score.lean`) is split first, as a module with submodules may only
+import.
 
 ### Traceability
 
@@ -236,7 +273,9 @@ stands for `uv run --locked --group dev python scripts/inventory <command>`).
   `Spec`, counterexample of an exploration and violation seen in a test run ends up either
   as a finding (when Pacemaker or its documentation may be wrong) or in the regression
   corpus (when the model was wrong). A campaign with failures lists the findings and
-  corpus files its failures were triaged to.
+  corpus files its failures were triaged to. When instead an expected or design property was
+  wrong, it is corrected and the run repeated; the run that showed it is not made a campaign, nor
+  is one whose only violations are cases that the property's docstring names as not meant.
 - Every differential test, exploration or trace validation whose result a document cites
   is recorded as a campaign (`difftest/run.py --campaign` or `explore/run.py --campaign`,
   then `scripts/inventory add-campaign`), run on a committed tree. A document that states a

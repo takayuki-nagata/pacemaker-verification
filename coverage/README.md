@@ -100,7 +100,7 @@ model was fixed is a new campaign.
 
 ## Design properties: `design/<area>.json`
 
-A trial (see "Design properties" in `docs/METHODOLOGY.md`): one record for every property of a
+See "Design properties" in `docs/METHODOLOGY.md`: one record for every property of a
 design module, the definitions whose names start with `design`.
 
 ```json

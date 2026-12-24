@@ -2,7 +2,7 @@
 import PcmkVerif.Model.Cib.Version
 
 /-!
-# The replicated CIB: design properties (a trial)
+# The replicated CIB: design properties
 
 Statements of what the C code of the CIB manager and of the DC's join always does, read from
 the code and written without a procedure: each says what holds of one step, not how the step

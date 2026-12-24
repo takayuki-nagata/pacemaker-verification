@@ -13,6 +13,9 @@
    docstring.
 3. **Proofs** (`PcmkVerif.Proofs`): theorems that the model satisfies the specification.
 
+Two more kinds of statement help to judge these, and support no proved claim: what the C code does
+("Design properties" below) and what we expect beyond the documentation ("Expected properties").
+
 For the daemons, which react to messages, timers, client commands and faults on several
 nodes, the model is to be a transition system: a global state made of every node's local
 state, the messages in flight and the membership, and one step per event. The
@@ -323,12 +326,14 @@ and total order of messages within a view), the absence of Byzantine behaviour, 
 reliable disks. Clock skew is not modeled yet. Asymmetric partitions may break corosync's
 assumptions; the test bed uses them as stress only.
 
-## Design properties (a trial)
+## Design properties
 
 A correct model may violate the specification, when Pacemaker does, so the specification cannot
-tell an error of the model from one of Pacemaker. For the copies of the CIB, a third kind of
-statement is tried for that: *design properties* (`PcmkVerif.Model.Cib.Design`), which say what
-the C code does, read from it and written without a procedure, each about one step. They differ
+tell an error of the model from one of Pacemaker. A third kind of statement is for that: *design
+properties*, which say what the C code does, read from it and written without a procedure, each
+about one step. `AGENTS.md` ("Order of writing") has them written
+before the model; so far only the copies of the CIB have them (`PcmkVerif.Model.Cib.Design`), and
+those were written after their model. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -351,19 +356,21 @@ What this does not say: that the properties are complete, or that the model has 
 them (the table of the join is not shown to bound the model, which lets elections start and end
 freely). A property and the model may share a misreading of the code, which only the logs can
 show. The checks of the logs are no part of the test bed's external checks, and no campaign
-records them, so this document claims no result of them. The layers of `AGENTS.md` do not have
-design properties yet: whether they are kept, and for other parts of Pacemaker, is open.
+records them, so this document claims no result of them.
 
-## Expected properties (a trial)
+## Expected properties
 
 Some of what a user of a cluster would take for granted is not in the documentation of Pacemaker, as
 far as we know, or only in part: that any request that fails has no effect (documented for
 transactions), or that a change that two nodes made does not come undone on one of them. The
-specification has no place for it, as it rests on the documentation. For the copies of the CIB, four such statements are tried as *expected
-properties* (`PcmkVerif.Model.Cib.Expect`). They are expectations of this project: they have no
-authority, are not in `spec.lock`, and were not approved by the maintainer. That Pacemaker violates
-one is an observation, not a proof that it has a bug. Each names the harm of a violation and the
-faults under which it is expected.
+specification has no place for it, as it rests on the documentation. Such statements are kept as
+*expected properties*. They are expectations of this project: they have no authority, are not in
+`spec.lock`, and were not approved by the maintainer. That Pacemaker violates one is an observation,
+not a proof that it has a bug. Each names the harm of a violation and the faults under which it is
+expected. `AGENTS.md` ("Order of writing") has them written first, before the specification, which
+then takes those that the documentation supports. So far only the copies of the CIB have them, four
+(`PcmkVerif.Model.Cib.Expect`), written after the specification, the model and the findings, so
+that they say little of what such statements find when written first.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -418,8 +425,7 @@ The findings about the CIB that violate a statement of either kind:
 F-0014 and F-0017 thus have a statement that they violate, which the specification does not give
 them. `expectConverges` adds little to `Agreement`: only a cluster whose copies would keep
 changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
-use after free) violate no statement here. As with the design properties, whether this kind of
-statement is kept is open.
+use after free) violate no statement here.
 
 ## Inventory
 

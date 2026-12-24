@@ -45,7 +45,8 @@ checks behind checked claims), `findings/`, `coverage/`, and the corpora `diffte
 `testbed/corpus/`, `explore/corpus/` and `trace/corpus/`. The project's claims rest on
 these; review them as thoroughly as the question allows.
 
-- `Spec` follows Pacemaker's documentation (*Pacemaker Explained*), not the C code. Ask
+- `Spec` follows Pacemaker's documentation (*Pacemaker Explained*, *Pacemaker Administration*, the
+  man pages), not the C code. Ask
   whether each statement is what the documentation says, and whether a reading that goes
   beyond its words is explained. A change of `Spec` or `spec.lock` needs the maintainer's
   approval; weakening a statement so that a proof goes through is such a change. That
@@ -60,10 +61,18 @@ these; review them as thoroughly as the question allows.
   true, that C's types are reproduced (widths, signedness, saturation, what happens where C
   has undefined behaviour), and the edge cases (empty input, the order of evaluation).
   Inputs outside the modeled subset answer `unsupported`; the model never guesses.
+- Design properties (`Model/<Area>/Design.lean`) say what the C code does: check each against the
+  lines it names, not against the model, and that what can happen is stated, not only what always
+  holds. Expected properties (`Model/<Area>/Expect.lean`) rest on no authority: ask what harm a
+  violation does, whether a loss by design would count as one, whether the documentation says more
+  of it than the docstring quotes (what it supports belongs in `Spec`), and that nothing presents
+  them as approved, or as documented beyond that.
+  A new model comes after both ("Order of writing" in `AGENTS.md`).
 - `Cli` maps JSON to `Model` and back: check the mapping and when it answers
   `unsupported`, since every tested claim goes through it.
-- A theorem relates `Model` to `Spec` (not `Model` to itself, nor to a restatement of
-  `Spec` inside `Proofs`), quantifies over the whole input domain the documents claim, and
+- A theorem relates `Model` to `Spec`, or to the design or expected properties (not `Model` to
+  itself, nor to a restatement of `Spec` inside `Proofs`; and one about those properties is not
+  presented as a proved claim), quantifies over the whole input domain the documents claim, and
   has hypotheses that can hold (an example shows it). Its statement says what its
   docstring and the documents say, no more.
 - Documents and records keep the four kinds of claims (proved, explored, tested, checked)

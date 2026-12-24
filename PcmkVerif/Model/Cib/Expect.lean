@@ -2,7 +2,7 @@
 import PcmkVerif.Model.Cib.Version
 
 /-!
-# The replicated CIB: expected properties (a trial)
+# The replicated CIB: expected properties
 
 Statements of what somebody who runs a cluster would take for granted of the CIB, though the
 documentation of Pacemaker, as far as we know, does not say it, or says only a part of it (which
