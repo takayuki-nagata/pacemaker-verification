@@ -1,0 +1,11 @@
+{
+  "name": "cib-transaction-invalid",
+  "description": "A read-write CIB client on node1 opens a transaction, queues one request that creates a schema-invalid resource (a primitive with no class or type), and commits it (testbed/clients/cib-txn-invalid.c, built and run on the node by cib-txn-invalid.sh). On Pacemaker 2.1.11 the schema-invalid intermediate CIB makes pacemaker-based hit a fatal assertion and abort; because the commit is broadcast to every CIB manager, all nodes abort. Finding F-0015 (fencing disabled). A run fails the crash and bad-news checks, which is how it reproduces the finding: pacemaker-based respawns with no injected daemon-crash to explain it, and each node logs the fatal assertion",
+  "target": "cluster/cib-transaction-invalid",
+  "nodes": 3,
+  "properties": {"stonith-enabled": "false"},
+  "steps": [
+    {"command": ["sh", "/testbed-ctl/clients/cib-txn-invalid.sh"], "node": "node1", "rc": 0}
+  ],
+  "quiesce_timeout": 45
+}

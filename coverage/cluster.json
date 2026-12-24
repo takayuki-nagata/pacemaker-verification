@@ -91,6 +91,20 @@
       }
     },
     {
+      "id": "cluster/cib-transaction-invalid",
+      "kind": "testbed",
+      "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",
+      "upstream": [
+        {"path": "daemons/based/based_callbacks.c", "function": "cib_process_command"},
+        {"path": "lib/cib/cib_utils.c", "function": "should_copy_cib"},
+        {"path": "lib/cib/cib_utils.c", "function": "cib_perform_op"},
+        {"path": "daemons/based/based_transaction.c", "function": "based_commit_transaction"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/attrd-rejoin-hang",
       "kind": "testbed",
       "description": "A node rejoins after a hang, without a restart, while its peers hold a reboot-lifetime value for it that it does not have; whether the values agree again depends on the writer election after the merge (testbed/scenarios/attrd-rejoin-hang.json: hung and thawed, fencing disabled)",

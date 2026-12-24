@@ -84,6 +84,12 @@ shares:
 - The OCF agent `ocf:testbed:Probe` writes every start and stop to a shared ledger. The
   driver can make an action fail, hang or be late.
 
+The driver also copies the client helpers in `testbed/clients/` into `/testbed-ctl/clients`,
+so that a scenario step can build and run one on a node, against the same Pacemaker prefix
+the daemons use. `cib-txn-invalid.c` is the only one: it uses libcib's transaction API to
+reproduce finding F-0015 (CIB transactions have no `cibadmin` interface), built and run by
+`cib-txn-invalid.sh`.
+
 Pacemaker is configured with:
 
 - fencing enabled, through one `fence_testbed` device;
@@ -98,7 +104,10 @@ as the validation of its runs against the model of the CIB managers (below) need
 fencing, both sides of a partition go on by themselves, so the check `exclusive` can fail.
 `cib-faults` runs the same commands with fencing, so that nodes restart from the CIB on their
 disk: under a partition, a hang, a crash that keeps the disk, a delay and a kill of the
-attribute manager.
+attribute manager. `cib-transaction-invalid` disables fencing too: a single client commits a
+CIB transaction whose intermediate result fails schema validation, which aborts
+`pacemaker-based` on every node (finding F-0015); its runs fail the `crash` and `bad-news`
+checks.
 
 ## Faults
 

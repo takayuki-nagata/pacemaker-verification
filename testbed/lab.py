@@ -201,6 +201,7 @@ class Lab:
         os.chmod(self.ctl, 0o755)
         CTL_MOUNT.mkdir(exist_ok=True)
         self._install_agents()
+        self._install_clients()
         self._network()
         CGROUP.mkdir(exist_ok=True)
         for n in self.nodes:
@@ -229,6 +230,18 @@ class Lab:
         OCF_AGENT.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(HERE / "agents" / "ocf" / "Probe", OCF_AGENT)
         os.chmod(OCF_AGENT, 0o755)
+
+    def _install_clients(self) -> None:
+        """Make the test-bed client helpers (testbed/clients/) available to every node at
+        /testbed-ctl/clients: a scenario step builds and runs one there, against the same
+        Pacemaker prefix the node's daemons use (see testbed/clients and testbed/README.md)."""
+        dst = self.ctl / "clients"
+        dst.mkdir(parents=True, exist_ok=True)
+        for src in sorted((HERE / "clients").glob("*")):
+            if src.is_file():
+                out = dst / src.name
+                shutil.copyfile(src, out)
+                os.chmod(out, 0o755 if src.suffix == ".sh" else 0o644)
 
     def _network(self) -> None:
         run(["ip", "netns", "add", SWITCH])
