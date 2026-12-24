@@ -3,7 +3,8 @@
 # Specification layer
 
 Declarative statements of what Pacemaker is meant to do, written from the documentation
-(*Pacemaker Explained*) rather than from the C code. Every declaration under
+(*Pacemaker Explained*, *Pacemaker Administration* and the man pages of the tools) rather than
+from the C code. Every declaration under
 `PcmkVerif.Spec` is recorded in `spec.lock`; changing one needs the maintainer's approval
 (see `AGENTS.md`, "Specification changes").
 
