@@ -718,6 +718,30 @@ trace validation:
 So the validator took 5 of these 10 runs, which it was not adapted to, and the claim above is about
 the 25 runs listed, not about the scenario.
 
+The validator was then changed because of these five runs: a node's answer to a join is a step of
+its own, which reads the version, apart from the DC's acceptance (seed 5912), and its place among
+the other steps of that node fixes the order that the search missed in seed 5917; the search puts off
+requests that would overtake a copy that their sender had to send before them; and the reducer takes
+the two forms of failed and lost updates of seeds 5913 and 5915. At commit `5086748` it accepts all
+ten runs and the 25 above (campaigns C-0105 to C-0107), which says nothing about runs it had not seen.
+<!-- inv {"C-0105": {"params.runs": 20, "result.accepted": 20, "result.rejected": 0}, "C-0106": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}, "C-0107": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+
+For that, ten more runs of `cib-faults` were made at `5086748` with new seeds, fixed beforehand (5920
+to 5929), and validated at the same commit, with nothing changed for them. 8 were accepted (all but
+5926 and 5927) and none was rejected. As 2 have no verdict, these runs are no campaign of trace
+validation either:
+
+- seed 5926 ended without one at 200,000 configurations. Where the search got furthest, one node had
+  just restarted, and another had not taken the copy that the DC had sent to it alone after a
+  ping. The probable reason is that the two CIBs then differed only in the order of their elements:
+  Pacemaker's digest covers that order, but the model leaves it out, so its two CIBs are equal there
+  and its DC sends no copy;
+- seed 5927 is unsupported: an update failed on a node that had just restarted, and on the others
+  it succeeded without changing their CIBs, so their logs do not show which element it needs.
+
+So of the runs of this scenario that the validator had not seen, it took 5 of 10 before these changes
+and 8 of 10 after them. The numbers are small, and the claim above stays that of the 25 runs listed.
+
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's
 CIB while its peers reject it, as F-0010 describes: this happened in every run of
 `cib-merge-sync-stop` and in 2 of `cib-partitions` (seeds 5813 and 5814). The runs of these
@@ -1160,7 +1184,17 @@ Campaign `C-0099` (commit `ba644c6`, same image) is the external checks of the t
   - 2 failed `attrd-converge` (seeds 5913 and 5919; F-0003).
   - 2 failed `wait-local` (seeds 5911 and 5915; F-0004).
 
-The failures were triaged, and every failure in these twenty-nine campaigns is accounted for:
+Campaign `C-0104` (commit `5086748`, same image) is the external checks of the last ten runs of
+`cib-faults` (seeds 5920 to 5929):
+
+- `cib-faults`: 8 failed.
+  <!-- inv {"C-0104": {"params.runs": 10, "result.passed": 2, "result.failed": 8}} -->
+  - 6 failed `cib-replace-split`: by F-0012 in seeds 5921, 5922, 5924 and 5925, and by F-0010 in
+    seeds 5920, 5926 and, with a second copy, 5924.
+  - 1 failed `attrd-converge` (seed 5922; F-0003).
+  - 4 failed `wait-local` (seeds 5921, 5926, 5927 and 5928; F-0004).
+
+The failures were triaged, and every failure in these thirty campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1200,7 +1234,8 @@ the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now f
 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached its goal: its
 only failures, in `C-0005`, were problems of the test bed. `cluster/faults` has more runs than
 its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`, `C-0076`), and on
-F-0010 and F-0012 (`C-0098`, `C-0099`) and F-0014 (`C-0098`), with the scenario `cib-faults`.
+F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`) and F-0014 (`C-0098`), with the scenario
+`cib-faults`.
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`, `C-0077`) and F-0005
 (`C-0077`), and `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails
@@ -1210,7 +1245,7 @@ and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C
 on F-0015 (`C-0100`), and `cluster/cib-failed-create` on F-0017 (`C-0101`). Among the test
 bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
-(`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, for
+(`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`, for
 `crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
 and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074` and `C-0080`, and for
 `daemon-crash` `C-0063` and `C-0069`) failed on a finding.

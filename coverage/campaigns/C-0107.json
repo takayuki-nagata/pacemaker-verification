@@ -1,0 +1,48 @@
+{
+  "id": "C-0107",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-merge-sync-stop"
+  ],
+  "commit": "5086748eba96183908fb432b726f385f05738f1e",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-merge-sync-stop",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater",
+      "cibadmin",
+      "sh"
+    ],
+    "runs": 10,
+    "seeds": [
+      650,
+      651,
+      652,
+      653,
+      654,
+      655,
+      656,
+      657,
+      658,
+      659
+    ],
+    "testbed_commits": [
+      "2b493918bf33039a1f15430f1f5bd5b4d68a1403"
+    ],
+    "max_configs": 200000
+  },
+  "result": {
+    "events": 256747,
+    "observations": 15933,
+    "accepted": 10,
+    "rejected": 0
+  },
+  "image": "c3b9afde49ea"
+}
