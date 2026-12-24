@@ -285,6 +285,50 @@ class Lines(unittest.TestCase):
         with self.assertRaisesRegex(UnsupportedError, "no line of its sender"):
             reduce(ev.events)
 
+    def test_a_process_begins_once(self) -> None:
+        """The two first lines of a manager are one beginning, wherever the time of a peer's line
+        that it joined falls; a process that starts again with the same ID is another."""
+        for join in (8, 9, 10):
+            with self.subTest(join=join):
+                ev = Events().nodes("node1", "node2")
+                ev.log("node2", "Changed active directory to /var/lib/pacemaker/cores", 8)
+                ev.log("node2", "Starting Pacemaker node attribute manager", 9)
+                ev.log("node1", "Node node2[2] is now a peer", join)
+                ev.send("node2", 1, "all", '<x task="update"/>', 10)
+                ev.deliver("node1", "node2", 1, 11)
+                self.assertEqual(obs(reduce(ev.events), 0)[-1],
+                                 {"kind": "delivered", "peer": 1, "msg": "update"})
+
+        def begins(*lines: tuple[str, int]) -> set[int]:
+            ev = Events()
+            text = {"dir": "Changed active directory to /x", "peer": "Node node2[2] is now a peer",
+                    "start": "Starting Pacemaker node attribute manager"}
+            for i, (kind, pid) in enumerate(lines):
+                ev.log("node1", text[kind], i, pid)
+            return reduce_attrd.beginnings(ev.events)
+
+        d, s, p = ("dir", 10), ("start", 10), ("peer", 10)
+        self.assertEqual(begins(d, s, p, d, s), {0, 3})
+        self.assertEqual(begins(d, p, s, s), {0, 3})  # the second without its first line
+        self.assertEqual(begins(d, d, s), {0, 1})  # the first ended before its line `start`
+        self.assertEqual(begins(s, p, s), {0, 2})
+        self.assertEqual(begins(d, ("start", 11)), {0, 1})
+        self.assertEqual(begins(p), set())
+
+    def test_protocol_version(self) -> None:
+        """The version comes from any line that sends it, and is one for the run."""
+        to = "Sending attrd protocol version 5 for node node1[1] to node node2[2]"
+        for lines, protocol in ([], ""), ([to], "5"):
+            ev = Events().nodes("node1", "node2")
+            for msg in lines:
+                ev.log("node1", msg, 1)
+            self.assertEqual(reduce(ev.events)["protocol"], protocol)
+        ev = Events().nodes("node1", "node2")
+        ev.log("node1", to, 1)
+        ev.log("node2", "Broadcasting attrd protocol version 6 for node node2[2]", 2)
+        with self.assertRaisesRegex(UnsupportedError, "node2: attrd protocol version 6, and 5"):
+            reduce(ev.events)
+
     def test_election_messages(self) -> None:
         """The lines of lib/cluster/election.c and what comes of them (attrd_elections.c)."""
         ev = Events().nodes("node1", "node2")
@@ -384,6 +428,10 @@ class Lines(unittest.TestCase):
         self.assertEqual(delay(("node1", both, 4, None)), 3)
         self.assertEqual(delay(("node1", "--name=r-a1 --update-both=v1 --delay=2s", 5, 5)), 2)
         self.assertEqual(delay(("node1", "-nr-a1 -Bv1 -d3", 4, 6)), 3)
+        # a value that begins with "-", in every form (the log shows it as given)
+        for args in ("-B-1", "-B -1", "--update-both=-1"):
+            self.assertEqual(reduce_attrd.delay_args(["attrd_updater", "-n", "a", *args.split(),
+                                                      "-d", "3"]), ("a", "-1", 3))
         # commands that set the same delay need not be told apart
         self.assertEqual(delay(("node1", both, 4, 6), ("node1", both, 5, 7)), 3)
         # another node, time, attribute, value or operation does not explain it

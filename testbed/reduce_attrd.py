@@ -34,7 +34,9 @@ shutdown) is not modelled.
     votes-missing                       waiting
     election-timed-out                  election-timed-out
     sync-to                             sync-to
-    protocol-to, protocol-all           protocol-to
+    protocol-to, protocol-all           protocol-to; the version they send is the trace's
+                                            `protocol`, and a run in which they send different
+                                            ones is unsupported
     delay, no-delay                     delay
     query, then the reply's lines       query
     shutdown                            daemon-crash (stopped), in the driver's sequence: the manager
@@ -173,7 +175,7 @@ def delay_args(argv: list[str]) -> tuple[str, str | None, int] | None:
                 opts[short] = argv[i + 1]
             elif a.startswith(long + "="):
                 opts[short] = a.split("=", 1)[1]
-            elif re.match(short + "[^-]", a):
+            elif a.startswith(short) and len(a) > 2:  # a long option starts with "--"
                 opts[short] = a[2:]
     only = bool({"-Y", "--update-delay"} & set(argv))
     if not only and "-B" not in opts and "-d" not in opts:
@@ -238,16 +240,13 @@ class Messages:
     def __init__(self, lines: dict[str, list[dict[str, Any]]]) -> None:
         # (node, pid, number) -> [(ns, kind, target)], by time
         self.sent: dict[tuple[str, int, int], list[tuple[int, str, str]]] = {}
-        # node -> [ns of the first lines of a manager of it (a process may have two)], by time
+        # node -> [ns of the first line of each manager of it], by time
         self.began: dict[str, list[int]] = {}
         for me, evs in lines.items():
+            self.began[me] = [evs[i]["t"] for i in beginnings(evs)]
             for ev in evs:
                 line = parsed(ev)
-                if line is None:
-                    continue
-                if started(ev):
-                    self.began.setdefault(me, []).append(ev["t"])
-                elif line.kind == "cpg-send":
+                if line is not None and line.kind == "cpg-send":
                     f = line.fields
                     key = (me, int(ev.get("pid", 0)), int(f["id"]))
                     self.sent.setdefault(key, []).append(
@@ -332,6 +331,13 @@ class Reducer:
         self.attrs.add(name)
         return name
 
+    def version(self, me: str, version: str) -> None:
+        """Note the protocol version a manager of node `me` sent: the model has one for all."""
+        if self.protocol not in (None, version):
+            raise UnsupportedError(f"{me}: attrd protocol version {version}, and {self.protocol} "
+                                   "before")
+        self.protocol = version
+
     def node_sequence(self, me: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The observations of one node's attribute manager (attribute names still as
         strings, numbered at the end)."""
@@ -344,13 +350,14 @@ class Reducer:
         since = 0  # when the process began, in ns
         received: int | None = None  # the sender of the message received last, if not processed
         joined: dict[str, int] = {}  # peer -> when this process last logged that it joined, in ns
-        for ev in lines:
+        begins = beginnings(lines)
+        for i, ev in enumerate(lines):
             if ev.get("pid") != pid:
                 if pending is not None:
                     raise UnsupportedError(f"{me}: a broadcast without the line of its request")
                 pid, pending, waits, clients, query = ev.get("pid"), None, {}, {}, None
                 since, received, joined = ev["t"], None, {}
-            if started(ev):
+            if i in begins:
                 since, received, joined = ev["t"], None, {}
             line, t = parsed(ev), ev["t"] // 1_000_000
             if line is not None and line.kind == "peer" and line.fields["change"] == "now":
@@ -393,9 +400,9 @@ class Reducer:
                 if task not in CLIENT_TASKS:
                     continue
                 if pending is None:
-                    m = re.match(r"Attribute (\S+) does not exist", obs["reason"] or "")
-                    if task == "update-delay" and m:
-                        pending = {"t": t, "kind": "client", "attr": self.attr(m.group(1)),
+                    why = logcat.reason(obs["reason"] or "")
+                    if task == "update-delay" and why is not None and why.kind == "no-attribute":
+                        pending = {"t": t, "kind": "client", "attr": self.attr(why.fields["attr"]),
                                    "host": self.index[me], "value": None, "writer": None}
                         began = ev["t"]
                         out.append(pending)
@@ -481,9 +488,10 @@ class Reducer:
                 return None
             return {"t": t, "kind": "peer", "node": self.node(f["node"]), "joined": f["change"] == "now"}
         if kind == "protocol-to":
+            self.version(me, f["version"])
             return {"t": t, "kind": "protocol-to", "peer": self.node(f["peer"])}
         if kind == "protocol-all":
-            self.protocol = f["version"]
+            self.version(me, f["version"])
             return {"t": t, "kind": "protocol-to", "peer": None}
         if kind == "broadcast":
             if f["value"] in ("unset", "(unset)"):
@@ -627,14 +635,14 @@ class Reducer:
         """When the attribute manager of node `me` stopped by itself, for the driver's sequence: it
         leaves its process group as its process ends, after its last line."""
         out = []
+        begins = beginnings(lines)
         for i, ev in enumerate(lines):
             if (line := parsed(ev)) is not None and line.kind == "shutdown":
                 # Without the line of its exit, the manager's last line is the one before the next
                 # manager's, which the PID alone does not tell: after a reboot it may be the same.
-                pid = ev["pid"]
-                own = list(itertools.takewhile(
-                    lambda x, pid=pid: x["pid"] == pid and not started(x),  # type: ignore[misc]
-                    lines[i:]))
+                until = min((b for b in begins if b > i), default=len(lines))
+                own = list(itertools.takewhile(lambda x, pid=ev["pid"]: x["pid"] == pid,  # type: ignore[misc]
+                                               lines[i:until]))
                 end = next((x for x in own if exited(x)), own[-1])
                 t, last = ev["t"] // 1_000_000, end["t"] // 1_000_000
                 out.append(spanned(t, run.end(me, t, last), kind="daemon-crash", node=self.node(me),
@@ -642,9 +650,20 @@ class Reducer:
         return out
 
 
-def started(ev: dict[str, Any]) -> bool:
-    """Whether `ev` is one of the first lines of an attribute manager."""
-    return (line := parsed(ev)) is not None and line.kind in ("dir-changed", "start")
+def beginnings(lines: list[dict[str, Any]]) -> set[int]:
+    """The positions in a node's `lines`, in the order of its log, at which an attribute manager
+    begins: its line `dir-changed`, or its line `start` when that one is missing. The two of one
+    process are one beginning, though a peer's line may fall between their times; a later process
+    of the same process ID is another: its `dir-changed`, or a `start` after the `start` before it."""
+    out: set[int] = set()
+    opened: int | None = None  # the process ID of the last `dir-changed`, if no `start` came after it
+    for i, ev in enumerate(lines):
+        kind = None if (line := parsed(ev)) is None else line.kind
+        if kind == "dir-changed" or (kind == "start" and opened != ev["pid"]):
+            out.add(i)
+        if kind in ("dir-changed", "start"):
+            opened = ev["pid"] if kind == "dir-changed" else None
+    return out
 
 
 def exited(ev: dict[str, Any]) -> bool:

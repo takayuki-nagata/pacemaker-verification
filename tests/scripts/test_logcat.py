@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import codecs
 import unittest
+from collections.abc import Collection
 from functools import cache
 from pathlib import Path
 
@@ -118,8 +119,9 @@ def _conversions(fmt: str) -> int:
     return sum(1 for m in logcat.CONVERSION.finditer(fmt) if m[0] != "%%")
 
 
-def site_errors(site: Site) -> list[str]:
-    """What is wrong with a listed call, compared with the upstream source."""
+def site_errors(site: Site, callees: Collection[str] = LOGGING) -> list[str]:
+    """What is wrong with a listed call (of one of `callees`, unless it is a dump), compared with
+    the upstream source."""
     src = _source(site.file)
     if src is None:
         return [f"no file {site.file}"]
@@ -139,7 +141,7 @@ def site_errors(site: Site) -> list[str]:
         return [] if not site.fmt and not site.fields else ["a dump of a patchset has no format"]
     if site.xml != callee.startswith("crm_log_xml_"):
         return [f"the call {callee} is {'not ' if site.xml else ''}a dump of XML"]
-    if not site.xml and callee not in LOGGING:
+    if not site.xml and callee not in callees:
         return [f"the call on line {site.line} is {callee}, which does not log"]
     if site.xml:
         return [] if fmt == site.fmt and not args else [f"the call dumps {fmt!r}, not {site.fmt!r}"]
@@ -181,6 +183,15 @@ class Catalog(unittest.TestCase):
         for s in logcat.SITES:
             with self.subTest(site=f"{s.kind} {s.file}:{s.line}"):
                 self.assertEqual(site_errors(s), [])
+
+    def test_every_reason_is_upstream(self) -> None:
+        makes = {"pcmk__format_result"}
+        for s in logcat.REASONS:
+            with self.subTest(reason=f"{s.kind} {s.file}:{s.line}"):
+                self.assertEqual(site_errors(s, makes), [])
+                for w in (s._replace(line=s.line + 1), s._replace(fmt="Attribute %s"),
+                          s._replace(func="attrd_client_query")):
+                    self.assertNotEqual(site_errors(w, makes), [])
 
     def test_sites_differ(self) -> None:
         self.assertEqual(len(logcat._index()), len(logcat.SITES))
@@ -258,6 +269,14 @@ class Catalog(unittest.TestCase):
 
 
 class Parse(unittest.TestCase):
+    def test_reason(self) -> None:
+        line = logcat.reason("Attribute r a does not exist")
+        assert line is not None
+        self.assertEqual((line.kind, line.fields), ("no-attribute", {"attr": "r a"}))
+        for text in ("", "Attribute a1 does not exist (x)", "An Attribute a1 does not exist"):
+            with self.subTest(text=text):
+                self.assertIsNone(logcat.reason(text))
+
     def test_fields(self) -> None:
         s = site("set")
         line = logcat.parse(ev(s, "Setting a1[node2] in instance_attributes: (unset) -> v1 | from "

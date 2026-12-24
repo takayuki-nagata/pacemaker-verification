@@ -105,6 +105,7 @@ pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_fork_issue.py::LeaksTest::test_committed_findings_make_clean_issues",
     # the checks of the catalog against the submodule, which is not copied
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_every_site_is_upstream",
+    "--deselect", "tests/scripts/test_logcat.py::Catalog::test_every_reason_is_upstream",
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_wrong_site_is_found",
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_call_that_does_not_log_is_refused",
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_shared_file_name_is_refused",

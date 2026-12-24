@@ -32,6 +32,9 @@ A dump of a patchset (`pcmk__log_xml_patchset`) logs one line per line of its te
 has no single format: its site has `raw` set and no format, and its lines parse into the
 whole message (`text`), for the reader to take apart (testbed/reduce_cib.py).
 
+REASONS lists, in the same form, calls that log nothing but make the reason that the line of
+a processed request shows; `reason` reads such a text, and the test checks them likewise.
+
 The lines of corosync name no call and are not here (testbed/reduce_attrd.py reads its
 membership lines), nor are the words testbed/checks.py looks for in every line of every
 daemon (an internal error may come from any of many calls).
@@ -75,6 +78,18 @@ class Site(NamedTuple):
 # test reach it, and tests/scripts/test_logcat.py checks every entry against the upstream
 # source instead (which the mutation runs do not copy).
 # pragma: no mutate start
+def _reasons() -> list[Site]:
+    """The calls that make the reason of a request's result, which the line `request` shows
+    in its field `reason`: they log nothing themselves."""
+    ipc = "daemons/attrd/attrd_ipc.c"
+    absent = ("Attribute %s does not exist", ("attr",))
+    return [
+        # an update of an attribute the node does not know: one of several in a request, and one
+        Site("no-attribute", ipc, "attrd_client_update", 421, *absent),
+        Site("no-attribute", ipc, "attrd_client_update", 465, *absent),
+    ]
+
+
 def _sites() -> list[Site]:
     corosync = "daemons/attrd/attrd_corosync.c"
     messages = "daemons/attrd/attrd_messages.c"
@@ -287,6 +302,7 @@ def _sites() -> list[Site]:
 
 
 SITES = _sites()
+REASONS = _reasons()
 
 
 class Line(NamedTuple):
@@ -380,6 +396,12 @@ def parse(ev: dict[str, Any]) -> Line | None:
         raise LogFormatError(f"{site.func}@{basename(site.file)}:{site.line}: {msg!r} does not "
                              f"fit {site.fmt!r}")
     return Line(site, m.groupdict())
+
+
+def reason(text: str) -> Line | None:
+    """The kind and fields of the reason `text` of a request's result (the field `reason` of a
+    line `request`), or None when no call of REASONS makes it."""
+    return next((Line(s, m.groupdict()) for s in REASONS if (m := pattern(s).fullmatch(text))), None)
 
 
 def _xml_line(text: str, msg: str) -> dict[str, str] | None:
