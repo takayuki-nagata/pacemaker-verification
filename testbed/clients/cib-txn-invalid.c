@@ -13,7 +13,9 @@
  * request and reports what each call returned, so that the run's external checks (crash,
  * bad-news) can observe the aborts. It exits 0 once it has committed (whatever the commit
  * returned, including the communication error from a manager that died before replying),
- * and non-zero only when it could not connect or open the transaction.
+ * and non-zero when it could not connect, open the transaction, or queue the request (so
+ * that a run which did not set up the schema-invalid request is reported as failed, not as a
+ * reproduction).
  */
 
 #include <errno.h>
@@ -62,6 +64,14 @@ main(void)
     crm_xml_add(bad, PCMK_XA_ID, "f0015-invalid");
     rc = cib->cmds->create(cib, PCMK_XE_RESOURCES, bad, cib_transaction);
     printf("cib-txn-invalid: queued create into transaction: rc=%d\n", rc);
+    if (rc < 0) {
+        fprintf(stderr, "cib-txn-invalid: could not queue the request: %s\n",
+                pcmk_strerror(rc));
+        free_xml(bad);
+        cib->cmds->signoff(cib);
+        cib_delete(cib);
+        return 1;
+    }
 
     // Commit. On 2.1.11 the schema-invalid intermediate CIB makes pacemaker-based abort,
     // so this call typically returns a communication error rather than the schema error.

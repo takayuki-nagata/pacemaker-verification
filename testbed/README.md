@@ -550,6 +550,8 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
 - `agents/`: `fence_testbed` and `ocf/Probe`.
+- `clients/`: client helpers a scenario step builds and runs on a node (see "How a node is
+  built"); `cib-txn-invalid.c` and its build script reproduce finding F-0015.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself
   (the scenario, the seed, the commit and why), named by campaign triage. Each record has a

@@ -23,7 +23,7 @@ out=${OUT:-/tmp/cib-txn-invalid}
 flags=$(PKG_CONFIG_PATH="$pc" pkg-config --cflags --libs pacemaker pacemaker-cib glib-2.0 libxml-2.0)
 
 # shellcheck disable=SC2086  # flags is a list of compiler and linker flags
-cc -std=c11 -D_GNU_SOURCE -fsanitize=address,undefined -O1 -g \
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -fsanitize=address,undefined -O1 -g \
     "$here/cib-txn-invalid.c" -o "$out" $flags -Wl,-rpath,"$prefix/lib"
 
 exec "$out"
