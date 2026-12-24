@@ -235,6 +235,10 @@ A run is judged by these checks:
 - no unexpected daemon exit;
 - no log line that means an internal error;
 - after the cluster settles, one DC and equal CIBs and attribute values on every node;
+- no CIB manager applies a replacement of the CIB that another rejects because its own is
+  newer (`cib-replace-split`);
+- a `cibadmin --create` that failed leaves nothing behind, judged only where the scenario
+  makes the same query before and after it (`cib-failed-create`);
 - an `attrd_updater --wait=local` client is answered only while its node applies an update
   of its own (`wait-local`);
 - an `attrd_updater --wait=cluster` client is answered successfully only after every peer
@@ -848,7 +852,7 @@ again; two also had a client answered before a peer rebooted after fencing had t
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098`, `C-0099`, `C-0100` in
+`C-0098` to `C-0101` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1027,6 +1031,16 @@ creates a schema-invalid resource inside the transaction):
   judged active on two nodes).
   <!-- inv {"C-0100": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
+Campaign `C-0101` (commit `2a95cf3`, same image) is the external checks of 10 runs of
+`cib-failed-create`, which reproduces `findings/F-0017.md` without faults by creates of two
+objects of which the second exists already:
+
+- `cib-failed-create`: all 10 failed, each only the check `cib-failed-create` (F-0017). In
+  every run the first object of both creates in the `status` section stayed on all three
+  nodes although the create failed; nothing stayed of the create in the `constraints` section.
+  That a failed change has no effect is this project's expectation, not a documented promise.
+  <!-- inv {"C-0101": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
 Campaign `C-0098` (commit `8cd9ce9`, same image) is the external checks of the 10 runs of
 `cib-faults` above:
 
@@ -1056,7 +1070,7 @@ Campaign `C-0099` (commit `ba644c6`, same image) is the external checks of the t
   - 2 failed `attrd-converge` (seeds 5913 and 5919; F-0003).
   - 2 failed `wait-local` (seeds 5911 and 5915; F-0004).
 
-The failures were triaged, and every failure in these twenty-eight campaigns is accounted for:
+The failures were triaged, and every failure in these twenty-nine campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1088,6 +1102,8 @@ The failures were triaged, and every failure in these twenty-eight campaigns is 
   - `findings/F-0015.md`: a CIB transaction one of whose intermediate results fails schema
     validation makes `pacemaker-based` hit a failing assertion and abort; the commit is
     broadcast, so every node's CIB manager aborts at once.
+  - `findings/F-0017.md`: a create of several objects in the `status` section that fails
+    because one of them exists already leaves the objects before it in the CIB of every node.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -1100,10 +1116,10 @@ F-0010 and F-0012 (`C-0098`, `C-0099`) and F-0014 (`C-0098`), with the scenario 
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails
 on F-0003 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`)
 and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`).
-`cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), and `cluster/cib-transaction-invalid`
-on F-0015 (`C-0100`). Among the test bed's campaigns, the
-faults `hang`, `fence-failure` and `agent-failure` have a campaign without failures. `delay`,
-`partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
+`cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
+on F-0015 (`C-0100`), and `cluster/cib-failed-create` on F-0017 (`C-0101`). Among the test
+bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
+failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
 (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, for
 `crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
 and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074` and `C-0080`, and for
