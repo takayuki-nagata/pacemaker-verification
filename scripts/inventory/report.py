@@ -65,8 +65,8 @@ def report(inv: Inventory) -> str:
                 state = "failing" if fails else "reached" if total >= goal["compared"] else "open"
                 line = f"compared {total}/{goal['compared']}, disagree {fails}"
             elif kind in RUN_KEYS:
-                bad = RUN_KEYS[kind][1]
-                total = sum(c["params"]["runs"] for c in cs)
+                ok, bad = RUN_KEYS[kind]
+                total = sum(c["result"][ok] + c["result"][bad] for c in cs)
                 fails = sum(c["result"][bad] for c in cs)
                 # failures triaged only to the corpus were errors of the test bed or the
                 # model: they are shown, but do not make the target fail
@@ -75,6 +75,9 @@ def report(inv: Inventory) -> str:
                 line = f"runs {total}/{goal['runs']}, {bad} {fails}"
                 if own:
                     line += f" ({own} triaged to the corpus only)"
+                # runs without a verdict count neither for the goal nor as failures
+                if undecided := sum(len(c["result"].get("no_verdict", [])) for c in cs):
+                    line += f", no verdict {undecided}"
             elif kind == "explore":
                 done = [c for c in cs if c["result"]["complete"] and bounds_reach(c["params"]["bounds"], goal)]
                 fails = sum(c["result"]["violations"] for c in cs)
@@ -99,13 +102,15 @@ def report(inv: Inventory) -> str:
                 )
                 traced, tested = (any(
                     c["kind"] == k and fid in c["params"]["faults"] and c["result"][RUN_KEYS[k][1]] == 0
+                    and "no_verdict" not in c["result"]
                     for _, c in inv.campaigns.values() if c.get("area") == name
                 ) for k in ("trace", "testbed"))
                 state = " and ".join(
                     s for s, b in (("explored", explored), ("traced", traced), ("checked", tested)) if b
                 ) or "none"
                 out.append(f"    {fid:<16} {state}")
-            out.append("  (a fault counts as explored, traced or checked only through campaigns without failures)")
+            out.append("  (a fault counts as explored, traced or checked only through campaigns without failures;"
+                       " as traced, only through those with a verdict on every run)")
         for s in data.get("out_of_scope", []):
             out.append(f"  out of scope: {s}")
     for name, (_, data) in sorted(inv.designs.items()):

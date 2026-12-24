@@ -829,6 +829,54 @@ class InventoryTest(unittest.TestCase):
         c["triage"].append({"finding": "F-0001"})
         self.assertRegex(inventory.report(self.fx.check()), r"attrd/trace\s+trace\s+failing\s+runs 5/5, rejected 1;")
 
+    def test_trace_runs_without_a_verdict(self) -> None:
+        """They are recorded, but count neither for the goal nor as failures, and a fault is not
+        traced through their campaign."""
+        c = self.fx.campaigns["C-0003"]
+        c["params"].update(runs=7, seeds=[1, 2, 3, 4, 5, 6, 7])
+        c["result"].update(accepted=4, no_verdict=[
+            {"seed": 3, "result": "inconclusive", "reason": "10/20 observations, 5 configurations"},
+            {"seed": 5, "result": "unsupported", "reason": "no nodes"},
+            {"seed": 6, "result": "unsupported", "reason": "no nodes"}])
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"attrd/trace\s+trace\s+open\s+runs 4/5, rejected 0, no verdict 3;")
+        self.assertRegex(text, r"hang\s+explored\n")
+        c["params"]["runs"] = 4
+        del c["result"]["no_verdict"]
+        text = inventory.report(self.fx.check())
+        self.assertRegex(text, r"runs 4/5, rejected 0;")
+        self.assertRegex(text, r"hang\s+explored and traced\n")
+
+    def test_trace_runs_without_a_verdict_are_runs_of_the_campaign(self) -> None:
+        c = self.fx.campaigns["C-0003"]
+        run = {"seed": 3, "result": "unsupported", "reason": "no nodes"}
+        good = {"accepted": 1, "rejected": 0, "events": 50, "no_verdict": [run]}
+        c["params"]["seeds"] = [2, 3]
+        for result, needle in [
+            (good, None),
+            ({**good, "accepted": 2}, "the runs of result.no_verdict must equal params.runs"),
+            ({**good, "accepted": 0, "no_verdict": [run, {**run, "seed": 2}]}, "no run has a verdict"),
+            ({**good, "accepted": 0, "no_verdict": [run, run]}, "names a seed twice"),
+            ({**good, "no_verdict": [{**run, "seed": 4}]}, "result.no_verdict: seed 4 is not in params.seeds"),
+            ({**good, "no_verdict": [{**run, "result": "rejected"}]}, "'rejected' is not one of"),
+            ({**good, "accepted": 2, "no_verdict": []}, "[] should be non-empty"),
+            ({**good, "no_verdict": [{"seed": 3, "result": "unsupported"}]}, "'reason' is a required property"),
+        ]:
+            with self.subTest(needle=needle):
+                c["result"] = result
+                if needle is None:
+                    self.assertEqual(self.fx.errors(), [])
+                else:
+                    self.assertProblem(needle)
+        c["result"] = good
+        for seeds in (None, [3], [3, 3], [1, 2, 3]):
+            with self.subTest(seeds=seeds):
+                c["params"]["seeds"] = seeds
+                self.assertProblem("params.seeds must give every run a seed of its own")
+        del c["params"]["seeds"]
+        self.assertProblem("params.seeds must give every run a seed of its own")
+
     def test_explore_violations_triaged_to_the_corpus_only_do_not_fail_the_target(self) -> None:
         self.fx.model_corpus["explore/corpus/x.json"] = dict(MODEL_BUG, campaign="C-0002")
         c = self.fx.campaigns["C-0002"]

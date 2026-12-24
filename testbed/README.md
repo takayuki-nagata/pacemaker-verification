@@ -533,7 +533,8 @@ it needs is missing. `pcmk-model validate --model attrd` then searches for a run
 model with these observations, in log order on each node and in time order, 1 ms apart or
 more, across nodes; it accepts only with a run of the model that a replay checked
 (`PcmkVerif.Proofs.Validate`). The verdict is written as `validation.json`; with
-`--campaign` the runs are recorded as a `trace` campaign (coverage/README.md). A rejected
+`--campaign` the runs are recorded as a `trace` campaign (coverage/README.md), those without a
+verdict (inconclusive or unsupported) with the reason. A rejected
 run is either a finding or an error of the model (`trace/corpus/`).
 
 With `--model cib` the run is validated against the model of the CIB managers and the

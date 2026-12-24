@@ -26,7 +26,7 @@ A target is something to establish, by one method (`kind`), with a goal:
 |---|---|---|
 | `difftest` | `{"compared": n}` | the campaigns of the target compared at least `n` requests |
 | `explore` | bounds, for example `{"nodes": 3, "depth": 12, "client_ops": 2, "faults": {"partition": 1, "hang": 1}}` | a complete exploration reached every bound |
-| `trace` | `{"runs": n}` | the campaigns of the target validated at least `n` runs |
+| `trace` | `{"runs": n}` | the campaigns of the target gave a verdict on at least `n` runs |
 | `testbed` | `{"runs": n}` | the campaigns of the target made at least `n` runs of the test bed |
 | `proof` | `{"theorems": [<Lean names>]}` | each name is a `theorem` of the library, not another kind of declaration (the Lean checks establish them) |
 
@@ -58,18 +58,24 @@ commit, but not identically, because the versions of the Ubuntu packages are not
 |---|---|---|---|
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
-| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected` | `rejected` |
+| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected`, optional `no_verdict` | `rejected` |
 | `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed`, optional `errors` | `failed` |
 
 A `difftest` result splits its counts by target in `by_target` (target -> the four
 counts), as `difftest/run.py` does; it is required when the campaign has several targets,
 so that each target is credited with its own counts. For a `trace`, `accepted + rejected`
-equals `runs`; for a `testbed`, `passed + failed` does. A test-bed run that could not be
+and the number of runs in `no_verdict` add up to `runs`; for a `testbed`, `passed + failed` do. A test-bed run that could not be
 carried out (the cluster did not start or settle, a command of the test bed failed) is
 failed, and also counted in `errors`.
 
 A `trace` campaign records runs that a model judged: a run is accepted when the model has
-the recorded trace among its behaviours. A `testbed` campaign records runs of the test bed
+the recorded trace among its behaviours. Its `no_verdict` lists the runs that were tried
+without a verdict, each with its `seed` (one of `params.seeds`), `result` (`inconclusive`: the
+search reached its limit; `unsupported`: the reducer does not take the run) and `reason`. They
+are evidence neither for nor against the model: the report shows how many there are, but they
+count neither for the goal nor as failures, and need no `triage`. At least one run has a verdict.
+
+A `testbed` campaign records runs of the test bed
 judged only by checks made from outside, without a model (for example that no sanitizer
 reported an error and that no resource was active on two nodes at once); a run passes when
 every check passed.
@@ -85,7 +91,8 @@ The report shows each target as `open`, `reached` (the goal is met and no campai
 target counts as failed) or `failing` (some campaign of the target had failures that count;
 for the corpus of the test bed and of the model, see below). Differential-test runs with the
 same seed and count are counted once. A fault counts as explored, traced or checked (by the
-test bed) only through complete, failure-free campaigns. A `proof` target is shown as
+test bed) only through complete, failure-free campaigns, and as traced only through those with a
+verdict on every run. A `proof` target is shown as
 `stated`: no campaign counts for it, since the Lean checks establish its theorems.
 
 A `testbed`, `trace` or `explore` campaign whose triage names only corpus files, and no

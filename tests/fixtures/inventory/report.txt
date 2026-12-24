@@ -9,7 +9,7 @@ Area attrd
   faults:
     partition        explored
     hang             explored and traced
-  (a fault counts as explored, traced or checked only through campaigns without failures)
+  (a fault counts as explored, traced or checked only through campaigns without failures; as traced, only through those with a verdict on every run)
 
 Area cluster
   cluster/faults                   testbed   reached  runs 3/3, failed 0; campaigns: C-0004
@@ -17,7 +17,7 @@ Area cluster
     partition        checked
     hang             none
     fence-failure    none
-  (a fault counts as explored, traced or checked only through campaigns without failures)
+  (a fault counts as explored, traced or checked only through campaigns without failures; as traced, only through those with a verdict on every run)
 
 Area scores
   scores/add                       difftest  failing  compared 12/10, disagree 1; campaigns: C-0001

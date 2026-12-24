@@ -250,7 +250,9 @@ class Checker:
             for f in params["faults"]:
                 if f not in fault_model:
                     self.err(path, f"params.faults: fault {f!r} is not in the area's fault_model")
-            if result[ok] + result[bad] != params["runs"]:
+            if kind == "trace" and "no_verdict" in result:
+                self.no_verdict(path, params, result)
+            elif result[ok] + result[bad] != params["runs"]:
                 self.err(path, f"result.{ok} + result.{bad} must equal params.runs")
             if result.get("errors", 0) > result[bad]:
                 self.err(path, f"result.errors (runs that could not be carried out) must be among result.{bad}")
@@ -269,6 +271,26 @@ class Checker:
         failures = result[FAILURE_KEY[kind]]
         if failures > 0 and not triage:
             self.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
+
+    def no_verdict(self, path: Path, params: dict[str, Any], result: dict[str, Any]) -> None:
+        """The runs of a trace validation without a verdict are runs of the campaign, beside
+        those that have one."""
+        judged = result["accepted"] + result["rejected"]
+        if judged + len(result["no_verdict"]) != params["runs"]:
+            self.err(path, "result.accepted + result.rejected + the runs of result.no_verdict must equal params.runs")
+        if judged == 0:
+            self.err(path, "no run has a verdict")
+        # a seed names one run, so that it tells which runs have no verdict
+        seeds = params.get("seeds")
+        if not isinstance(seeds, list) or len(seeds) != params["runs"] or any(seeds.count(s) > 1 for s in seeds):
+            self.err(path, "with result.no_verdict, params.seeds must give every run a seed of its own")
+            return
+        named = [r["seed"] for r in result["no_verdict"]]
+        if len(set(named)) != len(named):
+            self.err(path, "result.no_verdict names a seed twice")
+        for seed in named:
+            if seed not in seeds:
+                self.err(path, f"result.no_verdict: seed {seed} is not in params.seeds")
 
     def difftest(self, path: Path, targets: list[str], result: dict[str, Any]) -> None:
         """The counts add up, and with several targets result.by_target splits them."""

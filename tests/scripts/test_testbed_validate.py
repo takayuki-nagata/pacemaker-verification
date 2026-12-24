@@ -181,6 +181,41 @@ class Validate(unittest.TestCase):
         self.assertEqual(json.loads((d / "cib-validation.json").read_text()),
                          {"model": "cib", "result": "unsupported", "reason": "a reason"})
 
+    def test_campaign_with_runs_without_a_verdict(self) -> None:
+        runs = [self.run_dir(f"run-{i}", i) for i in range(4)]
+        (runs[2] / "events.jsonl").write_text("")
+        verdicts = {"run-0": "accepted", "run-1": "inconclusive", "run-3": "rejected"}
+        real = validate.validate_run
+
+        def one(run_dir: Path, _exe: Path, *args: Any) -> dict[str, Any]:
+            return real(run_dir, self.fake(self.answer(verdicts.get(run_dir.name, "none"))), *args)
+        path = self.dir / "c.json"
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40), \
+                mock.patch.object(validate, "validate_run", side_effect=one):
+            rc, out, err = self.main(*map(str, runs), "--pcmk-model", str(self.fake(None)),
+                                     "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
+        self.assertEqual((rc, err), (2, ""), out)
+        self.assertIn(f"campaign written to {path}: 1 accepted, 1 rejected, 2 without a verdict", out)
+        record = json.loads(path.read_text())
+        self.assertEqual((record["params"]["runs"], record["params"]["seeds"]), (4, [0, 1, 2, 3]))
+        self.assertEqual(record["result"], {
+            "events": 4 * 9163, "observations": 294, "accepted": 1, "rejected": 1, "no_verdict": [
+                {"seed": 1, "result": "inconclusive",
+                 "reason": "100/147 observations, 7 configurations"},
+                {"seed": 2, "result": "unsupported", "reason": "no nodes"}]})
+
+    def test_no_campaign_with_a_seed_twice_and_no_verdict(self) -> None:
+        runs = [self.run_dir("a", 1), self.run_dir("b", 1)]
+        (runs[1] / "events.jsonl").write_text("")
+        path = self.dir / "c.json"
+        path.write_text("an earlier record")
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            rc, _, err = self.main(*map(str, runs), "--pcmk-model", str(self.fake(self.answer("accepted"))),
+                                   "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
+        self.assertEqual(rc, 2)
+        self.assertIn("two runs have the same seed", err)
+        self.assertFalse(path.exists())
+
     def test_no_campaign_without_verdicts(self) -> None:
         path = self.dir / "c.json"
         d = self.run_dir()
@@ -188,7 +223,7 @@ class Validate(unittest.TestCase):
             rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("inconclusive"))),
                                    "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
         self.assertEqual(rc, 2)
-        self.assertIn("no campaign", err)
+        self.assertIn("--campaign: no run has a verdict", err)
         self.assertFalse(path.exists())
         runs = [self.run_dir("a", scenario="attrd-rejoin-restart"),
                 self.run_dir("b", scenario="attrd-rejoin-fenced")]

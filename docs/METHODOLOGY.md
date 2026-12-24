@@ -125,7 +125,9 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   what, and from when to when a fault took effect), the model's reading of the observations
   (`PcmkVerif.Model.Attrd.Trace`), and compiled code, as for an exploration.
 - That the model has no run for a rejected trace is not proved. A search that reaches its
-  limit of configurations is inconclusive, and then no campaign is recorded.
+  limit of configurations is inconclusive. Such a run, and one the reducer does not take, has no
+  verdict: a campaign lists it apart (`no_verdict`, `coverage/README.md`), and it is evidence
+  neither for the model nor against it.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
   CPU times is free. An attribute manager that is killed, or whose node crashes, in the
@@ -922,8 +924,9 @@ on runs made at that commit with seeds not used before:
 - `attrd-election-sync`: 10 of 10.
   <!-- inv {"C-0073": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
 
-The trace validation of the `attrd-faults` runs made with them is not recorded: the search for one
-of them reached its limit without a verdict, at 300,000 configurations and again at 1,000,000 (the
+The trace validation of the `attrd-faults` runs made with them is not recorded, as a campaign
+could not hold a run without a verdict at that time: the search for one of them reached its limit
+without one, at 300,000 configurations and again at 1,000,000 (the
 campaigns above allow 2,000,000). These runs served to find why, and the search was changed (commit
 `291c437`, above); with that change (the same code as for the trial above), the five were accepted
 within 5,463 configurations. Of five new runs at that commit (seeds 500 to 504, `C-0075` below),

@@ -29,9 +29,11 @@ every run has a verdict), 2 when some run was inconclusive, unsupported or repla
 on a usage or setup error.
 
 `--campaign FILE` writes the validation as a `trace` campaign record (coverage/README.md)
-without an id, for `scripts/inventory add-campaign`, crediting the given targets of the area,
-only when every run was accepted or rejected: an inconclusive, unsupported or replay-refused
-run has no verdict. The runs must be of one scenario. The commit is the validator's, checked as for
+without an id, for `scripts/inventory add-campaign`, crediting the given targets of the area.
+A run that is inconclusive or unsupported has no verdict: the record lists it with its seed and
+the reason (`result.no_verdict`), apart from those accepted and rejected, and the exit status is
+2 all the same. No record is written when no run has a verdict, or when the replay refused a
+witness. The runs must be of one scenario. The commit is the validator's, checked as for
 difftest/run.py (HEAD of a clean work tree); the commits the runs were made with are listed
 in `params.testbed_commits`.
 """
@@ -102,13 +104,31 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
     return verdict
 
 
+# the results that are no verdict on the run
+NO_VERDICT = ("inconclusive", "unsupported")
+
+
+def detail(verdict: dict[str, Any]) -> str:
+    """Why the reducer did not take a run, or how far its validation came."""
+    return verdict.get("reason") or (f"{verdict['consumed']}/{verdict['observations']} "
+                                     f"observations, {verdict['configs']} configurations")
+
+
 def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targets: list[str],
              commit: str, image: str | None, max_configs: int, model: str = "attrd") -> dict[str, Any]:
-    """A trace campaign record (without an id) of runs, each its summary.json and verdict."""
+    """A trace campaign record (without an id) of runs, each its summary.json and verdict. Raises
+    ValueError for runs that make none."""
     scenarios = {s["scenario"] for s, _ in runs}
     if len(scenarios) != 1:
         raise ValueError(f"the runs are of several scenarios: {', '.join(sorted(scenarios))}")
     scenario = scenarios.pop()
+    judged = [v for _, v in runs if v["result"] in ("accepted", "rejected")]
+    if not judged:
+        raise ValueError("no run has a verdict")
+    if len(judged) < len(runs) and len({s["seed"] for s, _ in runs}) < len(runs):
+        raise ValueError("two runs have the same seed, which is to tell the runs without a verdict")
+    no_verdict = [{"seed": s["seed"], "result": v["result"], "reason": detail(v)}
+                  for s, v in runs if v["result"] in NO_VERDICT]
     record: dict[str, Any] = {
         "date": datetime.date.today().isoformat(),
         "kind": "trace",
@@ -128,9 +148,10 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
         },
         "result": {
             "events": sum(s.get("events", 0) for s, _ in runs),
-            "observations": sum(v["observations"] for _, v in runs),
-            "accepted": sum(1 for _, v in runs if v["result"] == "accepted"),
-            "rejected": sum(1 for _, v in runs if v["result"] == "rejected"),
+            "observations": sum(v["observations"] for v in judged),
+            "accepted": sum(1 for v in judged if v["result"] == "accepted"),
+            "rejected": sum(1 for v in judged if v["result"] == "rejected"),
+            **({"no_verdict": no_verdict} if no_verdict else {}),
         },
     }
     if image:
@@ -166,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.pcmk_model.exists():
         print(f"validate: {args.pcmk_model} not found (lake build)", file=sys.stderr)
         return 2
+    if args.campaign:
+        args.campaign.unlink(missing_ok=True)  # when no record is written, none is left from before
     runs = []
     for run_dir in args.runs:
         summary_file = run_dir / "summary.json"
@@ -179,14 +202,12 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"validate: {e}", file=sys.stderr)
             return 2
-        detail = verdict.get("reason") or (f"{verdict['consumed']}/{verdict['observations']} "
-                                           f"observations, {verdict['configs']} configurations")
-        print(f"{run_dir.name}: {verdict['result']} ({detail})")
+        print(f"{run_dir.name}: {verdict['result']} ({detail(verdict)})")
         runs.append((summary, verdict))
     results = {v["result"] for _, v in runs}
-    if results & {"inconclusive", "unsupported", "replay-refused"}:
+    if "replay-refused" in results:
         if args.campaign:
-            print("validate: no campaign: some run has no verdict", file=sys.stderr)
+            print("validate: no campaign: the replay refused a witness", file=sys.stderr)
         return 2
     if args.campaign:
         assert commit is not None
@@ -197,7 +218,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"validate: --campaign: {e}", file=sys.stderr)
             return 2
         args.campaign.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    return 1 if "rejected" in results else 0
+        counts = record["result"]
+        print(f"campaign written to {args.campaign}: {counts['accepted']} accepted, "
+              f"{counts['rejected']} rejected, {len(counts.get('no_verdict', []))} without a verdict")
+    return 2 if results & set(NO_VERDICT) else 1 if "rejected" in results else 0
 
 
 if __name__ == "__main__":
