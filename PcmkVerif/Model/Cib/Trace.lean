@@ -18,7 +18,8 @@ The requests of a trace are numbered, and the trace lists them as the model's re
 of a request (`forwarded`, "Forwarding %s operation for section %s to all"), a node's processing
 of one (`applied`, "Completed %s operation ... version=", with the version its CIB reached), what
 became of a copy of a CIB that replaces a node's (`replaced`, `notApplied`), the controller of a
-node that won an election taking over as DC (`setDc`), the DC accepting a node's offer in its join
+node that won an election taking over as DC (`setDc`), a node answering an offer of a join by the
+DC (`answered`), the DC accepting a node's offer in its join
 (`offered`) and finalizing the join with the CIB of a node (`finalized`), a node's write of its
 CIB to disk that changes the version there (`wrote`), and the faults. Other transitions make none
 (corosync ordering a message, a DC starting an election again, a CIB manager stepping down from
@@ -58,10 +59,11 @@ than accepted wrongly:
 * a commit that counts the version for changes of order alone (`applyTransaction`) makes the
   trace rejected, except in the first transaction after a refused replacement
   (`movedTransactions`);
-* the join, where the model is coarser than the controller, makes a trace rejected: the model
-  takes a node's offer with the version of its CIB when the DC accepts it (`offered`), where
-  upstream the node read it when it sent its request, which an update in between makes older;
-  it has the DC accept each request once after it offers the join (two requests in flight are
+* a node's answer to an offer has the version of its CIB at the line of its controller that says
+  so, though the CIB manager read it for the controller a little before: with an update between the
+  two, the model takes the newer version, or the reducer refuses the run when the DC logs the older;
+* the join, where the model is coarser than the controller, makes a trace rejected: it has the DC
+  accept each request once after it offers the join (two requests in flight are
   both accepted upstream), and no request the DC refuses (which logs no acceptance but lets the
   DC finalize); the bound on offering a join again may be too low (`Bounds.reoffers`); and where
   upstream offers the join to a node alone when its controller starts, the model offers it to
@@ -82,7 +84,7 @@ than accepted wrongly:
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-Besides `copyGrace`, which excuses a copy that never came, two things make the monitor accept
+Besides `copyGrace`, which excuses a copy that never came, three things make the monitor accept
 traces that no run of Pacemaker gives:
 
 * the trace does not show when the controller of a node starts, later than its CIB manager. After
@@ -91,7 +93,13 @@ traces that no run of Pacemaker gives:
   (`State.starting`);
 * an update that every node that processed it refused, as an element was missing, does not show
   which element. The reducer gives it one that no request creates, so the trace is accepted also
-  when the update should not have failed.
+  when the update should not have failed;
+* a node may answer an offer of a join that no DC made (`Kind.answer`): the line of a DC taking over
+  may come after the answers of other nodes to it. And an answer stays until that DC accepts it or
+  its node crashes, also over a partition, an election and a new round of the join, where upstream's
+  DC ignores an answer to another round. Only the reducer sees to that: it matches the answers to
+  the acceptances by the DC, the number of the join and the second, lists only those that a DC
+  accepted, and of several that it may have accepted, the latest.
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -107,6 +115,7 @@ trace's requests (`R` is `Nat`) where it is applied:
   missing (`Note.failed`), and its CIB stayed at version `ver`;
 * `replaced src old new` and `notApplied src new old`: `Note.replaced` and `Note.notApplied`;
 * `setDc dc`: the node's controller took over as DC (`dc` is the node);
+* `answered dc`: `Note.answered`, on the sequence of the node that answered;
 * `offered dc member` and `finalized dc host`: `Note.offered` and `Note.finalized`, on the DC's
   sequence;
 * `wrote ver`: `Note.wrote`;
@@ -121,6 +130,7 @@ inductive Obs (R : Type) where
   | replaced (src : NodeId) (old new : Version)
   | notApplied (src : NodeId) (new old : Version)
   | setDc (dc : NodeId)
+  | answered (dc : NodeId)
   | offered (dc member : NodeId)
   | finalized (dc host : NodeId)
   | wrote (ver : Version)
@@ -159,7 +169,8 @@ are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and 
 to sync that a DC's CIB manager acts on after the step that finalizes (`Bounds.lateSyncs`) as
 there are finalizations (each needs one, so this loses no run), and as many transactions that
 count moves (`Bounds.moves`) as there are refused replacements (each needs one before it, so
-this loses no run either). Clients make no other
+this loses no run either). A node's answer to an offer of a join is a step of its own
+(`Bounds.answers`), which it makes only where the trace shows it. Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -174,7 +185,8 @@ def Trace.bounds (tr : Trace) : Bounds :=
     reelections := count fun | .setDc _ => true | _ => false,
     reoffers := count fun | .offered .. => true | _ => false,
     moves := count fun | .notApplied .. => true | _ => false,
-    lateSyncs := count fun | .finalized .. => true | _ => false }
+    lateSyncs := count fun | .finalized .. => true | _ => false,
+    answers := true }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -207,6 +219,7 @@ def noteObs (r : Option Request) : Note → Option (Obs Request)
   | .replaced src o nw => some (.replaced src o nw)
   | .notApplied src nw o => some (.notApplied src nw o)
   | .setDc dc => some (.setDc dc)
+  | .answered dc => some (.answered dc)
   | .offered dc m => some (.offered dc m)
   | .finalized dc h => some (.finalized dc h)
   | .wrote v => some (.wrote v)
@@ -222,6 +235,7 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .deliver n _ => notes n none
   | .daemon n _ => (usedRequest s t).toList.map fun i => (n, .forwarded i)
   | .elect n => notes n none
+  | .answer n _ => notes n none
   | .offer d _ => notes d none
   | .finalize d => notes d none
   | .write n => notes n none
@@ -251,6 +265,7 @@ def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
   | .replaced s o n, .replaced s' o' n' => s == s' && o == o' && n == n'
   | .notApplied s n o, .notApplied s' n' o' => s == s' && n == n' && o == o'
   | .setDc d, .setDc d' => d == d'
+  | .answered d, .answered d' => d == d'
   | .offered d m, .offered d' m' => d == d' && m == m'
   | .finalized d h, .finalized d' h' => d == d' && h == h'
   | .wrote v, .wrote v' => v == v'
@@ -298,7 +313,8 @@ def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool := decide (k ∈ kin
 
 /-- Whether a kind of event may make a transition the monitor allows, by the next observation of
 the sequence it would be observed on: a daemon's request only as the next `forwarded` of its node,
-an election only as the next `setDc` of its node, a DC's acceptance of an offer only as the next
+an election only as the next `setDc` of its node, an answer only as the next `answered` of its
+node to that DC, a DC's acceptance of an offer only as the next
 `offered` of the DC for that node, a finalization only as the next `finalized` of the DC, a write
 to disk that changes the version there only as the next `wrote` of its node, and a fault only as
 the next of its kind on the driver's sequence. Other kinds pass, among them the steps that no
@@ -310,6 +326,7 @@ upstream: none (the monitor of trace validation) -/
 def worth (heads : List (Option Timed)) (driver : Nat) (s : State) : Kind → Bool
   | .daemon n i => (heads.getD n none).any (·.obs == .forwarded i)
   | .elect n => (heads.getD n none).any (·.obs == .setDc n)
+  | .answer n d => (heads.getD n none).any (·.obs == .answered d)
   | .offer d m => (heads.getD d none).any (·.obs == .offered d m)
   | .finalize d => (heads.getD d none).any fun o => match o.obs with
     | .finalized d' _ => d' == d

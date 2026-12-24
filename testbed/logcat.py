@@ -243,9 +243,15 @@ def _sites() -> list[Site]:
         Site("fsa-transition", "daemons/controld/controld_fsa.c", "do_state_transition", 612,
              "State transition %s -> %s | input=%s cause=%s origin=%s",
              ("from", "to", "input", "cause", "origin")),
+        # a node's answer to an offer of a join, with the version its CIB manager gave it before
+        # (the DC's lines name the answer by `ref`, which the answer's line lacks, but which has
+        # the second it was made in)
+        Site("join-answered", "daemons/controld/controld_join_client.c", "join_query_callback", 173,
+             "Respond to join offer join-%s from %s", ("join", "dc")),
         # the DC's join (at debug, but for a finalization that syncs from another node): an
         # offer it accepted, in three forms (the first of the round, better than the best so
-        # far, another), and its finalization, which syncs from its own CIB or another node's
+        # far, another), and its finalization, which syncs from its own CIB or another node's; and
+        # the version of the best offer, after a better one and after the finalization
         Site("join-round", join_dc, "start_join_round", 159, "Starting new join round join-%d",
              ("join",)),
         Site("join-accepted", join_dc, "do_dc_join_filter_offer", 498,
@@ -262,6 +268,12 @@ def _sites() -> list[Site]:
         Site("join-finalized", join_dc, "do_dc_join_finalize", 623,
              "Finalizing join-%d for %d node%s (sync'ing CIB from %s)",
              ("join", "count", "plural", "host")),
+        Site("join-generation", join_dc, "do_dc_join_filter_offer", 525, "New max generation",
+             xml=True),
+        Site("join-generation", join_dc, "do_dc_join_finalize", 618, "Requested CIB version",
+             xml=True),
+        Site("join-generation", join_dc, "do_dc_join_finalize", 626, "Requested CIB version",
+             xml=True),
         # the process
         Site("dir-changed", "lib/common/logging.c", "crm_log_init", 1002,
              "Changed active directory to %s", ("dir",)),

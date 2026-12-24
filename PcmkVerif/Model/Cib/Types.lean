@@ -207,6 +207,9 @@ join uses, and what corosync has delivered to it but it has not processed yet.
 * `dc`: whether its controller is the DC; `join`: the join it runs as DC, if any;
 * `lateSyncs`: the nodes whose CIB its controller, as DC, has asked to be sent to all nodes, in
   order, by requests that its CIB manager has not processed yet (`Bounds.lateSyncs`);
+* `answers`: the answers to offers of a join that its controller sent and the DC has not accepted
+  yet, in order, each with the DC it is for and the version its CIB had then (`Bounds.answers`;
+  empty when that is false);
 * `refused`: whether its CIB manager refused a replacement as older, and since then neither
   changed its CIB, nor took a copy, nor processed a transaction (`Bounds.moves`; false when that
   is 0);
@@ -227,6 +230,7 @@ structure Node where
   dc : Bool := false
   join : Option Join := none
   lateSyncs : List NodeId := []
+  answers : List (NodeId × Version) := []
   refused : Bool := false
   inbox : List Delivery := []
   outbox : List (Option NodeId × Msg) := []
@@ -243,6 +247,9 @@ structure Node where
   (`do_dc_join_filter_offer`, "Accepting join-%d request from %s", logged at debug in one of
   three forms: the first offer of the round, a better one than the best so far, or another; a
   request it refuses logs no such line);
+* `answered dc`: the node's controller answered an offer of a join by the DC `dc`
+  (`join_query_callback`, "Respond to join offer join-%s from %s", logged at debug), with the
+  version of its CIB then;
 * `finalized dc host`: the controller of the DC `dc` finalized its join, asking for the CIB of
   `host` (`do_dc_join_finalize`, "Finalizing join-%d for %d node%s", logged at debug with
   "(sync'ing from local CIB)" when `host` is `dc`, at notice with "(sync'ing CIB from %s)"
@@ -265,6 +272,7 @@ structure Node where
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
 daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request,
+daemons/controld/controld_join_client.c:join_query_callback,
 daemons/controld/controld_join_dc.c:do_dc_join_filter_offer,
 daemons/controld/controld_join_dc.c:do_dc_join_finalize,
 lib/cib/cib_file.c:cib_file_write_with_digest) -/
@@ -274,6 +282,7 @@ inductive Note where
   | setDc (dc : NodeId)
   | applied (src : NodeId) (ver : Version)
   | offered (dc member : NodeId)
+  | answered (dc : NodeId)
   | finalized (dc host : NodeId)
   | wrote (ver : Version)
   | failed (src : NodeId) (ver : Version)

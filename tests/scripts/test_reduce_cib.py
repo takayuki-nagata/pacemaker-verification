@@ -96,8 +96,15 @@ class Events:
         self.ctl(dc, f"Set DC to {dc} (3.19.6)", 51, "info")
         for i, h in enumerate(hosts):
             form = " (with first CIB generation)" if i == 0 else ""
-            self.ctl(dc, f"Accepting join-1 request from {h}{form} | ref=r{i}", 52)
+            self.answer(h, dc, 1, 51).accept(dc, h, 1, 52, form)
         return self.ctl(dc, f"Finalizing join-1 for {len(hosts)} nodes (sync'ing from local CIB)", 53)
+
+    def answer(self, host: str, dc: str, join: int, t: int) -> Events:
+        return self.ctl(host, f"Respond to join offer join-{join} from {dc}", t)
+
+    def accept(self, dc: str, host: str, join: int, t: int, form: str = "", second: int = 0) -> Events:
+        return self.ctl(dc, f"Accepting join-{join} request from {host}{form} | "
+                        f"ref=join_request-crmd-{second}-7", t)
 
     def trace(self) -> dict[str, Any]:
         return reduce(self.events)
@@ -184,7 +191,7 @@ class Requests(unittest.TestCase):
                 [{"key": a, "value": 4}]]},
             {"op": "patch", "changes": [{"key": lrm[0], "value": None},
                                         {"key": lrm[1], "value": None}]}])
-        self.assertEqual(kinds(tr, 0), ["set-dc", "offered", "offered", "finalized", "applied",
+        self.assertEqual(kinds(tr, 0), ["set-dc", "answered", "offered", "offered", "finalized", "applied",
                                         "forwarded", "applied", "forwarded", "applied"])
         self.assertEqual(tr["sequences"][1][-2:], [
             {"t": 131, "kind": "replaced", "from": 0, "old": "0.1.3", "new": "0.1.4"},
@@ -192,8 +199,10 @@ class Requests(unittest.TestCase):
         self.assertEqual([o for o in tr["sequences"][1] if o["kind"] == "applied"], [
             {"t": 101, "kind": "applied", "from": 1, "request": 0, "version": "0.1.1"},
             {"t": 112, "kind": "applied", "from": 0, "request": 1, "version": "0.1.3"}])
-        self.assertEqual(tr["sequences"][0][:4], [
+        self.assertEqual(tr["sequences"][1][0], {"t": 51, "kind": "answered", "dc": 0})
+        self.assertEqual(tr["sequences"][0][:5], [
             {"t": 51, "kind": "set-dc", "dc": 0},
+            {"t": 51, "kind": "answered", "dc": 0},
             {"t": 52, "kind": "offered", "dc": 0, "member": 0},
             {"t": 52, "kind": "offered", "dc": 0, "member": 1},
             {"t": 53, "kind": "finalized", "dc": 0, "host": 0}])
@@ -592,20 +601,91 @@ class Join(unittest.TestCase):
     def test_offers_of_an_unfinalized_round_are_left_out(self) -> None:
         ev = Events().nodes("node1", "node2").started("node1", "node2")
         ev.ctl("node1", "Starting new join round join-2", 60)
-        ev.ctl("node1", "Accepting join-2 request from node2 (with first CIB generation) | ref=a", 61)
+        first = " (with first CIB generation)"
+        ev.answer("node2", "node1", 2, 61).accept("node1", "node2", 2, 61, first)
         ev.ctl("node1", "Starting new join round join-3", 62)
-        ev.ctl("node1", "Accepting join-3 request from node2 (with first CIB generation) | ref=b", 63)
-        ev.ctl("node1", "Accepting join-3 request from node1 (with better CIB generation than "
-                        "current best from node2) | ref=c", 64)
+        ev.answer("node2", "node1", 3, 63).accept("node1", "node2", 3, 63, first)
+        ev.answer("node1", "node1", 3, 63)
+        ev.accept("node1", "node1", 3, 64, " (with better CIB generation than current best from node2)")
         ev.ctl("node1", "Finalizing join-3 for 2 nodes (sync'ing CIB from node2)", 65, "notice")
-        ev.ctl("node1", "Accepting join-3 request from node2 | ref=d", 66)
+        ev.answer("node2", "node1", 3, 66).accept("node1", "node2", 3, 66)
         ev.ctl("node2", "Set DC to node1 (3.19.6)", 67, "info")
         tr = ev.trace()
         self.assertEqual([o for o in tr["sequences"][0] if o["t"] >= 60], [
             {"t": 63, "kind": "offered", "dc": 0, "member": 1},
+            {"t": 63, "kind": "answered", "dc": 0},
             {"t": 64, "kind": "offered", "dc": 0, "member": 0},
             {"t": 65, "kind": "finalized", "dc": 0, "host": 1}])
-        self.assertEqual(tr["sequences"][1], [])
+        self.assertEqual(tr["sequences"][1], [{"t": 51, "kind": "answered", "dc": 0},
+                                              {"t": 63, "kind": "answered", "dc": 0}])
+
+    def answered(self, *answers: int, accepted: tuple[tuple[int, int], ...] = ((2300, 2),),
+                 generation: str = "", dc: str = "node1", join: int = 2) -> list[int]:
+        """When node2 answered, by the trace, the offers of a join of node1 that has accepted some:
+        `answers` are the times of its answers, and `accepted` those of the acceptances with the
+        second of their references. node2's CIB has version 0.1.<n> from <n> s on."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        steps: list[tuple[int, int]] = [(t, 1) for t in answers] + [(1000 * n, 0) for n in (1, 2, 3)]
+        for t, is_answer in sorted(steps):
+            if is_answer:
+                ev.answer("node2", dc, join, t)
+            else:
+                ev.forward("node2", "cib_modify", f"c/{t}", t)
+                ev.patch("node2", t, f"+  /cib/status/node_state[@id='2']:  @a={t}")
+                ev.done("node2", "cib_modify", f"node2/c/{t}", f"0.1.{t // 1000}", t)
+        ev.ctl("node1", "Starting new join round join-2", 900)
+        for i, (t, second) in enumerate(accepted):
+            ev.accept("node1", "node2", 2, t, "" if i else " (with first CIB generation)", second)
+        ev.ctl("node1", "Finalizing join-2 for 2 nodes (sync'ing CIB from node2)", 5000, "notice")
+        if generation:
+            a, e, n = generation.split(".")
+            ev.log("node1", f'Requested CIB version   <generation_tuple admin_epoch="{a}" epoch="{e}" '
+                   f'num_updates="{n}"/>', 5000, CONTROLD, "notice", "do_dc_join_finalize")
+        return [o["t"] for o in ev.trace()["sequences"][1] if o["kind"] == "answered"][1:]
+
+    def test_the_answer_an_acceptance_took(self) -> None:
+        for what, got, want in (
+                ("the one of that second", self.answered(1500, 2200), [2200]),
+                ("the latest", self.answered(2100, 2200), [2200]),
+                ("not a later one", self.answered(2100, 2400), [2100]),
+                ("the line may be a little before the second", self.answered(1950), [1950]),
+                ("one each", self.answered(2100, 2200, accepted=((2300, 2), (2400, 2))), [2100, 2200]),
+                ("the last acceptance first",
+                 self.answered(2100, 2200, 2350, accepted=((2300, 2), (2400, 2))), [2200, 2350]),
+                ("with the version the DC says", self.answered(2200, generation="0.1.2"), [2200])):
+            with self.subTest(what):
+                self.assertEqual(got, want)
+
+    def test_an_acceptance_that_is_left_out_takes_its_answer(self) -> None:
+        # The DC accepts a second answer after it finalized, and then starts another round.
+        for again, want in ((True, [51, 2100]), (False, [51, 2200])):
+            ev = Events().nodes("node1", "node2").started("node1", "node2")
+            ev.ctl("node1", "Starting new join round join-2", 900)
+            ev.answer("node2", "node1", 2, 2100).answer("node2", "node1", 2, 2200)
+            ev.accept("node1", "node2", 2, 2300, " (with first CIB generation)", 2)
+            ev.ctl("node1", "Finalizing join-2 for 2 nodes (sync'ing CIB from node2)", 2350, "notice")
+            if again:
+                ev.accept("node1", "node2", 2, 2400, second=2)
+            ev.ctl("node1", "Starting new join round join-3", 2500)
+            with self.subTest(again=again):
+                self.assertEqual([o["t"] for o in ev.trace()["sequences"][1]], want)
+
+    def test_an_acceptance_without_an_answer(self) -> None:
+        missing = "no answer of that node explains"
+        cases: list[tuple[str, dict[str, Any], tuple[int, ...]]] = [
+            (missing, {}, ()), (missing, {}, (1500,)), (missing, {}, (2400,)),
+            (missing, {"dc": "node2"}, (2200,)), (missing, {"join": 3}, (2200,)),
+            (missing, {"accepted": ((2300, 2), (2400, 2))}, (2200,)),
+            ("offered node1 version 0.1.1, but its log shows 0.1.2", {"generation": "0.1.1"}, (2200,))]
+        for error, how, answers in cases:
+            with self.subTest(error=error, how=how, answers=answers), \
+                    self.assertRaisesRegex(UnsupportedError, error):
+                self.answered(*answers, **how)
+        ev = Events().nodes("node1").started("node1").answer("node1", "node1", 1, 54)
+        ev.ctl("node1", "Accepting join-1 request from node1 | ref=x", 55)
+        ev.ctl("node1", "Finalizing join-1 for 1 node (sync'ing from local CIB)", 56)
+        with self.assertRaisesRegex(UnsupportedError, "with the reference 'x'"):
+            ev.trace()
 
 
 class Faults(unittest.TestCase):
@@ -835,7 +915,7 @@ class Writes(unittest.TestCase):
                          ["not-applied", "replaced", "wrote"])
 
     def test_with_offers_left_out(self) -> None:
-        ev = self.base().ctl("node1", "Accepting join-2 request from node2 | ref=r9", 202)
+        ev = self.base().accept("node1", "node2", 2, 202)
         ev.wrote("node1", "0.2.0", 210)
         self.assertEqual([o["kind"] for o in ev.trace()["sequences"][0]][-2:], ["applied", "wrote"])
 

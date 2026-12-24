@@ -21,6 +21,7 @@ it).
     cib-replaced, cib-replace-rejected  replaced, not-applied
     cib-wrote                           wrote, if it changes the version on the node's disk
     dc-set, naming the node itself      set-dc (on the DC only)
+    join-answered                       answered, if the DC accepted the answer (below)
     join-accepted                       offered, if a join-finalized follows before the next
                                         join-round of the node, else nothing
     join-finalized                      finalized, with the node it syncs from (the node
@@ -116,7 +117,15 @@ lines, or while the last one was logged, and the write may have started before i
 **The join.** The offers a DC accepts in a round that it starts again (`join-round`) before it
 finalizes, or that the trace ends in, are left out: the next round forgets the best offer they
 made, so they have no effect on the CIBs, and the model need not run such a round, which may
-not even show the DC taking over.
+not even show the DC taking over. The answer that such an offer came with is matched to it by the
+node, the DC, the number of the join and the second it was made in, which the reference of the
+DC's line has (`ref`); a line says the time up to CLOCK ms before that. A node may answer more than
+once in a second, and the DC accept fewer (it drops, without a line, those it receives while it
+is not collecting offers), so an acceptance takes the latest answer before it that no later one
+took: a guess, which matters when the node's CIB changed between those answers. An acceptance
+without an answer makes the run unsupported, and so does an answer at which the node's CIB, as its
+log shows it, had another version than the DC says the offer had (`join-generation`, for the
+best offers only). The answers that no DC accepted, or only in an offer that is left out, are left out.
 
 **Faults.** From the driver: a node powered off (fencing) or crashed (`crash-reboot`) while it
 runs is `crash`; a node powered on, or started again by the heal of a `crash-reboot` while it
@@ -191,6 +200,10 @@ CHANGE = 1000
 # How long (ms) a change of the group may take to reach every member, for which members saw
 # one another when a request was forwarded.
 VIEW = 300
+# How long (ms) after the line of an answer to an offer of a join its reference may be made.
+CLOCK = 100
+# the reference of a request to join, with the second it was made in
+REFERENCE = re.compile(r"join_request-crmd-([0-9]+)-[0-9]+")
 # How long (ms) before a partition the begin of a driver's fault may be its cause.
 STALE = 30000
 
@@ -414,6 +427,30 @@ class Keys:
         return out
 
 
+class Answer(NamedTuple):
+    """A node's answer to an offer of a join: when (ms), its position in the node's sequence, and
+    the version the node's CIB had, if the log shows one since the node started."""
+
+    t: int
+    pos: int
+    holds: str | None
+
+
+class Acceptance:
+    """A DC's acceptance of an offer: when (ms), its position in the DC's sequence, the node, the
+    number of the join, the second in which the node answered, and the version of the offer when
+    the DC says it."""
+
+    def __init__(self, t: int, pos: int, member: str, join: str, ref: str) -> None:
+        self.t, self.pos, self.member, self.join, self.ref = t, pos, member, join, ref
+        self.generation: str | None = None
+
+    def second(self) -> int:
+        if (m := REFERENCE.fullmatch(self.ref)) is None:
+            raise UnsupportedError(f"a request to join with the reference {self.ref!r}")
+        return int(m[1])
+
+
 class Node:
     """The reduction of one node's lines of pacemaker-based and pacemaker-controld."""
 
@@ -441,7 +478,14 @@ class Node:
         # admin_epoch and epoch, and the writes to put after the observation at a position
         self.shown: dict[str, int] = {}
         self.writes: dict[int, list[dict[str, Any]]] = {}
+        self.now = 0  # and its time (ms), which that of its observation may be after
         self.at = 0  # the `seq` of the line being read
+        self.holds: str | None = None  # the version of its CIB, once shown since it started
+        # its answers to offers of a join, by the DC and the join, and as DC its acceptances, with
+        # the one that is best so far
+        self.answers: dict[tuple[str, str], list[Answer]] = {}
+        self.accepted: list[Acceptance] = []
+        self.best: Acceptance | None = None
 
     def node(self, name: str) -> int:
         if name not in self.index:
@@ -451,6 +495,7 @@ class Node:
     def add(self, t: int, holds: str | None = None, **obs: Any) -> None:
         """Append an observation, which may show the version the node's CIB has (`holds`)."""
         if holds is not None:
+            self.holds = holds
             self.shown[holds.rpartition(".")[0]] = len(self.seq)
         self.seq.append({"t": t, **obs})
 
@@ -508,11 +553,21 @@ class Node:
             raise UnsupportedError(f"{self.name} could not use the CIB on its disk")
         elif kind == "dc-set" and f["dc"] == self.name:
             self.add(t, kind="set-dc", dc=self.node(self.name))
+        elif kind == "join-answered":
+            self.answers.setdefault((f["dc"], f["join"]), []).append(
+                Answer(self.now, len(self.seq), self.holds))
+            self.add(t, kind="answered", dc=self.node(f["dc"]))
         elif kind == "join-round":
-            for i in self.offers:
-                self.seq[i] = None
-            self.offers = []
+            self.drop_offers()
+            self.best = None
+        elif kind == "join-generation":
+            if self.best is not None:
+                self.best.generation = version(f)
         elif kind == "join-accepted":
+            one = Acceptance(self.now, len(self.seq), f["node"], f["join"], f["ref"])
+            if "with first" in line.site.fmt or "best" in f:
+                self.best = one
+            self.accepted.append(one)
             self.offers.append(len(self.seq))
             self.add(t, kind="offered", dc=self.node(self.name), member=self.node(f["node"]))
         elif kind == "join-finalized":
@@ -556,13 +611,17 @@ class Node:
             raise UnsupportedError(f"{self.name} crashed after a write to disk that a copy of the "
                                    "same version came close to")
         self.replacing = self.replaced = False
+        self.drop_offers()
+        self.subs, self.block, self.shown = [], [], {}
+        self.holds = self.best = None
+
+    def drop_offers(self) -> None:
+        """Leave out the offers accepted since the last finalization."""
         for i in self.offers:
             self.seq[i] = None
-        self.offers, self.subs, self.block, self.shown = [], [], [], {}
+        self.offers = []
 
     def end(self) -> list[dict[str, Any]]:
-        for i in self.offers:
-            self.seq[i] = None
         return [o for i, one in enumerate(self.seq)
                 for o in ([] if one is None else [one]) + self.writes.get(i, [])]
 
@@ -967,6 +1026,39 @@ def resolve(base: str, readers: list[Node], fws: list[str], requests: dict[str, 
             obs["rid"] = rid
 
 
+def match_answers(readers: dict[str, Node]) -> None:
+    """Find the answer that every acceptance of an offer in the trace took, and leave out the
+    other answers (the module's documentation). Of the acceptances of one node's answers to one
+    join, the last takes the latest answer that fits it, then the one before. An acceptance that
+    was left out takes its answer too, so that no other does, and the answer is left out with it."""
+    taken: dict[str, set[int]] = {n: set() for n in readers}
+    shown: dict[str, set[int]] = {n: set() for n in readers}
+    for dc, r in readers.items():
+        for a in reversed(r.accepted):
+            left_out = r.seq[a.pos] is None
+            answers = readers[a.member].answers.get((dc, a.join), []) if a.member in readers else []
+            second = a.second()
+            fits = [x for x in answers if x.t <= a.t and x.pos not in taken[a.member]
+                    and second in (x.t // 1000, (x.t + CLOCK) // 1000)]
+            if left_out:
+                if fits:
+                    taken[a.member].add(fits[-1].pos)
+                continue
+            if not fits:
+                raise UnsupportedError(f"{dc} accepted an offer of {a.member} at {a.t} ms, which no "
+                                       "answer of that node explains")
+            answer = fits[-1]
+            if None not in (answer.holds, a.generation) and answer.holds != a.generation:
+                raise UnsupportedError(f"{a.member} offered {dc} version {a.generation}, but its log "
+                                       f"shows {answer.holds} when it answered")
+            taken[a.member].add(answer.pos)
+            shown[a.member].add(answer.pos)
+    for n, r in readers.items():
+        for x in (x for one in r.answers.values() for x in one):
+            if x.pos not in shown[n]:
+                r.seq[x.pos] = None
+
+
 def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     """The trace of a run's events (events.jsonl)."""
     driver = [ev for ev in events if ev.get("src") == "driver"]
@@ -1031,7 +1123,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             if line.kind == "cib-digest":
                 digests.setdefault(n, Counter())[line.fields["host"]] += 1
             else:
-                r.at = ev["seq"]
+                r.at, r.now = ev["seq"], ev["t"] // 1_000_000
                 r.line(t, line)
     # Which forwarding each processing was. The origin processes its own forwardings in the
     # order it made them (none after its next boot); another node, those it received, which
@@ -1040,6 +1132,9 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     for base in sorted({b for r in readers.values() for b in r.procs}):
         resolve(base, [readers[n] for n in nodes], forwards.get(base, []), requests, at, seen,
                 faults.reboots)
+    for r in readers.values():
+        r.drop_offers()  # of a round the trace ends in
+    match_answers(readers)
     seqs = [readers[n].end() for n in nodes]
     known = {(p, a) for req in requests.values()
              for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]

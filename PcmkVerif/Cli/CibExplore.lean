@@ -76,6 +76,7 @@ def noteJson : Note → Json
   | .setDc dc => Json.mkObj [("note", "set-dc"), ("dc", toJson dc)]
   | .applied src ver => Json.mkObj [("note", "applied"), ("from", toJson src),
       ("version", versionJson ver)]
+  | .answered dc => Json.mkObj [("note", "answered"), ("dc", toJson dc)]
   | .offered dc m => Json.mkObj [("note", "offered"), ("dc", toJson dc), ("member", toJson m)]
   | .finalized dc h => Json.mkObj [("note", "finalized"), ("dc", toJson dc), ("host", toJson h)]
   | .failed src ver => Json.mkObj [("note", "failed"), ("from", toJson src),
@@ -97,6 +98,7 @@ def actionJson : Action → Json
   | .write n => Json.mkObj [("event", "write"), ("node", toJson n)]
   | .elect n => Json.mkObj [("event", "elect"), ("node", toJson n)]
   | .demote n => Json.mkObj [("event", "demote"), ("node", toJson n)]
+  | .answer n d => Json.mkObj [("event", "answer"), ("node", toJson n), ("dc", toJson d)]
   | .offer d m => Json.mkObj [("event", "offer"), ("dc", toJson d), ("node", toJson m)]
   | .finalize d => Json.mkObj [("event", "finalize"), ("dc", toJson d)]
   | .reoffer d n => Json.mkObj [("event", "reoffer"), ("dc", toJson d), ("node", toJson n)]
@@ -138,6 +140,8 @@ instance : ToJson State where
       ("ping_modified", toJson n.pingModified), ("dc", toJson n.dc),
       ("join", match n.join with | some j => joinJson j | none => Json.null),
       ("late_syncs", toJson n.lateSyncs),
+      ("answers", Json.arr (n.answers.map fun (d, v) =>
+        Json.mkObj [("dc", toJson d), ("version", versionJson v)]).toArray),
       ("refused", toJson n.refused),
       ("inbox", Json.arr (n.inbox.map deliveryJson).toArray),
       ("outbox", Json.arr (n.outbox.map fun (d, m) =>

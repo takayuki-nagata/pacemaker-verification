@@ -246,6 +246,39 @@ class DesignTest(unittest.TestCase):
         unusable = copied(log).add("Primary configuration corrupt or unusable, trying backups in /d")
         self.assertEqual(self.judged(unusable.wrote("0.0"), "started"), 0)
 
+    def offer(self, held: tuple[str, ...], best: str, gap: int = 2000, second: int = 0,
+              answers: tuple[int, ...] = (0,)) -> Report:
+        """node1, the DC, held each version of `held` for `gap` ms, answered its own offer when it
+        held those at `answers` (from the last), and accepted with version `best`."""
+        log, at = Log().start().start(CONTROLD).round(), 0
+        for i, v in enumerate(held):
+            log.add(f"Completed cib_modify operation for section 'all': OK (rc=0, origin=node2/crmd/1, "
+                    f"version={v})", dt=gap)
+            if len(held) - 1 - i in answers:
+                log.add("Respond to join offer join-2 from node1", CONTROLD, dt=1)
+                at = log.events[-1]["t"] // 10**9
+        log.join(f"Accepting join-2 request from node1 {FIRST}| ref=join_request-crmd-{at + second}-7")
+        a, e, n = best.split(".")
+        log.finalize("from local CIB")
+        log.add(f'Requested CIB version   <generation_tuple admin_epoch="{a}" epoch="{e}" '
+                f'num_updates="{n}"/>', CONTROLD, func="do_dc_join_finalize")
+        return log.check()
+
+    def test_the_version_of_an_offer(self) -> None:
+        held = ("0.1.1", "0.1.2", "0.1.3")
+        for what, report, want in (
+                ("the one at the answer", self.offer(held, "0.1.3"), (1, 0, 0)),
+                ("the one before the last update", self.offer(held, "0.1.2", answers=(1,)), (1, 0, 0)),
+                ("the one at the acceptance", self.offer(held, "0.1.3", answers=(1,)), (1, 0, 1)),
+                ("an older one", self.offer(held, "0.1.1"), (1, 0, 1)),
+                ("one just before the answer", self.offer(held, "0.1.2", gap=300), (0, 1, 0)),
+                ("one of two answers", self.offer(held, "0.1.2", gap=10, answers=(1, 0)), (0, 1, 0)),
+                ("no answer in that second", self.offer(held, "0.1.3", second=5), (0, 1, 0)),
+                ("no version known", self.offer((), "0.1.3"), (0, 1, 0))):
+            with self.subTest(what):
+                p = "offer-version"
+                self.assertEqual((report.judged[p], report.open[p], len(report.violations[p])), want)
+
     def test_join(self) -> None:
         log = Log().start(CONTROLD).round().accept("node1", FIRST).accept("node2", better("node1"))
         log.accept("node3").finalize("CIB from node2")

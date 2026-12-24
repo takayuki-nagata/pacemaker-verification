@@ -179,7 +179,8 @@ or transaction of the elements it set or removed, with numbers standing for thei
 and, where some nodes lack an element that it changes, the element it needs), and the
 observations are each node's sending and processing of every update with the version its CIB
 reached or that it failed, what became of every copy of a CIB that replaced a node's, the DC
-taking over, the offers the DC accepts in its join and its finalization with the CIB of a node,
+taking over, each node's answer to an offer of the DC's join, the DC's acceptance of it and its
+finalization with the CIB of a node,
 every write to disk that changes the version there (its place among the node's other
 observations is only known up to the version it wrote), and the faults. A DC may start an
 election again (a full join anew) up to as many times as the trace shows DCs taking over, which
@@ -188,14 +189,19 @@ again up to as many times as the trace shows it accepting offers, a bound not sh
 run. When a DC finalizes a join, its CIB manager may act on the request to sync later than
 that, after more updates, as upstream (the request reaches it over IPC): take the copy of its
 own CIB, or forward the request to the node with the best one. Only trace validation allows
-this; the explorations let it act at once and do not cover a late one. A trace that ends with a
+this; the explorations let it act at once and do not cover a late one. In the same way, only trace
+validation has a node answer the offer of a join in a step before the DC accepts the answer: the DC
+compares the version that the node had when it answered, which an update in between makes older
+(`designOfferVersion`). In the explorations a node answers as the DC accepts, so they do not cover
+such an older offer. A trace that ends with a
 copy still to come is accepted only if it ends within 15 seconds of the last finalization that
 asked for that node's CIB, which also excuses an earlier copy of that node that never came. The
 search tries first the orderings, copies and offers that fit what the trace shows next and puts
 off what the trace shows comes too early or does not fit (a split, a merge, a start of a node,
 an election) (`Config.rank`, `Config.turn`), which changes only the order of the search. The
-model's join makes some traces of correct runs rejected: the model takes a node's offer with
-its version when the DC accepts it, not when the node sent it; a copy that takes longer than
+model makes some traces of correct runs rejected: it takes a node's offer with the version at the
+log line of the answer, a little after the node read it (the run is unsupported instead when the
+DC logs the version it got); a copy that takes longer than
 those 15 seconds at the end of a trace is taken for one that never comes; a node that crashes
 between the log line of a write to disk and the write taking effect starts from an older disk
 than the trace's; an update whose element only some nodes have is taken to change it on every
@@ -208,7 +214,12 @@ counts the version for changes of the order of elements alone makes a trace reje
 model leaves them out (`applyTransaction`), except in the first transaction after a node
 refused a replacement, which may count the version for moves that no request made
 (`movedTransactions`, `findings/F-0014.md`). Only trace validation allows that; the
-explorations do not cover it. The validation is also weaker in two respects. The trace does not
+explorations do not cover it. The validation is also weaker in three respects. The model lets a
+node answer an offer that no DC made, and a DC accept an answer to an earlier round of its join;
+only the reducer, which matches answers and acceptances by the number of the join, keeps them
+apart. And the log does not say which of several answers of a node
+in one second the DC accepted: the reducer takes the latest one, and refuses the run when the DC
+logs another version for that offer, which it does for the best offers only. The trace does not
 show when the controller of a node that starts begins to run, later than its CIB manager, and
 upstream's DC offers no join to the node until then. So the model accepts a trace in which DCs
 finalize joins without an offer of a node that has started, any number of times until a DC
@@ -691,7 +702,7 @@ trace validation:
 
 - seed 5912 ended without one at 200,000 configurations: an update changed the version of a
   node's CIB between its answer to the join and the DC's acceptance, so the DC asked another
-  node for its CIB than the model does (the limit on offers above);
+  node for its CIB than the model did, which then took the version at the acceptance;
 - seed 5917 ended without one, too, as the search took an update and the acceptance of an offer,
   logged a millisecond apart on two nodes, in the wrong order and did not come back to it. With
   the time of that acceptance moved by a millisecond, which leaves only the right order, the trace

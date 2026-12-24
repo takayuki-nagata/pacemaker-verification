@@ -456,6 +456,40 @@ theorem design_bestOffer_leave (s : State) (group : List NodeId) (d : NodeId)
   rw [node_of_modifyNode _ s d _ rfl (by simpa [State.modifyNode, State.setNode] using hn)]
   cases h : (s.node d).join <;> simp [h]
 
+/-- What the acceptance of an offer of `m` by the DC `d` from `s` to `t` shows, when `m` answered
+with version `v`: `compared` is the version that the DC records for the offer. -/
+def Accepts (s t : State) (d m : NodeId) (v : Version) (r : JoinRequest) : Prop :=
+  r.answered = v ∧ r.accepted = (s.node m).cib.version ∧
+    ∃ j j', (s.node d).join = some j ∧ (t.node d).join = some j' ∧
+      j'.offered = j.offered ++ [(m, r.compared)] ∧ j'.best = betterOffer d j.best m r.compared
+
+/-- An answer has the version that the node's CIB has at that step. -/
+theorem design_offerVersion_answer (s : State) (m d : NodeId) (hm : m < s.nodes.length) (e : Event)
+    (t : State) (h : (e, t) ∈ gen s (.answer m d)) :
+    (t.node m).answers = (s.node m).answers ++ [(d, (s.node m).cib.version)] := by
+  have ht := (Prod.mk.inj (List.mem_singleton.mp h)).2
+  subst ht
+  simp [State.modifyNode, State.setNode, State.node, List.getD_eq_getElem?_getD, hm]
+
+/-- The DC compares the version of the oldest answer to it, whatever the version of the node's CIB
+is by then, where the model has answers as steps of their own (`Bounds.answers`). -/
+theorem design_offerVersion_accept (s : State) (d m : NodeId) (hd : d < s.nodes.length)
+    (hb : s.budget.answers = true) (e : Event) (t : State) (h : (e, t) ∈ gen s (.offer d m)) :
+    ∃ v r, ((s.node m).answers.find? (·.1 == d)).map (·.2) = some v ∧ Accepts s t d m v r ∧
+      designOfferVersion r := by
+  delta gen at h
+  simp only [State.offerVersion, hb, ite_true] at h
+  split at h
+  · rename_i j v hj hv
+    have ht := (Prod.mk.inj (List.mem_singleton.mp h)).2
+    subst ht
+    refine ⟨v, ⟨v, (s.node m).cib.version, v⟩, hv, ⟨rfl, rfl, j,
+      { j with offered := j.offered ++ [(m, v)], best := betterOffer d j.best m v }, hj, ?_, rfl,
+      rfl⟩, rfl⟩
+    by_cases hmd : m = d <;>
+      simp [State.modifyNode, State.setNode, State.node, List.getD_eq_getElem?_getD, hd, hmd]
+  · cases h
+
 /-- From `s` to `t`, the DC `d` asks for the CIB of `host`: it sends its own to all, or a request
 to `host` to do so, or has made such a request to its CIB manager. -/
 def Asks (s t : State) (d host : NodeId) : Prop :=
@@ -614,6 +648,50 @@ def integrated : State :=
 
 /-- Node 0 asked node 1 for its CIB. -/
 def finalizing : State := follow integrated [.finalize 0]
+
+/-- Node 0, a DC, waits for the answer of node 1 to its offer of a join. -/
+def offering : State :=
+  follow (initial { exampleBounds with answers := true }) [.reoffer 0 1]
+
+/-- What node 1 does after it answered, before the DC accepts: its CIB changes. -/
+def changing : List Kind := [.modify 1 ⟨false, 0⟩ 1, .order 1, .deliver 1]
+
+/-- **An offer may be older than the CIB** of the node that made it when the DC accepts it: node 1
+answers with the version it has (from `s₀` to `s₁`), then other steps follow (to `s`), and the DC
+records the version of the answer, which is not the one that node 1 has by then. -/
+theorem can_offerVersion :
+    ∃ (s₀ s₁ s t : State) (e₀ e : Event) (ks : List Kind) (r : JoinRequest),
+      (e₀, s₁) ∈ next s₀.budget s₀ ∧ e₀.action matches .answer 1 0 ∧
+      (s₁.node 1).answers = [(0, (s₀.node 1).cib.version)] ∧ s = follow s₁ ks ∧
+      (e, t) ∈ next s.budget s ∧ e.action matches .offer 0 1 ∧
+      Accepts s t 0 1 (s₀.node 1).cib.version r ∧ designOfferVersion r ∧
+      r.accepted ≠ r.compared := by
+  have key : ((next offering.budget offering).any fun (e₀, s₁) =>
+      (e₀.action matches .answer 1 0) &&
+      decide ((s₁.node 1).answers = [(0, (offering.node 1).cib.version)]) &&
+      let s := follow s₁ changing
+      decide ((s.node 1).cib.version ≠ (offering.node 1).cib.version) &&
+      (next s.budget s).any fun (e, t) => (e.action matches .offer 0 1) &&
+        match (s.node 0).join, (t.node 0).join with
+        | some j, some j' =>
+          decide (j'.offered = j.offered ++ [(1, (offering.node 1).cib.version)]) &&
+            decide (j'.best = betterOffer 0 j.best 1 (offering.node 1).cib.version)
+        | _, _ => false) = true := by decide +kernel
+  obtain ⟨⟨e₀, s₁⟩, hm₀, h⟩ := List.any_eq_true.mp key
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨ha₀, hans⟩, hne, h⟩ := h
+  obtain ⟨⟨e, t⟩, hm, h⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨ha, h⟩ := h
+  refine ⟨offering, s₁, follow s₁ changing, t, e₀, e, changing,
+    ⟨(offering.node 1).cib.version, ((follow s₁ changing).node 1).cib.version,
+      (offering.node 1).cib.version⟩, hm₀, ha₀, of_decide_eq_true hans, rfl, hm, ha,
+    ⟨rfl, rfl, ?_⟩, rfl, of_decide_eq_true hne⟩
+  split at h
+  · rename_i j j' hj hj'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨j, j', hj, hj', h.1, h.2⟩
+  · cases h
 
 /-- Node `m` appears in the part of `n`, for a DC there to offer it a join: their parts merge
 without an election, or `m` starts. -/

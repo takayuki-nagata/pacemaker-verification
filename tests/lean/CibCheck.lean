@@ -544,6 +544,11 @@ def ownJoin (b : Bounds) : State :=
   (initial b).modifyNode 0 fun n => { n with join := some j }
 #guard (gen (ownJoin {}) (.finalize 0)).length == 1
 #guard !(kinds {} (gen (ownJoin {}) (.finalize 0)).head!.2).contains (.syncLate 0)
+-- Nor are the answers to offers steps of their own (`Bounds.answers`): the DC accepts an offer with
+-- the version that the node's CIB has.
+#guard !(kinds b (initial b)).any (· matches .answer ..)
+#guard (initial b).offerVersion 0 1 == some initialCib.version &&
+  (initial { b with answers := true }).offerVersion 0 1 == none
 def bl : Bounds := { lateSyncs := 1 }
 def lateJoin : State := ((gen (ownJoin bl) (.finalize 0))[1]?.map (·.2)).get!
 #guard (lateJoin.node 0).outbox.isEmpty && lateJoin.budget.lateSyncs == 0

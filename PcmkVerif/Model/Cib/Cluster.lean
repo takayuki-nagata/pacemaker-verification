@@ -58,8 +58,13 @@ over-approximates them instead:
   one, and the DC may finalize between them) or on its own. Only trace validation allows it
   (`Bounds.reoffers`);
 * each node of the join makes its offer (`offer`) at any time before the DC finalizes, with
-  the version of its CIB at that time (upstream, the node reads its version when it sends its
-  request, and the DC accepts the request later: the model takes both in one step); when every
+  the version of its CIB at that time. Upstream, the node reads its version when it sends its
+  request, and the DC accepts the request later, after updates that make that version older than
+  the node's CIB. The model takes both in one step, except where the bounds take them apart
+  (`Bounds.answers`), as only trace validation does: there a node answers first (`answer`), at any
+  time and to any running node, whether that one is a DC and has offered it a join or not, and a
+  DC accepts the oldest answer of the node to it (`offer`), which is lost when the node crashes.
+  When every
   node of the join has offered, the DC finalizes (`finalize`) and asks for the CIB of the best
   offer to be sent to all nodes;
 * a DC may start an election again (`reelect`), as when a client other than the cluster's
@@ -147,6 +152,9 @@ structure Bounds where
   /-- How many transactions may count moves of elements that no request made, after a node
   refused a replacement as older (`movedTransactions`): none in explorations. -/
   moves : Nat := 0
+  /-- Whether a node's answer to an offer of a join and the DC's acceptance of it are two steps
+  (`Kind.answer`, then `Kind.offer`): not in explorations. -/
+  answers : Bool := false
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -178,6 +186,7 @@ inductive Action where
   | write (node : NodeId)
   | elect (node : NodeId)
   | demote (node : NodeId)
+  | answer (node dc : NodeId)
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | reoffer (dc node : NodeId)
@@ -446,6 +455,7 @@ inductive Kind where
   | write (node : NodeId)
   | elect (node : NodeId)
   | demote (node : NodeId)
+  | answer (node dc : NodeId)
   | offer (dc member : NodeId)
   | finalize (dc : NodeId)
   | reoffer (dc node : NodeId)
@@ -511,9 +521,12 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let writes := running.filter (fun n => (s.node n).dirty) |>.map .write
   let elects := running.filter (s.unjoined.contains ·) |>.map .elect
   let demotes := running.filter (fun n => (s.node n).primary && !(s.node n).dc) |>.map .demote
+  let answers := if !s.budget.answers then [] else
+    running.flatMap fun n => running.map (Kind.answer n)
   let offers := running.flatMap fun d => match (s.node d).join with
     | some j => if j.finalized then [] else
-        j.members.filter (fun m => s.running m && !j.offered.any (·.1 == m)) |>.map (Kind.offer d)
+        j.members.filter (fun m => s.running m && !j.offered.any (·.1 == m) &&
+          (!s.budget.answers || (s.node m).answers.any (·.1 == d))) |>.map (Kind.offer d)
     | none => []
   let finalizes := running.filter (fun d => match (s.node d).join with
     | some j => j.complete
@@ -539,7 +552,7 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
         [Kind.merge a b (some true), Kind.merge a b (some false)] else []
     else []
   delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
-    demotes ++ offers ++ finalizes ++ reoffers ++ syncs ++ crashes ++ boots ++ partitions ++ merges
+    demotes ++ answers ++ offers ++ finalizes ++ reoffers ++ syncs ++ crashes ++ boots ++ partitions ++ merges
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.
@@ -555,6 +568,15 @@ def replacement (n : Node) (k : Key) (v : Val) (adminBump : Bool) : Cib :=
 upstream: none (the model's observation of the CIBs, for the property `join-highest`) -/
 def State.held (s : State) (n : NodeId) : List (NodeId × Version) :=
   (s.partOf n).filter s.running |>.map fun m => (m, (s.node m).cib.version)
+
+/-- The version of the offer of node `m` that the DC `d` would accept next: that of its CIB, or
+where answers are steps of their own (`Bounds.answers`), that of its oldest answer to `d`, if any.
+
+upstream: daemons/controld/controld_join_client.c:join_query_callback @ Pacemaker-2.1.11 (the
+generation tuple of the request) -/
+def State.offerVersion (s : State) (d m : NodeId) : Option Version :=
+  if s.budget.answers then ((s.node m).answers.find? (·.1 == d)).map (·.2)
+  else some (s.node m).cib.version
 
 /-- After node `n` processed delivery `d` with outcome `out`, in state `t`: if `n` is a DC that
 asked the sender for its CIB and `d` is that sender's copy to all, the request is answered. A
@@ -649,14 +671,18 @@ def gen (s : State) : Kind → List (Event × State)
     [({ action := .elect n, notes := [.setDc n] },
       { s with unjoined := s.unjoined.filter (!part.contains ·) })]
   | .demote n => [({ action := .demote n }, s.modifyNode n fun node => { node with primary := false })]
+  | .answer n d =>
+    [({ action := .answer n d, notes := [.answered d] }, s.modifyNode n fun node =>
+      { node with answers := node.answers ++ [(d, node.cib.version)] })]
   | .offer d m =>
-    match (s.node d).join with
-    | some j =>
-      let ver := (s.node m).cib.version
+    match (s.node d).join, s.offerVersion d m with
+    | some j, some ver =>
       let j := { j with offered := j.offered ++ [(m, ver)], best := betterOffer d j.best m ver }
+      let s := if s.budget.answers then s.modifyNode m fun node =>
+        { node with answers := node.answers.eraseP (·.1 == d) } else s
       [({ action := .offer d m, notes := [.offered d m] },
         s.modifyNode d fun node => { node with join := some j })]
-    | none => []
+    | _, _ => []
   | .finalize d =>
     match (s.node d).join with
     | some j =>

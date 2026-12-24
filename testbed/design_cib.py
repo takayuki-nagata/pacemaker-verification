@@ -38,6 +38,13 @@ controller's from that line too. The checks see less than the properties say:
     best-offer        whether an accepted request is logged as the first, a better one (and than
                       whose) or another; that a request logged as neither should have been the
                       best is not seen, as the line has no version
+    offer-version     the version of the best offer, where the DC logs it, against the one that the
+                      CIB manager of the node held when the node answered (the answers of the node
+                      to this join in the second that the request's reference has, or REFERENCE ms
+                      before it, and before the DC accepted it); open when that log does not tell
+                      the version or the answers differ in it, and when the node held the offered
+                      version less than READ ms before, as it reads the version a little before
+                      the line of its answer
     finalized         the node whose CIB a finalized join asks for
     table             the state each input of TABLE leads to, and a new round before the next end
                       of the offers where the table has one; not the inputs that leave the state,
@@ -53,7 +60,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -62,13 +69,17 @@ from testbed import logcat  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 PROPERTIES = ("version-kept", "counted", "commit-counted", "failure-keeps", "missing", "replaced",
-              "write-pending", "written", "started", "best-offer", "finalized", "table")
+              "write-pending", "written", "started", "best-offer", "offer-version", "finalized",
+              "table")
 MODIFY, DELETE, COMMIT, UPGRADE = "cib_modify", "cib_delete", "cib_commit_transact", "cib_upgrade"
 MISSING = "-6"  # -ENXIO, "No such device or address"
 CONFIGURATION = "/cib/configuration"
 # How long (ms) a write to disk may take to be logged after its cause, and how much of a silence of
 # the process counts for that.
 WRITE, SILENCE = 5000, 1000
+# How long (ms) before the line of its answer to an offer of a join a node may have read its version,
+# and how long after that line the reference of the answer may be made.
+READ, REFERENCE = 1000, 100
 
 IDLE, ELECTION, INTEGRATION, FINALIZE, NOT_DC, POLICY, RELEASE, PENDING, TRANSITION, RECOVERY = (
     "S_IDLE", "S_ELECTION", "S_INTEGRATION", "S_FINALIZE_JOIN", "S_NOT_DC", "S_POLICY_ENGINE",
@@ -137,6 +148,8 @@ class Manager:
         self.node, self.report = node, report
         self.written: list[tuple[int, int]] = []  # the versions on disk, over the processes
         self.usable = True  # whether the node's disk is known to hold them
+        # what it held from when (ms, `seq`) on, over the processes
+        self.history: list[tuple[int, int, Version | None]] = []
         self.start(0)
         self.waiting.clear()  # what comes before the first start is not known
 
@@ -277,27 +290,47 @@ class Manager:
             self.refused = False
 
 
+class Offer(NamedTuple):
+    """An offer that a DC accepted: when (ms), whose, in which join, and the request's reference."""
+
+    t: int
+    node: str
+    join: str
+    ref: str
+
+
 class Controller:
     """The controller of one node, over its processes."""
 
     def __init__(self, node: str, report: Report) -> None:
         self.node, self.report = node, report
+        # over the processes: its answers to offers (ms, `seq`), by DC and join, and as DC the
+        # versions it logged of its best offer, with the place of the line
+        self.answers: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+        self.offers: list[tuple[Offer, Version, str]] = []
         self.start(0)
 
-    def start(self, _t: int) -> None:
+    def start(self, t: int) -> None:
+        self.now = t
+        self.offer: Offer | None = None  # the best one
         self.best: str | None = None
         self.owed = False  # a new round of the join
 
     def end(self) -> None:
         pass
 
-    def tick(self, _t: int) -> None:
-        pass
+    def tick(self, t: int) -> None:
+        self.now = t
 
     def line(self, kind: str, f: dict[str, str], where: str) -> None:
         judge = self.report.judge
+        if kind in ("join-first", "join-better"):
+            self.offer = Offer(self.now, f["node"], f["join"], f["ref"])
         if kind == "join-round":
-            self.best, self.owed = None, False
+            self.best, self.offer, self.owed = None, None, False
+        elif kind == "join-generation":
+            if self.offer is not None:
+                self.offers.append((self.offer, version(f), where))
         elif kind == "join-first":
             judge("best-offer", self.best is None, where, f"first offer, but {self.best} is best")
             self.best = f["node"]
@@ -320,6 +353,33 @@ class Controller:
                 self.owed = to[1] == ALL or (self.owed and f["to"] in (INTEGRATION, FINALIZE))
 
 
+def _held(history: list[tuple[int, int, Version | None]], t: int, seq: int) -> list[Version | None]:
+    """What a CIB manager held at line `seq` (at `t` ms), and before that within READ ms."""
+    before = [h for h in history if h[1] < seq]
+    late = [v for since, _, v in before if since > t - READ]
+    return [v for _, _, v in before[-len(late) - 1:]][::-1] or [None]
+
+
+def offer_versions(managers: dict[str, Manager], controllers: dict[str, Controller],
+                   report: Report) -> None:
+    """Judge the versions of the best offers against what the nodes held when they answered."""
+    for dc, c in sorted(controllers.items()):
+        for offer, v, where in c.offers:
+            member, manager = controllers.get(offer.node), managers.get(offer.node)
+            second = offer.ref.split("-")[2:3]
+            helds = [_held(manager.history, t, seq)
+                     for t, seq in (member.answers.get((dc, offer.join), []) if member else [])
+                     if t <= offer.t and second in ([str(t // 1000)], [str((t + REFERENCE) // 1000)])
+                     ] if manager else []
+            if helds and all(h[0] == v for h in helds):
+                report.judge("offer-version", True, where, "")
+            elif not helds or any(None in h or v in h for h in helds):
+                report.open["offer-version"] += 1
+            else:
+                report.judge("offer-version", False, where,
+                             f"{offer.node} offered {v}, but held {helds[-1][0]} when it answered")
+
+
 def _kind(line: logcat.Line, msg: str) -> str:
     """The kind of the line, with the three forms of an accepted request to join apart."""
     if line.kind != "join-accepted":
@@ -337,20 +397,34 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
         node, _, daemon = str(ev.get("src", "")).partition("/")
         if ev.get("type") == "log" and daemon in ("pacemaker-based", "pacemaker-controld"):
             logs[node, daemon].append(ev)
+    managers: dict[str, Manager] = {}
+    controllers: dict[str, Controller] = {}
     for (node, daemon), evs in sorted(logs.items()):
-        reader = (Manager if daemon == "pacemaker-based" else Controller)(node, report)
+        reader: Manager | Controller
+        if daemon == "pacemaker-based":
+            reader = managers[node] = Manager(node, report)
+        else:
+            reader = controllers[node] = Controller(node, report)
         for ev in sorted(evs, key=lambda e: int(e["seq"])):
             t = int(ev["t"]) // 1_000_000
             line = logcat.parse(ev)
             if line is not None and line.kind == "dir-changed":
                 reader.end()
                 reader.start(t)
+                if isinstance(reader, Manager):
+                    reader.history.append((t, int(ev["seq"]), None))
                 continue
             reader.tick(t)
             if line is not None:
-                reader.line(_kind(line, str(ev["msg"])), line.fields,
-                            f"{name} {node} seq {ev['seq']}".strip())
+                f, where = line.fields, f"{name} {node} seq {ev['seq']}".strip()
+                reader.line(_kind(line, str(ev["msg"])), f, where)
+                if isinstance(reader, Manager):
+                    if not reader.history or reader.history[-1][2] != reader.version:
+                        reader.history.append((t, int(ev["seq"]), reader.version))
+                elif line.kind == "join-answered":
+                    reader.answers[f["dc"], f["join"]].append((t, int(ev["seq"])))
         reader.end()
+    offer_versions(managers, controllers, report)
     return report
 
 

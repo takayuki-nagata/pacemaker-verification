@@ -32,8 +32,8 @@ def run (b : Bounds) (s : State) : List Kind → Nat → Option (List (Nat × Na
 /-- Two nodes start one after the other; the first is elected, both join, and the daemons
 make the three requests, the last two from the first node. -/
 def script : List Kind :=
-  [.boot 0 [] true, .elect 0, .offer 0 0, .finalize 0, .order 0, .deliver 0,
-   .boot 1 [0] true, .deliver 0, .offer 0 0, .offer 0 1, .finalize 0, .order 0, .deliver 0,
+  [.boot 0 [] true, .elect 0, .answer 0 0, .offer 0 0, .finalize 0, .order 0, .deliver 0,
+   .boot 1 [0] true, .deliver 0, .answer 0 0, .offer 0 0, .answer 1 0, .offer 0 1, .finalize 0, .order 0, .deliver 0,
    .deliver 1, .daemon 1 0, .order 1, .deliver 0, .deliver 1, .daemon 0 1, .order 0,
    .deliver 1, .deliver 0, .daemon 0 2, .order 0, .deliver 0, .deliver 1]
 
@@ -45,6 +45,7 @@ def conv : Obs Request → Obs Nat
   | .replaced s o n => .replaced s o n
   | .notApplied s n o => .notApplied s n o
   | .setDc d => .setDc d
+  | .answered d => .answered d
   | .offered d m => .offered d m
   | .finalized d h => .finalized d h
   | .wrote v => .wrote v
@@ -114,13 +115,13 @@ def firstApplied (seq : List Timed) : Nat :=
 #guard result { tr with requests := [.patch [(s0, some 2)], reqs.getD 1 (.patch []),
   reqs.getD 2 (.patch [])] } == "rejected"
 #guard result (alter tr 0 fun s => s.filter fun o => o.obs != .setDc 0) == "rejected"
--- An offer of the second node that the DC did not log, or one of the DC's in its place, is no
+-- An offer of the second node that the DC did not log is no
 -- error in this trace, where that node has just started: its controller may start after the DC
 -- finalizes (`Kind.boot` with `none`). It is one once a DC has accepted an offer of that node, as
--- before the merge of `tr₁₁` below.
+-- before the merge of `tr₁₁` below. One of the DC's in its place needs a second answer of the DC.
 #guard result (alter tr 0 fun s => s.filter fun o => o.obs != .offered 0 1) == "accepted"
 #guard result (alter tr 0 fun s => s.map fun o =>
-  if o.obs == .offered 0 1 then { o with obs := .offered 0 0 } else o) == "accepted"
+  if o.obs == .offered 0 1 then { o with obs := .offered 0 0 } else o) == "rejected"
 -- A second finalization that syncs from the second node, whose offer only ties the DC's, is
 -- rejected.
 #guard result (alter tr 0 fun s =>
@@ -180,7 +181,7 @@ def b₀ : Bounds := { tr₂.bounds with reelections := 0 }
 -- and rejected without one: no other transition makes the DC accept offers again after it
 -- finalized, with no node starting.
 def script₃ : List Kind :=
-  script ++ [.reoffer 0 1, .offer 0 1, .offer 0 0, .finalize 0, .order 0, .deliver 0, .deliver 1]
+  script ++ [.reoffer 0 1, .answer 1 0, .offer 0 1, .answer 0 0, .offer 0 0, .finalize 0, .order 0, .deliver 0, .deliver 1]
 def b₃ : Bounds := { base.bounds with reoffers := 1 }
 def tr₃ : Trace := traceOf ((run b₃ (initialDown b₃) script₃ 0).getD [])
 #guard (run b₃ (initialDown b₃) script₃ 0).isSome
@@ -216,12 +217,12 @@ def runAt (b : Bounds) : State → List (Kind × Nat) → Nat → Option (List (
 -- finalization) and rejected without them: a copy taken when the DC finalizes is older, and
 -- would be refused.
 def script₄ : List (Kind × Nat) :=
-  [(.boot 0 [] true, 0), (.elect 0, 0), (.offer 0 0, 0), (.finalize 0, 1), (.daemon 0 1, 0),
+  [(.boot 0 [] true, 0), (.elect 0, 0), (.answer 0 0, 0), (.offer 0 0, 0), (.finalize 0, 1), (.daemon 0 1, 0),
    (.order 0, 0), (.deliver 0, 0), (.syncLate 0, 0), (.order 0, 0), (.deliver 0, 0)]
 def b₄ : Bounds := { base.bounds with lateSyncs := 1 }
 def tr₄ : Trace := traceOf ((runAt b₄ (initialDown b₄) script₄ 0).getD [])
 #guard ((tr₄.seqs.getD 0 []).map (·.obs)) ==
-  [.setDc 0, .offered 0 0, .finalized 0 0, .forwarded 1, .applied 0 1 ⟨0, 0, 3⟩,
+  [.setDc 0, .answered 0, .offered 0 0, .finalized 0 0, .forwarded 1, .applied 0 1 ⟨0, 0, 3⟩,
    .replaced 0 ⟨0, 0, 3⟩ ⟨0, 0, 3⟩]
 #guard tr₄.bounds.lateSyncs == 1
 #guard result tr₄ == "accepted"
@@ -236,7 +237,7 @@ def b₄₀ : Bounds := { tr₄.bounds with lateSyncs := 0 }
 -- that request.
 def scriptLate : List (Kind × Nat) :=
   [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.daemon 0 0, 0),
-   (.order 0, 0), (.deliver 1, 0), (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 1),
+   (.order 0, 0), (.deliver 1, 0), (.answer 1 0, 0), (.offer 0 1, 0), (.answer 0 0, 0), (.offer 0 0, 0), (.finalize 0, 1),
    (.daemon 0 1, 0), (.syncLate 0, 0), (.order 0, 0), (.order 0, 0), (.deliver 0, 0),
    (.deliver 0, 0), (.deliver 1, 0), (.deliver 0, 0), (.deliver 1, 0), (.order 1, 0),
    (.deliver 0, 0), (.deliver 1, 0)]
@@ -255,8 +256,8 @@ def afterLate (n : Nat) : State × Config :=
   (scriptLate.take n).foldl (fun (s, c) (k, x) =>
     (((gen s k)[x]?).bind fun (e, t) => ((validator trLate).step c s e t).map (t, ·)).getD (s, c))
     trLate.start
-#guard !(afterLate 10).2.syncDue trLate (afterLate 10).1 0 1
-#guard (afterLate 11).2.syncDue trLate (afterLate 11).1 0 1
+#guard !(afterLate 12).2.syncDue trLate (afterLate 12).1 0 1
+#guard (afterLate 13).2.syncDue trLate (afterLate 13).1 0 1
 #guard !(afterLate 0).2.bootMisfit trLate (afterLate 0).1 0 []
 #guard !(afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 [0]
 #guard (afterLate 1).2.bootMisfit trLate (afterLate 1).1 1 []
@@ -289,7 +290,7 @@ def tr₅ : Trace := alter (noCopy (slow tr₄)) 2 fun s => s ++ [{ t := 200000,
 
 -- A crash loses a copy that has not been taken.
 def lateB : Bounds := { b₄ with crashReboot := 1 }
-def lateS : State := (script₄.take 4).foldl
+def lateS : State := (script₄.take 5).foldl
   (fun s (k, x) => ((gen s k)[x]?.map (·.2)).getD s) (initialDown lateB)
 #guard (lateS.node 0).lateSyncs == [0]
 #guard ((gen lateS (.crash 0)).map fun (_, t) => (t.node 0).lateSyncs) == [[]]
@@ -297,10 +298,10 @@ def lateS : State := (script₄.take 4).foldl
 -- The copy of a node that another DC asked for is on its way when the trace ends: what counts is
 -- that DC's finalization, 5 s before the end, not the node's own as DC, 16 s before.
 def script₆ : List (Kind × Nat) :=
-  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 1, 0), (.offer 1 1, 0),
-   (.offer 1 0, 0), (.finalize 1, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0),
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 1, 0), (.answer 1 1, 0), (.offer 1 1, 0),
+   (.answer 0 1, 0), (.offer 1 0, 0), (.finalize 1, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0),
    (.daemon 1 0, 0), (.order 1, 0), (.deliver 1, 0), (.reelect 1, 0), (.elect 0, 0),
-   (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 0), (.daemon 0 1, 0), (.order 0, 0),
+   (.answer 1 0, 0), (.offer 0 1, 0), (.answer 0 0, 0), (.offer 0 0, 0), (.finalize 0, 0), (.daemon 0 1, 0), (.order 0, 0),
    (.order 0, 0), (.deliver 1, 0), (.deliver 1, 0)]
 def b₆ : Bounds := { base.bounds with reelections := 1 }
 def tr₆ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₆ 0).getD [])
@@ -312,7 +313,7 @@ def tr₆ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₆ 0).getD [
 
 -- The node asked never processes the request, and shows nothing more, while the DC goes on.
 def script₇ : List (Kind × Nat) :=
-  script₆.take 21 ++ [(.deliver 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.daemon 0 2, 0),
+  script₆.take 25 ++ [(.deliver 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.daemon 0 2, 0),
     (.order 0, 0), (.deliver 0, 0)]
 def tr₇ : Trace := traceOf ((runAt b₆ (initialDown b₆) script₇ 0).getD [])
 #guard (runAt b₆ (initialDown b₆) script₇ 0).isSome
@@ -422,9 +423,9 @@ def booted₉ : State := (((gen (initialDown b₉) (.boot 0 [] true)).head?).map
 -- The DC finalizes its join without the node, whose CIB manager gets the copy all the same, and
 -- offers it the join later.
 def script₁₂ : List (Kind × Nat) :=
-  [(.boot 0 [] true, 0), (.elect 0, 0), (.offer 0 0, 0), (.boot 1 [0] none, 0), (.finalize 0, 0),
+  [(.boot 0 [] true, 0), (.elect 0, 0), (.answer 0 0, 0), (.offer 0 0, 0), (.boot 1 [0] none, 0), (.finalize 0, 0),
    (.order 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.reoffer 0 1, 0),
-   (.offer 0 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.answer 0 0, 0), (.offer 0 0, 0), (.answer 1 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
    (.deliver 1, 0)]
 def b₁₂ : Bounds := { base₉.bounds with reoffers := 3 }
 def tr₁₂ : Trace :=
@@ -435,14 +436,14 @@ def tr₁₂ : Trace :=
 #guard result tr₁₂ == "accepted"
 #guard guideComplete tr₁₂
 def after₁₂ : State × Config :=
-  (script₁₂.take 3).foldl (fun (s, c) (k, x) =>
+  (script₁₂.take 4).foldl (fun (s, c) (k, x) =>
     (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₂).step c s e t).map (t, ·)).getD (s, c))
     tr₁₂.start
 -- The same when the node starts before the DC takes over, as after the DC before it crashed.
 def script₁₃ : List (Kind × Nat) :=
-  [(.boot 0 [] true, 0), (.boot 1 [0] none, 0), (.deliver 0, 0), (.elect 0, 0), (.offer 0 0, 0),
+  [(.boot 0 [] true, 0), (.boot 1 [0] none, 0), (.deliver 0, 0), (.elect 0, 0), (.answer 0 0, 0), (.offer 0 0, 0),
    (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.reoffer 0 1, 0),
-   (.offer 0 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.answer 0 0, 0), (.offer 0 0, 0), (.answer 1 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
    (.deliver 1, 0)]
 def tr₁₃ : Trace :=
   let items := (runAt b₁₂ (initialDown b₁₂) script₁₃ 0).getD []
@@ -461,15 +462,46 @@ def first₁₃ : State × Config :=
 #guard [none, some true, some false].map (after₁₂.2.bootOfferMisfit tr₁₂ after₁₂.1 1 [0]) ==
   [false, true, true]
 
+/-! ## An answer to an offer of a join, older than the CIB at its acceptance -/
+
+-- The DC answers its own offer, a request counts the version on both nodes, and the second node
+-- answers: the DC accepts both and asks the second node for its CIB, whose offer is better, though
+-- both nodes have the same version by then. The second node may answer before the trace shows the
+-- DC taking over. With the DC's answer after the request, or none, the trace is rejected.
+def script₁₄ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.answer 0 0, 0),
+   (.daemon 0 1, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0), (.answer 1 0, 0),
+   (.offer 0 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0),
+   (.deliver 1, 0), (.order 1, 0), (.deliver 0, 0), (.deliver 1, 0)]
+def tr₁₄ : Trace := traceOf ((runAt base.bounds (initialDown base.bounds) script₁₄ 0).getD [])
+#guard (tr₁₄.seqs.getD 0 []).any (·.obs == .finalized 0 1)
+#guard result tr₁₄ == "accepted"
+#guard guideComplete tr₁₄
+#guard result (alter tr₁₄ 0 fun s => match s with
+  | dc :: a :: f :: x :: rest => dc :: { f with t := a.t } :: x :: { a with t := x.t } :: rest
+  | s => s) == "rejected"
+#guard result (alter tr₁₄ 0 fun s => s.filter (·.obs != .answered 0)) == "rejected"
+#guard result (alter tr₁₄ 1 fun s => s.filter (·.obs != .answered 0)) == "rejected"
+def script₁₅ : List (Kind × Nat) :=
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.answer 1 0, 0), (.elect 0, 0),
+   (.answer 0 0, 0), (.offer 0 1, 0), (.offer 0 0, 0), (.finalize 0, 0)]
+#guard result (traceOf ((runAt base.bounds (initialDown base.bounds) script₁₅ 0).getD [])) ==
+  "accepted"
+-- A crash loses an answer that no DC has accepted.
+def answered : State := ((script₁₅.take 4).foldl
+  (fun s (k, x) => ((gen s k)[x]?.map (·.2)).getD s) (initialDown lateB))
+#guard (answered.node 1).answers == [(0, ⟨0, 0, 0⟩)]
+#guard ((gen answered (.crash 1)).map fun (_, t) => (t.node 1).answers) == [[]]
+
 /-! ## A merge after which the DC carries on -/
 
 -- The second node parts from the DC, misses a change, and comes back: the DC offers the join to
 -- it and to itself again, without an election, and has its own CIB copied to it.
 def script₁₁ : List (Kind × Nat) :=
-  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.offer 0 0, 0),
-   (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0),
+  [(.boot 0 [] true, 0), (.boot 1 [0] true, 0), (.deliver 0, 0), (.elect 0, 0), (.answer 0 0, 0), (.offer 0 0, 0),
+   (.answer 1 0, 0), (.offer 0 1, 0), (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 1, 0),
    (.partition [0, 1] [1], 0), (.daemon 0 0, 0), (.order 0, 0), (.deliver 0, 0),
-   (.deliver 0, 0), (.merge [0] [1] (some true), 0), (.offer 0 0, 0), (.offer 0 1, 0),
+   (.deliver 0, 0), (.merge [0] [1] (some true), 0), (.answer 0 0, 0), (.offer 0 0, 0), (.answer 1 0, 0), (.offer 0 1, 0),
    (.finalize 0, 0), (.order 0, 0), (.deliver 0, 0), (.deliver 0, 0), (.deliver 1, 0),
    (.deliver 1, 0), (.deliver 1, 0)]
 def b₁₁ : Bounds := { base₉.bounds with partition := 1 }
@@ -486,14 +518,14 @@ def after₁₁ (n : Nat) : State × Config :=
   (script₁₁.take n).foldl (fun (s, c) (k, x) =>
     (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₁).step c s e t).map (t, ·)).getD (s, c))
     tr₁₁.start
-#guard !(after₁₁ 15).2.mergeEarly tr₁₁ (after₁₁ 15).1 [0] [1]
-#guard (after₁₁ 11).2.mergeEarly tr₁₁ (after₁₁ 11).1 [0] [1]
-#guard (after₁₁ 15).2.electMisfit tr₁₁ [0, 1] && !(after₁₁ 3).2.electMisfit tr₁₁ [0, 1]
-def merged₁₁ : State := ((gen (after₁₁ 15).1 (.merge [0] [1] (some true))).head?.map (·.2)).getD (after₁₁ 15).1
-#guard !(after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] true &&
-  (after₁₁ 15).2.offerMisfit tr₁₁ merged₁₁ [0, 1] false
+#guard !(after₁₁ 17).2.mergeEarly tr₁₁ (after₁₁ 17).1 [0] [1]
+#guard (after₁₁ 13).2.mergeEarly tr₁₁ (after₁₁ 13).1 [0] [1]
+#guard (after₁₁ 17).2.electMisfit tr₁₁ [0, 1] && !(after₁₁ 3).2.electMisfit tr₁₁ [0, 1]
+def merged₁₁ : State := ((gen (after₁₁ 17).1 (.merge [0] [1] (some true))).head?.map (·.2)).getD (after₁₁ 17).1
+#guard !(after₁₁ 17).2.offerMisfit tr₁₁ merged₁₁ [0, 1] true &&
+  (after₁₁ 17).2.offerMisfit tr₁₁ merged₁₁ [0, 1] false
 #guard [none, some true, some false].map
-  ((after₁₁ 15).2.bootOfferMisfit tr₁₁ (after₁₁ 15).1 1 [0]) == [true, false, true]
+  ((after₁₁ 17).2.bootOfferMisfit tr₁₁ (after₁₁ 17).1 1 [0]) == [true, false, true]
 -- The DC may not finalize without the offer of the node that came back, nor with one of its own in
 -- its place.
 def lastOffered₁₁ : Nat :=

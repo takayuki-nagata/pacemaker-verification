@@ -244,7 +244,33 @@
       "limits": [
         "shown for the functions that offer, accept and lose nodes, not for the model's transitions: the model drops the best offer already when nodes must elect a DC, before the new round that forgets it in Pacemaker",
         "that a round forgets an offer that was held is therefore not shown to happen",
-        "the logs do not show the version of an offer"
+        "the logs show the version of an offer only where it is the best"
+      ]
+    },
+    {
+      "id": "cib/offer-version",
+      "lean": "PcmkVerif.Model.Cib.Design.designOfferVersion",
+      "statement": "a DC compares the version that a node's CIB had when the node answered the offer of the join, not the one it has when the DC accepts the answer",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_offerVersion_answer",
+          "PcmkVerif.Proofs.design_offerVersion_accept"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_offerVersion"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "offer-version"
+        ]
+      },
+      "limits": [
+        "shown for the model with answers as steps of their own, which only trace validation uses: in the explorations a node answers as the DC accepts, so there the two versions are the same",
+        "the theorems are about the step in which a node answers and the one in which the DC accepts; that the steps in between leave the answer alone is shown only in the example",
+        "the logs show the version of an offer only where it is the best"
       ]
     },
     {

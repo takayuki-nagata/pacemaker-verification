@@ -218,6 +218,25 @@ def designBestOffer (step : JoinStep) (before after : Option (Nat × Version)) :
     | some (b, bv) => (Lower bv v ∨ (bv = v ∧ isDc = true) → after = some (n, v)) ∧
         (¬ (Lower bv v ∨ (bv = v ∧ isDc = true)) → after = some (b, bv))
 
+/-- A node's request to join, from the node's answer to the DC's offer to the DC's acceptance: the
+versions of the node's CIB when it answered (when its CIB manager answered the controller's query)
+and when the DC accepted the request, and the version the DC compares.
+
+upstream: daemons/controld/controld_join_client.c:join_query_callback @ Pacemaker-2.1.11 (which
+puts the attributes of the CIB it queried in the request, as its generation tuple) -/
+structure JoinRequest where
+  answered : Version
+  accepted : Version
+  compared : Version
+
+/-- **The version of an offer** is the one that the node's CIB had when the node answered, not the
+one it has when the DC accepts the request: an update in between makes the offer older than the
+CIB.
+
+upstream: daemons/controld/controld_join_client.c:join_query_callback @ Pacemaker-2.1.11 (and
+daemons/controld/controld_join_dc.c:do_dc_join_filter_offer, which reads the request) -/
+def designOfferVersion (r : JoinRequest) : Prop := r.compared = r.answered
+
 /-- **Whose CIB a finalized join asks for**: that of the node with the best offer, the DC's own when
 it holds none.
 
