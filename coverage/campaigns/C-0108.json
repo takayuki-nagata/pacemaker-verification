@@ -1,0 +1,66 @@
+{
+  "id": "C-0108",
+  "date": "2026-12-24",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-faults"
+  ],
+  "commit": "2c056bd57878a8b02564923a7b9036a015056983",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5920,
+      5921,
+      5922,
+      5923,
+      5924,
+      5925,
+      5926,
+      5927,
+      5928,
+      5929
+    ],
+    "testbed_commits": [
+      "5086748eba96183908fb432b726f385f05738f1e"
+    ],
+    "max_configs": 200000
+  },
+  "result": {
+    "events": 1241142,
+    "observations": 40165,
+    "accepted": 8,
+    "rejected": 0,
+    "no_verdict": [
+      {
+        "seed": 5926,
+        "result": "inconclusive",
+        "reason": "4187/4906 observations, 200000 configurations"
+      },
+      {
+        "seed": 5927,
+        "result": "unsupported",
+        "reason": "a failed cib_modify of section nodes, whose missing element the other nodes do not show"
+      }
+    ]
+  },
+  "image": "c3b9afde49ea"
+}

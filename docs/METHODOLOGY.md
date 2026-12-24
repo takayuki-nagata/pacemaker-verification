@@ -701,8 +701,8 @@ it was being written (seeds 5700 to 5705) had been used to correct the model bef
 
 Ten more runs of `cib-faults`, made afterwards with new seeds (5910 to 5919) and validated at
 `ba644c6` with nothing changed for them, are such a test, and only 5 were accepted (seeds 5910,
-5911, 5914, 5916 and 5918). None was rejected, but 5 have no verdict, so they are no campaign of
-trace validation:
+5911, 5914, 5916 and 5918). None was rejected, but 5 have no verdict. A campaign of trace
+validation could not hold such runs at that time, so these ten are not recorded as one. The five:
 
 - seed 5912 ended without one at 200,000 configurations: an update changed the version of a
   node's CIB between its answer to the join and the DC's acceptance, so the DC asked another
@@ -730,8 +730,13 @@ ten runs and the 25 above (campaigns C-0105 to C-0107), which says nothing about
 
 For that, ten more runs of `cib-faults` were made at `5086748` with new seeds, fixed beforehand (5920
 to 5929), and validated at the same commit, with nothing changed for them. 8 were accepted (all but
-5926 and 5927) and none was rejected. As 2 have no verdict, these runs are no campaign of trace
-validation either:
+5926 and 5927), none was rejected, and 2 have no verdict. Campaign C-0108 is the same validation of
+the same logs repeated at `2c056bd`, once a campaign could hold runs without a verdict, with the same
+result for every run. The model, the search and the reducer of these traces had not changed since
+`5086748`; new were only a check of the node numbers in a trace and how `validate.py` handles and
+records the results.
+<!-- inv {"C-0108": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0}} -->
+The two without a verdict:
 
 - seed 5926 ended without one at 200,000 configurations. Where the search got furthest, one node had
   just restarted, and another had not taken the copy that the DC had sent to it alone after a
