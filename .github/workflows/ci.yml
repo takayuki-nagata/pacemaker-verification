@@ -26,7 +26,7 @@ jobs:
       # Installs elan and the toolchain named in lean-toolchain and builds the default
       # targets. leanchecker runs in check_all.sh (scripts/run_leanchecker.sh): the action's
       # own leanchecker step looks for a module named after the package and fails.
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
         with:
           auto-config: false
           build: true
