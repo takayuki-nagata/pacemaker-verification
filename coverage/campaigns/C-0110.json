@@ -1,0 +1,115 @@
+{
+  "id": "C-0110",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-wait-local"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-wait-local",
+    "faults": [],
+    "workload": [
+      "attrd-update"
+    ],
+    "runs": 5,
+    "seeds": [
+      400,
+      401,
+      402,
+      403,
+      404
+    ],
+    "testbed_commits": [
+      "4a1e178e43dae018eff5ea98a3a6111751501bcc"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 869347,
+    "observations": 87221,
+    "accepted": 5,
+    "rejected": 0,
+    "transitions": {
+      "boot": {
+        "runs": 5,
+        "steps": 15
+      },
+      "connect": {
+        "runs": 5,
+        "steps": 15
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon-crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "dampen": {
+        "runs": 0,
+        "steps": 0
+      },
+      "deliver": {
+        "runs": 5,
+        "steps": 21813
+      },
+      "election-timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "exit": {
+        "runs": 0,
+        "steps": 0
+      },
+      "give-up": {
+        "runs": 0,
+        "steps": 0
+      },
+      "hang": {
+        "runs": 0,
+        "steps": 0
+      },
+      "merge": {
+        "runs": 0,
+        "steps": 0
+      },
+      "order": {
+        "runs": 5,
+        "steps": 7302
+      },
+      "partition": {
+        "runs": 0,
+        "steps": 0
+      },
+      "resume": {
+        "runs": 0,
+        "steps": 0
+      },
+      "start": {
+        "runs": 5,
+        "steps": 15
+      },
+      "timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update": {
+        "runs": 5,
+        "steps": 7232
+      },
+      "update-both": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update-delay": {
+        "runs": 0,
+        "steps": 0
+      }
+    }
+  }
+}

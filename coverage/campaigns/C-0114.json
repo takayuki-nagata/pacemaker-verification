@@ -1,0 +1,123 @@
+{
+  "id": "C-0114",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-wait-cluster-merge"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-wait-cluster-merge",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater"
+    ],
+    "runs": 10,
+    "seeds": [
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      406,
+      407,
+      408,
+      409
+    ],
+    "testbed_commits": [
+      "4a1e178e43dae018eff5ea98a3a6111751501bcc"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 103037,
+    "observations": 4044,
+    "accepted": 10,
+    "rejected": 0,
+    "transitions": {
+      "boot": {
+        "runs": 10,
+        "steps": 30
+      },
+      "connect": {
+        "runs": 10,
+        "steps": 30
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon-crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "dampen": {
+        "runs": 0,
+        "steps": 0
+      },
+      "deliver": {
+        "runs": 10,
+        "steps": 1071
+      },
+      "election-timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "exit": {
+        "runs": 0,
+        "steps": 0
+      },
+      "give-up": {
+        "runs": 0,
+        "steps": 0
+      },
+      "hang": {
+        "runs": 0,
+        "steps": 0
+      },
+      "merge": {
+        "runs": 10,
+        "steps": 10
+      },
+      "order": {
+        "runs": 10,
+        "steps": 533
+      },
+      "partition": {
+        "runs": 10,
+        "steps": 10
+      },
+      "resume": {
+        "runs": 0,
+        "steps": 0
+      },
+      "start": {
+        "runs": 10,
+        "steps": 30
+      },
+      "timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update": {
+        "runs": 10,
+        "steps": 93
+      },
+      "update-both": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update-delay": {
+        "runs": 0,
+        "steps": 0
+      }
+    }
+  }
+}

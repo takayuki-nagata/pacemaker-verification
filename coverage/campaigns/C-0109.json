@@ -1,0 +1,121 @@
+{
+  "id": "C-0109",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-basic"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-basic",
+    "faults": [],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 5,
+    "seeds": [
+      400,
+      401,
+      402,
+      403,
+      404
+    ],
+    "testbed_commits": [
+      "4a1e178e43dae018eff5ea98a3a6111751501bcc"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 110259,
+    "observations": 10358,
+    "accepted": 5,
+    "rejected": 0,
+    "transitions": {
+      "boot": {
+        "runs": 5,
+        "steps": 15
+      },
+      "connect": {
+        "runs": 5,
+        "steps": 15
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon-crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "dampen": {
+        "runs": 0,
+        "steps": 0
+      },
+      "deliver": {
+        "runs": 5,
+        "steps": 2710
+      },
+      "election-timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "exit": {
+        "runs": 0,
+        "steps": 0
+      },
+      "give-up": {
+        "runs": 0,
+        "steps": 0
+      },
+      "hang": {
+        "runs": 0,
+        "steps": 0
+      },
+      "merge": {
+        "runs": 0,
+        "steps": 0
+      },
+      "order": {
+        "runs": 5,
+        "steps": 1284
+      },
+      "partition": {
+        "runs": 0,
+        "steps": 0
+      },
+      "resume": {
+        "runs": 0,
+        "steps": 0
+      },
+      "start": {
+        "runs": 5,
+        "steps": 15
+      },
+      "timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update": {
+        "runs": 5,
+        "steps": 529
+      },
+      "update-both": {
+        "runs": 5,
+        "steps": 95
+      },
+      "update-delay": {
+        "runs": 5,
+        "steps": 66
+      }
+    }
+  }
+}

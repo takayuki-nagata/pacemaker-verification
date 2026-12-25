@@ -1,0 +1,143 @@
+{
+  "id": "C-0117",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-faults"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5920,
+      5921,
+      5922,
+      5923,
+      5924,
+      5925,
+      5926,
+      5927,
+      5928,
+      5929
+    ],
+    "testbed_commits": [
+      "5086748eba96183908fb432b726f385f05738f1e"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 1241142,
+    "observations": 40165,
+    "accepted": 8,
+    "rejected": 0,
+    "no_verdict": [
+      {
+        "seed": 5926,
+        "result": "inconclusive",
+        "reason": "4187/4906 observations, 300000 configurations"
+      },
+      {
+        "seed": 5927,
+        "result": "unsupported",
+        "reason": "a failed cib_modify of section nodes, whose missing element the other nodes do not show"
+      }
+    ],
+    "transitions": {
+      "answer": {
+        "runs": 8,
+        "steps": 121
+      },
+      "boot": {
+        "runs": 8,
+        "steps": 47
+      },
+      "crash": {
+        "runs": 8,
+        "steps": 23
+      },
+      "daemon": {
+        "runs": 8,
+        "steps": 9980
+      },
+      "deliver": {
+        "runs": 8,
+        "steps": 28225
+      },
+      "demote": {
+        "runs": 0,
+        "steps": 0
+      },
+      "elect": {
+        "runs": 8,
+        "steps": 28
+      },
+      "finalize": {
+        "runs": 8,
+        "steps": 59
+      },
+      "merge": {
+        "runs": 8,
+        "steps": 8
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 8,
+        "steps": 121
+      },
+      "order": {
+        "runs": 8,
+        "steps": 10069
+      },
+      "partition": {
+        "runs": 8,
+        "steps": 14
+      },
+      "ping": {
+        "runs": 3,
+        "steps": 10
+      },
+      "reelect": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reoffer": {
+        "runs": 7,
+        "steps": 12
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 7,
+        "steps": 19
+      },
+      "write": {
+        "runs": 8,
+        "steps": 1752
+      }
+    }
+  }
+}

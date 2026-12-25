@@ -1,0 +1,125 @@
+{
+  "id": "C-0118",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-merge-sync-stop"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-merge-sync-stop",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater",
+      "cibadmin",
+      "sh"
+    ],
+    "runs": 10,
+    "seeds": [
+      650,
+      651,
+      652,
+      653,
+      654,
+      655,
+      656,
+      657,
+      658,
+      659
+    ],
+    "testbed_commits": [
+      "2b493918bf33039a1f15430f1f5bd5b4d68a1403"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 256747,
+    "observations": 15933,
+    "accepted": 10,
+    "rejected": 0,
+    "transitions": {
+      "answer": {
+        "runs": 10,
+        "steps": 304
+      },
+      "boot": {
+        "runs": 10,
+        "steps": 30
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon": {
+        "runs": 10,
+        "steps": 4406
+      },
+      "deliver": {
+        "runs": 10,
+        "steps": 10360
+      },
+      "demote": {
+        "runs": 0,
+        "steps": 0
+      },
+      "elect": {
+        "runs": 10,
+        "steps": 210
+      },
+      "finalize": {
+        "runs": 10,
+        "steps": 139
+      },
+      "merge": {
+        "runs": 10,
+        "steps": 10
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 10,
+        "steps": 304
+      },
+      "order": {
+        "runs": 10,
+        "steps": 4561
+      },
+      "partition": {
+        "runs": 10,
+        "steps": 10
+      },
+      "ping": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reelect": {
+        "runs": 10,
+        "steps": 185
+      },
+      "reoffer": {
+        "runs": 4,
+        "steps": 4
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 7,
+        "steps": 17
+      },
+      "write": {
+        "runs": 10,
+        "steps": 296
+      }
+    }
+  }
+}

@@ -185,6 +185,22 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   traces got the verdict it got at `deed42f`. The intact trace of the run with faults was accepted
   within 5,275 configurations instead of 197,615, but the 55 of its changes that reached the limit
   at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
+- `testbed/perturb.py` makes such a trial repeatable, for both models, with a smaller limit: four times
+  the configurations that the intact trace took, and at least 20,000. An altered value is one that a client of the
+  trace set for the same attribute, so that the change is not refuted by a value that nobody set. At commit
+  `d569ca0`, on the first run of each scenario of the campaigns `C-0109` to `C-0115` below
+  (of `attrd-faults`, that of seed 505), with up to three places for each change and kind:
+  - on `attrd-basic`, `attrd-wait-local`, `attrd-election-sync` and `attrd-wait-cluster-merge`, 292
+    changed traces: 276 were rejected, 2 reached the limit, and 14 were accepted; all of the
+    106 alterations among them were rejected;
+  - on `attrd-wait-cluster` and `attrd-faults`, whose runs have nodes that hang and restart, 208 changed
+    traces: 23 were rejected, 173 reached the limit, and 12 were accepted.
+
+  The 26 accepted ones had lost a query (10), a merge (12), a client giving up at an attribute manager
+  that restarted within about 2 seconds (3), or the second of two crashes of one node with no start of its manager
+  between them (1): nothing else in the trace depends on these. So where nodes restart, a changed trace
+  mostly ends without a verdict, not with a rejection, and a run without a verdict has to be triaged
+  by hand.
 - What the accepted runs exercised of the model is counted, in the campaigns that have
   `result.transitions`: how often their witnesses took each kind of transition
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
@@ -767,6 +783,16 @@ The two without a verdict:
 So of the runs of this scenario that the validator had not seen, it took 5 of 10 before these changes
 and 8 of 10 after them. The numbers are small, and the claim above stays that of the 25 runs listed.
 
+These ten runs and those of `cib-partitions` and `cib-merge-sync-stop` were validated again at commit
+`b838074`, which counts the transitions that a witness takes (campaigns `C-0116` to `C-0118`), with the same result
+for every run (seed 5926 also without a verdict at 300,000 configurations). The 23 accepted runs took 16 of
+the model's 19 kinds of transitions. `modify` and `replace` stand for the clients of an exploration, and
+no trace has them. No witness took `demote`, a controller telling its CIB manager that it is no longer
+the DC. It did happen: the logs show it (`We are now in R/O mode`) 20 times, in all 15 runs of
+`cib-partitions` and `cib-merge-sync-stop`. But the reducer leaves that line out, and the witnesses
+explain the runs without it, so what the model says of it is not tested.
+<!-- inv {"C-0116": {"params.runs": 5, "result.accepted": 5, "result.transitions.demote.steps": 0}, "C-0117": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0, "result.transitions.demote.steps": 0}, "C-0118": {"params.runs": 10, "result.accepted": 10, "result.transitions.demote.steps": 0}} -->
+
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's
 CIB while its peers reject it, as F-0010 describes: this happened in every run of
 `cib-merge-sync-stop` and in 2 of `cib-partitions` (seeds 5813 and 5814). The runs of these
@@ -787,6 +813,19 @@ observations of one of `cib-partitions` (seed 5801), a version raised or an obse
 all ended without a verdict at 40,000 configurations: none was accepted, and none rejected. The
 intact traces were accepted within 17,669 and 13,672. So a trace without a verdict has to be
 triaged by hand like a rejected one. This trial is no campaign.
+
+A trial with `testbed/perturb.py` (described with the attribute manager's validation above) at commit `d569ca0` gave a similar picture: most
+changed traces ended without a verdict. Of 66
+changes to the trace of the run of `cib-merge-sync-stop` with seed 650, up to three for each change and kind of
+observation, with a limit of 70,532 configurations (four times what the intact trace took), 6 were
+rejected, 54 reached the limit and 6 were accepted. Of 28 changes to that of `cib-faults` with seed 5920,
+one for each change and kind, with a limit of 111,398 (twice what the intact trace took), 3 were rejected, 23 reached
+the limit and 2 were accepted. Of the 49 altered traces, 4 were rejected and 45 reached the
+limit; none was accepted within it. The 8 accepted ones had
+lost a line that the model can do without: a write to disk (4), which it may leave out; a node
+taking over as DC once more (3), one election fewer; and the DC's acceptance of a node's offer
+in the first join (1), which the model takes for a node whose controller started later. So the
+validation of the CIB managers rarely refutes a changed trace within such limits.
 
 Suspected bug of Pacemaker (`findings/F-0011.md`): the documentation gives the version
 fields the range of a 32-bit nonnegative integer, but does not say what happens when a
@@ -985,6 +1024,16 @@ on runs made at that commit with seeds not used before (505 to 509):
 Every run of `attrd-wait-cluster` had attribute managers that crashed by F-0002 and started
 again; two also had a client answered before a peer rebooted after fencing had the value
 (F-0005).
+
+The saved runs of `C-0070` to `C-0073`, `C-0078` and `C-0079`, and five of `attrd-faults` with seeds
+400 to 404, were validated again at commit `b838074`, which counts the transitions that a witness takes
+(campaigns `C-0109` to `C-0115`). The model had been corrected since with some of them, so
+this says nothing about runs it had not seen. All 45 were accepted. Together they took 15 of the
+model's 19 kinds of transitions. None took `timeout` (a confirmation that does not come within 15
+seconds), `election-timeout` (an election that ends after 120 seconds), `dampen` (a write delay that
+ends on a node which knows no writer) or `resume` (a hung node that goes on without a restart): what
+the model says of these four is not tested by any of these runs.
+<!-- inv {"C-0109": {"result.accepted": 5}, "C-0110": {"result.accepted": 5}, "C-0111": {"result.accepted": 5}, "C-0112": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0113": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0114": {"result.accepted": 10}, "C-0115": {"result.accepted": 10}} -->
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 

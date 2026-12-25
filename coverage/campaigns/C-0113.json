@@ -1,0 +1,127 @@
+{
+  "id": "C-0113",
+  "date": "2026-12-25",
+  "kind": "trace",
+  "area": "attrd",
+  "targets": [
+    "attrd/trace-faults"
+  ],
+  "commit": "b838074e7bd913a1eb0f73d8abf31344e5beb0c4",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "attrd",
+    "scenario": "attrd-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-query",
+      "attrd-update",
+      "attrd-update-both",
+      "attrd-update-delay",
+      "attrd-update-other",
+      "crm-attribute-reboot"
+    ],
+    "runs": 5,
+    "seeds": [
+      505,
+      506,
+      507,
+      508,
+      509
+    ],
+    "testbed_commits": [
+      "77d2c735212ae724d53e479066feff1d44ae9674"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 336129,
+    "observations": 34335,
+    "accepted": 5,
+    "rejected": 0,
+    "transitions": {
+      "boot": {
+        "runs": 5,
+        "steps": 32
+      },
+      "connect": {
+        "runs": 5,
+        "steps": 32
+      },
+      "crash": {
+        "runs": 5,
+        "steps": 14
+      },
+      "daemon-crash": {
+        "runs": 3,
+        "steps": 3
+      },
+      "dampen": {
+        "runs": 0,
+        "steps": 0
+      },
+      "deliver": {
+        "runs": 5,
+        "steps": 8452
+      },
+      "election-timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "exit": {
+        "runs": 0,
+        "steps": 0
+      },
+      "give-up": {
+        "runs": 5,
+        "steps": 13
+      },
+      "hang": {
+        "runs": 4,
+        "steps": 4
+      },
+      "merge": {
+        "runs": 5,
+        "steps": 5
+      },
+      "order": {
+        "runs": 5,
+        "steps": 3127
+      },
+      "partition": {
+        "runs": 5,
+        "steps": 5
+      },
+      "resume": {
+        "runs": 0,
+        "steps": 0
+      },
+      "start": {
+        "runs": 5,
+        "steps": 32
+      },
+      "timeout": {
+        "runs": 0,
+        "steps": 0
+      },
+      "update": {
+        "runs": 5,
+        "steps": 2054
+      },
+      "update-both": {
+        "runs": 5,
+        "steps": 455
+      },
+      "update-delay": {
+        "runs": 5,
+        "steps": 209
+      }
+    }
+  }
+}
