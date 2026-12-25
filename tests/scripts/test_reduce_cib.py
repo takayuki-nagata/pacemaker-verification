@@ -1268,6 +1268,22 @@ class Faults(unittest.TestCase):
             with self.subTest(later=later, joined=joined):
                 self.assertEqual(self.faults(ev), [crash, *want])
 
+    def test_a_partition_after_a_reboot(self) -> None:
+        # once node2's CIB manager joined again, its leaving is no longer the crash's: the
+        # partition begins when node1 logs it, before node2 does
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.driver("power", 2000, node="node2", state="off", reason="x")
+        ev.driver("power", 2100, node="node2", state="on", reason="x")
+        ev.group("node1", 2500, ["node1"], left={"node2": " via cluster exit"})
+        for h in ("node1", "node2"):
+            ev.group(h, 3000, ["node1", "node2"], joined={"node2": " via cpg_join"})
+        ev.group("node1", 9000, ["node1"], left={"node2": " via cluster exit"})
+        ev.group("node2", 9500, ["node2"], left={"node1": " via cluster exit"})
+        self.assertEqual(self.faults(ev), [
+            {"t": 2000, "kind": "crash", "node": 1, "span": 500},
+            {"t": 2100, "kind": "boot", "node": 1, "span": 900},
+            {"t": 9000, "kind": "partition", "groups": [[0], [1]], "span": 500}])
+
     def test_when_a_crash_was_seen(self) -> None:
         # The lines about it are those within 1000 ms of the first, whenever that comes.
         for lines, want in (((1000, 1000), None), ((1100, 2100), 1100), ((1100, 2101), 100),
