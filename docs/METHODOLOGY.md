@@ -201,6 +201,31 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   between them (1): nothing else in the trace depends on these. So where nodes restart, a changed trace
   mostly ends without a verdict, not with a rejection, and a run without a verdict has to be triaged
   by hand.
+- `testbed/mutate.py` asks the same of a wrong model: would its error have been noticed? It puts one
+  error at a time into the model, chosen by hand as misreadings of a C function or of what corosync
+  does (`trace/mutants/attrd.json`), and validates saved runs again, with four times the
+  configurations that the unchanged model took, and at least 20,000, as the limit. Only a rejection
+  counts as noticed. At commit `3c4dbf7`, on the six runs of the trial with changed traces, of 17
+  errors 12 were rejected with at least one run, 1 (`kept-value-applied`) reached the limit with one
+  run and was accepted with the others, and 4 were accepted with all six. Those five were tried on
+  more saved runs, or with the limit of 200,000, and none was rejected:
+  - `values-removed-before-gone` (an error that the model had until `79001b3`) makes a difference
+    only when a node wins an election because a peer that it waited for left;
+    `remove-voter-no-check` also when votes of others are still missing then, which the node logs.
+    They were accepted with 31 more runs too. In 24 of 45 saved runs a node logs that it checks its
+    election because a peer left, but each time before it had recorded any vote, so that the check
+    did nothing; the model does not observe that line.
+  - `delay-does-not-postpone` was accepted with the same 31 runs. A write to the CIB is not
+    observed, so it can show only where a value with a write delay changes on a node that knows no
+    writer; no run of the campaigns below took the transition that belongs to this (`dampen`).
+  - `split-loses-nothing` was accepted with 30 of them. The other one, a run of `attrd-wait-cluster`
+    (seed 506) in which the unchanged model explains the trace with a message lost at a partition,
+    reached the limit, also at 200,000.
+  - `kept-value-applied` stayed without a verdict on the run of `attrd-faults` at 200,000, and
+    reached the limit on another run of `attrd-wait-cluster` (seed 509) as well.
+  So these runs would not have shown five of the errors. The share says nothing about errors that
+  nobody thought of. A rejection may also have come from the search, which leaves out what cannot
+  help in the unchanged model. Like the trial above, this is no campaign.
 - What the accepted runs exercised of the model is counted, in the campaigns that have
   `result.transitions`: how often their witnesses took each kind of transition
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
@@ -826,6 +851,33 @@ lost a line that the model can do without: a write to disk (4), which it may lea
 taking over as DC once more (3), one election fewer; and the DC's acceptance of a node's offer
 in the first join (1), which the model takes for a node whose controller started later. So the
 validation of the CIB managers rarely refutes a changed trace within such limits.
+
+Errors put into the model (`testbed/mutate.py`, also described above) were rarely noticed either. At
+commit `3c4dbf7`, 14 errors (`trace/mutants/cib.json`) were tried on the runs of
+`cib-merge-sync-stop` with seed 650, `cib-partitions` with seed 5810 and `cib-faults` with seed
+5920, with four times the configurations that the unchanged model took, and at most 200,000, as the
+limit: 2 were rejected with at least one run (an unchanged update that counts, and a DC that does
+not win ties between equal offers), 8 reached the limit with at least one run, and 4 were accepted
+with all three. Seven of the twelve that were not rejected, the 4 accepted ones among them, were
+then tried on further runs of `cib-faults`: seeds 5901, 5907, 5914 and 5921, chosen because nodes
+refuse a copy of the CIB there (`findings/F-0012.md`, `findings/F-0014.md`), which three of the
+seven errors are about, and, for the error in the exchange of digests (`ping-ignores-changes`),
+5923, 5925 and 5928, whose witnesses use it. None was rejected, but of the 4 accepted ones 3 now
+reached the limit:
+
+- `transaction-not-written` (with seeds 5907 and 5914), `no-false-moves` (5907, 5914 and 5921) and
+  `ping-ignores-changes` (5925). So these runs may need the part of the model that the error
+  changes: within the limit, the search found no run of the changed model that explains them.
+- `refused-sync-goes-on` was accepted with every run. With it, the witnesses for the four seeds with
+  a refused copy let the DC start its election again once (`reelect`), which the unchanged model's
+  do not: trace validation allows that at any time, up to a number of times (`Bounds.reelections`),
+  and it has the effect that the error leaves out. So the validation cannot tell whether the model
+  has this step right.
+
+The three errors that the model once had (`f1eb045`, `9bb98ed`, `d1ecc47`) are among those without a
+verdict. A missing verdict is thus the usual sign of an error in this model, not a rejection, and is
+to be triaged as one; an acceptance of a run tells something only about the steps that the run
+needs.
 
 Suspected bug of Pacemaker (`findings/F-0011.md`): the documentation gives the version
 fields the range of a 32-bit nonnegative integer, but does not say what happens when a
