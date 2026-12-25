@@ -205,9 +205,10 @@ def key(r: dict[str, Any]) -> tuple[Any, ...]:
     return tuple(r.get(k) for k in ("run", "model", "op", "kind", "field", "seq", "index"))
 
 
-def ask(trace: Trace, exe: Path, model: str, limit: int, timeout: float) -> dict[str, Any]:
-    """pcmk-model's verdict on a trace. Raises ValueError when it cannot read the trace, or gives
-    an answer that does not go with its exit status."""
+def ask(trace: Trace, exe: Path, model: str, limit: int, timeout: float,
+        more: tuple[str, ...] = ()) -> dict[str, Any]:
+    """pcmk-model's verdict on a trace, with the parts `more` of its answer where it has them. Raises
+    ValueError when it cannot read the trace, or gives an answer that does not go with its exit status."""
     start = time.monotonic()
     out: dict[str, Any] = {"result": "no-answer", "reason": f"no answer in {timeout:g} seconds"}
     try:
@@ -227,6 +228,7 @@ def ask(trace: Trace, exe: Path, model: str, limit: int, timeout: float) -> dict
             out["reason"] = f"pcmk-model ended with {done.returncode}: {done.stderr.strip()[-200:]}"
     return {"result": out["result"], **({"reason": out["reason"]} if "reason" in out else {}), "limit": limit,
             **{k: out.get(k) for k in ("configs", "consumed", "observations")},
+            **{k: out[k] for k in more if k in out},
             "seconds": round(time.monotonic() - start, 1)}
 
 
@@ -241,16 +243,16 @@ def settled(r: dict[str, Any] | None, limit: int) -> bool:
         r["result"] == "inconclusive" and r["limit"] < limit)
 
 
-def read_records(path: Path) -> list[dict[str, Any]]:
-    """The records of an earlier trial. A last line that was cut short is cut off the file. Raises
-    ValueError, leaving the file as it is, when it has anything else."""
+def read_records(path: Path, change: str = "op") -> list[dict[str, Any]]:
+    """The records of an earlier trial, whose key `change` tells what was changed. A last line that
+    was cut short is cut off the file. Raises ValueError, leaving the file as it is, when it has anything else."""
     data = path.read_bytes() if path.exists() else b""
     whole = data[:data.rfind(b"\n") + 1]
     rest = data[len(whole):]
     start = b'{"run": '
     try:
         records = [json.loads(line) for line in whole.splitlines()]
-        good = all(isinstance(r, dict) and {"run", "model", "op", "result"} <= r.keys() for r in records)
+        good = all(isinstance(r, dict) and {"run", "model", change, "result"} <= r.keys() for r in records)
     except ValueError:
         good = False
     if not good or not (rest.startswith(start) or start.startswith(rest)):

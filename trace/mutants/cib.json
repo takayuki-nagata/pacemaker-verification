@@ -1,0 +1,159 @@
+[
+  {
+    "id": "transaction-not-written",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "    let (c, _) := applyTransaction n.cib subs\n    { node := { n with cib := c, dirty := true },",
+    "new": "    let (c, config) := applyTransaction n.cib subs\n    { node := { n with cib := c, dirty := n.dirty || config },",
+    "misreading": "a transaction is written to disk only when it changed the configuration (which a run shows only where a transaction raises epoch all the same)",
+    "upstream": {
+      "path": "daemons/based/based_callbacks.c",
+      "function": "cib_process_command"
+    },
+    "fixed_by": "f1eb045"
+  },
+  {
+    "id": "missing-element-created",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "if needs.all fun (k, v) => lookup n.cib.content k == some v then",
+    "new": "if needs.all fun _ => true then",
+    "misreading": "an update of an element that the node lacks is applied like any other, and so is a removal whose condition does not hold there",
+    "upstream": {
+      "path": "lib/cib/cib_ops.c",
+      "function": "cib_process_modify"
+    },
+    "fixed_by": "9bb98ed"
+  },
+  {
+    "id": "merge-always-elects",
+    "file": "PcmkVerif/Model/Cib/Cluster.lean",
+    "old": "Kind.merge a b :: if (s.carriesOn a b).isSome then",
+    "new": "Kind.merge a b :: if (s.carriesOn a b).isSome && false then",
+    "misreading": "an election follows whenever two parts merge, also when a part without a DC joins that of a DC",
+    "upstream": {
+      "path": "daemons/controld/controld_callbacks.c",
+      "function": "peer_update_callback"
+    },
+    "fixed_by": "d1ecc47"
+  },
+  {
+    "id": "epoch-keeps-num-updates",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "epoch := v.epoch + 1, numUpdates := 0 }",
+    "new": "epoch := v.epoch + 1 }",
+    "misreading": "a change of the configuration raises epoch and leaves num_updates",
+    "upstream": {
+      "path": "lib/common/patchset.c",
+      "function": "xml_create_patchset"
+    }
+  },
+  {
+    "id": "unchanged-update-counts",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "  if content == c.content then (c, false)\n",
+    "new": "  if content == c.content then ({ c with version := bump c.version false }, false)\n",
+    "misreading": "an update that changes nothing raises num_updates",
+    "upstream": {
+      "path": "lib/cib/cib_utils.c",
+      "function": "cib_perform_op"
+    }
+  },
+  {
+    "id": "commit-not-counted",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "({ w with version := bump w.version config }, config)",
+    "new": "(w, config)",
+    "misreading": "committing a transaction does not count the version once more after its requests",
+    "upstream": {
+      "path": "daemons/based/based_transaction.c",
+      "function": "based_commit_transaction"
+    }
+  },
+  {
+    "id": "offers-ignore-num-updates",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "else compare a.numUpdates b.numUpdates",
+    "new": "else .eq",
+    "misreading": "the DC compares the offers of a join by admin_epoch and epoch only",
+    "upstream": {
+      "path": "daemons/controld/controld_join_dc.c",
+      "function": "do_dc_join_filter_offer"
+    }
+  },
+  {
+    "id": "older-copy-taken",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "  if replaceCheck n.cib.version c.version == .ok then\n",
+    "new": "  if true then\n",
+    "misreading": "a node takes a copy of another node's CIB also when it is older than its own",
+    "upstream": {
+      "path": "lib/cib/cib_ops.c",
+      "function": "cib_process_replace"
+    }
+  },
+  {
+    "id": "ping-ignores-changes",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "if seq == n.pingSeq && !n.pingModified && c != n.cib then",
+    "new": "if seq == n.pingSeq && c != n.cib then",
+    "misreading": "the primary sends its CIB to a node with another digest also when its own CIB changed since it asked",
+    "upstream": {
+      "path": "daemons/based/based_callbacks.c",
+      "function": "process_ping_reply"
+    }
+  },
+  {
+    "id": "sync-to-requester-only",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "  | .msg _ (.syncToAll host _) _ => processSyncToAll self n host",
+    "new": "  | .msg src (.syncToAll host _) _ =>\n    let out := processSyncToAll self n host\n    { out with sends := out.sends.map fun (_, m) => (some src, m) }",
+    "misreading": "the node whose CIB a join asks for sends it to the DC only (and the model's DC, which expects the copy sent to all, does not take it for the answer)",
+    "upstream": {
+      "path": "daemons/based/based_messages.c",
+      "function": "sync_our_cib"
+    }
+  },
+  {
+    "id": "dc-does-not-win-ties",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "| .eq => if m == dc then some (m, v) else some (b, bv)",
+    "new": "| .eq => some (b, bv)",
+    "misreading": "of equal offers the first stays the best, also when a later one is the DC's",
+    "upstream": {
+      "path": "daemons/controld/controld_join_dc.c",
+      "function": "do_dc_join_filter_offer"
+    }
+  },
+  {
+    "id": "offer-one-forgets-best",
+    "file": "PcmkVerif/Model/Cib/Cluster.lean",
+    "old": "  { j with members, offered, finalized := false }",
+    "new": "  { j with members, offered, best := none, finalized := false }",
+    "misreading": "a join offered to one node forgets the best offer so far (without finding F-0012)",
+    "upstream": {
+      "path": "daemons/controld/controld_join_dc.c",
+      "function": "do_dc_join_offer_one"
+    }
+  },
+  {
+    "id": "refused-sync-goes-on",
+    "file": "PcmkVerif/Model/Cib/Cluster.lean",
+    "old": "then t.unjoin (t.partOf n)",
+    "new": "then t",
+    "misreading": "the DC goes on with its join when its CIB manager refused the CIB it asked for",
+    "upstream": {
+      "path": "daemons/controld/controld_join_dc.c",
+      "function": "finalize_sync_callback"
+    }
+  },
+  {
+    "id": "no-false-moves",
+    "file": "PcmkVerif/Model/Cib/Cluster.lean",
+    "old": "if (s.node n).refused then (movedTransactions",
+    "new": "if (s.node n).refused && false then (movedTransactions",
+    "misreading": "a transaction after a refused replacement counts the version as any other (without finding F-0014)",
+    "upstream": {
+      "path": "lib/common/xml.c",
+      "function": "mark_xml_changes"
+    }
+  }
+]

@@ -571,6 +571,17 @@ configurations that the intact one took (its module documentation has the detail
 line for each validation, and a trial that was stopped continues from it. The trial judges the
 validator, not Pacemaker, so it is no campaign.
 
+`testbed/mutate.py RUN_DIR... --work DIR --out FILE [--model cib]` asks the same of a wrong model. It puts the
+errors of `trace/mutants/MODEL.json` into the model one at a time, each a misreading of a C function or of what corosync does
+(some are errors that the model once had), builds the changed model in a copy of the library in DIR,
+and validates the same runs with it. An error is noticed only when some run is rejected: without a
+verdict nothing was refuted, and an error with which every run is accepted would have stayed in the
+model as far as these runs tell. For such an error, find out whether no run comes to the changed
+code, whether what it changes shows in no observation, or whether it changes nothing that a run could show.
+A rejected run may also stop for the search's sake: what the search leaves out as impossible
+(its guide) was worked out for the unchanged model. The errors were chosen by hand, so the share that is noticed
+estimates nothing about errors that nobody thought of.
+
 ## Layout
 
 - `run.py`: the driver.
@@ -583,7 +594,7 @@ validator, not Pacemaker, so it is no campaign.
 - `trace.py`: the trace.
 - `checks.py`: the checks.
 - `reduce_attrd.py`, `reduce_cib.py` and `validate.py`: validation against the models.
-- `perturb.py`: how sensitive that validation is to a wrong trace.
+- `perturb.py`, `mutate.py`: how sensitive that validation is to a wrong trace and to a wrong model.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.

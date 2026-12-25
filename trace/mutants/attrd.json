@@ -1,0 +1,187 @@
+[
+  {
+    "id": "remove-voter-no-check",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  else if (← get).node.election = .inProgress then electionCheck",
+    "new": "",
+    "misreading": "a node whose election waits only for a peer that left does not check whether it has won",
+    "upstream": {
+      "path": "daemons/attrd/attrd_elections.c",
+      "function": "attrd_remove_voter"
+    }
+  },
+  {
+    "id": "win-needs-more-votes",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "if voted.length ≥ c.node.peers.length then electionCb",
+    "new": "if voted.length > c.node.peers.length then electionCb",
+    "misreading": "an election is won only with more votes than there are active peers",
+    "upstream": {
+      "path": "lib/cluster/election.c",
+      "function": "election_check"
+    }
+  },
+  {
+    "id": "votes-kept-for-next-round",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "node.voted := none, node.election := .inProgress",
+    "new": "node.election := .inProgress",
+    "misreading": "a new round of an election keeps the votes recorded in the round before",
+    "upstream": {
+      "path": "lib/cluster/election.c",
+      "function": "election_vote"
+    }
+  },
+  {
+    "id": "two-winners-no-election",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "    if c.node.election = .won && peer != c.self then\n      note (.otherWriter peer)\n      electionVote\n    else if c.node.writer",
+    "new": "    if c.node.writer",
+    "misreading": "a node that has won an election takes another winner for the writer without a new election",
+    "upstream": {
+      "path": "daemons/attrd/attrd_elections.c",
+      "function": "attrd_check_for_new_writer"
+    }
+  },
+  {
+    "id": "loss-keeps-writer",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "if (← get).node.writer.isNone || previous != .lost then",
+    "new": "if (← get).node.writer.isNone then",
+    "misreading": "a node that loses an election while it knows a writer keeps that writer",
+    "upstream": {
+      "path": "daemons/attrd/attrd_elections.c",
+      "function": "attrd_handle_election_op"
+    }
+  },
+  {
+    "id": "sync-kept-for-any-host",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "if changed && filter && host = c.self then",
+    "new": "if changed && filter && (host = c.self || v.current.isSome) then",
+    "misreading": "a node keeps every value that it holds against a sync response, not only those of its own",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "update_attr_on_host"
+    }
+  },
+  {
+    "id": "no-unseen-values",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  if peerWon then broadcastUnseenLocalValues",
+    "new": "",
+    "misreading": "a node does not send the values of its own that the writer's sync response lacked",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "attrd_peer_sync_response"
+    }
+  },
+  {
+    "id": "values-never-seen",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "(setEntry attr host { v with fromPeer := true })",
+    "new": "(setEntry attr host v)",
+    "misreading": "a value that comes from a peer is not marked as seen",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "update_attr_on_host"
+    }
+  },
+  {
+    "id": "writer-does-not-sync-joined",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "if ← electionWon then peerSync (some p) else sendProtocol (some p)",
+    "new": "sendProtocol (some p)",
+    "misreading": "the writer sends a peer that joins its protocol version, as the other nodes do, not every value",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "attrd_peer_change_cb"
+    }
+  },
+  {
+    "id": "kept-value-applied",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": ".children [(\"attrd_add_value_xml\", {",
+    "new": ".children [(\"op\", {",
+    "misreading": "the value that a node broadcasts instead of a sync response's is one that its peers apply (without finding F-0003)",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "attrd_broadcast_value"
+    }
+  },
+  {
+    "id": "values-removed-before-gone",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "      peerGone p\n      peerRemove p\n      peerGone p",
+    "new": "      peerRemove p\n      peerGone p\n      peerGone p",
+    "misreading": "the values of a lost peer are removed before the election is checked, so that a node that wins then sends none of them",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "attrd_peer_change_cb"
+    },
+    "fixed_by": "79001b3"
+  },
+  {
+    "id": "no-undefined-behaviour",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  unless callids.isEmpty do modify fun c => { c with out.ub := true }\n",
+    "new": "",
+    "misreading": "the loss of a peer while confirmations are awaited is handled as the code means to (without finding F-0002)",
+    "upstream": {
+      "path": "daemons/attrd/attrd_sync.c",
+      "function": "attrd_do_not_expect_from_peer"
+    }
+  },
+  {
+    "id": "split-loses-nothing",
+    "file": "PcmkVerif/Model/Attrd/Cluster.lean",
+    "old": "(List.range (k + 1)).map fun j =>",
+    "new": "(List.range 1).map fun j =>",
+    "misreading": "nodes that part always receive every message sent before the split",
+    "upstream": "none (corosync's delivery at a membership change)"
+  },
+  {
+    "id": "confirmations-from-members",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "respondents := c.node.protocolPeers",
+    "new": "respondents := c.node.peers",
+    "misreading": "confirmations are awaited from every active peer, not from those whose protocol version is known",
+    "upstream": {
+      "path": "daemons/attrd/attrd_sync.c",
+      "function": "attrd_expect_confirmations"
+    }
+  },
+  {
+    "id": "any-sync-point",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  if w.syncPoint != syncPoint then return\n",
+    "new": "",
+    "misreading": "a client is answered at the first sync point its request reaches, whichever it waits for",
+    "upstream": {
+      "path": "daemons/attrd/attrd_sync.c",
+      "function": "attrd_ack_waitlist_clients"
+    }
+  },
+  {
+    "id": "sync-keeps-delay",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  if both then updateDampening attr delay",
+    "new": "",
+    "misreading": "a node that knows an attribute does not take the write delay that a request or a sync response gives with a value",
+    "upstream": {
+      "path": "daemons/attrd/attrd_attributes.c",
+      "function": "attrd_populate_attribute"
+    }
+  },
+  {
+    "id": "delay-does-not-postpone",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "    if (← get).node.delayOf attr = 0 then writeOrElectAttribute\n    else modify fun c => { c with node.timers := insertSorted attr c.node.timers }",
+    "new": "    writeOrElectAttribute",
+    "misreading": "a changed value of an attribute with a write delay is written, or a writer sought, at once",
+    "upstream": {
+      "path": "daemons/attrd/attrd_corosync.c",
+      "function": "update_attr_on_host"
+    }
+  }
+]

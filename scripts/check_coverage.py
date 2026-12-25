@@ -42,6 +42,7 @@ FLOORS = {
     "testbed/design_cib.py": 98,
     "testbed/expect_cib.py": 97,
     "testbed/logcat.py": 100,
+    "testbed/mutate.py": 97,
     "testbed/perturb.py": 97,
     "testbed/probe.py": 100,
     "testbed/reduce_attrd.py": 97,

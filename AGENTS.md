@@ -80,6 +80,9 @@ explore/            explorations (Python): run.py runs `pcmk-model explore` on a
                     corpus/ holds counterexamples that were errors of the model
 trace/corpus/       traces rejected through errors of the model (trace validation:
                     testbed/validate.py)
+trace/mutants/      errors that testbed/mutate.py puts into a model, one at a time, to see whether
+                    trace validation notices them; a change of the model at such a place updates
+                    the entry
 docs/               METHODOLOGY.md (what is proved, tested and checked), PUBLISHING.md,
                     REVIEWING.md (what a review of a change looks for)
 findings/           suspected bugs of Pacemaker, one file each (see "Inventory")

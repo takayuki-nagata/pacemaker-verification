@@ -26,6 +26,7 @@ ENTRY_POINTS = [
     "testbed/reduce_cib.py",
     "testbed/validate.py",
     "testbed/perturb.py",
+    "testbed/mutate.py",
 ]
 
 
