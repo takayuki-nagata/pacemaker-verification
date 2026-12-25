@@ -584,6 +584,123 @@ def tr10late (d : Nat) : Trace :=
 #guard verdict (tr10late 900) == ("accepted", true)
 #guard verdict (tr10late 1000) == ("rejected", false)
 
+/-! ## A step cut off within a run of values -/
+
+/-- Node 0, whose client set attribute 3 for it, has the sync response of the writer, node 1, in its
+inbox: two values it does not have, another one for its own value, and one it has already. -/
+def syncing : State :=
+  let value (a h v : Nat) : ValueXml := { attr := a, host := h, value := some v }
+  { nodes := [{ peers := [0, 1], attrs := [3, 4], writer := some 1,
+                values := [⟨3, 0, { current := some 1, fromPeer := false }⟩,
+                  ⟨4, 1, { current := some 2, fromPeer := true }⟩],
+                inbox := [.msg 1 (.syncResponse [value 1 1 1, value 2 1 2, value 3 0 2, value 4 1 2]
+                  true) false] },
+              { peers := [0, 1], election := .won, writer := some 1 }],
+    parts := [[0, 1]], views := [[0, 1], [0, 1]],
+    budget := { nodes := 2, attrs := 4, clientOps := 0, daemonCrash := 1 } }
+/-- The trace of node 0 logging `os` at 0 ms, when its manager is killed at `t` ms. -/
+def killedTrace (os : List (Obs (Option String))) (t : Nat := 5) (stopped := false) : Trace :=
+  { nodes := 2, attrs := 4, protocol := "5",
+    seqs := [os.map ({ t := 0, obs := · }), [], [{ t, obs := .daemonCrash 0, stopped }]] }
+/-- The verdict on that trace from state `s`, the values 1 and 2 being `v1` and `v2`. -/
+def killed (s : State) (tr : Trace) : String :=
+  let c := { tr.start.2 with labels := [(protocolVersion, "5"), (1, "v1"), (2, "v2")] }
+  match search (validator tr) s c 1000 with
+  | .accepted w _ => if checkWitness (validator tr) s c w then "accepted" else "replay-refused"
+  | .rejected .. => "rejected"
+  | .inconclusive .. => "inconclusive"
+def arrival : Obs (Option String) := .delivered 1 .syncResponse
+def first : Obs (Option String) := .set 1 1 none (some "v1")
+def second : Obs (Option String) := .set 2 1 none (some "v2")
+def own : List (Obs (Option String)) := [.kept 3 0 (some "v1") (some "v2"), .sent none .update]
+def unchanged : Obs (Option String) := .same 4 1 (some "v2")
+-- The whole step, its values in another order than the model's.
+#guard killed syncing (killedTrace ([arrival, unchanged, second] ++ own ++
+  [first, .processed .syncResponse 1])) == "accepted"
+-- The kill cuts the step off after any of its values, whichever the hash table gave first.
+#guard [[arrival, first], [arrival, second], [arrival, unchanged], [arrival, second, first],
+  arrival :: own, arrival :: own.take 1, [arrival, unchanged] ++ own ++ [second]].all
+    (fun os => killed syncing (killedTrace os) == "accepted")
+-- Not after a value the step does not set, a line twice, another value than the message's, a
+-- message without what makes the node send it, what comes after the values without all of them, or
+-- other values when the broadcast of the node's own is missing.
+#guard [[arrival, .set 2 0 none (some "v2")], [arrival, second, second],
+  [arrival, .set 2 1 none (some "v1")], [arrival, .sent none .update],
+  [arrival, .electionStarted], [arrival, second, .processed .syncResponse 1],
+  [arrival, own.head (by decide), first, second, unchanged]].all
+    (fun os => killed syncing (killedTrace os) == "rejected")
+-- Nor when the node logs more before the kill, when the kill comes more than `cutWindow` later, or
+-- when the manager stops by itself.
+#guard killed syncing (killedTrace [arrival, second, .won]) == "rejected"
+#guard killed syncing (killedTrace [arrival, second] 1000) == "accepted"
+#guard killed syncing (killedTrace [arrival, second] 1001) == "rejected"
+#guard killed syncing (killedTrace [arrival, second] (stopped := true)) == "rejected"
+-- Nor without the kill.
+#guard killed syncing { killedTrace [arrival, second] with
+  seqs := [[arrival, second].map ({ t := 0, obs := · }), [], []] } == "rejected"
+
+/-- The same, but node 0 knows no writer, and node 1 does not say it is: the first value that
+changes starts an election. -/
+def electing : State := syncing.setNode 0
+  { syncing.node 0 with
+    writer := none,
+    inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
+      { attr := 2, host := 1, value := some 2 }, { attr := 4, host := 1, value := some 2 }] false)
+        false] }
+def election : List (Obs (Option String)) := [.electionStarted, .sent none .vote, .voteStarted 1]
+#guard killed electing (killedTrace ([arrival, unchanged, second] ++ election ++
+  [first, .processed .syncResponse 1])) == "accepted"
+#guard ([1, 2, 3].map fun k => [arrival, second] ++ election.take k).all
+  (fun os => killed electing (killedTrace os) == "accepted")
+#guard killed electing (killedTrace ([arrival, second] ++ election ++ [unchanged])) == "accepted"
+-- The election comes after a value that changed, with its start, its vote and its round together.
+#guard [[arrival, .electionStarted], [arrival, unchanged, .electionStarted],
+  [arrival, .electionStarted, second], [arrival, second, .sent none .vote],
+  [arrival, second, .voteStarted 1], [arrival, second, .electionStarted, .voteStarted 1],
+  [arrival, second, .electionStarted, first, unchanged]].all (fun os => killed electing (killedTrace os) == "rejected")
+
+/-- The same as `syncing`, but node 0 is a writer too: it votes again before it takes the values. -/
+def won : State := syncing.setNode 0 { syncing.node 0 with election := .won, writer := some 0 }
+def again : List (Obs (Option String)) := [.otherWriter 1, .sent none .vote, .voteStarted 1]
+#guard ([1, 2, 3].map (again.take ·) ++ [again ++ [second]]).all
+  (fun os => killed won (killedTrace (arrival :: os)) == "accepted")
+#guard [[.otherWriter 1, second], [.otherWriter 1, .voteStarted 1],
+  [.otherWriter 1, first, second, unchanged], again.take 2 ++ [second]].all
+    (fun os => killed won (killedTrace (arrival :: os)) == "rejected")
+
+/-- Node 0 has two values of its own that differ from the writer's: it broadcasts each. -/
+def owning : State := syncing.setNode 0
+  { syncing.node 0 with
+    values := [⟨3, 0, { current := some 1, fromPeer := false }⟩,
+               ⟨4, 0, { current := some 1, fromPeer := false }⟩],
+    inbox := [.msg 1 (.syncResponse [{ attr := 3, host := 0, value := some 2 },
+      { attr := 4, host := 0, value := some 2 }] true) false] }
+def own4 : Obs (Option String) := .kept 4 0 (some "v1") (some "v2")
+#guard killed owning (killedTrace (arrival :: own4 :: .sent none .update :: own)) == "accepted"
+#guard [[arrival, own4, .sent none .update, .sent none .update],
+  [arrival, own4] ++ own].all (fun os => killed owning (killedTrace os) == "rejected")
+
+/-- The response changes the write delay of attribute 4 with its value. -/
+def delaying : State := syncing.setNode 0
+  { syncing.node 0 with
+    inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
+      { attr := 4, host := 1, value := some 1, delay := 5 }] true) false] }
+def changed4 : List (Obs (Option String)) := [.delay 4 5, .set 4 1 (some "v2") (some "v1")]
+#guard [[arrival, .delay 4 5], arrival :: changed4, arrival :: changed4 ++ [first]].all
+  (fun os => killed delaying (killedTrace os) == "accepted")
+#guard [[arrival, changed4.getLast (by decide)], [arrival, changed4.getLast (by decide), first]].all
+  (fun os => killed delaying (killedTrace os) == "rejected")
+
+/-- Node 0 holds a value of its own that the writer's sync response does not have: it broadcasts it
+after all the values of the message. -/
+def unseen : State := electing.setNode 0
+  { electing.node 0 with
+    writer := some 1, values := [⟨3, 0, { current := some 1, fromPeer := false }⟩],
+    inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
+      { attr := 2, host := 1, value := some 2 }] true) false] }
+#guard killed unseen (killedTrace [arrival, second, first, .sent none .syncResponse]) == "accepted"
+#guard killed unseen (killedTrace [arrival, second, .sent none .syncResponse]) == "rejected"
+
 /-! ## The search's guide -/
 
 /-- `checkGuide` on a trace, from its start or from `start`. -/
@@ -626,7 +743,9 @@ def guideChecks : List (GuideCheck State Kind Config) :=
   [guideOf (timeoutTrace [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse])
       waitingState,
     guideOf (timeoutTrace [.electionStarted, .sent none .vote, .voteStarted 1]) dampened,
-    guideOf (timeoutTrace [.sent none .vote, .electionStarted, .voteStarted 1]) dampened]
+    guideOf (timeoutTrace [.sent none .vote, .electionStarted, .voteStarted 1]) dampened,
+    guideOf (killedTrace [arrival, second]) syncing,
+    guideOf (killedTrace ([arrival, second] ++ election.take 2)) electing]
 -- At every configuration that the search can reach, whether it leads to an acceptance or not, the
 -- guide names every kind of event that the monitor allows, and none that the replay refuses. And
 -- the check says something about every kind of event: each has a transition that the monitor

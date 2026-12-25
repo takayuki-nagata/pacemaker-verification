@@ -68,8 +68,10 @@ rather than accepted wrongly:
   the node may be taken, and a trace does not end with a node cut off. The model's step still
   has all its effects (the crash then discards what the node had not sent), so a peer may
   receive what the step would have sent after its cut, though the trace shows that the step did
-  not get that far, and the cut may come in the middle of a run of values, which the monitor
-  then matches as a run of that length;
+  not get that far. Where the cut comes in the middle of a run of values, the trace shows any of
+  them, in the order of the hash table (`cutRun`). If Pacemaker had failed to handle a value that
+  the trace does not show, or to start an election after one it shows, the trace would be
+  accepted all the same;
 * the line of a client's request does not show the write delay it sets: the reducer takes it
   from the driver's command;
 * the line of a message's arrival does not show its kind: the reducer takes it from the
@@ -458,8 +460,71 @@ wait, so a step that shows no further line for longer than this did not get furt
 upstream: none (the monitor of trace validation: an assumption on the time a handler takes) -/
 def cutWindow : Nat := 1000
 
-/-- Consume the observations of a step of one node, cut off by a crash still to come: the
-first `k` of them, for the greatest `k` (at least 1, less than all) for which `consume` can,
+/-- Whether a node may log `o` of a run of observations that float (`Obs.floats`) when it has logged
+`shown` of the run, `before` being what the model logs before `o` in it. The values of a message
+come in any order, but what Pacemaker logs for one of them comes together: a change of its
+attribute's delay first; the broadcast of the node's own value right after the line that it is
+kept; and an election, with its start, its vote and its round, right after the change of a value or
+of a delay that starts it. An election that a message's writer starts comes before the
+values, and the broadcast of the values that a sync response did not have after all of them.
+
+This is still looser than C: it does not notice that an election is missing which a change that the
+trace shows should have started, and it lets the values of two attributes interleave.
+
+upstream: daemons/attrd/attrd_corosync.c:attrd_peer_sync_response @ Pacemaker-2.1.11 (with
+`update_attr_on_host`, `attrd_update_dampening`, `attrd_check_for_new_writer`,
+`attrd_start_election_if_needed` and `election_vote`) -/
+def Obs.mayFollow {V : Type} (o : Obs V) (before shown : List (Obs V)) : Bool :=
+  let needs (p : Obs V → Bool) := !before.any p || shown.any p
+  let start : Obs V → Bool := (· matches .electionStarted)
+  let vote : Obs V → Bool := (· matches .sent _ .vote)
+  let round : Obs V → Bool := (· matches .voteStarted _)
+  -- The own values kept whose broadcast is still to come.
+  let owed := shown.countP (· matches .kept ..) - shown.countP (· matches .sent _ .update)
+  -- Whether nothing that comes together is unfinished, so that a next value may come: no broadcast,
+  -- no election that started, and none that the message's writer starts.
+  let ready := owed == 0 && (!shown.any start || shown.any round) &&
+    (before.any start || !before.any vote || shown.any round)
+  let value (a : AttrId) := ready && needs fun | .delay a' _ => a' == a | _ => false
+  match o with
+  | .set a .. | .same a .. | .kept a .. => value a
+  | .delay .. => ready
+  | .electionStarted => ready && needs fun x => (x matches .set .. | .delay ..)
+  | .sent _ .vote => needs start
+  | .voteStarted _ => needs vote
+  | .sent _ .update => !before.any (· matches .kept ..) || 0 < owed
+  | .sent _ .syncResponse => shown.length == before.length
+  | _ => true
+
+/-- The observations of a run of the model that float (`Obs.floats`) which the trace shows as
+`theirs`, in that order, when the run was cut off after them: each another one of `run`, in an
+order in which a node may log them (`Obs.mayFollow`).
+
+upstream: none (the monitor of trace validation) -/
+def Config.cutRun (c : Config) (run : List (Obs (Option Val)))
+    (theirs : List (Obs (Option String))) : Option (List (Obs (Option Val))) := do
+  let (_, shown) ← theirs.foldlM (init := (run.zipIdx, [])) fun (rest, shown) o => do
+    let x ← rest.find? fun (m, i) =>
+      (c.unify m o).isSome && m.mayFollow (run.take i) shown
+    pure (rest.erase x, shown ++ [x.1])
+  pure shown
+
+/-- The first observations `items` of a step on one sequence that the trace shows as `theirs`, when
+the step was cut off after as many: the first ones in the model's order, except that within a
+run of observations that float, `Config.cutRun` tells which.
+
+upstream: none (the monitor of trace validation) -/
+def Config.cutItems (c : Config) (items : List (Obs (Option Val)))
+    (theirs : List (Obs (Option String))) : Option (List (Obs (Option Val))) :=
+  let k := theirs.length
+  let whole := items.take k
+  if !(items[k]?.any (·.floats)) then some whole else
+    let start := k - (whole.reverse.takeWhile (·.floats)).length
+    (c.cutRun ((items.drop start).takeWhile (·.floats)) (theirs.drop start)).map
+      (items.take start ++ ·)
+
+/-- Consume the observations of a step of one node, cut off by a crash still to come: `k` of
+them (`Config.cutItems`), for the greatest `k` (at least 1, less than all) for which `consume` can,
 leaving the node cut off. The driver's next crash of the node or stop of its attribute
 manager must be a crash or a kill (not `Timed.stopped`); it must not have ended
 (`Timed.span`) more than a millisecond before the last of the `k`, must have begun within
@@ -483,7 +548,8 @@ def Config.consumeCut (tr : Trace) (c : Config) (items : List (Nat × Obs (Optio
       let last ← rest[k - 1]?
       if last.t > crash.t + crash.span + 1 || crash.t > last.t + cutWindow ||
           (rest[k]?.any fun o => o.t < crash.t) then none
-      (c.consume tr (items.take k)).map fun c => { c with cut := insertSorted j c.cut }
+      let shown ← c.cutItems (items.map (·.2)) ((rest.take k).map (·.obs))
+      (c.consume tr (shown.map (j, ·))).map fun c => { c with cut := insertSorted j c.cut }
   | _ => none
 
 /-- The values of `attr` that node `n` would report to a query, sorted by node: none when

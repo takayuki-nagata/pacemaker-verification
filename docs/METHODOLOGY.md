@@ -134,7 +134,10 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   middle of a step logs only the first lines of it: when such a kill or crash follows within
   a second, the monitor lets the trace stop after any of the step's lines but the last (after
   the first, at least), and then takes no line of that node until the kill or crash, though
-  the model's step still sends all it would have sent. In a trial at commit `398fc6d`, one
+  the model's step still sends all it would have sent. Pacemaker handles the values of a message
+  in the order of a hash table, so a step cut off among them may show any of them: one that it
+  failed to handle just before the kill goes unnoticed, and so does an election that it failed
+  to start then. In a trial at commit `398fc6d`, one
   run of each scenario of the trace campaigns `C-0033` to `C-0039` below (seed 200) was validated again, intact and with one observation removed
   (up to three of each kind) or altered (up to three of each of nine kinds), with a limit of
   200,000 configurations: at that commit, each of the 20 runs of those campaigns is accepted
