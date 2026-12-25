@@ -29,11 +29,15 @@ from pathlib import Path
 if __package__ in (None, ""):  # run as a file: import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# measured on 2026-12-13 (3,512 mutants, about 28 minutes on 2 CPUs), rounded down, with the
-# two mutants that timed out (of difftest/scores.py) not counted as killed; testbed/logcat.py
-# measured on 2026-12-17 (99 of 108 killed; the 9 left give the same result: other defaults
-# of `func` and `loc`, other splits of a path that give the same last part, and `partition`
-# for `rpartition`, the same as long as no listed file name holds ":")
+# measured on 2026-12-13 (3,512 mutants, about 28 minutes on 2 CPUs), rounded down, with the two
+# mutants that timed out (of difftest/scores.py) not counted as killed; testbed/logcat.py measured
+# on 2026-12-17 (99 of 108 killed; the 9 left give the same result: other defaults of `func` and
+# `loc`, other splits of a path that give the same last part, and `partition` for `rpartition`,
+# the same as long as no listed file name holds ":"); testbed/validate.py measured on 2026-12-26.
+# Most mutants left there change the text of a help or an error, the encoding or layout of a file,
+# a default for a field that every event has, or a first value that is replaced before it is read,
+# or give the same result (`strict=` of lists of one length, another number for "never"); a few
+# differ only for two events in the same millisecond or nanosecond
 FLOORS: dict[str, int] = {
     "difftest/cib.py": 100,
     "difftest/driver.py": 95,
@@ -47,6 +51,7 @@ FLOORS: dict[str, int] = {
     "scripts/inventory/schema.py": 97,
     "testbed/checks.py": 94,
     "testbed/logcat.py": 91,
+    "testbed/validate.py": 85,
 }
 
 KILLED = frozenset({"killed", "timeout", "caught by type check"})

@@ -82,7 +82,9 @@ data_file = ".lake/coverage/data"
 skip_empty = true
 
 # Mutation testing of the core of the verification's tooling: how the differential tests
-# compare and count, the inventory's checks, and the test bed's external checks.
+# compare and count, the inventory's checks, the test bed's external checks, and what
+# trace validation rests on besides the validator: the driver that records the verdicts.
+# What a module computes as it is imported (tables, regular expressions) is not mutated.
 # scripts/check_mutants.py checks the result per file against floors. mutmut runs on the
 # remote CI host, not with the other checks (AGENTS.md, "Checks"). The tests it runs do
 # not need Lean (the two tests that read the repository's own inventory are left out: they
@@ -90,7 +92,7 @@ skip_empty = true
 # scripts/fork_issue.py uses some functions of the inventory.
 [tool.mutmut]
 source_paths = ["difftest/cib.py", "difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
-                "testbed/logcat.py"]
+                "testbed/logcat.py", "testbed/validate.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds
 # mutated files is harmless: mutmut regenerates them)
@@ -98,7 +100,8 @@ also_copy = ["scripts/", "difftest/", "testbed/", "coverage/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
-    "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py", "tests/properties/",
+    "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py",
+    "tests/scripts/test_testbed_validate.py", "tests/properties/",
 ]
 pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",

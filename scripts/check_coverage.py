@@ -48,7 +48,7 @@ FLOORS = {
     "testbed/reduce_attrd.py": 97,
     "testbed/reduce_cib.py": 98,
     "testbed/trace.py": 87,
-    "testbed/validate.py": 95,
+    "testbed/validate.py": 97,
     "testbed/workload.py": 91,
 }
 

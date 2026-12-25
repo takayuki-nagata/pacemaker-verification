@@ -5,6 +5,7 @@ and on a real run (tests/fixtures/trace/) with the built pcmk-model."""
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import shutil
@@ -15,7 +16,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from testbed import reduce_cib, validate
+from testbed import reduce_attrd, reduce_cib, validate
+from testbed.trace import read_jsonl
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-5"
@@ -160,6 +162,52 @@ class Validate(unittest.TestCase):
             "deliver": {"runs": 2, "steps": 5}, "crash": {"runs": 1, "steps": 1},
             "hang": {"runs": 0, "steps": 0}})
         self.assertEqual(validate.transitions([{"result": "rejected"}]), {})
+
+    def test_what_pcmk_model_is_given(self) -> None:
+        # the trace the reducer made, and the limit
+        d = self.run_dir()
+        args, given = self.dir / "args", self.dir / "given"
+        exe = self.fake(self.answer("accepted"))
+        exe.write_text(exe.read_text().replace("cat > /dev/null", f'echo "$@" > {args}; cat > {given}'))
+        for more, limit in (([], "2000000"), (["--max-configs", "99"], "99")):
+            with self.subTest(limit=limit):
+                self.assertEqual(self.main(str(d), "--pcmk-model", str(exe), *more)[0], 0)
+                self.assertEqual(args.read_text().split(),
+                                 ["validate", "--model", "attrd", "--max-configs", limit])
+                trace = json.loads(given.read_text())
+                self.assertEqual(trace, reduce_attrd.reduce(read_jsonl(d / "events.jsonl")))
+                self.assertEqual(json.loads((d / "trace.json").read_text()), trace)
+
+    def test_campaign_record(self) -> None:
+        # of runs whose summaries lack what an older test bed did not write, all with a verdict
+        # (so that a seed may repeat), none accepted
+        summary = {"scenario": "attrd-rejoin-restart", "seed": 3}
+        verdict = {"result": "rejected", "observations": 5, "consumed": 2, "configs": 7}
+        today = datetime.date.today()
+        record = validate.campaign([(summary, verdict)] * 2, "attrd", ["b", "a"], "c", None, 9)
+        self.assertIn(record.pop("date"), {today.isoformat(), datetime.date.today().isoformat()})
+        self.assertEqual(record, {
+            "kind": "trace", "area": "attrd", "targets": ["a", "b"], "commit": "c", "pacemaker": "2.1.11",
+            "params": {"model": "attrd", "scenario": "attrd-rejoin-restart", "faults": [],
+                       "workload": ["crm_attribute"], "runs": 2, "seeds": [3, 3], "testbed_commits": [],
+                       "max_configs": 9},
+            "result": {"events": 0, "observations": 10, "accepted": 0, "rejected": 2}})
+
+    def test_campaign_options(self) -> None:
+        d, path, exe = self.run_dir(), self.dir / "c.json", self.fake(self.answer("accepted"))
+        for options in (["--area", "a"], ["--target", "a/t"]):
+            with self.subTest(options=options):
+                rc, _, err = self.main(str(d), "--pcmk-model", str(exe), "--campaign", str(path), *options)
+                self.assertEqual(rc, 2)
+                self.assertIn("--campaign needs --area and at least one --target", err)
+                self.assertFalse(path.exists())
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40) as commit:
+            self.main(str(d), "--pcmk-model", str(exe), "--campaign", str(path), "--area", "a",
+                      "--target", "a/t", "--commit", "b" * 40)
+        commit.assert_called_once_with("b" * 40)
+        with self.assertRaises(SystemExit) as e:
+            self.main(str(d), "--model", "other", "--pcmk-model", str(exe))
+        self.assertEqual(e.exception.code, 2)
 
     def test_model_cib(self) -> None:
         # The CIB managers' reducer and model: the run's trace is the CIB reducer's, written
