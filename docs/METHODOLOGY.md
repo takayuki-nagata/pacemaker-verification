@@ -214,7 +214,11 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
     `remove-voter-no-check` also when votes of others are still missing then, which the node logs.
     They were accepted with 31 more runs too. In 24 of 45 saved runs a node logs that it checks its
     election because a peer left, but each time before it had recorded any vote, so that the check
-    did nothing; the model does not observe that line.
+    did nothing; the model did not observe that line then. Now it does (`lostVoter`), and
+    `remove-voter-no-check` leaves out the line as well: of the 45 runs, 15 of those 24 reject it,
+    the other 9 reach the limit, and the 21 without the line accept it. Whether the
+    check is made when a peer leaves still does not show in these runs: a model that logs the line
+    and does not check (`remove-voter-logs-only`) is accepted with all 45.
   - `delay-does-not-postpone` was accepted with the same 31 runs. A write to the CIB is not
     observed, so it can show only where a value with a write delay changes on a node that knows no
     writer; no run of the campaigns below took the transition that belongs to this (`dampen`).
@@ -223,9 +227,10 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
     reached the limit, also at 200,000.
   - `kept-value-applied` stayed without a verdict on the run of `attrd-faults` at 200,000, and
     reached the limit on another run of `attrd-wait-cluster` (seed 509) as well.
-  So these runs would not have shown five of the errors. The share says nothing about errors that
-  nobody thought of. A rejection may also have come from the search, which leaves out what cannot
-  help in the unchanged model. Like the trial above, this is no campaign.
+  So with the model of that commit these runs would not have shown five of the errors. The
+  share says nothing about errors that nobody thought of. A rejection may also have come from
+  the search, which leaves out what cannot help in the unchanged model. Like the trial above,
+  this is no campaign.
 - What the accepted runs exercised of the model is counted, in the campaigns that have
   `result.transitions`: how often their witnesses took each kind of transition
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was

@@ -24,7 +24,8 @@ milliseconds after `t` within which it happened (for the driver's faults), optio
     processed (task, peer)           peer (node, joined)
     client (request, attr, host, value, wait, task, delay, writer)
     alert (request, wait)            timed-out (request)         gave-up (left)
-    won    new-writer (peer)    other-writer (peer)    lost-writer (peer)    election-started
+    won    new-writer (peer)    other-writer (peer)    lost-writer (peer)    lost-voter (peer)
+    election-started
     vote-started (round)    counted (peer, round, no_vote, result)
     waiting (missing, members)    election-timed-out    presumed (peer)
     sync-to (peer)    protocol-to (peer)    delay (attr, delay)
@@ -112,6 +113,7 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .newWriter p => Json.mkObj [("kind", "new-writer"), ("peer", toJson p)]
   | .otherWriter p => Json.mkObj [("kind", "other-writer"), ("peer", toJson p)]
   | .lostWriter p => Json.mkObj [("kind", "lost-writer"), ("peer", toJson p)]
+  | .lostVoter p => Json.mkObj [("kind", "lost-voter"), ("peer", toJson p)]
   | .electionStarted => Json.mkObj [("kind", "election-started")]
   | .voteStarted r => Json.mkObj [("kind", "vote-started"), ("round", toJson r)]
   | .counted p r nv x => Json.mkObj [("kind", "counted"), ("peer", toJson p),
@@ -166,6 +168,7 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "new-writer" => return .newWriter (← n "peer")
     | "other-writer" => return .otherWriter (← n "peer")
     | "lost-writer" => return .lostWriter (← n "peer")
+    | "lost-voter" => return .lostVoter (← n "peer")
     | "election-started" => return .electionStarted
     | "vote-started" => return .voteStarted (← n "round")
     | "counted" => return (.counted (← n "peer") (← n "round") (← field j "no_vote")
@@ -209,7 +212,7 @@ def parseObs (j : Json) : Except String Timed := do
 /-- The nodes an observation names. -/
 def obsNodes {V : Type} : Obs V → List NodeId
   | .set _ h _ _ | .same _ h _ | .kept _ h _ _ | .client _ _ h _ _ _ _ => [h]
-  | .processed _ p | .newWriter p | .otherWriter p | .lostWriter p | .presumed p
+  | .processed _ p | .newWriter p | .otherWriter p | .lostWriter p | .lostVoter p | .presumed p
   | .counted p _ _ _ | .delivered p _ => [p]
   | .syncTo p | .protocolTo p | .sent p _ => p.toList
   | .peer n _ | .crash n | .daemonCrash n | .hang n | .resume n => [n]
@@ -223,10 +226,10 @@ def obsAttr {V : Type} : Obs V → Option AttrId
   | .set a _ _ _ | .same a _ _ | .kept a _ _ _ | .client _ a _ _ _ _ _ | .delay a _
   | .query a _ _ => some a
   | .processed _ _ | .peer _ _ | .alert _ _ | .timedOut _ | .gaveUp _ | .won | .newWriter _
-  | .otherWriter _ | .lostWriter _ | .electionStarted | .voteStarted _ | .counted _ _ _ _
-  | .waiting _ _ | .electionTimedOut | .presumed _ | .syncTo _ | .protocolTo _ | .crash _
-  | .daemonCrash _ | .hang _ | .resume _ | .partition _ | .merge | .sent _ _
-  | .delivered _ _ => none
+  | .otherWriter _ | .lostWriter _ | .lostVoter _ | .electionStarted | .voteStarted _
+  | .counted _ _ _ _ | .waiting _ _ | .electionTimedOut | .presumed _ | .syncTo _
+  | .protocolTo _ | .crash _ | .daemonCrash _ | .hang _ | .resume _ | .partition _ | .merge
+  | .sent _ _ | .delivered _ _ => none
 
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do

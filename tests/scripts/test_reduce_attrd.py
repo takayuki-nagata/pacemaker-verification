@@ -106,6 +106,7 @@ class Lines(unittest.TestCase):
             "Recorded new attribute writer: node2 (was node1)",
             "Detected another attribute writer (node2), starting new election",
             "Lost attribute writer node2",
+            "Checking election status upon loss of voter node2",
             "Starting an election to determine the writer",
             "Syncing values to all peers",
             "Syncing values to node2",
@@ -134,7 +135,7 @@ class Lines(unittest.TestCase):
             {"kind": "won"},
             {"kind": "new-writer", "peer": 1},
             {"kind": "other-writer", "peer": 1},
-            {"kind": "lost-writer", "peer": 1},
+            {"kind": "lost-writer", "peer": 1}, {"kind": "lost-voter", "peer": 1},
             {"kind": "election-started"},
             {"kind": "sync-to", "peer": None},
             {"kind": "sync-to", "peer": 1},
@@ -143,7 +144,7 @@ class Lines(unittest.TestCase):
             {"kind": "kept", "attr": 1, "host": 0, "mine": "v2", "theirs": "v1"},
         ])
         self.assertEqual([o["t"] for o in trace["sequences"][0]],
-                         [100, 101, 102, 103, 104, *range(106, 108), *range(109, 118), 119, 120, 122])
+                         [100, 101, 102, 103, 104, *range(106, 108), *range(109, 119), 120, 121, 123])
         self.assertIn('"delay": 5}', json.dumps(trace))  # an integer
         want, got = at_the_time_of_day(ev)
         self.assertEqual(got, want)

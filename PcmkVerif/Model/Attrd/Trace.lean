@@ -115,7 +115,7 @@ inductive ClientOp where
 /-- One observation, with values of type `V` (`Option Val` from the model, `Option String`
 from a trace) and the numbers of requests (the model's, or those the trace gives).
 
-* `set`, `same`, `kept`, `newWriter`, `otherWriter`, `lostWriter`, `electionStarted`,
+* `set`, `same`, `kept`, `newWriter`, `otherWriter`, `lostWriter`, `lostVoter`, `electionStarted`,
   `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `gaveUp`, `won`, `voteStarted`, `counted`,
   `waiting`, `electionTimedOut`, `presumed`: the notes (`Note`);
 * `processed`: the node processed a message with that task from a peer;
@@ -148,6 +148,7 @@ inductive Obs (V : Type) where
   | newWriter (peer : NodeId)
   | otherWriter (peer : NodeId)
   | lostWriter (peer : NodeId)
+  | lostVoter (peer : NodeId)
   | electionStarted
   | voteStarted (round : Nat)
   | counted (peer : NodeId) (round : Nat) (noVote : Bool) (result : Count)
@@ -248,6 +249,7 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .newWriter p => some (.newWriter p)
   | .otherWriter p => some (.otherWriter p)
   | .lostWriter p => some (.lostWriter p)
+  | .lostVoter p => some (.lostVoter p)
   | .electionStarted => some .electionStarted
   | .voteStarted r => some (.voteStarted r)
   | .counted p r nv x => some (.counted p r nv x)
@@ -353,7 +355,8 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
     if p == p' && r == r' && nv == nv' && x == x' then some c else none
   | .waiting k m, .waiting k' m' => if k == k' && m == m' then some c else none
   | .newWriter p, .newWriter p' | .otherWriter p, .otherWriter p'
-  | .lostWriter p, .lostWriter p' | .crash p, .crash p' | .daemonCrash p, .daemonCrash p'
+  | .lostWriter p, .lostWriter p' | .lostVoter p, .lostVoter p'
+  | .crash p, .crash p' | .daemonCrash p, .daemonCrash p'
   | .hang p, .hang p' | .resume p, .resume p'
   | .presumed p, .presumed p' =>
     if p == p' then some c else none

@@ -135,7 +135,8 @@ class Validate(unittest.TestCase):
             {"kind": "alert", "request": 1, "wait": "local"},
             {"kind": "timed-out", "request": 1},
             {"kind": "won"}, {"kind": "new-writer", "peer": 1}, {"kind": "other-writer", "peer": 1},
-            {"kind": "lost-writer", "peer": 1}, {"kind": "election-started"},
+            {"kind": "lost-writer", "peer": 1}, {"kind": "lost-voter", "peer": 1},
+            {"kind": "election-started"},
             {"kind": "sync-to", "peer": None}, {"kind": "delay", "attr": 1, "delay": 3},
             {"kind": "crash", "node": 1}, {"kind": "daemon-crash", "node": 1},
             {"kind": "hang", "node": 1}, {"kind": "resume", "node": 1},
@@ -183,7 +184,8 @@ class Validate(unittest.TestCase):
             ({"kind": "sent", "to": 1, "msg": "update"}, ["to"]),
             ({"kind": "delivered", "peer": 1, "msg": "update"}, ["peer"]),
             *(({"kind": k, "peer": 1}, ["peer"]) for k in
-              ("new-writer", "other-writer", "lost-writer", "presumed", "sync-to", "protocol-to")),
+              ("new-writer", "other-writer", "lost-writer", "lost-voter", "presumed", "sync-to",
+               "protocol-to")),
             *(({"kind": k, "node": 1}, ["node"]) for k in ("crash", "daemon-crash", "hang", "resume")),
         ]
         cases = [(good, {**good, k: 2}, "attribute 2" if k == "attr" else "node 2")

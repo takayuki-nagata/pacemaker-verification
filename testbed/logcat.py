@@ -166,6 +166,8 @@ def _sites() -> list[Site]:
              "Recorded local node as attribute writer (was %s)", ("was",)),
         Site("lost-writer", elections, "attrd_remove_voter", 152, "Lost attribute writer %s",
              ("peer",)),
+        Site("lost-voter", elections, "attrd_remove_voter", 172,
+             "Checking election status upon loss of voter %s", ("peer",)),
         # the election (lib/cluster)
         Site("election-timed-out", election, "election_timer_cb", 53,
              "%s timed out, declaring local node as winner", ("name",)),

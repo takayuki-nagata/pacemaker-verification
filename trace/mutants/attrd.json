@@ -2,9 +2,20 @@
   {
     "id": "remove-voter-no-check",
     "file": "PcmkVerif/Model/Attrd/Node.lean",
-    "old": "  else if (← get).node.election = .inProgress then electionCheck",
+    "old": "  else if (← get).node.election = .inProgress then\n    note (.lostVoter peer)\n    electionCheck",
     "new": "",
-    "misreading": "a node whose election waits only for a peer that left does not check whether it has won",
+    "misreading": "a node with an election in progress does nothing about it when a peer leaves: it neither logs that it checks its election nor does so",
+    "upstream": {
+      "path": "daemons/attrd/attrd_elections.c",
+      "function": "attrd_remove_voter"
+    }
+  },
+  {
+    "id": "remove-voter-logs-only",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "  else if (← get).node.election = .inProgress then\n    note (.lostVoter peer)\n    electionCheck",
+    "new": "  else if (← get).node.election = .inProgress then\n    note (.lostVoter peer)",
+    "misreading": "a node whose election waits only for a peer that left logs that it checks its election, but does not win",
     "upstream": {
       "path": "daemons/attrd/attrd_elections.c",
       "function": "attrd_remove_voter"

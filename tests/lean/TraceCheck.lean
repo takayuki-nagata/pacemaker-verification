@@ -28,6 +28,7 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .newWriter p => .newWriter p
   | .otherWriter p => .otherWriter p
   | .lostWriter p => .lostWriter p
+  | .lostVoter p => .lostVoter p
   | .electionStarted => .electionStarted
   | .voteStarted r => .voteStarted r
   | .counted p r nv x => .counted p r nv x
@@ -422,6 +423,49 @@ def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingSt
 #guard timeoutVerdict [.won, .syncTo none] == ("rejected", false)
 #guard timeoutVerdict [.electionTimedOut, .syncTo none] == ("rejected", false)
 
+-- A node whose election waits only for a peer that left says that it checks the election again, and
+-- wins; it does not win without saying so.
+def leaving : State := waitingState.setNode 0
+  { peers := [0, 1], protocolPeers := [0, 1], election := .inProgress, round := 2, voted := some [0],
+    inbox := [.lost 1] }
+#guard timeoutVerdict [.peer 1 false, .lostVoter 1, .won, .syncTo none, .sent none .syncResponse]
+  leaving == ("accepted", true)
+#guard timeoutVerdict [.peer 1 false, .won, .syncTo none, .sent none .syncResponse] leaving
+  == ("rejected", false)
+#guard timeoutVerdict [.peer 1 false, .lostVoter 0, .won, .syncTo none, .sent none .syncResponse]
+  leaving == ("rejected", false)
+
+-- The writer left: the node starts an election, and the second time that it hears of the peer it
+-- checks that one.
+def writerLeaving : State := waitingState.setNode 0
+  { peers := [0, 1], protocolPeers := [0, 1], election := .lost, writer := some 1,
+    inbox := [.lost 1] }
+#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote,
+  .voteStarted 1, .lostVoter 1] writerLeaving == ("accepted", true)
+#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote,
+  .voteStarted 1, .won] writerLeaving == ("rejected", false)
+#guard timeoutVerdict [.peer 1 false, .lostVoter 1, .lostWriter 1, .electionStarted,
+  .sent none .vote, .voteStarted 1] writerLeaving == ("rejected", false)
+
+-- Another peer has yet to vote: the node says after each check how many votes it waits for.
+def oneOfTwoLeaving : State :=
+  { waitingState with
+    nodes := [{ peers := [0, 1, 2], protocolPeers := [0, 1, 2], election := .inProgress, round := 2,
+                voted := some [0], inbox := [.lost 1] },
+      { peers := [0, 1, 2], election := .lost, writer := some 0 },
+      { peers := [0, 1, 2], election := .lost, writer := some 0 }],
+    parts := [[0, 1, 2]], views := [[0, 1, 2], [0, 1, 2], [0, 1, 2]] }
+def oneOfTwoVerdict (os : List (Obs (Option String))) : String × Bool :=
+  let tr := { timeoutTrace os with nodes := 3, seqs := (timeoutTrace os).seqs ++ [[]] }
+  match search (validator tr) oneOfTwoLeaving tr.start.2 1000 with
+  | .accepted w _ => ("accepted", checkWitness (validator tr) oneOfTwoLeaving tr.start.2 w)
+  | .rejected .. => ("rejected", false)
+  | .inconclusive .. => ("inconclusive", false)
+#guard oneOfTwoVerdict [.peer 1 false, .lostVoter 1, .waiting 1 2, .lostVoter 1, .waiting 1 2]
+  == ("accepted", true)
+#guard oneOfTwoVerdict [.peer 1 false, .waiting 1 2, .lostVoter 1, .waiting 1 2]
+  == ("rejected", false)
+
 -- The end of a write delay starts an election on a node that knows no writer.
 def dampened : State := waitingState.setNode 0
   { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
@@ -725,7 +769,7 @@ def trCrash : Trace := then2 { nodes := 2, crashReboot := 1 }
 def trTimeout : Trace := then2 b2
   [(· matches .update 1 1 1 (some _) (some .cluster)), (· matches .timeout 1 _)]
 #guard [trSplit, trHang, trCrash, trTimeout].map (fun tr => (tr.seqs.map (·.length)).sum) ==
-  [61, 53, 47, 49]
+  [62, 54, 47, 49]
 #guard [trSplit, trHang, trCrash, trTimeout].all (verdict · == ("accepted", true))
 
 /-- Traces with a query at the end, and with a kill of a manager that is down. -/

@@ -25,8 +25,8 @@ shutdown) is not modelled.
     alert, timed-out                    alert, timed-out
     client-left                         gave-up: a waiting client closed its connection
     won, new-writer, other-writer,      the same
-        lost-writer, election-started,
-        presumed
+        lost-writer, lost-voter,
+        election-started, presumed
     vote-started                        vote-started (this and the next four only of the
                                             election election-attrd)
     vote-done (Recorded | Peer is not part of our cluster), vote-ignored,
@@ -508,7 +508,7 @@ class Reducer:
             return {"t": t, "kind": "gave-up", "left": int(f["count"])}
         if kind in ("won", "election-started"):
             return {"t": t, "kind": kind}
-        if kind in ("new-writer", "other-writer", "lost-writer", "presumed"):
+        if kind in ("new-writer", "other-writer", "lost-writer", "lost-voter", "presumed"):
             return {"t": t, "kind": kind, "peer": self.node(f["peer"])}
         if f.get("name") == ELECTION and (o := self.election_line(line, t)) is not None:
             return o

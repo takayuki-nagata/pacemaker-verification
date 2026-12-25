@@ -41,6 +41,8 @@ log call that the model follows, with the model's values.
   ... takes priority over ...`);
 * `newWriter`, `otherWriter`, `lostWriter`: `Recorded new attribute writer`, `Detected
   another attribute writer`, `Lost attribute writer`;
+* `lostVoter`: a peer that was not the writer left during an election (`Checking election status
+  upon loss of voter`);
 * `electionStarted`: `Starting an election to determine the writer`;
 * `syncTo`, `protocolTo`: `Syncing values to` a peer or all, `Sending` (to a peer) or
   `Broadcasting` (to all) `attrd protocol version`;
@@ -77,6 +79,7 @@ inductive Note where
   | newWriter (peer : NodeId)
   | otherWriter (peer : NodeId)
   | lostWriter (peer : NodeId)
+  | lostVoter (peer : NodeId)
   | electionStarted
   | syncTo (peer : Option NodeId)
   | protocolTo (peer : Option NodeId)
@@ -571,7 +574,9 @@ def removeVoter (peer : NodeId) : M Unit := do
     modify fun c => { c with node.writer := none }
     note (.lostWriter peer)
     startElectionIfNeeded
-  else if (← get).node.election = .inProgress then electionCheck
+  else if (← get).node.election = .inProgress then
+    note (.lostVoter peer)
+    electionCheck
 
 /-- What happens when a peer's attribute manager is gone: it is no longer a voter, its
 protocol version is forgotten, and no confirmation is awaited from it.
