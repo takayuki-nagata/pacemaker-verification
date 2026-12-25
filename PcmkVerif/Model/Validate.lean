@@ -23,7 +23,8 @@ acceptance. A rejection (nothing found) or an inconclusive result (the limit was
 the configuration that consumed the most, for triage.
 
 A rejection relies on `Validator.guide` naming every kind of event that the monitor allows.
-`checkGuide` tests that on a trace, at every configuration the search can reach.
+`checkGuide` tests that on a trace, at every configuration the search can reach, and
+`Validator.guideGapsAlong` at some of those that a witness goes through.
 -/
 
 namespace PcmkVerif.Model.Validate
@@ -213,6 +214,26 @@ def Validator.guideAt {S K E C : Type} [BEq K] (v : Validator S K E C) (s : S) (
   let foreign := (tried.map (·.1)).filter fun k => !(kinds.contains k && v.enabled s k)
   { gaps := missed ++ foreign, allowed := tried.map (·.1) ++ missed,
     next := (v.skip c s).map (s, ·) ++ tried.flatMap (·.2) }
+
+/-- The gaps of the guide (`Validator.guideAt`) at every `every`-th configuration that a witness goes
+through, from the first, for traces whose configurations are too many for `checkGuide`. A kind is
+listed once for each configuration where it is a gap. That the guide has none there does not say
+that it loses no run: another run may go elsewhere. A witness that the replay refuses is followed
+up to the move that is none. (`at_` counts the moves so far.)
+
+upstream: none (a test of the validator) -/
+def Validator.guideGapsAlong {S K E C : Type} [BEq K] (v : Validator S K E C) (every : Nat)
+    (at_ : Nat := 0) : S → C → List (Move K) → List K
+  | s, c, w => (if at_ % every = 0 then (v.guideAt s c).gaps else []) ++ match w with
+    | [] => []
+    | .skip i :: w => match (v.skip c s)[i]? with
+      | some c' => v.guideGapsAlong every (at_ + 1) s c' w
+      | none => []
+    | .step k i :: w => match (v.gen s k)[i]? with
+      | some (e, t) => match v.step c s e t with
+        | some c' => v.guideGapsAlong every (at_ + 1) t c' w
+        | none => []
+      | none => []
 
 /-- The result of `checkGuide`: how many configurations it reached, whether these are all that
 the search can reach, the gaps (`Validator.guideAt`) with where they are, and the kinds that had

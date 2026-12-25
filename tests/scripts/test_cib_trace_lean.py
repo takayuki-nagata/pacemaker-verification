@@ -103,6 +103,10 @@ class ValidateCib(unittest.TestCase):
         self.assertEqual((out["result"], out["consumed"]), ("rejected", 2))
         self.assertEqual(out["next"][0], {"kind": "offered", "dc": 0, "member": 0, "t": 2})
 
+    def test_check_guide(self) -> None:
+        out = json.loads(validate(one_node(), "--check-guide", "1").stdout)
+        self.assertEqual((out["result"], out["guide_gaps"]), ("accepted", []))
+
     def test_inconclusive(self) -> None:
         result = validate(one_node(), "--max-configs", "2")
         out = json.loads(result.stdout)

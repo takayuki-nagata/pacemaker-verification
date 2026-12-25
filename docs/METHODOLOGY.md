@@ -124,7 +124,17 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   (`PcmkVerif.Proofs.Validate`). The trusted base adds the reducer (which log line means
   what, and from when to when a fault took effect), the model's reading of the observations
   (`PcmkVerif.Model.Attrd.Trace`), and compiled code, as for an exploration.
-- That the model has no run for a rejected trace is not proved. A search that reaches its
+- That the model has no run for a rejected trace is not proved. It relies, among other things, on
+  the search trying every kind of event that the monitor allows, though it leaves out those it
+  takes to be refused (`Validator.guide`). That is tested, not proved: for small traces, most of them
+  made from runs of the models, which together have every kind of event that a trace can have,
+  `checkGuide` compares the kinds the search tries with all those of the model within the trace's
+  bounds, at every configuration the search can reach (`tests/lean/TraceCheck.lean`,
+  `tests/lean/CibTraceCheck.lean`). For a recorded run that is accepted, `pcmk-model validate
+  --check-guide N` compares them at every `N`-th configuration of the run it found, not at the
+  others the search can reach; for a rejected one it checks nothing. That the bounds taken from a
+  trace (`Trace.bounds`) lose no run is tested only in that traces made from runs of the models are
+  accepted; for one bound of the CIB model it is not known (below). A search that reaches its
   limit of configurations is inconclusive. Such a run, and one the reducer does not take, has no
   verdict: a campaign lists it apart (`no_verdict`, `coverage/README.md`), and it is evidence
   neither for the model nor against it.

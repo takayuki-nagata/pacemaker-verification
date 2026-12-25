@@ -207,8 +207,7 @@ used (`Kind.daemon`), comparing the budgets before (`s`) and after (`t`).
 
 upstream: none (the observations trace validation compares) -/
 def usedRequest (s t : State) : Option Nat :=
-  (List.range s.budget.daemon.length).find? fun i =>
-    (s.budget.daemon[i]?.bind id).isSome && (t.budget.daemon[i]?.bind id).isNone
+  (s.budget.daemon.zip t.budget.daemon).findIdx? fun (r, r') => r.isSome && r'.isNone
 
 /-- The observation of a note of node `n`'s step, `r` being the request it processed, if any.
 

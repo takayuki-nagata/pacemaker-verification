@@ -4,7 +4,7 @@ import Lean.Data.Json
 /-!
 # `pcmk-model validate`
 
-    pcmk-model validate --model M [--max-configs N]  < trace.json
+    pcmk-model validate --model M [--max-configs N] [--check-guide N]  < trace.json
 
 checks whether the trace on standard input (a JSON object, whose form the model defines: for
 attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`) is made by a run of the model `M`, and prints one JSON
@@ -16,7 +16,11 @@ object:
 
 An accepted trace comes with its witness (`"witness"`, the moves) and the run it replays
 (`"events"`); it is reported only after `checkWitness` replayed the witness (whose soundness
-is proved in `PcmkVerif.Proofs.Validate`). A rejected trace (no run consumes it) and an
+is proved in `PcmkVerif.Proofs.Validate`). With `--check-guide N` a witness also comes with the
+kinds of events for which the search's guide and the model disagree at every `N`-th configuration
+of its run, one entry for each (`"guide_gaps"`, empty unless the validator has a bug;
+`Validator.guideGapsAlong`): this takes seconds for each configuration where a trace has many
+requests. A rejected trace (no run consumes it) and an
 inconclusive one (the limit on configurations was reached first) come with the
 configuration that consumed the most: how far each sequence was consumed (`"positions"`),
 the next observation of each (`"next"`), the model's state there (`"state"`) and the
@@ -32,15 +36,17 @@ namespace PcmkVerif.Cli.Validate
 open Lean (Json toJson)
 
 /-- What a model needs to validate traces from the command line: from the trace and the
-limit on configurations, the result as JSON, with whether the replay accepted the witness
+limit on configurations, and `N` to check the guide at every `N`-th configuration of a witness (none:
+not at all), the result as JSON, with whether the replay accepted the witness
 (true when there is none), or why the trace cannot be read. -/
 structure Model where
-  run : Json → Nat → Except String (Json × Bool)
+  run : Json → Nat → Option Nat → Except String (Json × Bool)
 
 /-- The options of `validate`. -/
 structure Options where
   model : Option String := none
   maxConfigs : Nat := 1000000
+  checkGuide : Option Nat := none
 
 /-- Read the options. -/
 def parseOptions : Options → List String → Except String Options
@@ -50,12 +56,17 @@ def parseOptions : Options → List String → Except String Options
     match v.toNat? with
     | some n => parseOptions { o with maxConfigs := n } rest
     | none => throw s!"--max-configs: {v} is not a natural number"
+  | o, "--check-guide" :: v :: rest =>
+    match v.toNat? with
+    | some (n + 1) => parseOptions { o with checkGuide := some (n + 1) } rest
+    | _ => throw s!"--check-guide: {v} is not a positive number"
   | _, [a] =>
-    if a ∈ ["--model", "--max-configs"] then throw s!"{a} needs a value"
+    if a ∈ ["--model", "--max-configs", "--check-guide"] then throw s!"{a} needs a value"
     else throw s!"unexpected argument {a}"
   | _, a :: _ => throw s!"unexpected argument {a}"
 
-def usage : String := "usage: pcmk-model validate --model M [--max-configs N]  < trace.json"
+def usage : String :=
+  "usage: pcmk-model validate --model M [--max-configs N] [--check-guide N]  < trace.json"
 
 /-- Run `validate` with its arguments and the trace's text, among the `models` it knows. -/
 def runArgs (models : List (String × Model)) (args : List String) (input : String) :
@@ -68,7 +79,7 @@ def runArgs (models : List (String × Model)) (args : List String) (input : Stri
     | .ok t@(.obj _) => pure t
     | .ok _ => throw "the trace must be a JSON object"
     | .error e => throw s!"trace: {e}"
-  let (out, ok) ← m.run trace o.maxConfigs
+  let (out, ok) ← m.run trace o.maxConfigs o.checkGuide
   let head := Json.mkObj [("model", toJson name), ("max_configs", toJson o.maxConfigs)]
   pure (head.mergeObj out, ok)
 

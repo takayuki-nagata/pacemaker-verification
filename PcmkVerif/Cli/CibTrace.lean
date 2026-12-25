@@ -228,7 +228,7 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
 
 /-- The CIB model for `pcmk-model validate`. -/
 def model : Validate.Model where
-  run j maxConfigs := do
+  run j maxConfigs checkGuide := do
     let tr ← parseTrace j
     let (s0, c0) := tr.start
     let total := (tr.seqs.map List.length).foldl (· + ·) 0
@@ -240,7 +240,12 @@ def model : Validate.Model where
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
         ("witness", Json.arr (w.map moveJson).toArray),
-        ("events", Json.arr (events (validator tr) s0 c0 w).toArray)]), ok)
+        ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
+        match checkGuide with
+        | some every =>
+          let gaps := (validator tr).guideGapsAlong every 0 s0 c0 w
+          [("guide_gaps", toJson (gaps.map kindJson))]
+        | none => []), ok)
     | .rejected x n =>
       pure (Json.mkObj (head ++ [("result", Json.str "rejected"), ("configs", toJson n)] ++
         furthestJson tr x), true)

@@ -98,6 +98,16 @@ class Validate(unittest.TestCase):
         self.assertEqual([(e["event"], e.get("value"), e.get("wait")) for e in out["enabled"]],
                          [("order", None, None), ("update", 1, "no")])
 
+    def test_check_guide(self) -> None:
+        # That gaps are found is tested in tests/lean/TraceCheck.lean (alongGaps).
+        for every in ("1", "3"):
+            out = json.loads(validate(one_node(), "--model", "attrd", "--check-guide", every).stdout)
+            self.assertEqual((out["result"], out["guide_gaps"]), ("accepted", []))
+        # There is no witness to check, or no check was asked for.
+        rejected = validate(one_node(new="6"), "--model", "attrd", "--check-guide", "1")
+        for result in (rejected, validate(one_node(), "--model", "attrd")):
+            self.assertNotIn("guide_gaps", json.loads(result.stdout))
+
     def test_inconclusive(self) -> None:
         result = validate(one_node(), "--model", "attrd", "--max-configs", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -194,6 +204,8 @@ class Validate(unittest.TestCase):
             (good, [], "--model is required"),
             (good, ["--model", "nope"], "unknown model nope"),
             (good, ["--model", "attrd", "--max-configs", "x"], "not a natural number"),
+            (good, ["--model", "attrd", "--check-guide", "0"], "not a positive number"),
+            (good, ["--model", "attrd", "--check-guide"], "--check-guide needs a value"),
             (good, ["--model", "attrd", "--bogus"], "unexpected argument --bogus"),
             (good, ["--model"], "--model needs a value"),
             ("[1]", ["--model", "attrd"], "must be a JSON object"),

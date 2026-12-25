@@ -763,4 +763,16 @@ def withGuide (f : List Kind → List Kind) : Validator State Kind Event Config 
   [.deliver 1]
 #guard ((guideOf tr2 (v := { validator tr2 with enabled := fun _ k => !(k matches .connect _) })).gaps.map
   (·.1)).eraseDups.length == 2
+-- So does the check along a witness, at the configurations it looks at: the first deliveries of
+-- node 1 come late in the run.
+def alongGaps (every : Nat) (v : Validator State Kind Event Config) : List Kind :=
+  match search (validator tr2) tr2.start.1 tr2.start.2 100000 with
+  | .accepted w _ => v.guideGapsAlong every 0 tr2.start.1 tr2.start.2 w
+  | _ => []
+#guard (alongGaps 1 (withGuide (·.filter (!· matches .deliver 1)))).eraseDups == [.deliver 1]
+#guard alongGaps 1000 (withGuide (·.filter (!· matches .deliver 1))) == []
+-- With a guide that names nothing, there are gaps all along: a wider stride sees fewer.
+#guard ([1, 2, 3, 1000].map fun n => (alongGaps n (withGuide fun _ => [])).length) == [60, 32, 19, 2]
+#guard alongGaps 1000 (withGuide (·.filter (!· matches .boot ..))) == [.boot 0 [], .boot 1 []]
+#guard alongGaps 1 (validator tr2) == []
 #guard !(checkGuide (validator tr2) (·.ctorIdx) tr2.start.1 tr2.start.2 10).complete
