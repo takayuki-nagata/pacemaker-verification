@@ -21,9 +21,10 @@ became of a copy of a CIB that replaces a node's (`replaced`, `notApplied`), the
 node that won an election taking over as DC (`setDc`), a node answering an offer of a join by the
 DC (`answered`), the DC accepting a node's offer in its join
 (`offered`) and finalizing the join with the CIB of a node (`finalized`), a node's write of its
-CIB to disk that changes the version there (`wrote`), and the faults. Other transitions make none
-(corosync ordering a message, a DC starting an election again, a CIB manager stepping down from
-primary, the primary's digests, writes to disk that leave the version there, a DC offering a join
+CIB to disk that changes the version there (`wrote`), its CIB manager ceasing to be the primary
+(`demoted`), a DC giving up a join whose copy its CIB manager refused (`syncFailed`), and the faults.
+Other transitions make none (corosync ordering a message, a DC starting an election again for
+another reason, the primary's digests, writes to disk that leave the version there, a DC offering a join
 again, a DC's CIB manager acting on a request to sync late that a join asked for): the trace does
 not constrain them, but what they lead to shows in the copies the nodes receive and in the
 versions they reach.
@@ -86,10 +87,19 @@ than accepted wrongly:
   before the file is put in place: a node that crashes in between starts from the version before,
   and the run is not supported, or the trace goes on with the wrong disk, which may make it
   rejected;
+* a sync that failed is an observation only when the DC's own CIB manager refused the copy as older;
+  the reducer puts it right after the last copy from that node that the DC refused before the line (a
+  guess, when it refused several), as one step of the model makes both. Pacemaker has one callback
+  for each finalization, which logs the failure whatever became of the join. The model keeps only the
+  last node asked, until a copy from it comes or the join ends. So the trace is rejected where the
+  controller had given up the join before the refusal, as when it lost an election; where the DC
+  asked one node twice before the first copy came, took the first copy and refused the second; and
+  where it had asked another node since. A sync that failed for another reason makes no
+  observation;
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-Besides `copyGrace`, which excuses a copy that never came, five things make the monitor accept
+Besides `copyGrace`, which excuses a copy that never came, six things make the monitor accept
 traces that no run of Pacemaker gives:
 
 * a request is what the nodes that processed it logged that they changed: the log does not show the
@@ -102,6 +112,9 @@ traces that no run of Pacemaker gives:
   real one shows only when the changes of a step touch the elements that differ, or should. The
   order of elements and the attributes of `cib` that record versions and the last change are not
   compared at all, nor is a copy that the trace has no changes for, as its node logged no end of it;
+* what the trace lacks of the end of a primary and of a failed sync does not count against it: a node
+  that lost an election may be the primary for ever, and before a refused copy that has no
+  `syncFailed` the DC may have started an election again (`Kind.reelect`);
 * the trace does not show when the controller of a node starts, later than its CIB manager. After
   a start of a node, DCs may finalize joins without an offer of the node, any number of times
   until a DC accepts one or the node becomes the DC, also when its controller already ran
@@ -134,6 +147,9 @@ trace's requests (`R` is `Nat`) where it is applied:
 * `offered dc member` and `finalized dc host`: `Note.offered` and `Note.finalized`, on the DC's
   sequence;
 * `wrote ver`: `Note.wrote`;
+* `demoted`: the node's CIB manager is no longer the primary;
+* `syncFailed host`: the node, a DC, starts over as the sync from `host` that its join asked for
+  failed: its CIB manager refused the copy as older (`afterSync`);
 * `partition groups`, `merge part`, `crash node`, `boot node`: the faults, on the driver's
   sequence (`groups` as the model orders parts, `part` the sorted nodes of the merged part).
 
@@ -149,6 +165,8 @@ inductive Obs (R : Type) where
   | offered (dc member : NodeId)
   | finalized (dc host : NodeId)
   | wrote (ver : Version)
+  | demoted
+  | syncFailed (host : NodeId)
   | partition (groups : List (List NodeId))
   | merge (part : List NodeId)
   | crash (node : NodeId)
@@ -187,7 +205,8 @@ to sync that a DC's CIB manager acts on after the step that finalizes (`Bounds.l
 there are finalizations (each needs one, so this loses no run), and as many transactions that
 count moves (`Bounds.moves`) as there are refused replacements (each needs one before it, so
 this loses no run either). A node's answer to an offer of a join is a step of its own
-(`Bounds.answers`), which it makes only where the trace shows it. Clients make no other
+(`Bounds.answers`), which it makes only where the trace shows it, and so is a CIB manager's ceasing
+to be the primary, which may come before another node takes over (`Bounds.earlyDemotes`). Clients make no other
 modification or replacement.
 
 upstream: none (the observations trace validation compares) -/
@@ -203,7 +222,7 @@ def Trace.bounds (tr : Trace) : Bounds :=
     reoffers := count fun | .offered .. => true | _ => false,
     moves := count fun | .notApplied .. => true | _ => false,
     lateSyncs := count fun | .finalized .. => true | _ => false,
-    answers := true }
+    answers := true, earlyDemotes := true }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -248,6 +267,9 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   let notes (n : NodeId) (r : Option Request) := e.notes.filterMap fun x => (noteObs r x).map (n, ·)
   match e.action with
   | .deliver n (.msg _ (.request r) _) => notes n (some r)
+  | .deliver n (.msg src (.replace _) _) => notes n none ++
+      -- Only a failed sync leaves a node unjoined in this step (`afterSync`).
+      if t.unjoined.contains n && !s.unjoined.contains n then [(n, .syncFailed src)] else []
   | .deliver n _ => notes n none
   | .daemon n _ => (usedRequest s t).toList.map fun i => (n, .forwarded i)
   | .elect n => notes n none
@@ -255,6 +277,7 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .offer d _ => notes d none
   | .finalize d => notes d none
   | .write n => notes n none
+  | .demote n => [(n, .demoted)]
   | .crash n => [(nodes, .crash n)]
   | .boot n _ _ => [(nodes, .boot n)]
   | .partition part g => [(nodes, .partition (normParts [g, part.filter (!g.contains ·)]))]
@@ -285,6 +308,8 @@ def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
   | .offered d m, .offered d' m' => d == d' && m == m'
   | .finalized d h, .finalized d' h' => d == d' && h == h'
   | .wrote v, .wrote v' => v == v'
+  | .demoted, .demoted => true
+  | .syncFailed h, .syncFailed h' => h == h'
   | .partition g, .partition g' => g == g'
   | .merge p, .merge p' => p == p'
   | .crash n, .crash n' => n == n'
@@ -340,7 +365,8 @@ the sequence it would be observed on: a daemon's request only as the next `forwa
 an election only as the next `setDc` of its node, an answer only as the next `answered` of its
 node to that DC, a DC's acceptance of an offer only as the next
 `offered` of the DC for that node, a finalization only as the next `finalized` of the DC, a write
-to disk that changes the version there only as the next `wrote` of its node, and a fault only as
+to disk that changes the version there only as the next `wrote` of its node, a CIB manager's ceasing
+to be the primary only as the next `demoted` of its node, and a fault only as
 the next of its kind on the driver's sequence. Other kinds pass, among them the steps that no
 observation shows (a write to disk that leaves the version, a DC starting an election again or
 offering a join again, or its CIB manager acting on a request to sync late). The monitor refuses
@@ -358,6 +384,7 @@ def worth (heads : List (Option Timed)) (driver : Nat) (s : State) : Kind → Bo
   | .write n =>
     let ver := (writeDisk (s.node n)).disk.version
     ver == (s.node n).disk.version || (heads.getD n none).any (·.obs == .wrote ver)
+  | .demote n => (heads.getD n none).any (·.obs == .demoted)
   | .boot n _ _ => (heads.getD driver none).any (·.obs == .boot n)
   | .crash n => (heads.getD driver none).any (·.obs == .crash n)
   | .partition .. => (heads.getD driver none).any fun o => match o.obs with
@@ -580,7 +607,7 @@ First a DC's CIB manager acting on a request to sync, in the step that finalizes
 that is due (`Config.syncDue`), then corosync ordering a message that fits what the trace shows
 (`Config.orderFits`), then the other steps, then a DC starting an election again, then the steps
 that no observation shows and that a run rarely needs to explain the trace (a digest round, a
-write to disk that leaves the version there, a primary stepping down), and last acting on a
+write to disk that leaves the version there), and last acting on a
 request to sync that is not due, an ordering that does not fit and an offer of a join made again
 that is not due (`Config.reofferDue`; a due one goes before all others, `Config.turn`). The trace
 shows neither when a message was ordered nor when a copy was taken, only what came of it, often
@@ -600,7 +627,7 @@ def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : 
   | .syncLate d => ((s.node d).lateSyncs.head?.map (sync d)).getD 0
   | .order _ => if c.orderFits tr s t then 4 else 0
   | .reoffer d n => if c.reofferDue tr s d n then 4 else 0
-  | .ping _ | .write _ | .demote _ => 1
+  | .ping _ | .write _ => 1
   | .reelect _ => 2
   | _ => 3
 

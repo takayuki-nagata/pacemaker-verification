@@ -235,6 +235,9 @@ def _sites() -> list[Site]:
         Site("cib-digest", "daemons/based/based_messages.c", "cib_process_ping", 174,
              "Reporting our current digest to %s: %s for %s.%s.%s",
              ("host", "digest", "admin_epoch", "epoch", "num_updates")),
+        # its controller lost an election: it is no longer the primary
+        Site("cib-demoted", "daemons/based/based_messages.c", "cib_process_readwrite", 104,
+             "We are now in R/O mode"),
         # its writes of its CIB to disk, by a child process: one written (the file is put in
         # place after this line), and one that failed, after which it writes no more; and at its
         # start, a CIB on disk that it cannot use (or none)
@@ -283,6 +286,8 @@ def _sites() -> list[Site]:
         Site("join-finalized", join_dc, "do_dc_join_finalize", 623,
              "Finalizing join-%d for %d node%s (sync'ing CIB from %s)",
              ("join", "count", "plural", "host")),
+        Site("sync-failed", join_dc, "finalize_sync_callback", 653,
+             "Could not sync CIB from %s in join-%d: %s", ("host", "join", "error")),
         Site("join-generation", join_dc, "do_dc_join_filter_offer", 525, "New max generation",
              xml=True),
         Site("join-generation", join_dc, "do_dc_join_finalize", 618, "Requested CIB version",

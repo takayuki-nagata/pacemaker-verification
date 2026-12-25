@@ -251,6 +251,16 @@ upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.
 def designFinalized (dc source : Nat) (best : Option (Nat × Version)) : Prop :=
   source = (best.map (·.1)).getD dc
 
+/-- **When a CIB manager stops being the primary**: when its controller has lost an election, which it
+tells the CIB manager at once (or disconnects from it as it stops, which is left out). So this may be while the election still goes on (`electing`) and the
+controller counts as the DC (`dc`), before another node takes over, and not only after that.
+
+upstream: daemons/controld/controld_election.c:do_election_count_vote @ Pacemaker-2.1.11 (and
+daemons/controld/controld_fsa.c:do_state_transition on entering `S_PENDING`, which call
+`set_secondary`; the CIB manager does it in
+daemons/based/based_messages.c:cib_process_readwrite) -/
+def designStepDown (electing dc : Bool) : Prop := electing = true ∨ dc = false
+
 /-- Ten of the states of the controller: those that the join and the election use, and
 `S_RECOVERY`, where the end of a phase without a join leads. Those of starting, stopping and
 halting are left out.

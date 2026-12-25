@@ -220,6 +220,7 @@ class ValidateCib(unittest.TestCase):
             ({"kind": "replaced", "from": 1, "old": "0.0.0", "new": "0.0.1"}, "from"),
             ({"kind": "not-applied", "from": 1, "new": "0.0.0", "old": "0.0.1"}, "from"),
             ({"kind": "set-dc", "dc": 1}, "dc"), ({"kind": "answered", "dc": 1}, "dc"),
+            ({"kind": "sync-failed", "host": 1}, "host"),
             ({"kind": "offered", "dc": 1, "member": 0}, "dc"),
             ({"kind": "offered", "dc": 0, "member": 1}, "member"),
             ({"kind": "finalized", "dc": 1, "host": 0}, "dc"),

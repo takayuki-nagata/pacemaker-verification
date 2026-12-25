@@ -26,6 +26,8 @@ it).
                                         join-round of the node, else nothing
     join-finalized                      finalized, with the node it syncs from (the node
                                         itself for "from local CIB")
+    cib-demoted                         demoted, if the node was the primary (below)
+    sync-failed                         sync-failed, if a copy was refused as older (below)
 
 **Requests.** The updates are `cib_modify`, `cib_delete`, `cib_create` and
 `cib_commit_transact` (UPDATES). Every forwarding of one to all is a request of the trace of
@@ -134,6 +136,15 @@ without an answer makes the run unsupported, and so does an answer at which the 
 log shows it, had another version than the DC says the offer had (`join-generation`, for the
 best offers only). The answers that no DC accepted, or only in an offer that is left out, are left out.
 
+**The end of the primary, and failed syncs.** A CIB manager that is no longer the primary ("We
+are now in R/O mode") makes a `demoted`, unless the node's controller had not taken over as DC
+since: the model makes it the primary only then. A DC that could not sync the CIB it asked
+another node for, as its CIB manager refused the copy as older (OLDER), makes a `sync-failed`,
+right after the refusal of the last copy from that node, with the time of that one: the model
+does both in one step. (A guess, when it refused another copy from that node before the line.)
+A run without such a refusal is not supported. A sync that failed for another reason makes no
+observation.
+
 **Faults.** From the driver: a node powered off (fencing) or crashed (`crash-reboot`) while it
 runs is `crash`; a node powered on, or started again by the heal of a `crash-reboot` while it
 was not powered off, is `boot`. A `crash-reboot` that does not keep the disk, and a
@@ -200,6 +211,8 @@ DC_UUID = "dc-uuid"
 KILLED = {"pacemakerd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd"}
 # rc of an update of an element that is missing (-ENXIO, "No such device or address")
 MISSING = "-6"
+# why a sync fails when the DC's own CIB manager refused the copy (-pcmk_err_old_data)
+OLDER = "Update was older than existing configuration"
 # a condition on an element in the XPath of a cib_delete
 CONDITION = re.compile(r"//([\w-]+)\[@([\w-]+)='([^']*)'\]")
 GROUP = "cib"
@@ -486,9 +499,12 @@ class Node:
         self.unsure = False
         self.copy: dict[str, Any] | None = None  # a `replaced` whose "Completed" is still to come
         # the position of the last observation since the node started that shows its CIB with an
-        # admin_epoch and epoch, and the writes to put after the observation at a position
+        # admin_epoch and epoch, and the writes (and a failed sync, which goes before them) to put
+        # after the observation at a position
         self.shown: dict[str, int] = {}
         self.writes: dict[int, list[dict[str, Any]]] = {}
+        self.primary = False  # its controller took over as DC, and it is the primary since
+        self.refused: dict[str, int] = {}  # by the peer, the last copy that it refused, since it started
         self.now = 0  # and its time (ms), which that of its observation may be after
         self.at = 0  # the `seq` of the line being read
         self.holds: str | None = None  # the version of its CIB, once shown since it started
@@ -528,6 +544,16 @@ class Node:
         self.writes.setdefault(at, []).append(
             {"t": after["t"], "kind": "wrote", "version": f"{ver}.0"})
 
+    def sync_failed(self, f: dict[str, str]) -> None:
+        """The node, a DC, could not sync from another, whose copy its CIB manager refused."""
+        at = self.refused.pop(f["host"], None)
+        if at is None:
+            raise UnsupportedError(f"{self.name} could not sync from {f['host']}, with no refusal of a copy")
+        copy = self.seq[at]
+        assert copy is not None
+        self.writes.setdefault(at, []).insert(
+            0, {"t": copy["t"], "kind": "sync-failed", "host": self.node(f["host"])})
+
     def line(self, t: int, line: logcat.Line) -> None:
         f, kind = line.fields, line.kind
         if kind == "cib-patchset":
@@ -557,6 +583,13 @@ class Node:
         elif kind == "cib-replace-rejected":
             self.add(t, version(f, "cur_"), kind="not-applied", **{"from": self.node(f["peer"])},
                      new=version(f), old=version(f, "cur_"))
+            self.refused[f["peer"]] = len(self.seq) - 1
+        elif kind == "sync-failed" and f["error"] == OLDER:
+            self.sync_failed(f)
+        elif kind == "cib-demoted":
+            if self.primary:
+                self.add(t, kind="demoted")
+            self.primary = False
         elif kind == "cib-wrote":
             self.wrote(f)
         elif kind == "cib-write-failed":
@@ -564,6 +597,7 @@ class Node:
         elif kind == "cib-disk-unusable" and self.has_file:
             raise UnsupportedError(f"{self.name} could not use the CIB on its disk")
         elif kind == "dc-set" and f["dc"] == self.name:
+            self.primary = True
             self.add(t, kind="set-dc", dc=self.node(self.name))
         elif kind == "join-answered":
             self.answers.setdefault((f["dc"], f["join"]), []).append(
@@ -629,8 +663,9 @@ class Node:
                                    "same version came close to")
         self.replacing = self.replaced = False
         self.copy = None
+        self.primary = False
         self.drop_offers()
-        self.subs, self.block, self.shown = [], [], {}
+        self.subs, self.block, self.shown, self.refused = [], [], {}, {}
         self.holds = self.best = None
 
     def drop_offers(self) -> None:

@@ -30,7 +30,8 @@ over-approximates them instead:
   makes its CIB manager the primary and starts a new round of a join of every node of the part,
   which forgets the best offer; the CIB managers of the other nodes become secondaries each in a
   later step of its own (`demote`), as their controllers tell them over IPC, so that for a while a
-  part may have two primaries;
+  part may have two primaries. Upstream the controller that loses the election tells its CIB manager
+  at once, before the winner takes over: only trace validation allows that (`Bounds.earlyDemotes`);
 * nodes that part from the DC leave its join, which goes on with the best offer it had,
   even if a node that left made it;
 * a node that starts and joins a part whose DC is known is offered a join, keeping the best
@@ -155,6 +156,9 @@ structure Bounds where
   /-- Whether a node's answer to an offer of a join and the DC's acceptance of it are two steps
   (`Kind.answer`, then `Kind.offer`): not in explorations. -/
   answers : Bool := false
+  /-- Whether the CIB manager of a DC may stop being the primary while the nodes of its part are
+  unjoined, before one of them takes over (`Kind.demote`): not in explorations. -/
+  earlyDemotes : Bool := false
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -521,7 +525,8 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     running.filter (fun n => (s.node n).primary) |>.map .ping
   let writes := running.filter (fun n => (s.node n).dirty) |>.map .write
   let elects := running.filter (s.unjoined.contains ·) |>.map .elect
-  let demotes := running.filter (fun n => (s.node n).primary && !(s.node n).dc) |>.map .demote
+  let demotes := running.filter (fun n => (s.node n).primary &&
+    (!(s.node n).dc || (s.budget.earlyDemotes && s.unjoined.contains n))) |>.map .demote
   let answers := if !s.budget.answers then [] else
     running.flatMap fun n => running.map (Kind.answer n)
   let offers := running.flatMap fun d => match (s.node d).join with

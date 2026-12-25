@@ -586,6 +586,41 @@ theorem can_writePending :
   ⟨⟨plainNode, 0, .transaction [], by decide⟩,
    ⟨plainNode, 0, .transaction [[(⟨true, 0, false⟩, some 1)]], by decide⟩⟩
 
+/-- Take the kinds of `ks` in turn, each its first transition (the state itself once a kind has
+none). -/
+def follow (s : State) (ks : List Kind) : State :=
+  ks.foldl (fun s k => ((gen s k).head?.map (·.2)).getD s) s
+
+/-- A CIB manager that stops being the primary belongs to a part that elects a DC, or its node is not
+the DC any more. -/
+theorem design_stepDown (bounds : Bounds) (s : State) (n : NodeId)
+    (h : Kind.demote n ∈ kinds bounds s) :
+    designStepDown (s.unjoined.contains n) (s.node n).dc := by
+  have hi : ∀ (c : Prop) [Decidable c] (a b : List Kind),
+      (Kind.demote n ∈ if c then a else b) ↔
+        if c then Kind.demote n ∈ a else Kind.demote n ∈ b := by
+    intro c _ a b; split <;> rfl
+  simp only [kinds, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_filter, hi,
+    List.mem_cons, reduceCtorEq, List.not_mem_nil, and_false, exists_false, or_false, false_or,
+    ite_self, Kind.demote.injEq, exists_eq_right] at h
+  rcases h with ⟨_, h⟩ | ⟨a, _, h⟩
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+    rcases h.2 with h | h
+    · exact Or.inr h
+    · exact Or.inl h.2
+  · split at h
+    · split at h <;> simp at h
+    · cases h
+
+/-- The primary may step down while its part elects and it still counts as the DC, and another node
+takes over after that. -/
+theorem can_stepDown :
+    ∃ (b : Bounds) (s : State), Kind.demote 0 ∈ kinds b s ∧ (s.node 0).dc = true ∧
+      (((follow s [.demote 0]).node 0).primary = false) ∧
+      Kind.elect 1 ∈ kinds b (follow s [.demote 0]) := by
+  let b : Bounds := { nodes := 2, reelections := 1, earlyDemotes := true }
+  exact ⟨b, follow (initial b) [.reelect 0], by decide +kernel⟩
+
 /-- The controller's state that a node of the model stands for, as far as the join goes: a node
 that waits for an election is in `election`, a DC whose join waits for offers in `integration`,
 one that asked another node for its CIB in `finalizeJoin`, any other DC in `idle` (which
@@ -639,11 +674,6 @@ theorem takes_of {a : FsaState} {input : Input} {isInput : State → NodeId → 
   obtain ⟨⟨e, t⟩, hm, h⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨bounds, s, n, m, e, t, hm, h⟩
-
-/-- Take the kinds of `ks` in turn, each its first transition (the state itself once a kind has
-none). -/
-def follow (s : State) (ks : List Kind) : State :=
-  ks.foldl (fun s k => ((gen s k).head?.map (·.2)).getD s) s
 
 /-- Bounds with room for the steps of the examples below. -/
 def exampleBounds : Bounds :=

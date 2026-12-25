@@ -29,7 +29,7 @@ for a fault) and `"kind"`:
     replaced {"from": n, "old": V, "new": V}   not-applied {"from": n, "new": V, "old": V}
         (applied and replaced also with "changes", as those of a request: what the node logged that
         it changed in its CIB)
-    wrote {"version": V}
+    wrote {"version": V}    demoted {}    sync-failed {"host": n}
     set-dc {"dc": n}    answered {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
     partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
     crash {"node": n}   boot {"node": n}
@@ -117,6 +117,8 @@ def parseObs (j : Json) : Except String Timed := do
     | "offered" => pure (.offered (← field j "dc") (← field j "member"))
     | "finalized" => pure (.finalized (← field j "dc") (← field j "host"))
     | "wrote" => .wrote <$> versionField j "version"
+    | "demoted" => pure .demoted
+    | "sync-failed" => .syncFailed <$> field j "host"
     | "partition" => .partition <$> field j "groups"
     | "merge" => .merge <$> field j "part"
     | "crash" => .crash <$> field j "node"
@@ -132,11 +134,11 @@ def parseObs (j : Json) : Except String Timed := do
 /-- The nodes an observation names. -/
 def obsNodes {R : Type} : Obs R → List NodeId
   | .applied n _ _ | .failed n _ _ | .replaced n _ _ | .notApplied n _ _ => [n]
-  | .setDc n | .answered n | .crash n | .boot n => [n]
+  | .setDc n | .answered n | .syncFailed n | .crash n | .boot n => [n]
   | .offered d n | .finalized d n => [d, n]
   | .partition g => g.flatten
   | .merge p => p
-  | .forwarded _ | .wrote _ => []
+  | .forwarded _ | .wrote _ | .demoted => []
 
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do
@@ -175,6 +177,8 @@ def obsJson {R : Type} (req : R → Json) : Obs R → Json
   | .offered d m => Json.mkObj [("kind", "offered"), ("dc", toJson d), ("member", toJson m)]
   | .finalized d h => Json.mkObj [("kind", "finalized"), ("dc", toJson d), ("host", toJson h)]
   | .wrote v => Json.mkObj [("kind", "wrote"), ("version", versionJson v)]
+  | .demoted => Json.mkObj [("kind", "demoted")]
+  | .syncFailed h => Json.mkObj [("kind", "sync-failed"), ("host", toJson h)]
   | .partition g => Json.mkObj [("kind", "partition"), ("groups", toJson g)]
   | .merge p => Json.mkObj [("kind", "merge"), ("part", toJson p)]
   | .crash n => Json.mkObj [("kind", "crash"), ("node", toJson n)]

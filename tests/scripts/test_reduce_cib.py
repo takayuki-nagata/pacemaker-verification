@@ -884,6 +884,43 @@ class RepeatedIds(unittest.TestCase):
                 self.assertEqual(ev.trace()["requests"], [{"op": "transaction", "requests": []}])
 
 
+class Primary(unittest.TestCase):
+    """A CIB manager that is no longer the primary, and a DC that could not sync."""
+
+    def test_no_longer_the_primary(self) -> None:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.log("node1", "We are now in R/O mode", 60).log("node2", "We are now in R/O mode", 61)
+        tr = ev.log("node1", "We are now in R/O mode", 62).trace()
+        self.assertEqual([o for o in tr["sequences"][0] if o["kind"] == "demoted"], [{"t": 60, "kind": "demoted"}])
+        self.assertNotIn("demoted", kinds(tr, 1))  # never the primary for the model
+        # nor is a node that started again
+        ev = Events().nodes("node1").started("node1")
+        ev.driver("fault", 80, node="node1", id="crash-reboot", disk="keep")
+        ev.driver("heal", 90, node="node1", id="crash-reboot").log("node1", "We are now in R/O mode", 95)
+        self.assertNotIn("demoted", kinds(ev.trace(), 0))
+
+    def refused(self) -> Events:
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        return ev.log("node1", "Replacement 0.1.0 from node2 not applied to 0.2.0:"
+                      " current epoch is greater than the replacement", 60)
+
+    def failed(self, ev: Events, why: str = reduce_cib.OLDER, host: str = "node2") -> Events:
+        return ev.ctl("node1", f"Could not sync CIB from {host} in join-1: {why}", 70, "warning")
+
+    def test_a_failed_sync(self) -> None:
+        """It goes right after the refusal, before what came in between."""
+        ev = self.refused().forward("node1", "cib_modify", "crmd/9", 65)
+        self.assertEqual(self.failed(ev).trace()["sequences"][0][-3:-1], [
+            {"t": 60, "kind": "not-applied", "from": 1, "new": "0.1.0", "old": "0.2.0"},
+            {"t": 60, "kind": "sync-failed", "host": 1}])
+        self.assertNotIn("sync-failed", kinds(self.failed(self.refused(), "Timer expired").trace(), 0))
+
+    def test_a_failed_sync_that_nothing_explains(self) -> None:
+        for ev in (self.failed(self.refused(), host="node1"), self.failed(self.failed(self.refused()))):
+            with self.assertRaisesRegex(UnsupportedError, "node1 could not sync from node[12], with no refusal"):
+                ev.trace()
+
+
 class Join(unittest.TestCase):
     def test_offers_of_an_unfinalized_round_are_left_out(self) -> None:
         ev = Events().nodes("node1", "node2").started("node1", "node2")

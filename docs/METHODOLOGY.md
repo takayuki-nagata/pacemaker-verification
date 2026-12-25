@@ -242,60 +242,69 @@ observations are each node's sending and processing of every update with the ver
 reached or that it failed, what became of every copy of a CIB that replaced a node's, the DC
 taking over, each node's answer to an offer of the DC's join, the DC's acceptance of it and its
 finalization with the CIB of a node, every write to disk that changes the version there (its
-place among the node's other observations is only known up to the version it wrote), and the
-faults. When a node processes an update or takes a copy, it also logs what changed in its CIB,
-and those changes must take the content that the CIB has in the model before the step to the
-one after it. The update itself is read from the lines that the nodes logged of it too, as none
-shows what the client asked for. So this tests what the nodes held before, and that they agree,
-**not** that Pacemaker did what it was asked: a wrong change that every node that processed the
-update made alike, or its only one, is not seen, whether Pacemaker or the reducer is wrong. Nor
-are the order of elements, the attributes of the element `cib` that record versions and the
-last change, a change that sets what the CIB in the model has already, and a copy whose end the
-node did not log. A DC may start an election again (a full join anew) up to as many times as
-the trace shows DCs taking over, which loses no run: each needs a DC elected since, and every
-election shows. A DC may offer a join again up to as many times as the trace shows it accepting
-offers, a bound not shown to lose no run. When a DC finalizes a join, its CIB manager may act
-on the request to sync later than that, after more updates, as upstream (the request reaches it
-over IPC): take the copy of its own CIB, or forward the request to the node with the best one.
-Only trace validation allows this; the explorations let it act at once and do not cover a late
-one. In the same way, only trace validation has a node answer the offer of a join in a step
-before the DC accepts the answer: the DC compares the version that the node had when it
-answered, which an update in between makes older (`designOfferVersion`). In the explorations a
-node answers as the DC accepts, so they do not cover such an older offer. A trace that ends
-with a copy still to come is accepted only if it ends within 15 seconds of the last
-finalization that asked for that node's CIB, which also excuses an earlier copy of that node
-that never came. The search tries first the orderings, copies and offers that fit what the
-trace shows next and puts off what the trace shows comes too early or does not fit (a split, a
-merge, a start of a node, an election; a request that, by the trace, a node made only after it
-sent its CIB to all, while that copy is not sent yet) (`Config.rank`, `Config.turn`), which
-changes only the order of the search. The model makes some traces of correct runs rejected: it
-takes a node's offer with the version at the log line of the answer, a little after the node
-read it (the run is unsupported instead when the DC logs the version it got); a copy that takes
-longer than those 15 seconds at the end of a trace is taken for one that never comes; a node
-that crashes between the log line of a write to disk and the write taking effect starts from an
-older disk than the trace's; an update whose element only some nodes have is taken to change it
-on every node, if it is in a transaction or its XPath has a form that `testbed/reduce_cib.py`
-does not read; and the model has neither two acceptances of one node after one offer nor
-requests the DC refuses (see `PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted
-trace is a run of the model, replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the
-trusted base adds the reducer, which chooses the keys and values the requests set. A commit of
-a transaction that counts the version for changes of the order of elements alone makes a trace
-rejected, as the model leaves them out (`applyTransaction`), except in the first transaction
-after a node refused a replacement, which may count the version for moves that no request made
-(`movedTransactions`, `findings/F-0014.md`). Only trace validation allows that; the
-explorations do not cover it. The validation is also weaker in three more respects. The model
-lets a node answer an offer that no DC made, and a DC accept an answer to an earlier round of
-its join; only the reducer, which matches answers and acceptances by the number of the join,
-keeps them apart. And the log does not say which of several answers of a node in one second the
-DC accepted: the reducer takes the latest one, and refuses the run when the DC logs another
-version for that offer, which it does for the best offers only. The trace does not show when
-the controller of a node that starts begins to run, later than its CIB manager, and upstream's
-DC offers no join to the node until then. So the model accepts a trace in which DCs finalize
-joins without an offer of a node that has started, any number of times until a DC accepts one
-of it or it becomes the DC, also when its controller already ran (`State.starting`; again, the
-explorations do not cover a controller that starts later). And an update that failed on every
-node that processed it, as an element was missing, does not show which element, so the model
-accepts the trace also when the update should not have failed.
+place among the node's other observations is only known up to the version it wrote), a CIB
+manager that is no longer the primary, a DC that starts over as its CIB manager refused the
+copy it had asked for, and the faults. When a node processes an update or takes a copy, it also
+logs what changed in its CIB, and those changes must take the content that the CIB has in the
+model before the step to the one after it. The update itself is read from the lines that the
+nodes logged of it too, as none shows what the client asked for. So this tests what the nodes
+held before, and that they agree, **not** that Pacemaker did what it was asked: a wrong change
+that every node that processed the update made alike, or its only one, is not seen, whether
+Pacemaker or the reducer is wrong. Nor are the order of elements, the attributes of the element
+`cib` that record versions and the last change, a change that sets what the CIB in the model
+has already, and a copy whose end the node did not log. A DC may start an election again (a
+full join anew) up to as many times as the trace shows DCs taking over, which loses no run:
+each needs a DC elected since, and every election shows. A DC may offer a join again up to as
+many times as the trace shows it accepting offers, a bound not shown to lose no run. When a DC
+finalizes a join, its CIB manager may act on the request to sync later than that, after more
+updates, as upstream (the request reaches it over IPC): take the copy of its own CIB, or
+forward the request to the node with the best one. Only trace validation allows this; the
+explorations let it act at once and do not cover a late one. In the same way, only trace
+validation has a node answer the offer of a join in a step before the DC accepts the answer:
+the DC compares the version that the node had when it answered, which an update in between
+makes older (`designOfferVersion`). In the explorations a node answers as the DC accepts, so
+they do not cover such an older offer. And only trace validation lets the CIB manager of a
+controller that loses an election cease to be the primary before another node takes over, as
+upstream (`designStepDown`); the explorations do not cover a DC that has stepped down while its
+part still elects. A trace that ends with a copy still to come is accepted only if it ends
+within 15 seconds of the last finalization that asked for that node's CIB, which also excuses
+an earlier copy of that node that never came. The search tries first the orderings, copies and
+offers that fit what the trace shows next and puts off what the trace shows comes too early or
+does not fit (a split, a merge, a start of a node, an election; a request that, by the trace, a
+node made only after it sent its CIB to all, while that copy is not sent yet) (`Config.rank`,
+`Config.turn`), which changes only the order of the search. The model makes some traces of
+correct runs rejected: it takes a node's offer with the version at the log line of the answer,
+a little after the node read it (the run is unsupported instead when the DC logs the version it
+got); a copy that takes longer than those 15 seconds at the end of a trace is taken for one
+that never comes; a node that crashes between the log line of a write to disk and the write
+taking effect starts from an older disk than the trace's; an update whose element only some
+nodes have is taken to change it on every node, if it is in a transaction or its XPath has a
+form that `testbed/reduce_cib.py` does not read; a DC that logs a failed sync after it gave up
+the join, for the second of two syncs from one node of which the first came, or for a sync from
+one node when it has asked another since, has no such step in the model; and the model has
+neither two acceptances of one node after one offer nor requests the DC refuses (see
+`PcmkVerif.Model.Cib.Trace`). The same holds as above: an accepted trace is a run of the model,
+replayed (`PcmkVerif.Proofs.Cib.checkWitness_accepts`), and the trusted base adds the reducer,
+which chooses the keys and values the requests set. A commit of a transaction that counts the
+version for changes of the order of elements alone makes a trace rejected, as the model leaves
+them out (`applyTransaction`), except in the first transaction after a node refused a
+replacement, which may count the version for moves that no request made (`movedTransactions`,
+`findings/F-0014.md`). Only trace validation allows that; the explorations do not cover it. The
+validation is also weaker in four more respects. A trace that lacks the end of a primary is
+accepted all the same, and one that lacks the failure of a sync whose copy was refused is
+accepted as if the DC had started an election again. The model lets a node answer an offer that
+no DC made, and a DC accept an answer to an earlier round of its join; only the reducer, which
+matches answers and acceptances by the number of the join, keeps them apart. And the log does
+not say which of several answers of a node in one second the DC accepted: the reducer takes the
+latest one, and refuses the run when the DC logs another version for that offer, which it does
+for the best offers only. The trace does not show when the controller of a node that starts
+begins to run, later than its CIB manager, and upstream's DC offers no join to the node until
+then. So the model accepts a trace in which DCs finalize joins without an offer of a node that
+has started, any number of times until a DC accepts one of it or it becomes the DC, also when
+its controller already ran (`State.starting`; again, the explorations do not cover a controller
+that starts later). And an update that failed on every node that processed it, as an element
+was missing, does not show which element, so the model accepts the trace also when the update
+should not have failed.
 
 ## What is checked
 
@@ -587,7 +596,8 @@ when it runs a full join, is over-approximated (any node of a part without a DC,
 of membership; when a part without a DC merges with one that has one, that DC may also carry on
 and offer the nodes that appeared a join; and a DC may start an election again, as when a
 client other than the cluster's daemons changes the nodes or status section, which explorations
-do not use); the other CIB managers stop being primary in later steps of their own. A join
+do not use); the other CIB managers stop being primary in later steps of their own (upstream before
+another node takes over, which only trace validation allows). A join
 offered to a node that starts keeps the best offer of the last round, and is offered to that
 node alone (on the change of membership) or to it and the DC again (on the node's request to
 join; upstream both often happen in turn, and the model takes one of them; a DC may also offer
@@ -822,8 +832,9 @@ for every run (seed 5926 also without a verdict at 300,000 configurations). The 
 the model's 19 kinds of transitions. `modify` and `replace` stand for the clients of an exploration, and
 no trace has them. No witness took `demote`, a controller telling its CIB manager that it is no longer
 the DC. It did happen: the logs show it (`We are now in R/O mode`) 20 times, in all 15 runs of
-`cib-partitions` and `cib-merge-sync-stop`. But the reducer leaves that line out, and the witnesses
-explain the runs without it, so what the model says of it is not tested.
+`cib-partitions` and `cib-merge-sync-stop`. But the reducer left that line out then, and the witnesses
+explain the runs without it, so these campaigns do not test what the model says of it. Nor did the reducer then read the line of
+a DC whose sync failed.
 <!-- inv {"C-0116": {"params.runs": 5, "result.accepted": 5, "result.transitions.demote.steps": 0}, "C-0117": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0, "result.transitions.demote.steps": 0}, "C-0118": {"params.runs": 10, "result.accepted": 10, "result.transitions.demote.steps": 0}} -->
 
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's

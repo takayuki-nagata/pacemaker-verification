@@ -163,6 +163,7 @@ ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
         "not-applied": [("new", next_update)],
         "wrote": [("version", next_epoch)],
         "answered": [("dc", next_node)],
+        "sync-failed": [("host", next_node)],
         "offered": [("member", next_node)],
         "finalized": [("host", next_node)],
         "drv:boot": [("node", next_node)],

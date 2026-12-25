@@ -299,6 +299,29 @@
       ]
     },
     {
+      "id": "cib/step-down",
+      "lean": "PcmkVerif.Model.Cib.Design.designStepDown",
+      "statement": "a CIB manager stops being the primary once its controller has lost an election, also before another node takes over as DC",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_stepDown"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_stepDown"
+        ]
+      },
+      "logs": {
+        "gap": "the logs show the step (We are now in R/O mode) but not the state of the election; trace validation observes it"
+      },
+      "limits": [
+        "the model has no votes: a node of a part that elects may step down, whether it loses or not",
+        "the model steps down before another node takes over in trace validation only",
+        "a controller that stops makes its CIB manager step down too (controld_disconnect_cib_manager), which is left out"
+      ]
+    },
+    {
       "id": "cib/table",
       "lean": "PcmkVerif.Model.Cib.Design.designTable",
       "statement": "the state and the action of the join that seven inputs lead to, in ten states of the controller",

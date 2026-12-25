@@ -49,6 +49,8 @@ def conv : Obs Request → Obs Nat
   | .offered d m => .offered d m
   | .finalized d h => .finalized d h
   | .wrote v => .wrote v
+  | .demoted => .demoted
+  | .syncFailed h => .syncFailed h
   | .partition g => .partition g
   | .merge p => .merge p
   | .crash n => .crash n
@@ -173,6 +175,65 @@ def b₀ : Bounds := { tr₂.bounds with reelections := 0 }
 #guard (match search (validatorWith b₀ tr₂) (initialDown b₀) tr₂.start.2 100000 with
   | .rejected .. => true
   | _ => false)
+
+/-! ## A CIB manager that is no longer the primary -/
+
+-- The first node's CIB manager stops being the primary when its controller has lost the election,
+-- before or after the second node takes over; both are accepted, and so is a trace that ends
+-- without it. It is rejected on a node that never was the primary, before the first node was one,
+-- and twice. Explorations have only the later step.
+def stepsDown (early : Bool) : Trace :=
+  let script := script ++ .reelect 0 :: if early then [.demote 0, .elect 1] else [.elect 1, .demote 0]
+  let b : Bounds := { b₂ with earlyDemotes := true }
+  traceOf ((run b (initialDown b) script 0).getD [])
+#guard ([true, false].map fun early => ((stepsDown early).seqs.getD 0 []).countP (·.obs == .demoted)) == [1, 1]
+#guard result (stepsDown true) == "accepted" && result (stepsDown false) == "accepted"
+#guard result (alter (stepsDown true) 0 fun s => s.filter (·.obs != .demoted)) == "accepted"
+#guard result (alter (stepsDown true) 0 fun s => s ++ [{ t := 1000, obs := .demoted }]) == "rejected"
+#guard result (alter tr 1 fun s => s ++ [{ t := 1000, obs := .demoted }]) == "rejected"
+#guard result (alter tr 0 fun s => { t := 0, obs := .demoted } :: s) == "rejected"
+#guard !(kinds { nodes := 2 } { initial { nodes := 2 } with unjoined := [0, 1] }).contains (.demote 0)
+
+/-! ## A sync that fails -/
+
+-- The second node, ahead by a request, joins the first, a DC that carries on and asks for its CIB;
+-- a request of the first node goes before the copy, and brings the DC's CIB beyond it. The DC
+-- refuses the copy and starts over. The trace is rejected with another node, and with a failure
+-- where no copy was refused. Without the failure it is accepted only as the DC may have started an
+-- election again before the copy came.
+def scriptFailed : List Kind :=
+  [.boot 0 [] true, .elect 0, .answer 0 0, .offer 0 0, .finalize 0, .order 0, .deliver 0,
+   .boot 1 [] true, .daemon 1 0, .order 1, .deliver 1, .merge [0] [1] (some false),
+   .answer 1 0, .offer 0 1, .finalize 0, .order 0, .deliver 1, .deliver 1, .daemon 0 1, .order 0,
+   .order 1, .deliver 0, .deliver 0, .deliver 0, .deliver 0]
+def bFailed : Bounds := { base.bounds with reelections := 2 }
+def trFailed : Trace := traceOf ((run bFailed (initialDown bFailed) scriptFailed 0).getD [])
+#guard (run bFailed (initialDown bFailed) scriptFailed 0).isSome
+#guard ((trFailed.seqs.getD 0 []).map (·.obs)).drop 7 ==
+  [.forwarded 1, .applied 0 1 ⟨0, 0, 3⟩, .notApplied 1 ⟨0, 0, 1⟩ ⟨0, 0, 3⟩, .syncFailed 1]
+#guard result trFailed == "accepted"
+def trNotFailed : Trace := alter trFailed 0 fun s => s.filter (·.obs != .syncFailed 1)
+def bNotFailed : Bounds := { trNotFailed.bounds with reelections := 0 }
+#guard result trNotFailed == "accepted"
+#guard (match search (validatorWith bNotFailed trNotFailed) (initialDown bNotFailed)
+    trNotFailed.start.2 100000 with
+  | .rejected .. => true
+  | _ => false)
+#guard result (alter trFailed 0 fun s => s.map fun o =>
+  if o.obs == .syncFailed 1 then { o with obs := .syncFailed 0 } else o) == "rejected"
+#guard result (alter tr 0 fun s => s ++ [{ t := 1000, obs := .syncFailed 1 }]) == "rejected"
+
+-- A limit of the model: the DC asks the second node twice before the first copy comes, takes that and
+-- refuses the second, and Pacemaker logs the failure. The model has forgotten the second by then.
+def scriptTwo : List Kind :=
+  scriptFailed.take 15 ++ [.reoffer 0 1, .answer 1 0, .answer 0 0, .offer 0 1, .offer 0 0,
+   .finalize 0, .order 0, .order 0, .deliver 1, .deliver 1, .deliver 1, .order 1, .deliver 0,
+   .deliver 0, .deliver 0, .deliver 0, .daemon 0 1, .order 0, .order 1, .deliver 0, .deliver 0]
+def bTwo : Bounds := { base.bounds with reelections := 2, reoffers := 5 }
+def trTwo : Trace := traceOf ((run bTwo (initialDown bTwo) scriptTwo 0).getD [])
+#guard ((trTwo.seqs.getD 0 []).getLast?.map (·.obs)) == some (.notApplied 1 ⟨0, 0, 1⟩ ⟨0, 0, 3⟩)
+#guard result trTwo == "accepted"
+#guard result (alter trTwo 0 fun s => s ++ [{ t := 1000, obs := .syncFailed 1 }]) == "rejected"
 
 /-! ## A DC that offers a join again -/
 
@@ -562,7 +623,7 @@ def trPing : Trace :=
 /-- The checks of the guide, one thread for each trace. -/
 def guideChecks : List (Task (GuideCheck State Kind Config)) :=
   [tr₆, tr₃, tr₁₁, trLate, tr, tr₂, tr₄, slow tr₄, tr₅, tr₈, tr₉, tr₁₀, tr₁₂, tr₁₃, tr₁₄, tr₁₆,
-    trPing].map fun tr => Task.spawn fun _ => guideOf tr
+    trPing, stepsDown true, stepsDown false, trFailed].map fun tr => Task.spawn fun _ => guideOf tr
 -- At every configuration that the search can reach, whether it leads to an acceptance or not, the
 -- guide names every kind of event that the monitor allows, and none that the replay refuses. And
 -- the check says something about every kind of event: each has a transition that the monitor
