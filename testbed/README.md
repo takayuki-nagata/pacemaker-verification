@@ -559,6 +559,18 @@ and sums up the model's state there, provided `trace.json` equals the trace the 
 now; otherwise it marks nothing and says why. It is a development tool (Plotly, from the
 `dev` group) and does not run the validator.
 
+### How sensitive the validation is
+
+An acceptance is worth as much as the wrong traces that would not have been accepted.
+`testbed/perturb.py RUN_DIR... --out FILE [--model cib]` validates each run's trace intact, and then
+again with one observation removed or altered, at a few places for each kind of observation, and
+prints how many of the changed traces were rejected, reached the limit without a verdict, gave no
+answer (out of time, or killed) or were accepted. Only the rejected ones were refuted. An accepted one is not always
+a gap: without a query, say, a trace is as possible as with it. The limit for the changed traces is a multiple of the
+configurations that the intact one took (its module documentation has the details). FILE has a
+line for each validation, and a trial that was stopped continues from it. The trial judges the
+validator, not Pacemaker, so it is no campaign.
+
 ## Layout
 
 - `run.py`: the driver.
@@ -571,6 +583,7 @@ now; otherwise it marks nothing and says why. It is a development tool (Plotly, 
 - `trace.py`: the trace.
 - `checks.py`: the checks.
 - `reduce_attrd.py`, `reduce_cib.py` and `validate.py`: validation against the models.
+- `perturb.py`: how sensitive that validation is to a wrong trace.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
