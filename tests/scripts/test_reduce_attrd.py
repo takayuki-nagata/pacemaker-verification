@@ -5,6 +5,7 @@ tests/fixtures/trace/)."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -70,6 +71,21 @@ def obs(trace: dict[str, Any], j: int) -> list[dict[str, Any]]:
     return [{k: v for k, v in o.items() if k != "t"} for o in trace["sequences"][j]]
 
 
+def at_the_time_of_day(ev: Events) -> tuple[str, str]:
+    """The trace (as JSON) that `ev` should have, and has, when it happens at a time of day, with
+    every event a little before the next millisecond."""
+    base = 1_750_000_000_000  # ms
+    want, events = reduce(ev.events), copy.deepcopy(ev.events)
+    for seq in want["sequences"]:
+        for o in seq:
+            o["t"] += base
+    for e in events:
+        for k in ("t", "begun"):
+            if k in e:
+                e[k] += base * MS + 999_999
+    return json.dumps(want), json.dumps(reduce(events))
+
+
 class Lines(unittest.TestCase):
     def test_values_peers_and_election(self) -> None:
         ev = Events().nodes("node1", "node2")
@@ -97,6 +113,7 @@ class Lines(unittest.TestCase):
             "Update attribute r-a1 delay to 5000ms (5s)",
             "Update attribute r-a1 to remove delay",
             "Something else entirely",
+            "r-a1[node1]: local value 'v2' takes priority over 'v1' from node2",
         ]):
             unlisted = msg.startswith(("Syncing r-a1", "Something"))
             ev.log("node1", msg, 100 + i, func="other" if unlisted else None)
@@ -123,8 +140,13 @@ class Lines(unittest.TestCase):
             {"kind": "sync-to", "peer": 1},
             {"kind": "delay", "attr": 1, "delay": 5},
             {"kind": "delay", "attr": 1, "delay": 0},
+            {"kind": "kept", "attr": 1, "host": 0, "mine": "v2", "theirs": "v1"},
         ])
-        self.assertEqual(trace["sequences"][0][0]["t"], 100)
+        self.assertEqual([o["t"] for o in trace["sequences"][0]],
+                         [100, 101, 102, 103, 104, *range(106, 108), *range(109, 118), 119, 120, 122])
+        self.assertIn('"delay": 5}', json.dumps(trace))  # an integer
+        want, got = at_the_time_of_day(ev)
+        self.assertEqual(got, want)
         self.assertEqual(obs(trace, 1), [])
         self.assertEqual(obs(trace, 2), [])
 
@@ -150,6 +172,7 @@ class Lines(unittest.TestCase):
                  {"kind": "delivered", "peer": 0, "msg": "vote"},
                  {"kind": "sent", "to": 1, "msg": "no-vote"}]
         self.assertEqual(obs(trace, 0), want)
+        self.assertEqual([o["t"] for o in trace["sequences"][0]], [1, 2, 11, 12, 21, 22, 31, 32, 41, 42, 60, 61, 70])
         self.assertEqual([o["to"] for o in obs(trace, 1)], [0, None, 0, None, 0])
         self.assertEqual({o["kind"] for o in obs(trace, 1)}, {"sent"})
         # every message received maps to the observation of the line that queued it
@@ -200,9 +223,10 @@ class Lines(unittest.TestCase):
             # payloads that show no task, or one the model does not have
             ((lambda ev: ev.send("node2", 1, "all", '<x t="attrd"/>', 0),), "shows no task"),
             ((lambda ev: ev.send("node2", 1, "all", '<x a="b"> task="update"', 0),), "shows no task"),
+            ((lambda ev: ev.send("node2", 1, "all", '<x a="b"><y task="update"/>', 0),), "shows no task"),
             ((lambda ev: ev.send("node2", 1, "all", '<x attr_task="update"/>', 0),), "shows no task"),
             ((lambda ev: ev.send("node2", 1, "all", '<x task="peer-remove"/>', 0),),
-             "a request peer-remove to peers"),
+             "node2: a request peer-remove to peers"),
             ((lambda ev: ev.send("node2", 1, "all", '<x task="flush"/>', 0),), "request flush"),
             ((lambda ev: ev.send("node2", 1, "all", '<x task="sync"/>', 0),), "task sync"),
             ((lambda ev: ev.send("node2", 1, "2", '<x task="update"/>', 0),), "unknown node 2"),
@@ -230,6 +254,14 @@ class Lines(unittest.TestCase):
                           (1, "update")]:
             with self.subTest(join=join):
                 self.assertEqual(run(join)[-1], {"kind": "delivered", "peer": 1, "msg": msg})
+        # a manager that joined before the first line of one, as when the log lacks its start
+        ev = Events().nodes("node1", "node2")
+        ev.send("node2", 1, "all", '<x task="update"/>', 1)
+        ev.log("node1", "Node node2[2] is now a peer", 2)
+        ev.log("node2", "Starting Pacemaker node attribute manager", 8)
+        ev.send("node2", 1, "all", '<x task="confirm"/>', 9)
+        ev.deliver("node1", "node2", 1, 10)
+        self.assertEqual(obs(reduce(ev.events), 0)[-1]["msg"], "update")
         # a join logged after the receipt does not count; without one, either process may be it
         for late in (None, 12):
             with self.subTest(join=late), self.assertRaisesRegex(UnsupportedError,
@@ -350,6 +382,7 @@ class Lines(unittest.TestCase):
             "election-attrd won by local node",
             "Unsetting writer (was node2) and starting new election",
             "Started election-other round 1",
+            "Not counting election-attrd round 4 vote from node2 because no election in progress",
         ]):
             unlisted = msg.startswith(("Ignoring", "election-attrd won", "Unsetting"))
             ev.log("node1", msg, i, func="other" if unlisted else None)
@@ -357,6 +390,8 @@ class Lines(unittest.TestCase):
         def counted(peer: int, n: int, no_vote: bool, result: str) -> dict[str, Any]:
             return {"kind": "counted", "peer": peer, "round": n, "no_vote": no_vote,
                     "result": result}
+        self.assertEqual([o["t"] for o in reduce(ev.events)["sequences"][0]],
+                         [0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 15])
         self.assertEqual(obs(reduce(ev.events), 0), [
             {"kind": "vote-started", "round": 3},
             counted(0, 3, False, "recorded"),
@@ -368,6 +403,7 @@ class Lines(unittest.TestCase):
             counted(1, 9, False, "lost"),
             {"kind": "presumed", "peer": 1},
             {"kind": "election-timed-out"},
+            counted(1, 4, False, "ignored"),
         ])
 
     def test_clients(self) -> None:
@@ -440,6 +476,8 @@ class Lines(unittest.TestCase):
                   ("node1", "-n r-a1 -Y -d 1", 4, 6)]
         self.assertEqual(delay(*others, ("node1", both, 4, 6)), 3)
         self.assertIsNone(delay(("node1", both, 4, 6), task="update"))
+        # one that sets no value, whatever the value it is broadcast with
+        self.assertEqual(delay(("node1", "-n r-a1 -Y -d 1", 4, 6), task="update-delay"), 1)
         for commands, reason in [
             (others, "give 0 delays"),
             ([("node1", both, 4, 6), ("node1", "-n r-a1 -B v1 -d 4", 4, 6)], "give 2 delays"),
@@ -457,6 +495,32 @@ class Lines(unittest.TestCase):
         self.assertIsNone(reduce_attrd.delay_args([]))
         self.assertIsNone(reduce_attrd.delay_args(["crm_attribute", "-d", "3"]))
         self.assertIsNone(reduce_attrd.delay_args(["attrd_updater", "-n", "a", "-U", "v"]))
+
+    def test_arguments(self) -> None:
+        """The forms of the commands' options."""
+        def query(args: str) -> Any:
+            return reduce_attrd.query_args(["attrd_updater", *args.split()])
+
+        def delay(args: str) -> Any:
+            return reduce_attrd.delay_args(["attrd_updater", *args.split()])
+
+        self.assertEqual(query("--query --all -n a"), ("a", None))
+        self.assertEqual(query("-Q --name=a=b=c --node=n=1=2"), ("a=b=c", "n=1=2"))
+        self.assertEqual(delay("--name=a=b=c --update-both=v=1=2 -d 3"), ("a=b=c", "v=1=2", 3))
+        self.assertEqual(delay("-n a --update-delay -d 3"), ("a", None, 3))
+        for read, args in ((query, "-Q -A -n"), (delay, "-n a -B v -d"), (delay, "-n a -d 3 -B"),
+                           (delay, "-n a -Y -B v -d 3")):
+            with self.subTest(args=args), \
+                    self.assertRaisesRegex(UnsupportedError, f"cannot read: attrd_updater {args}"):
+                read(args)
+
+    def test_running(self) -> None:
+        """A command ran at the milliseconds it began and ended in, and between."""
+        start, end = 5 * MS + 900_000, 7 * MS + 100_000
+        for t, want in ((5 * MS - 1, False), (5 * MS, True), (7 * MS + 999_999, True), (8 * MS, False)):
+            with self.subTest(t=t):
+                self.assertEqual(reduce_attrd.running(start, end, t), want)
+        self.assertTrue(reduce_attrd.running(start, None, 10**18))
 
     def test_queries(self) -> None:
         ev = Events().nodes("node1", "node2")
@@ -531,6 +595,30 @@ class Lines(unittest.TestCase):
         self.assertEqual(reduce_attrd.query_args(["/usr/sbin/attrd_updater", "-Q", "--name", "a",
                                                   "-N", "node1"]), ("a", "node1"))
 
+    def test_queries_told_by_a_step(self) -> None:
+        """A wait step explains a query until it ends."""
+        for end, explained in ((6, True), (4, False)):
+            ev = Events().nodes("node1")
+            ev.driver("step-start", 1, step=4, wait="attribute", node="node1", name="r-a1", host="node1")
+            ev.driver("step-end", 2, step=3).driver("step-end", end, step=4).driver("other", 3, step=4)
+            ev.log("node1", "Query arrived from c1", 5)
+            ev.log("node1", 'Reply   <build_query_reply t="attrd"/>', 5, sev="trace")
+            with self.subTest(end=end):
+                if explained:
+                    self.assertEqual([o["kind"] for o in obs(reduce(ev.events), 0)], ["query"])
+                else:
+                    with self.assertRaisesRegex(UnsupportedError, "0 commands"):
+                        reduce(ev.events)
+
+    def test_a_line_between_a_query_and_its_reply(self) -> None:
+        for between in (("Something", "other"), ("Syncing values to all peers", None)):
+            ev = Events().nodes("node1")
+            ev.driver("op-start", 0, op_id=1, node="node1", argv=["attrd_updater", "-n", "a", "-Q", "-A"])
+            ev.log("node1", "Query arrived from c1", 1).log("node1", between[0], 1, func=between[1])
+            ev.log("node1", 'Reply   <build_query_reply t="attrd"/>', 1, sev="trace")
+            with self.subTest(between=between), self.assertRaisesRegex(UnsupportedError, "without its reply"):
+                reduce(ev.events)
+
     def test_query_without_reply(self) -> None:
         ev = Events().nodes("node1")
         ev.driver("op-start", 0, op_id=1, node="node1", argv=["attrd_updater", "-n", "a", "-Q", "-A"])
@@ -556,7 +644,9 @@ class Lines(unittest.TestCase):
 
     def test_unsupported(self) -> None:
         cases = [
-            (["Processed peer-remove request from peer node1: complete"], "peer-remove from a peer"),
+            (["Processed peer-remove request from peer node1: complete"], "node1: a request peer-remove from a peer"),
+            (["Processed update-delay request from client c1: Error (Other)"], "without a broadcast"),
+            (["Broadcasting r-a1[node1]=unset"], "a client's value unset"),
             (["Processed clear-failure request from client c1: complete"], "clear-failure from a client"),
             (["Processed update request from client c1: complete"], "without a broadcast"),
             (["Broadcasting r-a1[node1]=v1"], "without the line of its request"),
@@ -617,9 +707,19 @@ class Lines(unittest.TestCase):
         self.assertEqual(reduce(ev.events)["sequences"][0], [])
 
 
+    def test_nodes(self) -> None:
+        """The nodes are those powered on and those that logged anything."""
+        ev = Events().nodes("node1").log("node2", "Something", 1, func="other")
+        ev.events.append({"type": "log", "src": "harness", "t": 2 * MS, "msg": "x"})
+        ev.driver("step-start", 3, step=1, wait="settled", host="node9")
+        self.assertEqual(reduce(ev.events)["node_names"], ["node1", "node2"])
+
+
 class Driver(unittest.TestCase):
     def faults(self, ev: Events) -> list[dict[str, Any]]:
-        """The driver's sequence, the last."""
+        """The driver's sequence, the last, which does not depend on when the run was."""
+        want, got = at_the_time_of_day(ev)
+        self.assertEqual(got, want)
         seq: list[dict[str, Any]] = reduce(ev.events)["sequences"][-1]
         return seq
 
@@ -693,6 +793,91 @@ class Driver(unittest.TestCase):
         self.assertEqual(self.faults(ev), [{"t": 10, "kind": "hang", "node": 1, "span": 7},
                                           {"t": 15, "kind": "resume", "node": 1}])
 
+    def test_noticed_until(self) -> None:
+        """Until when corosync may notice a loss that a hang of node2 at 10 ms caused."""
+        def healed(*later: tuple[str, int, dict[str, Any]], nodes: int = 2,
+                   fault: dict[str, Any] | None = None) -> int | None:
+            ev = Events().nodes(*(f"node{i + 1}" for i in range(nodes)))
+            ev.driver("heal", 5, id="hang", node="node2")
+            ev.driver("fault", 10, **(fault or {"id": "hang", "node": "node2"}))
+            hang = ev.events[-1]
+            for typ, t, fields in later:
+                ev.driver(typ, t, **{"node": "node1", **fields} if typ == "power" else fields)
+            return reduce_attrd.Run(ev.events).healed(hang)
+
+        heal = ("heal", 20, {"id": "hang", "node": "node2"})
+        self.assertIsNone(healed())
+        # the token timeout grows with the nodes beyond two
+        for nodes, consensus in ((1, 3700), (2, 3700), (3, 4480), (4, 5260)):
+            with self.subTest(nodes=nodes):
+                self.assertEqual(healed(heal, nodes=nodes), 20 + consensus)
+        self.assertEqual(healed(("heal-all", 30, {}), ("heal-all", 40, {})), 3730)
+        # the heal of another fault is not its heal
+        for other in ({"id": "delay", "node": "node2"}, {"id": "hang", "node": "node1"}):
+            with self.subTest(other=other):
+                self.assertIsNone(healed(("heal", 15, other)))
+        groups = {"id": "partition", "groups": [["node1"], ["node2"]]}
+        self.assertEqual(healed(("heal", 15, {"id": "partition", "groups": [["node2"], ["node1"]]}),
+                                ("heal", 20, groups), fault=groups), 3720)
+        # not after the next fault that can cause a loss, from when it began
+        for typ, fields, until in (
+                ("fault", {"id": "partition", "begun": 1000 * MS}, 1000), ("fault", {"id": "hang"}, 1500),
+                ("fault", {"id": "delay"}, 3720), ("fault", {"id": "daemon-crash"}, 3720),
+                ("heal", {"id": "hang"}, 3720), ("power", {"state": "off"}, 1500),
+                ("power", {"state": "on"}, 3720), ("other", {"state": "off"}, 3720)):
+            with self.subTest(typ=typ, fields=fields):
+                self.assertEqual(healed(("power", 15, {"state": "off"}), heal, (typ, 1500, fields)), until)
+
+    def test_loss(self) -> None:
+        """When the last of the others noticed that nodes had gone."""
+        def ring(t: int, node: int, joined: str = "", left: str = "") -> reduce_attrd.Ring:
+            return reduce_attrd.Ring(t, f"n{node}", "1", {f"n{i}" for i in joined}, {f"n{i}" for i in left})
+
+        def loss(*rings: reduce_attrd.Ring, until: int | None = None, gone: str = "3") -> int | None:
+            out = {f"n{i}" for i in gone}
+            return reduce_attrd.loss(list(rings), 10, until, out, {"n1", "n2", "n3", "n4"} - out)
+
+        self.assertIsNone(loss())
+        self.assertEqual(loss(ring(10, 1, left="3"), ring(15, 2, left="3")), 15)
+        self.assertEqual(loss(ring(10, 1, left="3")), 10)
+        self.assertIsNone(loss(ring(9, 1, left="3")))
+        self.assertEqual(loss(ring(12, 1, left="3"), ring(15, 1, left="3")), 12)
+        self.assertEqual(loss(ring(15, 1, left="3"), ring(20, 2, left="3"), until=20), 20)
+        self.assertEqual(loss(ring(15, 1, left="3"), ring(20, 2, left="3"), until=19), 15)
+        # another node that leaves or joins changes nothing, nor what one of the gone logs
+        self.assertEqual(loss(ring(11, 1, left="4"), ring(12, 1, joined="4"), ring(15, 1, left="3")), 15)
+        self.assertEqual(loss(ring(15, 1, left="23"), ring(20, 2, left="3"), gone="23"), 15)
+        # up to when they joined again, or a membership formed without a change
+        for end in (ring(16, 2, joined="3"), ring(16, 2)):
+            with self.subTest(end=end):
+                self.assertEqual(loss(ring(15, 1, left="3"), end, ring(20, 4, left="3")), 15)
+
+    def test_left(self) -> None:
+        """When a manager that ended had left, by the first peer that said so in time."""
+        def end(*lines: tuple[int, str]) -> int:
+            ev = Events().nodes("node1", "node2")
+            for t, what in lines:
+                ev.log("node1", f"Node node2[2] is {what} a peer", t)
+            return reduce_attrd.Run(ev.events).end("node2", 10, 20)
+
+        gone = "no longer"
+        for t, want in ((9, 20), (10, 10), (1020, 1020), (1021, 20)):
+            with self.subTest(t=t):
+                self.assertEqual(end((t, gone), (2000, gone)), want)
+        self.assertEqual(end((12, "now"), (15, gone), (16, gone)), 15)
+
+    def test_a_fault_that_was_not_noticed_after_one_that_was(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        ev.driver("fault", 10, id="hang", node="node2").ring(15, "1.a", " left: 2", "node1")
+        ev.driver("heal", 20, id="hang", node="node2").ring(25, "1.b", " joined: 2", "node1")
+        ev.driver("fault", 9000, id="hang", node="node2").driver("heal", 9010, id="hang", node="node2")
+        self.assertEqual([o["kind"] for o in self.faults(ev)], ["hang", "resume", "merge"])
+
+    def test_lines_of_corosync_without_a_message(self) -> None:
+        ev = Events().nodes("node1", "node2").ring(1, "1.a", " joined: 2", "node1")
+        ev.events.append({"type": "log", "src": "node1/corosync", "host": "node1", "t": 2 * MS, "raw": "x"})
+        self.assertEqual([o["kind"] for o in self.faults(ev)], ["merge"])
+
     def test_next_fault(self) -> None:
         """After the heal, a loss belongs to the next fault, if that can cause one."""
         for fid, kinds in (("delay", ["hang", "resume"]), ("crash-reboot", ["crash"])):
@@ -760,11 +945,17 @@ class Driver(unittest.TestCase):
         for pid in (10, 11):
             ev = Events().nodes("node1")
             ev.log("node1", "Shutting down attribute manager", 5)
-            ev.log("node1", "Bye", 7, func="other")
+            ev.log("node1", "Closing", 6, func="other").log("node1", "Bye", 7, func="other")
             ev.log("node1", "Changed active directory to /", 4999, pid=pid)
             ev.log("node1", "Starting Pacemaker node attribute manager", 5000, pid=pid)
             ev.log("node1", "Connecting", 5001, pid=pid, func="other")
             self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2, "stopped": True}])
+
+    def test_stops_at_the_end(self) -> None:
+        """A manager that stops, with none after it."""
+        ev = Events().nodes("node1").log("node1", "Shutting down attribute manager", 5)
+        ev.log("node1", "Bye", 7, func="other")
+        self.assertEqual(self.faults(ev), [{"t": 5, "kind": "daemon-crash", "node": 0, "span": 2, "stopped": True}])
 
     def test_kill_noticed(self) -> None:
         """A killed manager has left when a peer says so; a line long after tells nothing."""
@@ -790,15 +981,18 @@ class Driver(unittest.TestCase):
         """The trace ends at the end of the activity, before every fault is healed."""
         ev = Events().nodes("node1")
         ev.log("node1", "Lost attribute writer node1", 1)
+        ev.driver("fault", 2, id="crash-reboot", node="node1")
         ev.driver("activity-end", 2)
-        ev.log("node1", "Starting an election to determine the writer", 3)
+        for t in (2, 3):
+            ev.log("node1", "Starting an election to determine the writer", t)
         ev.driver("heal-all", 4)
         self.assertEqual(obs(reduce(ev.events), 0), [{"kind": "lost-writer", "peer": 0}])
+        self.assertEqual(self.faults(ev), [])
 
     def test_asymmetric(self) -> None:
         ev = Events().nodes("node1", "node2")
         ev.driver("fault", 1, id="partition", groups=[["node1"], ["node2"]], asymmetric=True)
-        with self.assertRaises(UnsupportedError):
+        with self.assertRaisesRegex(UnsupportedError, "^an asymmetric partition$"):
             reduce(ev.events)
 
 

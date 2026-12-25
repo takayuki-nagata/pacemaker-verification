@@ -45,7 +45,7 @@ FLOORS = {
     "testbed/mutate.py": 97,
     "testbed/perturb.py": 97,
     "testbed/probe.py": 100,
-    "testbed/reduce_attrd.py": 97,
+    "testbed/reduce_attrd.py": 99,
     "testbed/reduce_cib.py": 98,
     "testbed/trace.py": 87,
     "testbed/validate.py": 97,

@@ -256,15 +256,16 @@ CI (`.github/workflows/ci.yml`) installs the toolchain and builds with
 
 Not part of `check_all.sh`, because it takes about half an hour and memory that the machine
 running the other checks may not have: mutation testing of the core of the tooling (the
-differential tests' comparison, the inventory, the test bed's checks, the driver of trace
-validation), configured in `[tool.mutmut]` of `pyproject.toml`. Run it in the oracle image
-on a host with enough memory, with limits on memory and processors: `ulimit -v 1500000; uv
-run --locked --group dev mutmut run --max-children 2` (the limit in KiB per process ends a
-mutant that loops while it collects data), then `uv run --locked --group dev python
-scripts/check_mutants.py`, which requires each mutated file to keep the share of killed
-mutants that `FLOORS` records (raised and lowered like the coverage floors). Run it after
-changing those modules or their tests. mutmut counts a mutant that makes the tests time out
-as killed, so a loaded host can only raise the score.
+differential tests' comparison, the inventory, the test bed's checks, the driver and the
+attribute manager's reducer of trace validation), configured in `[tool.mutmut]` of
+`pyproject.toml`. Run it in the oracle image on a host with enough memory, with limits on
+memory and processors: `ulimit -v 1500000; uv run --locked --group dev mutmut run
+--max-children 2` (the limit in KiB per process ends a mutant that loops while it collects
+data), then `uv run --locked --group dev python scripts/check_mutants.py`, which requires
+each mutated file to keep the share of killed mutants that `FLOORS` records (raised and
+lowered like the coverage floors). Run it after changing those modules or their tests.
+mutmut counts a mutant that makes the tests time out as killed, so a loaded host can only
+raise the score.
 
 ## Inventory
 
