@@ -29,7 +29,12 @@ not constrain them, but what they lead to shows in the copies the nodes receive 
 versions they reach.
 
 The monitor (`validator`) consumes the observations of every transition, in order, from the
-sequences they belong to. Across sequences it keeps the order of the times at which the steps
+sequences they belong to. An observation that a node processed a request or took a copy may have the
+changes that the node logged for it (`Timed.changes`, the patchset of its CIB): these must take the
+content that the node's CIB has in the model before the step to the one it has after
+(`Timed.contentFits`). So the contents are compared at each step that has them, and not only the
+versions.
+Across sequences it keeps the order of the times at which the steps
 began, that is, of the first observation of each: a step may be taken only when no sequence
 still has an observation logged more than a millisecond before that (`Config.inOrder`), or a
 fault that had taken effect by then.
@@ -39,8 +44,8 @@ than accepted wrongly:
 * the model's content is a map from keys to values: the reducer gives the elements that the
   daemons set keys and the values they set numbers, so that two requests that set an element
   to the same contents set its key to the same number. A request that the reducer maps to the
-  wrong keys or values makes the trace rejected where the model counts the version otherwise,
-  or accepted with a content that differs from the real one in elements whose versions agree;
+  wrong keys or values makes the trace rejected where the model counts the version otherwise, or
+  where a node's changes show another content;
 * an update may name elements by a condition that holds on some nodes only, as after a restart,
   which drops the status section: one that refuses the update where the element is missing, or a
   removal by an XPath that matches nothing there. The reducer gives the request that condition
@@ -84,9 +89,19 @@ than accepted wrongly:
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-Besides `copyGrace`, which excuses a copy that never came, three things make the monitor accept
+Besides `copyGrace`, which excuses a copy that never came, five things make the monitor accept
 traces that no run of Pacemaker gives:
 
+* a request is what the nodes that processed it logged that they changed: the log does not show the
+  contents that the client asked for. So the comparison of contents tests what the nodes held before
+  and that they agree, not whether Pacemaker did what it was asked: a wrong change that all these
+  nodes made alike, or that the only one made, passes, whether Pacemaker or the reducer is wrong;
+* a node's changes are compared by what they lead to: a change that sets an element to the value it
+  has in the model already, or removes one that is not there, passes, as Pacemaker logs an attribute
+  that only moved among those of its element too. So a content of the model that differs from the
+  real one shows only when the changes of a step touch the elements that differ, or should. The
+  order of elements and the attributes of `cib` that record versions and the last change are not
+  compared at all, nor is a copy that the trace has no changes for, as its node logged no end of it;
 * the trace does not show when the controller of a node starts, later than its CIB manager. After
   a start of a node, DCs may finalize joins without an offer of the node, any number of times
   until a DC accepts one or the node becomes the DC, also when its controller already ran
@@ -141,13 +156,15 @@ inductive Obs (R : Type) where
   deriving BEq, Hashable, Repr
 
 /-- An observation of the trace, logged at `t` milliseconds; a fault took effect between `t`
-and `t + span`.
+and `t + span`. `changes` are those the node logged for its CIB in processing a request or taking a
+copy (`none`: the trace does not say).
 
 upstream: none (the observations trace validation compares) -/
 structure Timed where
   t : Nat
   span : Nat := 0
   obs : Obs Nat
+  changes : Option (List (Key × Option Val)) := none
   deriving BEq, Hashable, Repr
 
 /-- A trace: the number of nodes, the requests by number, how many rounds of digests the
@@ -289,18 +306,26 @@ def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
     | some o => t ≤ o.t + o.span + 1
     | none => true
 
-/-- Consume the observations of a transition: on each sequence, as many as it makes, in
-order; then check the time of the first on each, when the step began.
+/-- Whether the changes that the trace has for the observation `o` of node `j`, if any, take the
+content of the node's CIB before a step (`s`) to that after it (`t`).
 
 upstream: none (the monitor of trace validation) -/
-def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs Request)) :
+def Timed.contentFits (o : Timed) (j : NodeId) (s t : State) : Bool :=
+  o.changes.all fun cs => applyChanges (s.node j).cib.content cs == (t.node j).cib.content
+
+/-- Consume the observations of a transition from `s` to `t`: on each sequence, as many as it makes,
+in order, with the changes of the contents that they show (`Timed.contentFits`); then check the time
+of the first on each, when the step began.
+
+upstream: none (the monitor of trace validation) -/
+def Config.consume (tr : Trace) (c : Config) (s t : State) (items : List (Nat × Obs Request)) :
     Option Config := do
   let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
     fun (c, ts) j => do
       let mine := (items.filter (·.1 == j)).map (·.2)
       let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
       if window.length != mine.length then none
-      if !(mine.zip window).all fun (m, o) => tr.unify m o.obs then none
+      if !(mine.zip window).all fun (m, o) => tr.unify m o.obs && o.contentFits j s t then none
       pure ({ c with pos := c.pos.modify j (· + mine.length) },
         ts ++ (window.head?.map (·.t)).toList)
   if ts.all (c.inOrder tr) then some c else none
@@ -728,7 +753,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   enabled := enabled b
   gen := gen
   guide c s := (kinds b s).filter (worth (c.heads tr) tr.nodes s)
-  step c s e t := c.consume tr (project tr.nodes s e t)
+  step c s e t := c.consume tr s t (project tr.nodes s e t)
   skip _ _ := []
   done c s := ((List.range tr.seqs.length).all fun j => (c.head tr j).isNone) && tr.copiesCame s
   progress c := c.pos.foldl (· + ·) 0

@@ -9,9 +9,9 @@ observation removed or altered.
 For each run (a directory testbed/run.py wrote), reduces it as testbed/validate.py does and
 validates the trace intact, then changed in one place: for every kind of observation, up to
 `--places` of them removed, and, for the kinds of `ALTER`, up to as many altered (another node,
-value, delay, version, request or kind of message; the values and delays are others that clients
-of the trace set for the same attribute, as one that nobody set would be refuted at once). The
-kinds of the driver's faults are named `drv:KIND`. The places depend only on the run's name, the
+value, delay, version, request, kind of message or change of the CIB; the values and delays are
+others that clients of the trace set for the same attribute, as one that nobody set would be
+refuted at once). The kinds of the driver's faults are named `drv:KIND`. The places depend only on the run's name, the
 change and the kind; more places include those of fewer. FILE gets one JSON object a line for each
 validation:
 
@@ -90,6 +90,19 @@ def one_more(n: int, _: Trace, __: Obs) -> int:
     return n + 1
 
 
+def other_change(changes: list[dict[str, Any]], trace: Trace, _: Obs) -> list[dict[str, Any]]:
+    """The changes with the last value that they set another, which a request of the trace sets for the
+    same key, or if none does, the next number."""
+    i = next((i for i in range(len(changes) - 1, -1, -1) if changes[i]["value"] is not None), None)
+    if i is None:
+        return changes
+    key, value = changes[i]["key"], changes[i]["value"]
+    others = {c["value"] for r in trace["requests"]
+              for one in ([r["changes"]] if r["op"] == "patch" else r["requests"])
+              for c in one if c["key"] == key and c["value"] not in (None, value)}
+    return [*changes[:i], {"key": key, "value": min(others, default=value + 1)}, *changes[i + 1:]]
+
+
 def requested(field: str, trace: Trace, obs: Obs) -> list[Any]:
     """What the clients of the trace asked for the attribute of `obs`. (None did for attribute 0, the
     protocol version, whose value is always the same.)"""
@@ -143,9 +156,10 @@ ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
     },
     "cib": {
         "forwarded": [("request", next_request)],
-        "applied": [("version", next_update), ("from", next_node), ("request", next_request)],
+        "applied": [("version", next_update), ("from", next_node), ("request", next_request),
+                    ("changes", other_change)],
         "failed": [("version", next_update)],
-        "replaced": [("new", next_update), ("from", next_node)],
+        "replaced": [("new", next_update), ("from", next_node), ("changes", other_change)],
         "not-applied": [("new", next_update)],
         "wrote": [("version", next_epoch)],
         "answered": [("dc", next_node)],
@@ -193,6 +207,8 @@ def trials(trace: Trace, name: str, model: str, places: int) -> Iterator[tuple[d
                 if made == places:
                     break
                 obs = trace["sequences"][j][i]
+                if field not in obs:
+                    continue
                 altered = {**obs, field: change(obs[field], trace, obs)}
                 if altered != obs:  # there may be no other node, value or request: try elsewhere
                     made += 1

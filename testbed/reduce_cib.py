@@ -46,17 +46,17 @@ within VIEW ms of the forwarding (a member logs a change some time after it: a h
 an origin that crashed before it processed its own request). When the
 first and the last such matching differ, which forwarding a processing was is not clear, and
 the run is not supported. A request is what the patchsets of its processing show (the lines of
-`cib-patchset` since the last `Diff: ---` line before its `cib-completed`), joined over the
-nodes that processed it: they must give no key two values, and a transaction as many requests
-on every node, but a node may show a change that another's patchset does not (the element was
-already there). A transaction's requests are the processings with
-origin `local` before its commit, each with its own patchset; the commit becomes a
+`cib-patchset` since the last `Diff: ---` or `Local-only Change:` line before its
+`cib-completed`), joined over the nodes that processed it: they must give no key two values,
+and a transaction as many requests on every node, but a node may show a change that another's
+patchset does not (the element was already there). A transaction's requests are the processings
+with origin `local` before its commit, each with its own patchset; the commit becomes a
 `transaction` of them, and every other update a `patch`. Forwardings of a `cib_sync` to one
-node or of an upgrade (`cib_upgrade`), processings of `cib_replace` (whose outcome `cib-replaced`
-and `cib-replace-rejected` show) and of other operations that change nothing are left out.
-An update that failed otherwise than below or was forwarded to one node, a processing that no
-forwarding explains,
-and another operation that changes the CIB (CHANGING) make the run unsupported.
+node or of an upgrade (`cib_upgrade`), processings of `cib_replace` (whose outcome
+`cib-replaced` and `cib-replace-rejected` show) and of other operations that change nothing are
+left out. An update that failed otherwise than below or was forwarded to one node, a processing
+that no forwarding explains, and another operation that changes the CIB (CHANGING) make the run
+unsupported.
 
 **Conditions.** A node may lack an element that the others have, above all after a restart, which
 drops the status section, and one request then does different things. Two forms are recognized,
@@ -94,11 +94,17 @@ section. The values are numbered in order of appearance, the same text the same 
                                elements in it, on the lines that follow (`++` and indented)
     -- PATH, -- PATH (n)       removes an element: every key of the trace under PATH
     +~ PATH moved to offset n  nothing (the model has no order)
-    Diff: --- and Diff: +++    the versions (left out)
+    Diff: --- and Diff: +++    the versions (left out), as Local-only Change: (a copy with the
+                               same version but another content)
 
 The attributes of `/cib` that record versions and who made the last change (VOLATILE) are
 left out, even when a client set one. Values are read as the patchset writes them: one that contains `, @` would be cut
 there; the test bed's workloads use no such values.
+
+**Contents.** An `applied` has the changes of the node's own patchset (`changes`; of a transaction,
+that of the commit), and a `replaced` those of the patchset that "Completed cib_replace" follows,
+which a node cut off by a crash or by the end of the trace may lack. The model compares its contents
+with them. The changes of a request are read from the same patchsets, those of all nodes together.
 
 **Writes to disk.** A write is logged by a child process, which writes the CIB as it was when it
 started (`num_updates` 0, without the status section) while the CIB manager goes on, and a CIB
@@ -262,7 +268,7 @@ def patchset_changes(lines: list[str]) -> list[Change]:
     while i < len(lines):
         line = lines[i]
         i += 1
-        if line.startswith(("Diff: ", "+~ ")):
+        if line.startswith(("Diff: ", "Local-only Change: ", "+~ ")):
             continue
         if line.startswith("++ /"):
             parent, sep, first = line[3:].partition(":  ")
@@ -478,6 +484,7 @@ class Node:
         self.overtaken = False
         self.replaced = False
         self.unsure = False
+        self.copy: dict[str, Any] | None = None  # a `replaced` whose "Completed" is still to come
         # the position of the last observation since the node started that shows its CIB with an
         # admin_epoch and epoch, and the writes to put after the observation at a position
         self.shown: dict[str, int] = {}
@@ -524,7 +531,7 @@ class Node:
     def line(self, t: int, line: logcat.Line) -> None:
         f, kind = line.fields, line.kind
         if kind == "cib-patchset":
-            if f["text"].startswith("Diff: ---"):
+            if f["text"].startswith(("Diff: ---", "Local-only Change: ")):
                 self.block = []
             self.block.append(f["text"])
         elif kind == "cib-forwarded":
@@ -546,6 +553,7 @@ class Node:
             self.overtaken = False
             self.add(t, version(f), kind="replaced", **{"from": self.node(f["peer"])},
                      old=version(f, "old_"), new=version(f))
+            self.copy = self.seq[-1]
         elif kind == "cib-replace-rejected":
             self.add(t, version(f, "cur_"), kind="not-applied", **{"from": self.node(f["peer"])},
                      new=version(f), old=version(f, "cur_"))
@@ -592,6 +600,9 @@ class Node:
                     self.unsure = self.unsure or self.overtaken
                     self.replaced = not self.overtaken
                 self.replacing = self.overtaken = False
+                if self.copy is not None:
+                    self.copy["changes"] = patchset_changes(block)
+                    self.copy = None
             return
         failed = f["rc"] == MISSING and op == "cib_modify" and origin != "local"
         if f["rc"] != "0" and not failed:
@@ -600,12 +611,14 @@ class Node:
             self.subs.append(patchset_changes(block))
             return
         base = f"{origin}/{f['client']}/{f['call']}"
-        content: Content = self.subs if op == "cib_commit_transact" else patchset_changes(block)
+        changes = patchset_changes(block)
+        content: Content = self.subs if op == "cib_commit_transact" else changes
         self.subs = []
         self.procs.setdefault(base, []).append(
             Processing(t, op, content, len(self.seq), self.at, f["section"], failed))
         self.add(t, version(f), kind="failed" if failed else "applied",
-                 **{"from": self.node(origin)}, rid=None, version=version(f))
+                 **{"from": self.node(origin)}, rid=None, version=version(f),
+                 **({} if failed else {"changes": changes}))
 
     def crashed(self) -> None:
         """The node booted after a crash: what its daemons had begun before is lost (the
@@ -615,6 +628,7 @@ class Node:
             raise UnsupportedError(f"{self.name} crashed after a write to disk that a copy of the "
                                    "same version came close to")
         self.replacing = self.replaced = False
+        self.copy = None
         self.drop_offers()
         self.subs, self.block, self.shown = [], [], {}
         self.holds = self.best = None
@@ -1144,6 +1158,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     known = {(p, a) for req in requests.values()
              for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]
              for p, a, _ in ch if a != "*"}
+    known |= {(p, a) for seq in seqs for o in seq for p, a, _ in o.get("changes", ()) if a != "*"}
     keys = Keys(known)
     order = sorted(requests, key=lambda rid: at[rid])  # stable: a node's own order
     number = {rid: i for i, rid in enumerate(order)}
@@ -1169,6 +1184,8 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
         for o in seq:
             if "rid" in o:
                 o["request"] = number[o.pop("rid")]
+            if "changes" in o:
+                o["changes"] = keys.json(o["changes"])
     pings = sum(max((digests[x][n] for x in digests), default=0) for n in nodes)
     seqs.append(driver_seq)
     return {"nodes": len(nodes), "pings": pings, "requests": out_requests, "sequences": seqs,

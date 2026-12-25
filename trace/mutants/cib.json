@@ -155,5 +155,28 @@
       "path": "lib/common/xml.c",
       "function": "mark_xml_changes"
     }
+  },
+  {
+    "id": "start-drops-cib-attributes",
+    "file": "PcmkVerif/Model/Cib/Types.lean",
+    "old": "content.filter fun (k, _) => !k.status || k.root",
+    "new": "content.filter fun (k, _) => !k.status",
+    "misreading": "a CIB manager that starts drops everything outside the configuration section, the attributes of the element cib too",
+    "upstream": {
+      "path": "daemons/based/based_io.c",
+      "function": "readCibXmlFile"
+    },
+    "fixed_by": "861274a"
+  },
+  {
+    "id": "copy-leaves-status",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "    { node := { n with cib := c, dirty := true },\n      notes := [.replaced src n.cib.version c.version] }",
+    "new": "    let own := n.cib.content.filter fun (k, _) => k.status && !k.root\n    { node := { n with cib := { c with content := own.foldl (fun x e => setKey e.1 e.2 x) (savedOf c.content) }, dirty := true },\n      notes := [.replaced src n.cib.version c.version] }",
+    "misreading": "a copy of another node's CIB replaces the configuration section and the versions, and the node keeps its own status section",
+    "upstream": {
+      "path": "lib/cib/cib_ops.c",
+      "function": "cib_process_replace"
+    }
   }
 ]

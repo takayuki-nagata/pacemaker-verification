@@ -542,8 +542,9 @@ controllers' join (`PcmkVerif.Model.Cib`) instead: `reduce_cib.py`, whose module
 lists the lines it reads, turns the run into each node's sending and processing of every update
 of the CIB with the version it reached, the copies that replaced a CIB or were refused, the DC
 taking over, its acceptance of offers and its finalization, and the faults
-(`cib-trace.json`, `cib-validation.json`). The CIBs are compared by their versions, not their
-contents. A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
+(`cib-trace.json`, `cib-validation.json`). The CIBs are compared by their versions and
+by what each node logged that an update or a copy changed in its CIB, without the order of
+elements (not by what the clients asked for, which no log shows). A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
 update failed, among others (one that failed on some nodes only, as an element it changes was
 missing there, is supported, and so is one that failed for that reason on every node that
 processed it, though nothing then checks that it had to fail). A run in which a write to disk failed, or a CIB

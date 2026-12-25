@@ -167,7 +167,7 @@ class Patchsets(unittest.TestCase):
         ])
 
     def test_bad_lines(self) -> None:
-        for lines in (["Local-only Change: 0.1.1"], ["+  /cib/status"], ["+  /cib:  @a"],
+        for lines in (["Local-only: 0.1.1"], ["+  /cib/status"], ["+  /cib:  @a"],
                       ["++ /cib/status <x/>"], ["++ /cib/status:  <x"], ["-- /cib:  a"]):
             with self.subTest(lines=lines), self.assertRaises(UnsupportedError):
                 patchset_changes(lines)
@@ -186,7 +186,9 @@ class Patchsets(unittest.TestCase):
                 ([f"-- {at} (2a)"], [(f"{at} (2a)", "*", None)]),
                 # the versions are attributes of /cib only
                 (["-- /cib:  @num_updates, @have-quorum"], [("/cib", "have-quorum", None)]),
-                ([f"-- {at}:  @epoch"], [(at, "epoch", None)])):
+                ([f"-- {at}:  @epoch"], [(at, "epoch", None)]),
+                # a copy with the same version and another content
+                (["Local-only Change: 0.1.1", f"+  {at}:  @a=b"], [(at, "a", "b")])):
             with self.subTest(lines=lines):
                 self.assertEqual(patchset_changes(lines), want)
 
@@ -246,8 +248,10 @@ class Requests(unittest.TestCase):
             {"t": 131, "kind": "replaced", "from": 0, "old": "0.1.3", "new": "0.1.4"},
             {"t": 133, "kind": "not-applied", "from": 0, "new": "0.1.2", "old": "0.1.4"}])
         self.assertEqual([o for o in tr["sequences"][1] if o["kind"] == "applied"], [
-            {"t": 101, "kind": "applied", "from": 1, "request": 0, "version": "0.1.1"},
-            {"t": 112, "kind": "applied", "from": 0, "request": 1, "version": "0.1.3"}])
+            {"t": 101, "kind": "applied", "from": 1, "request": 0, "version": "0.1.1",
+             "changes": [{"key": {"section": "status", "id": 0}, "value": 1}]},
+            # the commit's own patchset, which this log lacks, not those of its requests
+            {"t": 112, "kind": "applied", "from": 0, "request": 1, "version": "0.1.3", "changes": []}])
         self.assertEqual(tr["sequences"][1][0], {"t": 51, "kind": "answered", "dc": 0})
         self.assertEqual(tr["sequences"][0][:5], [
             {"t": 51, "kind": "set-dc", "dc": 0},
@@ -366,6 +370,35 @@ class Requests(unittest.TestCase):
                          [{"section": "cib", "id": 0}, {"section": "status", "id": 0},
                           {"section": "configuration", "id": 0}, {"section": "status", "id": 1}])
 
+    def test_changes_that_the_nodes_logged(self) -> None:
+        """What each node changed goes with its observation: the commit's patchset of a transaction,
+        and that of a copy, with keys that no request sets."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_commit_transact", "crmd/9", 60)
+        for h in ("node1", "node2"):
+            ev.patch(h, 61, "+  /cib/status/x:  @a=1").done(h, "cib_modify", "local/crmd/9", "0.1.1", 61)
+            ev.patch(h, 62, "+  /cib/status/x:  @a=1", "+~ /cib/status/x moved to offset 1")
+            ev.done(h, "cib_commit_transact", "node1/crmd/9", "0.1.2", 62)
+        ev.log("node2", "Replaced 0.1.2 with 0.1.2 from node1", 70)
+        ev.log("node2", "Local-only Change: 0.1.2", 71, func="cib_perform_op")
+        ev.log("node2", "+  /cib:  @have-quorum=1", 71, func="cib_perform_op")
+        ev.log("node2", "-- /cib/status/x", 71, func="cib_perform_op")
+        ev.done("node2", "cib_replace", "node1/crmd/10", "0.1.2", 71)
+        a, quorum = {"section": "status", "id": 0}, {"section": "cib", "id": 0}
+        for j in (0, 1):
+            applied = [o for o in ev.trace()["sequences"][j] if o["kind"] == "applied"]
+            self.assertEqual([o["changes"] for o in applied], [[{"key": a, "value": 1}]])
+        self.assertEqual(ev.trace()["sequences"][1][-1], {
+            "t": 70, "kind": "replaced", "from": 0, "old": "0.1.2", "new": "0.1.2",
+            "changes": [{"key": quorum, "value": 1}, {"key": a, "value": None}]})
+        # a copy whose end the trace does not show, as the trace ends or the node crashes first
+        cut = Events().nodes("node1").started("node1").log("node1", "Replaced 0.0.0 with 0.0.0 from node1", 60)
+        self.assertNotIn("changes", cut.trace()["sequences"][0][-1])
+        cut.driver("fault", 80, node="node1", id="crash-reboot", disk="keep")
+        cut.driver("heal", 90, node="node1", id="crash-reboot")
+        cut.patch("node1", 95, "+  /cib/status/x:  @a=1").done("node1", "cib_replace", "node1/crmd/1", "0.0.0", 95)
+        self.assertNotIn("changes", cut.trace()["sequences"][0][-1])
+
     def test_forwarded_three_times(self) -> None:
         ev = self.two()
         for t in (100, 110, 120):
@@ -454,7 +487,8 @@ class Conditions(unittest.TestCase):
             "changes": [{"key": ids[0], "value": 1}, {"key": ids[1], "value": 2}],
             "needs": [{"key": ids[2], "value": 3}]}])
         self.assertEqual([o for j in (0, 1) for o in tr["sequences"][j] if "version" in o], [
-            {"t": 101, "kind": "applied", "from": 0, "request": 0, "version": "0.1.1"},
+            {"t": 101, "kind": "applied", "from": 0, "request": 0, "version": "0.1.1",
+             "changes": [{"key": {"section": "status", "id": i}, "value": i + 1} for i in range(2)]},
             {"t": 102, "kind": "failed", "from": 0, "request": 0, "version": "0.1.0"}])
 
     def test_a_modification_that_failed_and_created_a_child_elsewhere(self) -> None:

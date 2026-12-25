@@ -111,6 +111,24 @@ class Changes(unittest.TestCase):
         self.assertEqual([perturb.other_delay(d, trace, obs) for d in (0, 2, 5)], [2, 5, 2])
         self.assertEqual(perturb.other_delay(3, trace, {"attr": 2}), 3)
 
+    def test_other_changes(self) -> None:
+        a, b, c = ({"section": "status", "id": i} for i in range(3))
+        trace = {"requests": [{"op": "patch", "changes": [{"key": a, "value": 5}, {"key": b, "value": 9}]},
+                              {"op": "transaction", "requests": [[{"key": a, "value": 7}, {"key": a, "value": None}]]}]}
+        gone = {"key": c, "value": None}
+        cases: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = [
+            ([], []), ([gone], [gone]),
+            ([{"key": b, "value": 9}, {"key": a, "value": 5}, gone],
+             [{"key": b, "value": 9}, {"key": a, "value": 7}, gone]),
+            ([{"key": b, "value": 9}], [{"key": b, "value": 10}])]
+        for changes, want in cases:
+            with self.subTest(changes=changes):
+                self.assertEqual(perturb.other_change(changes, trace, {}), want)
+        # a copy whose changes the trace does not have is passed over
+        seq = [{"kind": "replaced", "new": "0.1.0", "from": 0}]
+        made = perturb.trials({"nodes": 2, "sequences": [seq, [], []], "requests": []}, "r", "cib", 1)
+        self.assertEqual([w.get("field") for w, _ in made], [None, "new", "from"])
+
     def test_places_that_cannot_be_altered_are_passed_over(self) -> None:
         one = {"kind": "client", "attr": 1, "value": "x", "delay": None}
         seq = [{"kind": "same", "attr": a, "value": "5"} for a in [0] * 30 + [1]]

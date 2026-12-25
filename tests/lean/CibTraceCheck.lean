@@ -129,6 +129,30 @@ def firstApplied (seq : List Timed) : Nat :=
   s.modify i fun o => { o with obs := .finalized 0 1 }) == "rejected"
 #guard result (alter tr 2 fun s => s.take 1) == "rejected"
 #guard result (alter tr 2 fun s => s ++ [{ t := 1000, obs := .merge [0, 1] }]) == "rejected"
+
+/-! ## The contents of the CIBs -/
+
+/-- The trace with the changes that each node makes to its CIB in the script, as the model has them. -/
+def withChanges (tr : Trace) (f : List (Key × Option Val) → List (Key × Option Val)) : Trace :=
+  { tr with seqs := tr.seqs.map (·.map fun o => match o.obs with
+    | .applied _ 0 _ => { o with changes := some (f [(s0, some 1)]) }
+    | .applied _ 1 _ => { o with changes := some (f [(s1, some 2)]) }
+    | .applied _ 2 _ => { o with changes := some (f [(c0, some 3)]) }
+    | .replaced .. => { o with changes := some [] }
+    | _ => o) }
+#guard result (withChanges tr id) == "accepted"
+-- A change that the model does not make, one of another value, one that sets a value the CIB has
+-- (accepted, as is the removal of what is not there), and one the node did not log: only the
+-- contents tell, as the versions are those of the model.
+#guard result (withChanges tr (· ++ [(⟨false, 7, false⟩, some 1)])) == "rejected"
+#guard result (withChanges tr (·.map fun (k, _) => (k, some 9))) == "rejected"
+#guard result (withChanges tr (· ++ [(s0, some 1), (⟨false, 7, false⟩, none)])) == "accepted"
+#guard result (withChanges tr fun _ => []) == "rejected"
+-- So for a copy: the second node's first copy brings nothing.
+#guard result (alter tr 1 fun s => s.map fun o => match o.obs with
+  | .replaced .. => { o with changes := some [(s1, some 1)] }
+  | _ => o) == "rejected"
+
 -- The times order the steps across nodes: a node cannot apply a request at a time before the
 -- request was forwarded.
 #guard result (alter tr 1 fun s => s.map fun o => match o.obs with

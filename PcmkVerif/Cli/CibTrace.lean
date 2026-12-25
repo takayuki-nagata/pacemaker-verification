@@ -27,6 +27,8 @@ for a fault) and `"kind"`:
     forwarded {"request": i}            applied {"from": n, "request": i, "version": V}
     failed {"from": n, "request": i, "version": V}
     replaced {"from": n, "old": V, "new": V}   not-applied {"from": n, "new": V, "old": V}
+        (applied and replaced also with "changes", as those of a request: what the node logged that
+        it changed in its CIB)
     wrote {"version": V}
     set-dc {"dc": n}    answered {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
     partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
@@ -120,7 +122,12 @@ def parseObs (j : Json) : Except String Timed := do
     | "crash" => .crash <$> field j "node"
     | "boot" => .boot <$> field j "node"
     | k => throw s!"unknown kind {k}"
-  pure { t, span, obs }
+  let changes ← match j.getObjVal? "changes" with
+    | .ok _ =>
+      unless kind == "applied" || kind == "replaced" do throw s!"changes of a {kind}"
+      some <$> (parseChanges =<< field j "changes")
+    | .error _ => pure none
+  pure { t, span, obs, changes }
 
 /-- The nodes an observation names. -/
 def obsNodes {R : Type} : Obs R → List NodeId
@@ -235,7 +242,8 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
   let (s, c) := x
   [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
    ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head tr j with
-      | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj [("t", toJson o.t)])
+      | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj ([("t", toJson o.t)] ++
+          (o.changes.map fun cs => ("changes", changesJson cs)).toList))
       | none => Json.null).toArray),
    ("state", toJson s),
    ("enabled", toJson ((kinds tr.bounds s).map kindJson))]
