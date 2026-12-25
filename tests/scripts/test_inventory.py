@@ -829,6 +829,54 @@ class InventoryTest(unittest.TestCase):
         c["triage"].append({"finding": "F-0001"})
         self.assertRegex(inventory.report(self.fx.check()), r"attrd/trace\s+trace\s+failing\s+runs 5/5, rejected 1;")
 
+    def test_transitions_of_accepted_runs(self) -> None:
+        """The report sums them over the campaigns of a model that record them, and names the kinds
+        that no run took."""
+        self.assertNotIn("transitions of", inventory.report(self.fx.check()))
+        c = self.fx.campaigns["C-0003"]
+        c["params"]["model"] = "attrd"
+        taken = {"deliver": {"runs": 2, "steps": 7}, "resume": {"runs": 0, "steps": 0},
+                 "crash": {"runs": 0, "steps": 0}}
+        c["result"]["transitions"] = taken
+        self.assertEqual(self.fx.errors(), [])
+        self.assertIn("  transitions of the model attrd taken by accepted runs: 1/3, never crash, resume; "
+                      "campaigns: C-0003\n", inventory.report(self.fx.check()))
+        other = copy.deepcopy(c)
+        other["id"] = "C-0005"
+        self.fx.campaigns["C-0005"] = other
+        other["result"]["transitions"] = {**taken, "crash": {"runs": 1, "steps": 1},
+                                          "resume": {"runs": 1, "steps": 2}}
+        self.assertIn("accepted runs: 3/3, never none; campaigns: C-0003, C-0005\n",
+                      inventory.report(self.fx.check()))
+        # another model of the area has a line of its own, and another area's campaigns are its own
+        self.fx.areas["fence"] = {"area": "fence", "fault_model": ["hang"], "targets": [
+            {**ATTRD["targets"][1], "id": "fence/trace"}]}
+        for cid, area, model in (("C-0006", "attrd", "other"), ("C-0007", "fence", "cib")):
+            self.fx.campaigns[cid] = {**copy.deepcopy(c), "id": cid, "area": area, "targets": [f"{area}/trace"]}
+            self.fx.campaigns[cid]["params"]["model"] = model
+        self.assertEqual(self.fx.errors(), [])
+        text = inventory.report(self.fx.check())
+        self.assertEqual(text.count("transitions of the model"), 3)
+        areas = {part.split("\n")[0]: part for part in text.split("\nArea ")}
+        self.assertIn("model attrd taken by accepted runs: 3/3, never none; campaigns: C-0003, C-0005\n"
+                      "  transitions of the model other taken by accepted runs: 1/3, never crash, resume; "
+                      "campaigns: C-0006\n", areas["attrd"])
+        self.assertIn("model cib taken by accepted runs: 1/3, never crash, resume; campaigns: C-0007\n",
+                      areas["fence"])
+        for bad, needle in [
+            ({"crash": {"runs": 3, "steps": 3}}, "result.transitions.crash: more runs than were accepted"),
+            ({"crash": {"runs": 2, "steps": 1}}, "result.transitions.crash: 1 steps do not go with 2 runs"),
+            ({"crash": {"runs": 0, "steps": 1}}, "result.transitions.crash: 1 steps do not go with 0 runs"),
+            ({"crash": {"runs": 1}}, "'steps' is a required property"),
+            ({}, "should be non-empty"),
+        ]:
+            with self.subTest(needle=needle):
+                c["result"]["transitions"] = bad
+                self.assertProblem(needle)
+        c["result"]["transitions"] = taken
+        del c["params"]["model"]
+        self.assertProblem("params.model must name the model")
+
     def test_trace_runs_without_a_verdict(self) -> None:
         """They are recorded, but count neither for the goal nor as failures, and a fault is not
         traced through their campaign."""

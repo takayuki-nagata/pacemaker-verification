@@ -271,6 +271,19 @@ def kindJson : Kind → Json
   | .daemonCrash n => Json.mkObj [("event", "daemon-crash"), ("node", toJson n)]
   | .exit n => Json.mkObj [("event", "exit"), ("node", toJson n)]
 
+/-- One kind of event for each constructor, to name them all in the count of a witness's
+transitions. -/
+def everyKind : List Kind :=
+  [.deliver 0, .order 0, .update 0 0 0 none none, .updateBoth 0 0 0 none 0 none,
+    .updateDelay 0 0 0 0 none, .timeout 0 0, .giveUp 0 0, .electionTimeout 0, .dampen 0 0, .crash 0,
+    .boot 0 [], .connect 0, .start 0, .hang 0, .resume 0, .partition [] [], .merge [] [],
+    .daemonCrash 0, .exit 0]
+example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> rfl
+-- Every kind has a name of its own, so that no two are counted as one.
+#guard
+  let names := everyKind.map (Validate.kindName <| kindJson ·)
+  names.eraseDups.length == names.length && !names.contains "?"
+
 /-- The events of the run a witness replays with the validator `v` (without checking it). -/
 def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json
   | _, _, [] => []
@@ -316,6 +329,7 @@ def model : Validate.Model where
       let result := if ok then "accepted" else "replay-refused"
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
+        ("transitions", Validate.transitionsJson kindJson everyKind w),
         ("witness", Json.arr (w.map moveJson).toArray),
         ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
         match checkGuide with

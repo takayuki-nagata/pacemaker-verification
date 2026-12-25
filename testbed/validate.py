@@ -17,8 +17,9 @@ the daemons of the model (`--model`, the attribute managers by default: testbed/
      "result": "accepted" | "rejected" | "inconclusive" | "unsupported" | "replay-refused",
      "observations": n, "consumed": n, "configs": n, "reason": ...}
 
-(`reason` for an unsupported run, why the reducer does not take it; the whole answer of
-pcmk-model is in `validate.out.json`, `cib-validate.out.json`). `replay-refused` is a bug of the
+and, for an accepted run, `transitions`, how many transitions of each kind of the model its
+witness takes, 0 included. `reason` is for an unsupported run: why the reducer does not take it. The
+whole answer of pcmk-model is in `validate.out.json`, `cib-validate.out.json`. `replay-refused` is a bug of the
 validator: its search found a witness that the replay refused; the answer is kept to look into
 it, and the other runs are still validated. The files of the two models
 are named apart so that a run validated against both keeps both; a validation that ends with
@@ -100,6 +101,8 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
                              f"{done.returncode}")
         verdict = {"model": model, **{k: out[k] for k in ("result", "observations", "consumed",
                                                           "configs")}}
+        if out["result"] == "accepted":
+            verdict["transitions"] = out["transitions"]
     verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
     return verdict
 
@@ -112,6 +115,18 @@ def detail(verdict: dict[str, Any]) -> str:
     """Why the reducer did not take a run, or how far its validation came."""
     return verdict.get("reason") or (f"{verdict['consumed']}/{verdict['observations']} "
                                      f"observations, {verdict['configs']} configurations")
+
+
+def transitions(verdicts: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """For each kind of transition of the model, how many of the accepted runs took it in their
+    witness (`runs`), and how often in all (`steps`): 0 for a kind that none took."""
+    counts: dict[str, dict[str, int]] = {}
+    for v in verdicts:
+        for kind, n in v.get("transitions", {}).items():
+            c = counts.setdefault(kind, {"runs": 0, "steps": 0})
+            c["runs"] += n > 0
+            c["steps"] += n
+    return counts
 
 
 def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targets: list[str],
@@ -129,6 +144,7 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
         raise ValueError("two runs have the same seed, which is to tell the runs without a verdict")
     no_verdict = [{"seed": s["seed"], "result": v["result"], "reason": detail(v)}
                   for s, v in runs if v["result"] in NO_VERDICT]
+    taken = transitions(judged)
     record: dict[str, Any] = {
         "date": datetime.date.today().isoformat(),
         "kind": "trace",
@@ -152,6 +168,7 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
             "accepted": sum(1 for v in judged if v["result"] == "accepted"),
             "rejected": sum(1 for v in judged if v["result"] == "rejected"),
             **({"no_verdict": no_verdict} if no_verdict else {}),
+            **({"transitions": taken} if taken else {}),
         },
     }
     if image:

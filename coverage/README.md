@@ -58,7 +58,7 @@ commit, but not identically, because the versions of the Ubuntu packages are not
 |---|---|---|---|
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
-| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected`, optional `no_verdict` | `rejected` |
+| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected`, optional `no_verdict`, `transitions` | `rejected` |
 | `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed`, optional `errors` | `failed` |
 
 A `difftest` result splits its counts by target in `by_target` (target -> the four
@@ -74,6 +74,17 @@ without a verdict, each with its `seed` (one of `params.seeds`), `result` (`inco
 search reached its limit; `unsupported`: the reducer does not take the run) and `reason`. They
 are evidence neither for nor against the model: the report shows how many there are, but they
 count neither for the goal nor as failures, and need no `triage`. At least one run has a verdict.
+
+Its `transitions` say what the accepted runs exercised of the model: for each kind of transition,
+how many of those runs took it (`runs`) and how often in all (`steps`), as in `{"crash": {"runs":
+5, "steps": 14}, "resume": {"runs": 0, "steps": 0}}`; `params.model` names the model. They are
+counted in the witnesses that the search found, and a trace may have others: a kind counted here
+was used to explain a run, not shown to be needed for it, and one that no observation shows may
+have happened though no witness takes it. A fault that changes nothing in the model's state (a
+hang of a node whose attribute manager is down) is no transition, and is not counted. The report lists, for each area, the kinds that no
+accepted run took; the trace campaigns recorded before these counts are left out of it. A kind
+may be out of the reach of trace validation (the CIB model's `modify` and `replace`, which stand
+for the clients of an exploration: a trace has its requests as `daemon`).
 
 A `testbed` campaign records runs of the test bed
 judged only by checks made from outside, without a model (for example that no sanitizer

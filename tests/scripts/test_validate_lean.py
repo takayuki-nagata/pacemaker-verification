@@ -69,6 +69,10 @@ class Validate(unittest.TestCase):
         self.assertEqual([e["event"] for e in out["events"]],
                          ["boot", "connect", "start", "order", "deliver", "order", "deliver"])
         self.assertEqual(len(out["witness"]), 7)
+        # every kind of the model, with 0 for those the witness does not take
+        self.assertEqual({k: n for k, n in out["transitions"].items() if n},
+                         {"boot": 1, "connect": 1, "start": 1, "order": 2, "deliver": 2})
+        self.assertEqual(len(out["transitions"]), 19)
         self.assertEqual(out["witness"][0], {"kind": {"event": "boot", "node": 0, "part": []},
                                              "index": 0})
 
@@ -78,6 +82,7 @@ class Validate(unittest.TestCase):
         out = json.loads(result.stdout)
         self.assertEqual(out["result"], "rejected")
         self.assertEqual((out["consumed"], out["positions"]), (6, [6, 0]))
+        self.assertNotIn("transitions", out)
         self.assertEqual(out["next"][0]["kind"], "delivered")
         self.assertIsNone(out["next"][1])
         self.assertEqual([e["event"] for e in out["enabled"]], ["order"])

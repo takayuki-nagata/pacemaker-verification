@@ -54,7 +54,8 @@ class Validate(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def answer(self, result: str) -> dict[str, Any]:
-        return {"result": result, "observations": 147, "consumed": 100, "configs": 7}
+        return {"result": result, "observations": 147, "consumed": 100, "configs": 7,
+                **({"transitions": {"deliver": 3, "crash": 0}} if result == "accepted" else {})}
 
     def test_verdicts_and_status(self) -> None:
         for result, status in [("accepted", 0), ("rejected", 1), ("inconclusive", 2)]:
@@ -146,7 +147,19 @@ class Validate(unittest.TestCase):
             "workload": ["crm_attribute"], "runs": 2, "seeds": [0, 1],
             "testbed_commits": ["c" * 40], "max_configs": 99})
         self.assertEqual(record["result"], {"events": 2 * 9163, "observations": 294,
-                                            "accepted": 2, "rejected": 0})
+                                            "accepted": 2, "rejected": 0,
+                                            "transitions": {"deliver": {"runs": 2, "steps": 6},
+                                                            "crash": {"runs": 0, "steps": 0}}})
+
+    def test_transitions(self) -> None:
+        # only accepted runs have a witness
+        verdicts: list[dict[str, Any]] = [
+            {"transitions": {"deliver": 3, "crash": 1, "hang": 0}}, {"result": "rejected"},
+            {"transitions": {"deliver": 2, "crash": 0, "hang": 0}}]
+        self.assertEqual(validate.transitions(verdicts), {
+            "deliver": {"runs": 2, "steps": 5}, "crash": {"runs": 1, "steps": 1},
+            "hang": {"runs": 0, "steps": 0}})
+        self.assertEqual(validate.transitions([{"result": "rejected"}]), {})
 
     def test_model_cib(self) -> None:
         # The CIB managers' reducer and model: the run's trace is the CIB reducer's, written
@@ -202,7 +215,8 @@ class Validate(unittest.TestCase):
             "events": 4 * 9163, "observations": 294, "accepted": 1, "rejected": 1, "no_verdict": [
                 {"seed": 1, "result": "inconclusive",
                  "reason": "100/147 observations, 7 configurations"},
-                {"seed": 2, "result": "unsupported", "reason": "no nodes"}]})
+                {"seed": 2, "result": "unsupported", "reason": "no nodes"}],
+            "transitions": {"deliver": {"runs": 1, "steps": 3}, "crash": {"runs": 0, "steps": 0}}})
 
     def test_no_campaign_with_a_seed_twice_and_no_verdict(self) -> None:
         runs = [self.run_dir("a", 1), self.run_dir("b", 1)]
@@ -241,6 +255,8 @@ class Validate(unittest.TestCase):
         verdict = json.loads((d / "validation.json").read_text())
         self.assertEqual((verdict["result"], verdict["consumed"], verdict["observations"]),
                          ("accepted", 246, 246))
+        taken = verdict["transitions"]
+        self.assertEqual((len(taken), taken["crash"], taken["boot"], taken["hang"]), (19, 1, 4, 0))
 
 
 if __name__ == "__main__":

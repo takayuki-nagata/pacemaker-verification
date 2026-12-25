@@ -254,6 +254,8 @@ class Checker:
                 self.no_verdict(path, params, result)
             elif result[ok] + result[bad] != params["runs"]:
                 self.err(path, f"result.{ok} + result.{bad} must equal params.runs")
+            if kind == "trace" and "transitions" in result:
+                self.transitions(path, params, result)
             if result.get("errors", 0) > result[bad]:
                 self.err(path, f"result.errors (runs that could not be carried out) must be among result.{bad}")
         triage = c.get("triage", [])
@@ -271,6 +273,17 @@ class Checker:
         failures = result[FAILURE_KEY[kind]]
         if failures > 0 and not triage:
             self.err(path, f"result.{FAILURE_KEY[kind]} is {failures}: record the triage (findings or corpus)")
+
+    def transitions(self, path: Path, params: dict[str, Any], result: dict[str, Any]) -> None:
+        """The transitions that the witnesses of the accepted runs took: of a named model, each
+        by no more runs than were accepted, and at least once by each run counted for it."""
+        if not isinstance(params.get("model"), str):
+            self.err(path, "with result.transitions, params.model must name the model")
+        for name, n in result["transitions"].items():
+            if n["runs"] > result["accepted"]:
+                self.err(path, f"result.transitions.{name}: more runs than were accepted")
+            if n["steps"] < n["runs"] or (n["runs"] == 0 and n["steps"] > 0):
+                self.err(path, f"result.transitions.{name}: {n['steps']} steps do not go with {n['runs']} runs")
 
     def no_verdict(self, path: Path, params: dict[str, Any], result: dict[str, Any]) -> None:
         """The runs of a trace validation without a verdict are runs of the campaign, beside

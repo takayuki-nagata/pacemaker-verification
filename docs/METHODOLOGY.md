@@ -185,6 +185,11 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   traces got the verdict it got at `deed42f`. The intact trace of the run with faults was accepted
   within 5,275 configurations instead of 197,615, but the 55 of its changes that reached the limit
   at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
+- What the accepted runs exercised of the model is counted, in the campaigns that have
+  `result.transitions`: how often their witnesses took each kind of transition
+  (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
+  accepted; a kind that was taken was used to explain a trace, which another witness might
+  explain without it. `scripts/inventory report` lists the kinds that were never taken.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 The CIB managers have a validator too (`PcmkVerif.Model.Cib.Trace`, `pcmk-model validate

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import Lean.Data.Json
+import PcmkVerif.Model.Validate
 
 /-!
 # `pcmk-model validate`
@@ -16,7 +17,9 @@ object:
 
 An accepted trace comes with its witness (`"witness"`, the moves) and the run it replays
 (`"events"`); it is reported only after `checkWitness` replayed the witness (whose soundness
-is proved in `PcmkVerif.Proofs.Validate`). With `--check-guide N` a witness also comes with the
+is proved in `PcmkVerif.Proofs.Validate`). `"transitions"` counts the transitions of each kind
+in the witness, 0 included (`{"deliver": 12, "crash": 0, ...}`): what this run exercised of the
+model, as the search explains it (another witness may take others). With `--check-guide N` a witness also comes with the
 kinds of events for which the search's guide and the model disagree at every `N`-th configuration
 of its run, one entry for each (`"guide_gaps"`, empty unless the validator has a bug;
 `Validator.guideGapsAlong`): this takes seconds for each configuration where a trace has many
@@ -34,6 +37,19 @@ cannot be read.
 namespace PcmkVerif.Cli.Validate
 
 open Lean (Json toJson)
+open PcmkVerif.Model.Validate (Move)
+
+/-- The name of a kind of event: the `"event"` of its JSON (`"?"` without one). -/
+def kindName (kind : Json) : String := (kind.getObjValAs? String "event").toOption.getD "?"
+
+/-- How many transitions of each kind a witness takes, by the kind's name (`kindName`),
+with 0 for those of `all` (one kind for each constructor) that it does not take. -/
+def transitionsJson {K : Type} (kindJson : K → Json) (all : List K) (w : List (Move K)) : Json :=
+  let name (k : K) : String := kindName (kindJson k)
+  let taken := w.foldl (fun (m : Std.HashMap String Nat) => fun
+    | .step k _ => m.alter (name k) fun n => some (n.getD 0 + 1)
+    | .skip _ => m) {}
+  Json.mkObj (all.map fun k => (name k, toJson (taken.getD (name k) 0)))
 
 /-- What a model needs to validate traces from the command line: from the trace and the
 limit on configurations, and `N` to check the guide at every `N`-th configuration of a witness (none:

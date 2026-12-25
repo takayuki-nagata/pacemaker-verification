@@ -70,6 +70,10 @@ class ValidateCib(unittest.TestCase):
                           "order", "deliver"])
         self.assertEqual(out["witness"][0], {"kind": {"event": "boot", "node": 0, "part": [],
                                                       "reoffer": True}, "index": 0})
+        self.assertEqual({k: n for k, n in out["transitions"].items() if n},
+                         {"boot": 1, "elect": 1, "answer": 1, "offer": 1, "finalize": 1, "order": 2,
+                          "deliver": 2, "daemon": 1})
+        self.assertEqual(len(out["transitions"]), 19)
 
     def test_rejected(self) -> None:
         result = validate(one_node("0.1.0"))

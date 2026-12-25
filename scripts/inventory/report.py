@@ -32,6 +32,26 @@ def corpus_only(c: dict[str, Any]) -> bool:
     return all("corpus" in t for t in c.get("triage", []))
 
 
+def transitions(campaigns: list[dict[str, Any]]) -> list[str]:
+    """For each model, how many of its kinds of transitions the accepted runs of the trace
+    campaigns took, and those that none took. Campaigns that did not record them are left out."""
+    models: dict[str, list[dict[str, Any]]] = {}
+    for c in campaigns:
+        if c["kind"] == "trace" and "transitions" in c["result"]:
+            models.setdefault(c["params"]["model"], []).append(c)
+    out = []
+    for model, cs in sorted(models.items()):
+        steps: dict[str, int] = {}
+        for c in cs:
+            for name, n in c["result"]["transitions"].items():
+                steps[name] = steps.get(name, 0) + n["steps"]
+        never = sorted(name for name, n in steps.items() if n == 0)
+        out.append(f"  transitions of the model {model} taken by accepted runs: "
+                   f"{len(steps) - len(never)}/{len(steps)}, never {', '.join(never) or 'none'}; "
+                   f"campaigns: {', '.join(sorted(c['id'] for c in cs))}")
+    return out
+
+
 def report(inv: Inventory) -> str:
     out: list[str] = []
     by_status: dict[str, int] = {}
@@ -91,6 +111,7 @@ def report(inv: Inventory) -> str:
                 line = f"{len(goal['theorems'])} theorems"
                 ids = "-"
             out.append(f"  {tid:<32} {kind:<9} {state:<8} {line}; campaigns: {ids}")
+        out += transitions([c for _, c in inv.campaigns.values() if c.get("area") == name])
         fm = data.get("fault_model", [])
         if fm:
             out.append("  faults:")
