@@ -134,28 +134,6 @@ def firstApplied (seq : List Timed) : Nat :=
 #guard result (alter tr 1 fun s => s.map fun o => match o.obs with
   | .applied 1 0 _ => { o with t := 0 } | _ => o) == "rejected"
 
-/-! ## The search's guide -/
-
--- `guide` leaves out only kinds the monitor would refuse: at every configuration along the
--- witness, the kinds it names that have an allowed transition are those of `kinds`.
-def guideComplete (tr : Trace) : Bool :=
-  let v := validator tr
-  let allowed (s : State) (c : Config) (k : Kind) :=
-    (v.gen s k).any fun (e, t) => (v.step c s e t).isSome
-  let rec go : State → Config → List (Move Kind) → Bool
-    | s, c, w =>
-      ((v.kinds s).filter (allowed s c) == (v.guide c s).filter (allowed s c)) &&
-      match w with
-      | [] => true
-      | .skip i :: w => ((v.skip c s)[i]?).any fun c' => go s c' w
-      | .step k i :: w =>
-        ((v.gen s k)[i]?).any fun (e, t) => (v.step c s e t).any fun c' => go t c' w
-  let (s, c) := tr.start
-  match search v s c 100000 with
-  | .accepted w _ => go s c w
-  | _ => false
-#guard guideComplete tr
-
 /-! ## A DC that starts an election again -/
 
 -- After the script, the DC starts an election again and the second node wins: the trace is
@@ -167,7 +145,6 @@ def tr₂ : Trace := traceOf ((run b₂ (initialDown b₂) script₂ 0).getD [])
 #guard (run b₂ (initialDown b₂) script₂ 0).isSome
 #guard tr₂.bounds.reelections == 2
 #guard result tr₂ == "accepted"
-#guard guideComplete tr₂
 def b₀ : Bounds := { tr₂.bounds with reelections := 0 }
 #guard (match search (validatorWith b₀ tr₂) (initialDown b₀) tr₂.start.2 100000 with
   | .rejected .. => true
@@ -191,7 +168,6 @@ def tr₃ : Trace := traceOf ((run b₃ (initialDown b₃) script₃ 0).getD [])
    .offered 0 0, .finalized 0 0]
 #guard tr₃.bounds.reoffers == 5
 #guard result tr₃ == "accepted"
-#guard guideComplete tr₃
 def b₃₀ : Bounds := { tr₃.bounds with reoffers := 0 }
 #guard (match search (validatorWith b₃₀ tr₃) (initialDown b₃₀) tr₃.start.2 100000 with
   | .rejected .. => true
@@ -226,7 +202,6 @@ def tr₄ : Trace := traceOf ((runAt b₄ (initialDown b₄) script₄ 0).getD [
    .replaced 0 ⟨0, 0, 3⟩ ⟨0, 0, 3⟩]
 #guard tr₄.bounds.lateSyncs == 1
 #guard result tr₄ == "accepted"
-#guard guideComplete tr₄
 def b₄₀ : Bounds := { tr₄.bounds with lateSyncs := 0 }
 #guard (match search (validatorWith b₄₀ tr₄) (initialDown b₄₀) tr₄.start.2 100000 with
   | .rejected .. => true
@@ -245,7 +220,6 @@ def trLate : Trace := traceOf ((runAt b₄ (initialDown b₄) scriptLate 0).getD
 #guard (runAt b₄ (initialDown b₄) scriptLate 0).isSome &&
   (trLate.seqs.getD 1 []).any (·.obs == .replaced 1 ⟨0, 0, 3⟩ ⟨0, 0, 3⟩)
 #guard result trLate == "accepted"
-#guard guideComplete trLate
 def bLate₀ : Bounds := { trLate.bounds with lateSyncs := 0 }
 #guard (match search (validatorWith bLate₀ trLate) (initialDown bLate₀) trLate.start.2 100000 with
   | .rejected .. => true
@@ -286,7 +260,6 @@ def noCopy (tr : Trace) : Trace :=
 def tr₅ : Trace := alter (noCopy (slow tr₄)) 2 fun s => s ++ [{ t := 200000, obs := .crash 0 }]
 #guard tr₄.copiesCame (initialDown b₄)
 #guard result tr₅ == "accepted"
-#guard guideComplete (slow tr₄) && guideComplete tr₅
 
 -- A crash loses a copy that has not been taken.
 def lateB : Bounds := { b₄ with crashReboot := 1 }
@@ -341,7 +314,6 @@ def after₈ (n : Nat) : State × Config :=
 #guard (after₈ 5).2.splitEarly tr₈ (after₈ 5).1 [0, 1] [1]
 #guard !(after₈ 6).2.splitEarly tr₈ (after₈ 6).1 [0, 1] [1]
 #guard result tr₈ == "accepted"
-#guard guideComplete tr₈
 
 /-! ## Writes to disk and nodes that start again -/
 
@@ -371,7 +343,6 @@ def tr₉ : Trace := trace₉ (start₉ ++ [(.write 0, 0)] ++ lost₉)
 #guard (tr₉.seqs.getD 0 []).map (·.obs) ==
   [.applied 1 0 ⟨0, 1, 0⟩, .wrote ⟨0, 1, 0⟩, .applied 1 1 ⟨0, 2, 0⟩, .applied 1 2 ⟨0, 2, 0⟩]
 #guard result tr₉ == "accepted"
-#guard guideComplete tr₉
 -- The search puts off a start that comes too early (the second change is still to be ordered,
 -- and the node does not show it) or in the wrong part (a node alone shows no message of
 -- another), but not the one the trace shows.
@@ -411,7 +382,6 @@ def tr₁₀ : Trace := trace₉ (start₉ ++ lost₉)
 #guard (tr₁₀.seqs.getD 0 []).map (·.obs) ==
   [.applied 1 0 ⟨0, 1, 0⟩, .applied 1 1 ⟨0, 2, 0⟩, .applied 1 2 ⟨0, 1, 0⟩]
 #guard result tr₁₀ == "accepted"
-#guard guideComplete tr₁₀
 -- A write of the version that the disk holds makes no observation.
 #guard (tr.seqs.flatten.any fun o => o.obs matches .wrote ..) == false
 def booted₉ : State := (((gen (initialDown b₉) (.boot 0 [] true)).head?).map (·.2)).getD (initialDown b₉)
@@ -434,7 +404,6 @@ def tr₁₂ : Trace :=
       (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
 #guard (runAt b₁₂ (initialDown b₁₂) script₁₂ 0).isSome
 #guard result tr₁₂ == "accepted"
-#guard guideComplete tr₁₂
 def after₁₂ : State × Config :=
   (script₁₂.take 4).foldl (fun (s, c) (k, x) =>
     (((gen s k)[x]?).bind fun (e, t) => ((validator tr₁₂).step c s e t).map (t, ·)).getD (s, c))
@@ -451,7 +420,6 @@ def tr₁₃ : Trace :=
       (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
 #guard (runAt b₁₂ (initialDown b₁₂) script₁₃ 0).isSome
 #guard result tr₁₃ == "accepted"
-#guard guideComplete tr₁₃
 def first₁₃ : State × Config :=
   (((gen tr₁₃.start.1 (.boot 0 [] true))[0]?).bind fun (e, t) =>
     ((validator tr₁₃).step tr₁₃.start.2 tr₁₃.start.1 e t).map (t, ·)).getD tr₁₃.start
@@ -476,7 +444,6 @@ def script₁₄ : List (Kind × Nat) :=
 def tr₁₄ : Trace := traceOf ((runAt base.bounds (initialDown base.bounds) script₁₄ 0).getD [])
 #guard (tr₁₄.seqs.getD 0 []).any (·.obs == .finalized 0 1)
 #guard result tr₁₄ == "accepted"
-#guard guideComplete tr₁₄
 #guard result (alter tr₁₄ 0 fun s => match s with
   | dc :: a :: f :: x :: rest => dc :: { f with t := a.t } :: x :: { a with t := x.t } :: rest
   | s => s) == "rejected"
@@ -514,7 +481,6 @@ def turn₁₆ (tr : Trace) (n : Nat) : List Nat :=
 -- Not so for a request processed before the copy (`tr₄`), or when no copy comes.
 #guard turn₁₆ tr₄ 5 == [1] && turn₁₆ (noCopy tr₁₆) 5 == [1]
 #guard result tr₁₆ == "accepted"
-#guard guideComplete tr₁₆
 
 /-! ## A merge after which the DC carries on -/
 
@@ -534,7 +500,6 @@ def tr₁₁ : Trace :=
       (items.filter (·.2.1 == j)).map fun (i, _, o) => { t := 10 * i, obs := conv₉ o } }
 #guard (runAt b₁₁ (initialDown b₁₁) script₁₁ 0).isSome
 #guard result tr₁₁ == "accepted"
-#guard guideComplete tr₁₁
 -- The hints at the merge: it is early before the change that only the DC shows, and not after it;
 -- no node elects itself; and the DC accepts an offer of its own.
 def after₁₁ (n : Nat) : State × Config :=
@@ -559,3 +524,34 @@ def lastOffered₁₁ : Nat :=
   s.modify lastOffered₁₁ fun o => { o with obs := .offered 0 0 }) == "rejected"
 -- `tr₁₁` shows the first DC accepting an offer of the second node after it took over.
 #guard [none, some true].map (first₁₃.2.bootOfferMisfit tr₁₁ first₁₃.1 1 [0]) == [true, false]
+
+/-! ## The search's guide -/
+
+/-- `checkGuide` on a trace. -/
+def guideOf (tr : Trace) (v := validator tr) : GuideCheck State Kind Config :=
+  checkGuide v (·.ctorIdx) tr.start.1 tr.start.2 100000
+/-- The first node starts, takes over as DC and may start a round of digests. -/
+def trPing : Trace :=
+  { base with pings := 1, seqs := [(tr.seqs.getD 0 []).take 1, [], (tr.seqs.getD 2 []).take 1] }
+#guard result trPing == "accepted"
+
+/-- The checks of the guide, one thread for each trace. -/
+def guideChecks : List (Task (GuideCheck State Kind Config)) :=
+  [tr₆, tr₃, tr₁₁, trLate, tr, tr₂, tr₄, slow tr₄, tr₅, tr₈, tr₉, tr₁₀, tr₁₂, tr₁₃, tr₁₄, tr₁₆,
+    trPing].map fun tr => Task.spawn fun _ => guideOf tr
+-- At every configuration that the search can reach, whether it leads to an acceptance or not, the
+-- guide names every kind of event that the monitor allows, and none that the replay refuses. And
+-- the check says something about every kind of event: each has a transition that the monitor
+-- allows in one of the traces, except a client's modification and replacement, which the bounds
+-- of a trace never allow (`Trace.bounds`). (One command, as each evaluates the checks anew.)
+#guard
+  let checks := guideChecks.map Task.get
+  checks.all (fun r => r.complete && r.gaps.isEmpty) &&
+    ((List.range 19).filter fun i => !checks.any (·.allowed.any (·.ctorIdx == i))) ==
+      [(Kind.modify 0 s0 0).ctorIdx, (Kind.replace 0 s0 0 false).ctorIdx]
+example (k : Kind) : k.ctorIdx < 19 := by cases k <;> simp [Kind.ctorIdx]
+-- It finds a guide that leaves out a kind.
+def withoutLate : Validator State Kind Event Config :=
+  { validator tr₄ with
+    guide := fun c s => ((validator tr₄).guide c s).filter fun k => !(k matches .syncLate _) }
+#guard ((guideOf tr₄ withoutLate).gaps.map (·.1)).eraseDups == [.syncLate 0]

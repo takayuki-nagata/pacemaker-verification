@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # Trace validation
@@ -20,6 +21,9 @@ kind of event and the index of the transition among those `gen` gives, or the in
 `PcmkVerif.Proofs.Validate` proves that, so the search itself need not be trusted for an
 acceptance. A rejection (nothing found) or an inconclusive result (the limit was reached) carries
 the configuration that consumed the most, for triage.
+
+A rejection relies on `Validator.guide` naming every kind of event that the monitor allows.
+`checkGuide` tests that on a trace, at every configuration the search can reach.
 -/
 
 namespace PcmkVerif.Model.Validate
@@ -181,5 +185,76 @@ def search {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
         fresh := y :: fresh
       stack := stack ++ fresh.toArray
   return .inconclusive furthest parent.size
+
+/-- What `Validator.guideAt` finds at one configuration: the kinds where the guide and the system
+disagree (`gaps`), the kinds with a transition that the monitor allows (`allowed`), and the
+configurations that the moves the search tries lead to (`next`).
+
+upstream: none (a test of the validator) -/
+structure GuideAt (S K C : Type) where
+  gaps : List K
+  allowed : List K
+  next : List (S × C)
+
+/-- Compare the guide with the system at one configuration. A gap is a kind with a transition
+that the monitor allows which is one of `kinds` but not named by `guide` (the search would miss a
+run), or which `guide` names though it is not one of `kinds` (no run of the system has it) or
+`enabled` refuses it (the replay would refuse a witness).
+
+upstream: none (a test of the validator) -/
+def Validator.guideAt {S K E C : Type} [BEq K] (v : Validator S K E C) (s : S) (c : C) :
+    GuideAt S K C :=
+  let after (k : K) : List (S × C) := (v.gen s k).filterMap fun (e, t) =>
+    (v.step c s e t).map (t, ·)
+  let kinds := v.kinds s
+  let guide := v.guide c s
+  let tried := (guide.map fun k => (k, after k)).filter (!·.2.isEmpty)
+  let missed := kinds.filter fun k => !guide.contains k && !(after k).isEmpty
+  let foreign := (tried.map (·.1)).filter fun k => !(kinds.contains k && v.enabled s k)
+  { gaps := missed ++ foreign, allowed := tried.map (·.1) ++ missed,
+    next := (v.skip c s).map (s, ·) ++ tried.flatMap (·.2) }
+
+/-- The result of `checkGuide`: how many configurations it reached, whether these are all that
+the search can reach, the gaps (`Validator.guideAt`) with where they are, and the kinds that had
+a transition the monitor allows somewhere, one for each value of `tag`.
+
+upstream: none (a test of the validator) -/
+structure GuideCheck (S K C : Type) where
+  configs : Nat
+  complete : Bool
+  gaps : List (K × S × C)
+  allowed : List K
+
+/-- Compare the guide with the system (`Validator.guideAt`) at every configuration that the search
+can reach from `s0` and `c0`, up to `maxConfigs` of them, whether or not the trace is accepted.
+When it is complete without a gap, the guide loses no run of this trace: by induction along a run
+that the monitor allows, each configuration on it is reached, and so its next kind is
+named. That is a test of the traces it is given, not a proof for others. `tag` groups the kinds to
+report as allowed (their constructor, say), to see which kinds the test exercised.
+
+upstream: none (a test of the validator) -/
+def checkGuide {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C] [BEq K]
+    (v : Validator S K E C) (tag : K → Nat) (s0 : S) (c0 : C) (maxConfigs : Nat) :
+    GuideCheck S K C := Id.run do
+  let mut seen : Std.HashSet (S × C) := Std.HashSet.emptyWithCapacity.insert (s0, c0)
+  let mut stack : List (S × C) := [(s0, c0)]
+  let mut gaps : List (K × S × C) := []
+  let mut allowed : List K := []
+  for _ in [0:maxConfigs + 1] do
+    match stack with
+    | [] => return { configs := seen.size, complete := true, gaps, allowed }
+    | (s, c) :: rest =>
+      stack := rest
+      let here := v.guideAt s c
+      gaps := here.gaps.map (·, s, c) ++ gaps
+      for k in here.allowed do
+        unless allowed.any (tag · == tag k) do allowed := k :: allowed
+      for y in here.next do
+        if seen.contains y then continue
+        if seen.size ≥ maxConfigs then
+          return { configs := seen.size, complete := false, gaps, allowed }
+        seen := seen.insert y
+        stack := y :: stack
+  return { configs := seen.size, complete := false, gaps, allowed }
 
 end PcmkVerif.Model.Validate

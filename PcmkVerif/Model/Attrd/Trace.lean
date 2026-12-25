@@ -570,15 +570,16 @@ def Config.clients (b : Bounds) (tr : Trace) (c : Config) (s : State) : List Kin
     clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
 
 /-- Whether a kind of event, other than a client's request, may consume the next observations:
-a timeout, the end of a write delay (which starts an election), a connection or start, or a
-fault only when its sequence's next observation is one.
+a timeout, a connection or start, or a fault only when its sequence's next observation is one; the
+end of a write delay, which starts an election, only when the next observation floats
+(`Obs.floats`), as all that it logs does, so that any of it may come first.
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Trace) (c : Config) : Kind → Bool
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
   | .giveUp n _ => (c.head tr n).any fun o => (o.obs matches .gaveUp _)
   | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
-  | .dampen n _ => (c.head tr n).any fun o => (o.obs matches .electionStarted)
+  | .dampen n _ => (c.head tr n).any (·.obs.floats)
   | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)
   | .start n => (c.head tr n).any fun o => o.obs == .protocolTo none
   | .crash n => (c.head tr tr.nodes).any fun o => o.obs == .crash n

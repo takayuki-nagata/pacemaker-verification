@@ -336,25 +336,6 @@ def tr8 : Trace := traceOf b8 run8
 -- Nobody gives up who does not wait.
 #guard verdict (withSeq tr5 0 fun os => os ++ [{ t := 1000, obs := .gaveUp 0 }]) == ("rejected", false)
 
--- The search misses no client request: in every configuration it sees on the way to an
--- acceptance, the client requests of `kinds` that the monitor allows are those of `guide`.
-def guideComplete (tr : Trace) : Bool :=
-  let v := validator tr
-  let isClient : Kind → Bool := fun k => (k matches .update ..) || (k matches .updateBoth ..) ||
-    (k matches .updateDelay ..)
-  let allowed (s : State) (c : Config) (k : Kind) := (v.gen s k).any fun (e, t) => (v.step c s e t).isSome
-  let rec go : State → Config → List (Move Kind) → Bool
-    | s, c, w =>
-      (((v.kinds s).filter isClient).filter (allowed s c) ==
-        ((v.guide c s).filter isClient).filter (allowed s c)) &&
-      match w with
-      | [] => true
-      | .skip i :: w => ((v.skip c s)[i]?).any fun c' => go s c' w
-      | .step k i :: w => ((v.gen s k)[i]?).any fun (e, t) => (v.step c s e t).any fun c' => go t c' w
-  let (s, c) := tr.start
-  match search v s c 100000 with
-  | .accepted w _ => go s c w
-  | _ => false
 -- With write delays too, after the update: set with a value, then removed alone.
 def b6 : Bounds := { b2 with clientOps := 2, delayOps := 1, delays := [0, 3] }
 def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
@@ -375,7 +356,6 @@ def tr6 : Trace := traceOf b6 (follow b6 (initialDown b6)
 #guard verdict (withSeq tr6 0 fun os => os.map fun o =>
   if o.obs == .processed .updateBoth 1 then { o with obs := .processed .update 1 } else o)
   == ("rejected", false)
-#guard [tr2, tr3, tr4, tr5, tr6, tr8].all guideComplete
 
 /-- A contested election: node 1 starts before node 0 answers, so its own protocol message
 makes it vote; node 0, the writer, beats that vote and votes itself; node 1 loses to node 0's
@@ -446,6 +426,12 @@ def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingSt
 def dampened : State := waitingState.setNode 0
   { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
 #guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] dampened
+  == ("accepted", true)
+-- All it logs floats, so the monitor takes the lines in any order, and the search tries the step
+-- whichever comes first.
+#guard timeoutVerdict [.sent none .vote, .electionStarted, .voteStarted 1] dampened
+  == ("accepted", true)
+#guard timeoutVerdict [.voteStarted 1, .sent none .vote, .electionStarted] dampened
   == ("accepted", true)
 #guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] waitingState
   == ("rejected", false)
@@ -597,3 +583,65 @@ def tr10late (d : Nat) : Trace :=
 -- The kill may come up to a second (`cutWindow`) after the last line it cut off.
 #guard verdict (tr10late 900) == ("accepted", true)
 #guard verdict (tr10late 1000) == ("rejected", false)
+
+/-! ## The search's guide -/
+
+/-- `checkGuide` on a trace, from its start or from `start`. -/
+def guideOf (tr : Trace) (start : State := tr.start.1) (v := validator tr) :
+    GuideCheck State Kind Config :=
+  checkGuide v (·.ctorIdx) start tr.start.2 100000
+
+/-- Two nodes in one part, then `steps`. -/
+def then2 (b : Bounds) (steps : List (Kind → Bool)) : Trace :=
+  traceOf b (follow b (initialDown b) (aloneSteps ++ joinSteps ++ steps))
+/-- The membership splits, both nodes see the other leave, and the parts merge. -/
+def trSplit : Trace := then2 { nodes := 2, partition := 1 }
+  [(· matches .partition ..), (· matches .deliver 0), (· matches .deliver 1), (· matches .merge ..),
+   (· matches .deliver 0), (· matches .deliver 1)]
+/-- Node 1 hangs, node 0 sees it leave, and node 1 goes on alone. -/
+def trHang : Trace := then2 { nodes := 2, hang := 1 }
+  [(· matches .hang 1), (· matches .deliver 0), (· matches .resume 1), (· matches .deliver 1)]
+/-- Node 1 crashes with its manager. -/
+def trCrash : Trace := then2 { nodes := 2, crashReboot := 1 }
+  [(· matches .crash 1), (· matches .deliver 0)]
+/-- The confirmations that node 1's client waits for stay away until the timer expires. -/
+def trTimeout : Trace := then2 b2
+  [(· matches .update 1 1 1 (some _) (some .cluster)), (· matches .timeout 1 _)]
+#guard [trSplit, trHang, trCrash, trTimeout].map (fun tr => (tr.seqs.map (·.length)).sum) ==
+  [61, 53, 47, 49]
+#guard [trSplit, trHang, trCrash, trTimeout].all (verdict · == ("accepted", true))
+
+/-- Traces with a query at the end, and with a kill of a manager that is down. -/
+def skipping : List Trace :=
+  [withSeq tr2 1 fun os => os ++ [{ t := 1000, obs := .query 1 none [(0, some "v1")] }],
+   withSeq tr10 2 fun os => os ++ [{ t := 1000, obs := .daemonCrash 1 }]]
+-- The check follows the skips: it reaches more than without them.
+#guard skipping.all fun tr =>
+  (guideOf tr (v := { validator tr with skip := fun _ _ => [] })).configs < (guideOf tr).configs
+
+/-- The checks of the guide: the traces above, and those that start from a state of their own. -/
+def guideChecks : List (GuideCheck State Kind Config) :=
+  (skipping ++ [tr2, tr3, tr4, tr5, tr6, tr7, tr8, tr9, tr10, tr10cut, trSplit, trHang, trCrash, trTimeout,
+    withSeq tr7 0 List.reverse]).map (guideOf ·) ++
+  [guideOf (timeoutTrace [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse])
+      waitingState,
+    guideOf (timeoutTrace [.electionStarted, .sent none .vote, .voteStarted 1]) dampened,
+    guideOf (timeoutTrace [.sent none .vote, .electionStarted, .voteStarted 1]) dampened]
+-- At every configuration that the search can reach, whether it leads to an acceptance or not, the
+-- guide names every kind of event that the monitor allows, and none that the replay refuses. And
+-- the check says something about every kind of event: each has a transition that the monitor
+-- allows in one of the traces. (One command, as each evaluates the checks anew.)
+#guard
+  let checks := guideChecks
+  checks.all (fun r => r.complete && r.gaps.isEmpty) &&
+    (List.range 19).all fun i => checks.any (·.allowed.any (·.ctorIdx == i))
+example (k : Kind) : k.ctorIdx < 19 := by cases k <;> simp [Kind.ctorIdx]
+-- It finds a guide that leaves out a kind, one that names a kind the replay refuses,
+-- and does not call a check complete that reached its limit.
+def withGuide (f : List Kind → List Kind) : Validator State Kind Event Config :=
+  { validator tr2 with guide := fun c s => f ((validator tr2).guide c s) }
+#guard ((guideOf tr2 (v := withGuide (·.filter (!· matches .deliver 1)))).gaps.map (·.1)).eraseDups ==
+  [.deliver 1]
+#guard ((guideOf tr2 (v := { validator tr2 with enabled := fun _ k => !(k matches .connect _) })).gaps.map
+  (·.1)).eraseDups.length == 2
+#guard !(checkGuide (validator tr2) (·.ctorIdx) tr2.start.1 tr2.start.2 10).complete
