@@ -732,16 +732,17 @@ class Faults:
                 if ev.get("asymmetric"):
                     raise UnsupportedError("an asymmetric partition")
                 anchors.append((ev.get("id") == "delay", begun))
-        # A node's CIB manager is gone from its crash until it joined the group again (not
-        # after the node's next crash): the others may see the old one leave only after the
-        # node is powered on again. The node itself is down until it boots.
+        # A node's CIB manager is gone from its crash until it joined the group again, or
+        # until the node's next crash if it did not before that: the others may see the old
+        # one leave only after the node is powered on again. The node itself is down until it
+        # boots.
         down_at: dict[str, list[tuple[int, int]]] = {}
         for t, kind, node in out:
             if kind == "crash":
                 boot = next((b for b, k, n in out if n == node and k == "boot" and b > t), 2**62)
                 again = next((b for b, k, n in out if n == node and k == "crash" and b > t), 2**62)
                 back = next((c.t for c in self.changes if boot <= c.t < again
-                             and c.joined.get(node) == PROC_JOIN), boot)
+                             and c.joined.get(node) == PROC_JOIN), again)
                 down_at.setdefault(node, []).append((t, back))
                 self.reboots.setdefault(node, []).append((t, boot))
         self.down_at = down_at
@@ -860,8 +861,8 @@ class Faults:
 
 
 def crashed(down_at: dict[str, list[tuple[int, int]]], node: str, t: int) -> bool:
-    """Whether `node` was down (from its crash until its CIB manager joined the group again)
-    at `t` (ms)."""
+    """Whether `node` was down (from its crash until its CIB manager joined the group again,
+    or until its next crash) at `t` (ms)."""
     return any(a <= t <= b for a, b in down_at.get(node, []))
 
 

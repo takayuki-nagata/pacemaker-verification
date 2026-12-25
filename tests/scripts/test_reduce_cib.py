@@ -1245,6 +1245,29 @@ class Faults(unittest.TestCase):
             {"t": 5000, "kind": "crash", "node": 1, "span": 500},
             {"t": 6000, "kind": "boot", "node": 1, "span": 100}])
 
+    def test_a_crash_seen_after_the_boot(self) -> None:
+        # node1 sees node2's CIB manager leave only after node2 is on again, and the new one joins
+        # late, not before the next crash, or never
+        off, on = {"node": "node2", "state": "off"}, {"node": "node2", "state": "on"}
+        crash = {"t": 2000, "kind": "crash", "node": 1, "span": 500}
+        for later, joined, want in (
+                ((), 6100, [{"t": 2100, "kind": "boot", "node": 1, "span": 4000}]),
+                (((5000, off), (6000, on)), 6100, [
+                    {"t": 2100, "kind": "boot", "node": 1}, {"t": 5000, "kind": "crash", "node": 1},
+                    {"t": 6000, "kind": "boot", "node": 1, "span": 100}]),
+                ((), None, [{"t": 2100, "kind": "boot", "node": 1}])):
+            ev = Events().nodes("node1", "node2").started("node1", "node2")
+            for t, power in ((2000, off), (2100, on)):
+                ev.driver("power", t, reason="x", **power)
+            ev.group("node1", 2500, ["node1"], left={"node2": " via cluster exit"})
+            for t, power in later:
+                ev.driver("power", t, reason="x", **power)
+            if joined is not None:
+                for h in ("node1", "node2"):
+                    ev.group(h, joined, ["node1", "node2"], joined={"node2": " via cpg_join"})
+            with self.subTest(later=later, joined=joined):
+                self.assertEqual(self.faults(ev), [crash, *want])
+
     def test_when_a_crash_was_seen(self) -> None:
         # The lines about it are those within 1000 ms of the first, whenever that comes.
         for lines, want in (((1000, 1000), None), ((1100, 2100), 1100), ((1100, 2101), 100),
