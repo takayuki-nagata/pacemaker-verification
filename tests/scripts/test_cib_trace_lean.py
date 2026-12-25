@@ -53,6 +53,30 @@ class ValidateCib(unittest.TestCase):
         if built.returncode != 0:
             raise AssertionError(f"lake build failed:\n{built.stdout}{built.stderr}")
 
+    def test_attributes_of_the_cib_element_survive_a_start(self) -> None:
+        """A node that wrote its CIB crashes and starts again: a request that needs an attribute of
+        the element `cib` changes it, and one that needs an element of the status section does not."""
+        def trace(section: str, version: str) -> dict[str, Any]:
+            change = {"key": {"section": section, "id": 0}, "value": 1}
+            return {"nodes": 1, "pings": 0, "requests": [
+                {"op": "patch", "changes": [
+                    change, {"key": {"section": "configuration", "id": 0}, "value": 1}]},
+                {"op": "patch", "needs": [change],
+                 "changes": [{"key": {"section": "status", "id": 9}, "value": 1}]},
+            ], "sequences": [[
+                {"t": 1, "kind": "forwarded", "request": 0},
+                {"t": 2, "kind": "applied", "from": 0, "request": 0, "version": "0.1.0"},
+                {"t": 2, "kind": "wrote", "version": "0.1.0"},
+                {"t": 7, "kind": "forwarded", "request": 1},
+                {"t": 8, "kind": "applied", "from": 0, "request": 1, "version": version},
+            ], [{"t": 0, "kind": "boot", "node": 0}, {"t": 4, "kind": "crash", "node": 0},
+                {"t": 6, "kind": "boot", "node": 0}]]}
+        for section, after in (("cib", "0.1.1"), ("status", "0.1.0")):
+            for version in ("0.1.1", "0.1.0"):
+                with self.subTest(section=section, version=version):
+                    out = json.loads(validate(trace(section, version)).stdout)
+                    self.assertEqual(out["result"], "accepted" if version == after else "rejected")
+
     def test_guards(self) -> None:
         result = lake("env", "lean", "tests/lean/CibTraceCheck.lean")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

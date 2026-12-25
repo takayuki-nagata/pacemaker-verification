@@ -17,7 +17,8 @@ The trace that `pcmk-model validate --model cib` reads (`PcmkVerif.Model.Cib.Tra
 where a patch may have `"needs"`, elements `{"key": K, "value": 7}` without which it changes nothing,
 and `"strict": true` if it then fails;
 
-with keys `{"section": "status" | "configuration", "id": n}`, a value `null` for a removed
+with keys `{"section": "status" | "configuration" | "cib", "id": n}` ("cib" for an attribute of the
+element `cib` itself, but for `dc-uuid`, which is of "status"), a value `null` for a removed
 element, versions as strings `"admin_epoch.epoch.num_updates"`, one sequence per node and then
 the driver's (the nodes are numbered from 0 in that order, and a trace with an observation that
 names another node cannot be read), and each observation an object with `"t"` (milliseconds), `"span"` (optional,
@@ -58,11 +59,12 @@ def versionField (j : Json) (k : String) : Except String Version := do
 /-- Read a key. -/
 def parseKey (j : Json) : Except String Key := do
   let sec : String ← field j "section"
-  let status ← match sec with
-    | "status" => pure true
-    | "configuration" => pure false
+  let (status, root) ← match sec with
+    | "status" => pure (true, false)
+    | "configuration" => pure (false, false)
+    | "cib" => pure (true, true)
     | s => throw s!"key: unknown section {s}"
-  pure { status, id := ← field j "id" }
+  pure { status, id := ← field j "id", root }
 
 /-- Read the changes of a request. -/
 def parseChanges (cs : List Json) : Except String (List (Key × Option Val)) :=
@@ -209,9 +211,9 @@ def moveJson : Move Kind → Json
 /-- One kind of event for each constructor, to name them all in the count of a witness's
 transitions. -/
 def everyKind : List Kind :=
-  [.deliver 0, .order 0, .modify 0 ⟨true, 0⟩ 0, .replace 0 ⟨true, 0⟩ 0 false, .daemon 0 0, .reelect 0,
-    .ping 0, .write 0, .elect 0, .demote 0, .answer 0 0, .offer 0 0, .finalize 0, .reoffer 0 0,
-    .syncLate 0, .crash 0, .boot 0 [] none, .partition [] [], .merge [] []]
+  [.deliver 0, .order 0, .modify 0 ⟨true, 0, false⟩ 0, .replace 0 ⟨true, 0, false⟩ 0 false,
+    .daemon 0 0, .reelect 0, .ping 0, .write 0, .elect 0, .demote 0, .answer 0 0, .offer 0 0, .finalize 0,
+    .reoffer 0 0, .syncLate 0, .crash 0, .boot 0 [] none, .partition [] [], .merge [] []]
 example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> rfl
 -- Every kind has a name of its own, so that no two are counted as one.
 #guard

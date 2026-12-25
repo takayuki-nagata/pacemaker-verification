@@ -33,8 +33,8 @@ def versionJson (v : Version) : Json :=
   Json.str s!"{v.adminEpoch}.{v.epoch}.{v.numUpdates}"
 
 def keyJson (k : Key) : Json :=
-  Json.mkObj [("section", Json.str (if k.status then "status" else "configuration")),
-    ("id", toJson k.id)]
+  let sec := if k.root then "cib" else if k.status then "status" else "configuration"
+  Json.mkObj [("section", Json.str sec), ("id", toJson k.id)]
 
 def cibJson (c : Cib) : Json :=
   Json.mkObj [("version", versionJson c.version),

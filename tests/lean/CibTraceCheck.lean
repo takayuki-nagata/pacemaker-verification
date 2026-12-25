@@ -6,9 +6,9 @@ import PcmkVerif.Model.Cib
 
 open PcmkVerif.Model.Cib PcmkVerif.Model.Validate
 
-def s0 : Key := ⟨true, 0⟩
-def s1 : Key := ⟨true, 1⟩
-def c0 : Key := ⟨false, 0⟩
+def s0 : Key := ⟨true, 0, false⟩
+def s1 : Key := ⟨true, 1, false⟩
+def c0 : Key := ⟨false, 0, false⟩
 
 /-- The requests of the traces: a daemon's request, a transaction whose second request changes
 nothing, and a change of the configuration. -/

@@ -11,8 +11,8 @@ open PcmkVerif.Model.Cib
 
 /-! ## One node -/
 
-def k0 : Key := ⟨false, 0⟩
-def s0 : Key := ⟨true, 0⟩
+def k0 : Key := ⟨false, 0, false⟩
+def s0 : Key := ⟨true, 0, false⟩
 def v (a e n : Int) : Version := ⟨a, e, n⟩
 
 -- A change of the configuration counts `epoch` and resets `num_updates`; of the status,
@@ -23,12 +23,12 @@ def v (a e n : Int) : Version := ⟨a, e, n⟩
   ({ version := v 0 1 4, content := [(k0, 7)] }, false)
 -- Contents stay sorted: configuration first.
 #guard setKey k0 1 (setKey s0 2 []) == [(k0, 1), (s0, 2)]
-#guard setKey ⟨false, 1⟩ 3 (setKey k0 1 []) == [(k0, 1), (⟨false, 1⟩, 3)]
+#guard setKey ⟨false, 1, false⟩ 3 (setKey k0 1 []) == [(k0, 1), (⟨false, 1, false⟩, 3)]
 
 -- A daemon's request: counted once however many elements it sets or removes, as a
 -- change of the configuration when that section changed; one that changes nothing (setting
 -- the values the elements have, removing what is not there) leaves the version.
-def s1 : Key := ⟨true, 1⟩
+def s1 : Key := ⟨true, 1, false⟩
 #guard applyPatch { version := v 0 1 4 } [(s0, some 1), (s1, some 2)] ==
   ({ version := v 0 1 5, content := [(s0, 1), (s1, 2)] }, false)
 #guard applyPatch { version := v 0 1 4, content := [(s0, 1), (s1, 2)] } [(s0, none), (s1, some 2)] ==
@@ -110,6 +110,16 @@ def pinger : Node := { plain with pingSeq := 3 }
   !(processCopy plain 1 initialCib).node.dirty
 -- A node that starts is to write the CIB it read to disk again.
 #guard (startFromDisk plain.disk).dirty
+-- The attributes of the element `cib` count like the status section, but stay on disk and in memory.
+def r0 : Key := ⟨true, 0, true⟩
+#guard setKey r0 3 (setKey s1 2 (setKey k0 1 [])) == [(k0, 1), (s1, 2), (r0, 3)] &&
+  setKey s1 2 (setKey r0 3 []) == [(s1, 2), (r0, 3)]
+#guard applyPatch { version := v 0 1 4 } [(r0, some 1)] ==
+  ({ version := v 0 1 5, content := [(r0, 1)] }, false)
+#guard (writeDisk { plain with cib.content := [(k0, 1), (s0, 2), (r0, 3)] }).disk.content ==
+  [(k0, 1), (r0, 3)]
+#guard (startFromDisk { version := v 0 2 3, content := [(k0, 1), (s0, 2), (r0, 3)] }).cib.content ==
+  [(k0, 1), (r0, 3)]
 -- Starting from disk drops the status section.
 #guard (startFromDisk { version := v 0 2 3, content := [(k0, 1), (s0, 2)] }).cib ==
   { version := v 0 2 3, content := [(k0, 1)] }

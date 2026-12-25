@@ -356,6 +356,16 @@ class Requests(unittest.TestCase):
         self.assertEqual(removed[:2], [{"key": y_b, "value": 5}, {"key": xy_c, "value": None}])
         self.assertCountEqual(removed[2:], [{"key": k, "value": None} for k in (x, x_a, y, y_b)])
 
+    def test_attributes_of_the_cib_itself(self) -> None:
+        """They stay on disk, but for dc-uuid, and count like the status section."""
+        ev = Events().nodes("node1").started("node1").forward("node1", "cib_modify", "crmd/9", 60)
+        ev.patch("node1", 61, "+  /cib:  @have-quorum=1, @dc-uuid=1, @num_updates=1",
+                 "+  /cib/configuration/crm_config:  @a=1", "+  /cib/status/node_state[@id='1']:  @a=1")
+        ev.done("node1", "cib_modify", "node1/crmd/9", "0.1.1", 61)
+        self.assertEqual([c["key"] for c in ev.trace()["requests"][0]["changes"]],
+                         [{"section": "cib", "id": 0}, {"section": "status", "id": 0},
+                          {"section": "configuration", "id": 0}, {"section": "status", "id": 1}])
+
     def test_forwarded_three_times(self) -> None:
         ev = self.two()
         for t in (100, 110, 120):

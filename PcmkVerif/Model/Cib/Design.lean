@@ -166,7 +166,9 @@ def designWritePending (p : Processed) : Prop :=
   p.writeAfter = true ↔ p.writeBefore = true ∨ (p.ok = true ∧
     (p.change = .config ∨ p.op = .replace ∨ p.op = .sync ∨ p.op = .commit))
 
-/-- The CIB on disk and in memory around a write or a start.
+/-- The CIB on disk and in memory around a write or a start (`sameRoot`: the attributes of the
+element `cib` itself are the same in both, but for the versions, those that record the last write and
+who made the last change, and `dc-uuid`, which a write keeps and a start removes).
 
 upstream: lib/cib/cib_file.c:cib_file_write_with_digest @ Pacemaker-2.1.11 -/
 structure Disk where
@@ -175,22 +177,27 @@ structure Disk where
   diskHasStatus : Bool
   memoryHasStatus : Bool
   sameConfig : Bool
+  sameRoot : Bool
   writePending : Bool
 
 /-- **What a write leaves on disk**: the configuration in memory at its version with `num_updates`
-0, and no status section.
+0, with the attributes of the element `cib` itself (`have-quorum`, say; `Disk.sameRoot` tells which
+are left out), and no status section.
 
 upstream: lib/cib/cib_file.c:cib_file_prepare_xml @ Pacemaker-2.1.11 -/
 def designWritten (d : Disk) : Prop :=
-  d.disk = { d.memory with numUpdates := 0 } ∧ d.diskHasStatus = false ∧ d.sameConfig = true
+  d.disk = { d.memory with numUpdates := 0 } ∧ d.diskHasStatus = false ∧ d.sameConfig = true ∧
+    d.sameRoot = true
 
-/-- **What a start reads**: the CIB on disk at its version, without anything in the status section,
-and a write of it is pending at once.
+/-- **What a start reads**: the CIB on disk at its version, with the attributes of the element `cib`
+itself (all but `dc-uuid`), without anything in the status section, and a write of it is pending at
+once. It says nothing of a CIB on disk that lacks its schema or a version, which the start adds.
 
 upstream: daemons/based/based_io.c:readCibXmlFile @ Pacemaker-2.1.11 (and
 daemons/based/pacemaker-based.c:startCib) -/
 def designStarted (d : Disk) : Prop :=
-  d.memory = d.disk ∧ d.memoryHasStatus = false ∧ d.sameConfig = true ∧ d.writePending = true
+  d.memory = d.disk ∧ d.memoryHasStatus = false ∧ d.sameConfig = true ∧
+    d.sameRoot = true ∧ d.writePending = true
 
 /-- What may bear on the best offer that a DC holds: a new round of the whole join, an offer to
 some nodes only (`do_dc_join_offer_one`: to one that asks and the DC, or to those not confirmed

@@ -177,7 +177,7 @@
     {
       "id": "cib/written",
       "lean": "PcmkVerif.Model.Cib.Design.designWritten",
-      "statement": "a write leaves the configuration on disk with num_updates 0 and no status section",
+      "statement": "a write leaves the configuration and the attributes of the element cib on disk, with num_updates 0 and no status section",
       "satisfied": {
         "theorems": [
           "PcmkVerif.Proofs.design_written"
@@ -194,13 +194,15 @@
       "limits": [
         "only while writes succeed and the CIB on disk is usable: after a failed write there are no more, and a start takes a backup of an unusable CIB; the model has neither",
         "the model writes in one step; Pacemaker writes the CIB that was in memory when the write began",
+        "the attributes of the element cib that record the versions, the last write and who made the last change are left out",
+        "dc-uuid is not covered: Pacemaker writes it and a start removes it, while the model has it off the disk already after a write",
         "the logs show only admin_epoch and epoch, and are judged against every version held since the last write"
       ]
     },
     {
       "id": "cib/started",
       "lean": "PcmkVerif.Model.Cib.Design.designStarted",
-      "statement": "a CIB manager starts with the CIB on its disk, without a status section, and writes it again",
+      "statement": "a CIB manager starts with the CIB on its disk, the attributes of the element cib included, without a status section, and writes it again",
       "satisfied": {
         "theorems": [
           "PcmkVerif.Proofs.design_started"
@@ -216,6 +218,8 @@
       },
       "limits": [
         "only while writes succeed and the CIB on disk is usable: after a failed write there are no more, and a start takes a backup of an unusable CIB; the model has neither",
+        "dc-uuid, which a start removes, counts as part of the status section",
+        "a CIB on disk without validate-with or a version, which a start adds, is not covered",
         "the logs show only the version of the first write"
       ]
     },

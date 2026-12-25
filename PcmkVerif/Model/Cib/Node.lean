@@ -22,9 +22,10 @@ exploration stay far below `INT_MAX` (finding F-0011 is outside this model).
 section, after every replacement of the whole CIB and every transaction that succeeds,
 whatever it changed (operations with `cib__op_attr_writes_through`), and when it starts
 (`startCib`), in a later step (`cib_writer`, a low-priority trigger): the write takes the CIB
-as it is then, with `num_updates` 0 and without the status section, so that a node started
-from disk holds the version `a.e.0`. The model takes the write in one step, where upstream a child process
-writes while the CIB manager goes on, and leaves out writes that fail.
+as it is then, with `num_updates` 0 and without the status section (but with the attributes of
+the element `cib` itself, `savedOf`), so that a node started from disk holds the version `a.e.0`.
+The model takes the write in one step, where upstream a child process writes while the CIB manager
+goes on, and leaves out writes that fail.
 -/
 
 namespace PcmkVerif.Model.Cib
@@ -225,7 +226,7 @@ def pingTimer (n : Node) : Out :=
 upstream: daemons/based/based_io.c:write_cib_contents @ Pacemaker-2.1.11 -/
 def writeDisk (n : Node) : Node :=
   { n with disk := { version := { n.cib.version with numUpdates := 0 },
-                     content := configOf n.cib.content },
+                     content := savedOf n.cib.content },
            dirty := false }
 
 /-- The CIB manager starts: it reads the CIB from disk without its status section (which the
@@ -234,7 +235,7 @@ cluster rebuilds), holds nothing else, and is to write that CIB to disk again.
 upstream: daemons/based/pacemaker-based.c:startCib @ Pacemaker-2.1.11 (with `readCibXmlFile`,
 which discards the status section, and `activateCibXml` with `to_disk`) -/
 def startFromDisk (disk : Cib) : Node :=
-  { cib := { disk with content := configOf disk.content }, disk, dirty := true }
+  { cib := { disk with content := savedOf disk.content }, disk, dirty := true }
 
 /-- Compare two versions as the DC compares generation tuples: the first of `admin_epoch`,
 `epoch`, `num_updates` that differs decides; negative when `a` is lower.

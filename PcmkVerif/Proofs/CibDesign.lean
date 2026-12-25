@@ -373,27 +373,42 @@ theorem design_writePending_copy (n : Node) (src : NodeId) (c : Cib) :
   split <;> simp [isFailure]
 
 /-- Whether a content has an element of the status section. -/
-def hasStatus (c : List (Key × Val)) : Bool := c.any (·.1.status)
+def hasStatus (c : List (Key × Val)) : Bool := c.any fun (k, _) => k.status && !k.root
+
+/-- The attributes of the element `cib` itself in a content. -/
+def rootOf (c : List (Key × Val)) : List (Key × Val) := c.filter fun (k, _) => k.status && k.root
 
 /-- A node's CIB in memory and on disk as the properties see them. -/
 def diskOf (n : Node) : Disk :=
   { memory := n.cib.version, disk := n.disk.version, diskHasStatus := hasStatus n.disk.content,
     memoryHasStatus := hasStatus n.cib.content,
-    sameConfig := configOf n.disk.content == configOf n.cib.content, writePending := n.dirty }
+    sameConfig := configOf n.disk.content == configOf n.cib.content,
+    sameRoot := rootOf n.disk.content == rootOf n.cib.content, writePending := n.dirty }
 
-theorem hasStatus_configOf (c : List (Key × Val)) : hasStatus (configOf c) = false := by
-  simp [hasStatus, configOf]
+theorem hasStatus_savedOf (c : List (Key × Val)) : hasStatus (savedOf c) = false := by
+  simp only [hasStatus, savedOf, List.any_filter, List.any_eq_false]
+  rintro ⟨k, _⟩ _
+  cases k.status <;> cases k.root <;> simp
 
-theorem configOf_configOf (c : List (Key × Val)) : configOf (configOf c) = configOf c := by
-  simp [configOf]
+theorem configOf_savedOf (c : List (Key × Val)) : configOf (savedOf c) = configOf c := by
+  simp only [configOf, savedOf, List.filter_filter]
+  congr 1
+  funext ⟨k, _⟩
+  cases k.status <;> cases k.root <;> simp
+
+theorem rootOf_savedOf (c : List (Key × Val)) : rootOf (savedOf c) = rootOf c := by
+  simp only [rootOf, savedOf, List.filter_filter]
+  congr 1
+  funext ⟨k, _⟩
+  cases k.status <;> cases k.root <;> simp
 
 /-- What a write leaves on disk. -/
 theorem design_written (n : Node) : designWritten (diskOf (writeDisk n)) := by
-  simp [designWritten, diskOf, writeDisk, hasStatus_configOf, configOf_configOf]
+  simp [designWritten, diskOf, writeDisk, hasStatus_savedOf, configOf_savedOf, rootOf_savedOf]
 
 /-- What a node starts with. -/
 theorem design_started (disk : Cib) : designStarted (diskOf (startFromDisk disk)) := by
-  simp [designStarted, diskOf, startFromDisk, hasStatus_configOf, configOf_configOf]
+  simp [designStarted, diskOf, startFromDisk, hasStatus_savedOf, configOf_savedOf, rootOf_savedOf]
 
 /-! ## The join -/
 
@@ -537,7 +552,7 @@ theorem design_finalized (s : State) (d : NodeId) (j : Join) (hj : (s.node d).jo
 /-! ## What the properties say can happen, the model does -/
 
 /-- A node with an element in the configuration, and an empty disk. -/
-def plainNode : Node := { cib := { version := ⟨0, 2, 0⟩, content := [(⟨false, 0⟩, 1)] },
+def plainNode : Node := { cib := { version := ⟨0, 2, 0⟩, content := [(⟨false, 0, false⟩, 1)] },
                           disk := initialCib }
 
 /-- A `modify` of a missing element can fail, a `delete` of one can succeed. -/
@@ -545,8 +560,8 @@ theorem can_missing :
     (∃ n src r, (seenRequest n src r).op = .modify ∧ (seenRequest n src r).ok = false) ∧
     (∃ n src r, (seenRequest n src r).op = .delete ∧ (seenRequest n src r).found = false ∧
       (seenRequest n src r).ok = true) :=
-  ⟨⟨plainNode, 0, .patch [] [(⟨true, 0⟩, 1)] true, by decide⟩,
-   ⟨plainNode, 0, .patch [] [(⟨true, 0⟩, 1)] false, by decide⟩⟩
+  ⟨⟨plainNode, 0, .patch [] [(⟨true, 0, false⟩, 1)] true, by decide⟩,
+   ⟨plainNode, 0, .patch [] [(⟨true, 0, false⟩, 1)] false, by decide⟩⟩
 
 /-- A replacement and a copy can be refused, and taken at an equal version with other contents. -/
 theorem can_replaced :
@@ -569,7 +584,7 @@ theorem can_writePending :
     (∃ n src r, (seenRequest n src r).op = .commit ∧ (seenRequest n src r).change = .other ∧
       (seenRequest n src r).writeBefore = false ∧ (seenRequest n src r).writeAfter = true) :=
   ⟨⟨plainNode, 0, .transaction [], by decide⟩,
-   ⟨plainNode, 0, .transaction [[(⟨true, 0⟩, some 1)]], by decide⟩⟩
+   ⟨plainNode, 0, .transaction [[(⟨true, 0, false⟩, some 1)]], by decide⟩⟩
 
 /-- The controller's state that a node of the model stands for, as far as the join goes: a node
 that waits for an election is in `election`, a DC whose join waits for offers in `integration`,
@@ -643,7 +658,7 @@ def integrating : State := follow apart [.merge [0] [1] (some false)]
 
 /-- Node 1 changed its CIB while apart, so node 0's join has its offer as the best. -/
 def integrated : State :=
-  follow apart [.modify 1 ⟨false, 0⟩ 1, .order 1, .deliver 1, .deliver 1, .deliver 1,
+  follow apart [.modify 1 ⟨false, 0, false⟩ 1, .order 1, .deliver 1, .deliver 1, .deliver 1,
     .merge [0] [1] (some false), .offer 0 1]
 
 /-- Node 0 asked node 1 for its CIB. -/
@@ -654,7 +669,7 @@ def offering : State :=
   follow (initial { exampleBounds with answers := true }) [.reoffer 0 1]
 
 /-- What node 1 does after it answered, before the DC accepts: its CIB changes. -/
-def changing : List Kind := [.modify 1 ⟨false, 0⟩ 1, .order 1, .deliver 1]
+def changing : List Kind := [.modify 1 ⟨false, 0, false⟩ 1, .order 1, .deliver 1]
 
 /-- **An offer may be older than the CIB** of the node that made it when the DC accepts it: node 1
 answers with the version it has (from `s₀` to `s₁`), then other steps follow (to `s`), and the DC

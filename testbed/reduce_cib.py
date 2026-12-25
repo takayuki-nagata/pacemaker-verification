@@ -85,8 +85,9 @@ differ in what matches, the trace is rejected.
 **Keys and values.** An attribute of an element, by the element's XPath as the patchset
 writes it (`/cib/status/node_state[@id='1']`, an element with an ID by it), is one key, and the
 element itself one more (attribute ""); a key is in the configuration section when its path is
-under `/cib/configuration` (upstream's `is_config_change`), else in the status section. The
-values are numbered in order of appearance, the same text the same number. A patchset line
+under `/cib/configuration` (upstream's `is_config_change`), in the section "cib" when it is an
+attribute of `/cib` that a CIB manager keeps when it starts (all but `dc-uuid`), else in the status
+section. The values are numbered in order of appearance, the same text the same number. A patchset line
 
     +  PATH:  @a=v, @b=w       sets attributes      -- PATH:  @a, @b     removes attributes
     ++ PATH:  <element .../>   creates an element under PATH, with its attributes and the
@@ -187,6 +188,8 @@ CHANGING = {"cib_erase", "cib_bump", "cib_apply_diff", "cib_upgrade"}
 # attributes of /cib that record versions and who made the last change
 VOLATILE = {"admin_epoch", "epoch", "num_updates", "cib-last-written", "update-origin",
             "update-client", "update-user"}
+# the attribute of /cib that a CIB manager drops when it starts, as it does the status section
+DC_UUID = "dc-uuid"
 # the daemons whose kill the model does not cover
 KILLED = {"pacemakerd", "pacemaker-based", "pacemaker-controld", "pacemaker-execd"}
 # rc of an update of an element that is missing (-ENXIO, "No such device or address")
@@ -402,12 +405,13 @@ class Keys:
     def __init__(self, known: set[tuple[str, str]]) -> None:
         self.known = sorted(known)
         self.ids: dict[tuple[str, str], dict[str, Any]] = {}
-        self.count = {"configuration": 0, "status": 0}
+        self.count = {"configuration": 0, "status": 0, "cib": 0}
         self.values: dict[str, int] = {}
 
     def key(self, path: str, attr: str) -> dict[str, Any]:
         if (path, attr) not in self.ids:
-            section = "configuration" if path.startswith("/cib/configuration") else "status"
+            section = ("configuration" if path.startswith("/cib/configuration") else
+                       "cib" if path == "/cib" and attr not in ("", DC_UUID) else "status")
             self.ids[(path, attr)] = {"section": section, "id": self.count[section]}
             self.count[section] += 1
         return self.ids[(path, attr)]

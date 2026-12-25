@@ -574,8 +574,9 @@ does nothing or fails; explorations do not use them) itself, in the order corosy
 and counts its own version; the DC's join collects the nodes' versions and has the node with
 the best one send its CIB to all (`sync_our_cib`); the primary requests digests and sends its
 CIB to a node whose digest differs; a node writes its CIB to disk in a later step and starts
-again from disk, without the status section. The content of a CIB is abstracted to a map from
-elements of the configuration and status sections to values. Which controller is the DC, and
+again from disk, without the status section but with the attributes of the element `cib` itself
+(`have-quorum`, say; all but `dc-uuid`). The content of a CIB is abstracted to a map from elements of the
+configuration and status sections, and those attributes, to values. Which controller is the DC, and
 when it runs a full join, is over-approximated (any node of a part without a DC, after a change
 of membership; when a part without a DC merges with one that has one, that DC may also carry on
 and offer the nodes that appeared a join; and a DC may start an election again, as when a

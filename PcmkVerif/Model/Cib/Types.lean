@@ -9,7 +9,8 @@ copy each of the CIB and keep them alike, and of the part of the controller
 (`pacemaker-controld`) that tells them which copy wins when nodes join (the join).
 
 **The content of a CIB** is abstracted to a map from keys to values: a key stands for an
-element of the configuration section or of the status section, a value for its contents.
+element of the configuration section or of the status section, or for an attribute of the element
+`cib` itself, a value for its contents.
 Two CIBs with the same version and the same map have the same digest, and two that differ in
 either have different digests (`calculate_xml_versioned_digest` covers the version
 attributes and the whole tree, and the model ignores the attributes it filters out, which
@@ -31,14 +32,20 @@ namespace PcmkVerif.Model.Cib
 upstream: none (the model's names of the nodes) -/
 abbrev NodeId := Nat
 
-/-- An element of the CIB: in the status section (`status`) or the configuration section,
-with a number to tell elements of one section apart.
+/-- An element of the CIB: in the configuration section, or outside it (`status`), with a number
+to tell elements of one section apart. Outside the configuration are the elements of the status
+section and, marked `root`, the attributes of the element `cib` itself (`have-quorum`, say): a
+change of either counts `num_updates` (`is_config_change`), but a write to disk and a start keep the
+attributes of `cib`, where they drop the status section (`savedOf`). The exception is `dc-uuid`,
+which a start removes (`readCibXmlFile`): it belongs with the status section here. No key of the
+configuration is marked `root`.
 
 upstream: include/crm/common/xml_names.h:PCMK_XE_CONFIGURATION @ Pacemaker-2.1.11
-(and `PCMK_XE_STATUS`, the two sections the model has elements in) -/
+(and `PCMK_XE_STATUS`, the two sections the model has elements in, and `PCMK_XE_CIB`) -/
 structure Key where
   status : Bool
   id : Nat
+  root : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The contents of an element, abstracted to a number.
@@ -46,11 +53,13 @@ structure Key where
 upstream: none (the model's abstraction of the contents of an element) -/
 abbrev Val := Nat
 
-/-- Whether key `a` sorts before key `b`: configuration before status, then by number.
+/-- Whether key `a` sorts before key `b`: configuration before status, status before the attributes
+of `cib`, then by number.
 
 upstream: none (canonical form of the model's maps) -/
 def Key.lt (a b : Key) : Bool :=
-  (!a.status && b.status) || (a.status == b.status && a.id < b.id)
+  (!a.status && b.status) || (a.status == b.status &&
+    ((!a.root && b.root) || (a.root == b.root && a.id < b.id)))
 
 /-- A CIB: its version and its content, a map from keys to values held as a list sorted by
 key without repeated keys (`setKey` keeps it so), so that equal maps are equal lists.
@@ -93,12 +102,21 @@ def applyChanges (content : List (Key × Val)) (changes : List (Key × Option Va
     | some v => setKey k v c
     | none => eraseKey k c) content
 
-/-- The configuration section of a content: its entries whose keys are not in the status
-section.
+/-- The configuration section of a content: its entries whose keys are not outside it.
 
 upstream: none (access to the model's maps) -/
 def configOf (content : List (Key × Val)) : List (Key × Val) :=
   content.filter (!·.1.status)
+
+/-- What a node starts with of a content that was written to disk: all but the status section, so the
+configuration section and the attributes of `cib` itself. (The write keeps `dc-uuid`, which counts
+as part of the status section here, and only the start removes it. The model drops it at the write,
+which makes no difference, as only a start reads the disk.)
+
+upstream: lib/cib/cib_file.c:cib_file_prepare_xml @ Pacemaker-2.1.11 (and
+daemons/based/based_io.c:readCibXmlFile) -/
+def savedOf (content : List (Key × Val)) : List (Key × Val) :=
+  content.filter fun (k, _) => !k.status || k.root
 
 /-- What a node's CIB manager is asked to do on behalf of a client, broadcast to every node:
 

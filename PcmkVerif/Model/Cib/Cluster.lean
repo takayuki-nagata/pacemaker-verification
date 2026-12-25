@@ -432,7 +432,8 @@ the status section.
 
 upstream: none (the model's elements) -/
 def keys (bounds : Bounds) : List Key :=
-  (List.range bounds.configKeys).map (⟨false, ·⟩) ++ (List.range bounds.statusKeys).map (⟨true, ·⟩)
+  (List.range bounds.configKeys).map (⟨false, ·, false⟩) ++
+    (List.range bounds.statusKeys).map (⟨true, ·, false⟩)
 
 /-- The value of the next client's request in `s`: its own number, or one of the bounds'.
 

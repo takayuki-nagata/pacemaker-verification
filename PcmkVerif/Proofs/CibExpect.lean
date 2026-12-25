@@ -136,8 +136,8 @@ theorem expect_epochAsked_moved :
     ∃ (n : Node) (subs : List (List (Key × Option Val))) (c : Cib),
       c ∈ movedTransactions n.cib subs ∧
       ¬ expectEpochAsked (processed n (.transaction subs) { node := { n with cib := c } }) :=
-  ⟨plainNode, [[(⟨true, 0⟩, some 1)]],
-    { version := ⟨0, 3, 0⟩, content := [(⟨false, 0⟩, 1), (⟨true, 0⟩, 1)] }, by decide,
+  ⟨plainNode, [[(⟨true, 0, false⟩, some 1)]],
+    { version := ⟨0, 3, 0⟩, content := [(⟨false, 0, false⟩, 1), (⟨true, 0, false⟩, 1)] }, by decide,
     fun h => absurd (h rfl (by decide)) (by decide)⟩
 
 /-! ## A copy -/
