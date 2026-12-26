@@ -11,7 +11,8 @@ validates the trace intact, then changed in one place: for every kind of observa
 `--places` of them removed, and, for the kinds of `ALTER`, up to as many altered (another node,
 value, delay, version, request, kind of message or change of the CIB; the values and delays are
 others that clients of the trace set for the same attribute, as one that nobody set would be
-refuted at once). The kinds of the driver's faults are named `drv:KIND`. The places depend only on the run's name, the
+refuted at once; for a message sent that shows it, another state of the sender's election). The
+kinds of the driver's faults are named `drv:KIND`. The places depend only on the run's name, the
 change and the kind; more places include those of fewer. FILE gets one JSON object a line for each
 validation:
 
@@ -135,12 +136,18 @@ def other_message(msg: str, _: Trace, __: Obs) -> str:
     return "confirm" if msg != "confirm" else "update"
 
 
+def other_state(election: str | None, _: Trace, __: Obs) -> str | None:
+    """Another state of the sender's election, if the trace shows one."""
+    return election and ("lost" if election != "lost" else "won")
+
+
 # for each model, the fields altered of each kind of observation, and how (not the DC of `set-dc`:
 # the model has no node log that another took over)
 ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
     "attrd": {
-        "set": [("new", other_value)],
-        "same": [("value", other_value)],
+        "set": [("new", other_value), ("peer", next_node)],
+        "same": [("value", other_value), ("peer", next_node)],
+        "kept": [("peer", next_node)],
         "delay": [("delay", other_delay)],
         "counted": [("peer", next_node)],
         "new-writer": [("peer", next_node)],
@@ -148,7 +155,7 @@ ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
         "peer": [("node", next_node)],
         "query": [("values", other_reply)],
         "gave-up": [("left", one_more)],
-        "sent": [("msg", other_message)],
+        "sent": [("msg", other_message), ("election", other_state)],
         "delivered": [("msg", other_message), ("peer", next_node)],
         "drv:daemon-crash": [("node", next_node)],
         "drv:crash": [("node", next_node)],

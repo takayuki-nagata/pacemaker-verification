@@ -11,10 +11,11 @@ one more sequence. Times are cut to milliseconds. The trace ends where the drive
 shutdown) is not modelled.
 
     kind of line (testbed/logcat.py)    observation
-    set, same, kept                     set, same, kept
+    set, same, kept                     set, same, kept, with the peer that the value came from
     cpg-send                            sent: to the node of its target, or to all, and the
         kind of message, the task its payload shows (MESSAGES; the payload is cut at 200
-        characters, but the task is on its first element)
+        characters, but the task is on its first element), with the state of the sender's
+        election if the payload reaches it (ELECTION_STATES; a vote has none)
     cpg-deliver                         delivered: from the sender's node, and the kind of the
         message, from the sender's line `cpg-send` of it (Messages)
     request, from a peer                processed (the tasks of TASKS), after the line
@@ -133,6 +134,10 @@ VOTE_RESULTS = {"Recorded": "recorded", "Peer is not part of our cluster": "fore
 # the kinds of messages between attribute managers (their payload's task)
 MESSAGES = {"update", "update-both", "update-delay", "sync-response", "confirm", "vote", "no-vote"}
 TASK = re.compile(r'\s(?:crm_)?task="([^"]*)"')
+# the state of the sender's election in a message (attrd_xml_add_writer writes the number of its
+# enum election_result): election_start, and election_error before the manager made its election
+ELECTION_STATE = re.compile(r'\sattr_writer="([^"]*)"')
+ELECTION_STATES = {"0": "none", "1": "in-progress", "2": "lost", "3": "won", "4": "none"}
 
 
 class UnsupportedError(Exception):
@@ -217,6 +222,17 @@ def message_kind(me: str, payload: str) -> str:
     if m[1] not in MESSAGES:
         raise UnsupportedError(f"{me}: a message of task {m[1]}")
     return m[1]
+
+
+def election_state(me: str, payload: str) -> str | None:
+    """The state of its election that node `me` gave in a message that it queued, or None when the
+    start of the payload does not reach it (or a vote, which has none)."""
+    m = ELECTION_STATE.search(payload.split(">", 1)[0])
+    if m is None:
+        return None
+    if m[1] not in ELECTION_STATES:
+        raise UnsupportedError(f"{me}: a message with the state {m[1]} of its election")
+    return ELECTION_STATES[m[1]]
 
 
 class Messages:
@@ -474,13 +490,13 @@ class Reducer:
         f, kind = line.fields, line.kind
         if kind == "set":
             return {"t": t, "kind": "set", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
-                    "old": value(f["old"]), "new": value(f["new"])}
+                    "old": value(f["old"]), "new": value(f["new"]), "peer": self.node(f["peer"])}
         if kind == "same":
             return {"t": t, "kind": "same", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
-                    "value": value(f["value"])}
+                    "value": value(f["value"]), "peer": self.node(f["peer"])}
         if kind == "kept":
             return {"t": t, "kind": "kept", "attr": self.attr(f["attr"]), "host": self.node(f["host"]),
-                    "mine": value(f["mine"]), "theirs": value(f["theirs"])}
+                    "mine": value(f["mine"]), "theirs": value(f["theirs"]), "peer": self.node(f["peer"])}
         if kind == "request":
             return self.request_line(me, f, t)
         if kind == "peer":
@@ -531,7 +547,8 @@ class Reducer:
             raise UnsupportedError(f"{me}: an update by regular expression")
         if kind == "cpg-send":
             to = None if f["target"] == "all" else self.node(f["target"])
-            return {"t": t, "kind": "sent", "to": to, "msg": message_kind(me, f["payload"])}
+            return {"t": t, "kind": "sent", "to": to, "msg": message_kind(me, f["payload"]),
+                    "election": election_state(me, f["payload"])}
         if kind == "cpg-deliver":
             return {"t": t, "kind": "delivered"}
         return None

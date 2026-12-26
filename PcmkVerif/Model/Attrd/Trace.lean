@@ -74,6 +74,11 @@ rather than accepted wrongly:
   accepted all the same;
 * the line of a client's request does not show the write delay it sets: the reducer takes it
   from the driver's command;
+* the line of a message queued shows only the start of its payload, and so not always the state of
+  the sender's election that the payload has: confirmations and sync responses do, updates of
+  clients hardly ever. A state that the trace does not show goes with any
+  (`Obs.vague`), and none is compared in a run of values in which an election starts, as the order
+  of the hash table decides which messages come before it (`hideElection`);
 * the line of a message's arrival does not show its kind: the reducer takes it from the
   sender's line of the message, by the sender's node, process and number for it. A node's
   attribute manager may have the same process ID after a reboot, so the line must be one
@@ -115,8 +120,8 @@ inductive ClientOp where
 /-- One observation, with values of type `V` (`Option Val` from the model, `Option String`
 from a trace) and the numbers of requests (the model's, or those the trace gives).
 
-* `set`, `same`, `kept`, `newWriter`, `otherWriter`, `lostWriter`, `lostVoter`, `electionStarted`,
-  `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `gaveUp`, `won`, `voteStarted`, `counted`,
+* `set`, `same`, `kept` (each with the peer whose message it was), `newWriter`, `otherWriter`,
+  `lostWriter`, `lostVoter`, `electionStarted`, `syncTo`, `protocolTo`, `delay`, `alert`, `timedOut`, `gaveUp`, `won`, `voteStarted`, `counted`,
   `waiting`, `electionTimedOut`, `presumed`: the notes (`Note`);
 * `processed`: the node processed a message with that task from a peer;
 * `peer`: a peer joined (`Node <peer> is now a peer`) or left (`is no longer a peer`);
@@ -127,16 +132,17 @@ from a trace) and the numbers of requests (the model's, or those the trace gives
   groups of a partition, each sorted, sorted by their first node);
 * `query`: a query's reply, of the values of `attr` (on `host` only, if given);
 * `sent`: the node queued a message of that kind for its process group, to one node or to all
-  (a note, `Note.sent`);
+  (a note, `Note.sent`), with the state of its election: `none` for a vote or a no-vote, and in a
+  trace also where the line, which shows only the start of the message, does not reach it;
 * `delivered`: a message of that kind from `src` (the node itself included) reached the node
   and passed the library's checks (`Verified ... CPG message <id> from ...`): the reducer
   learns its kind from the sender's line of it, by the sender's number for the message.
 
 upstream: none (the observations trace validation compares; the notes are traced) -/
 inductive Obs (V : Type) where
-  | set (attr : AttrId) (host : NodeId) (old new : V)
-  | same (attr : AttrId) (host : NodeId) (value : V)
-  | kept (attr : AttrId) (host : NodeId) (mine theirs : V)
+  | set (attr : AttrId) (host : NodeId) (old new : V) (peer : NodeId)
+  | same (attr : AttrId) (host : NodeId) (value : V) (peer : NodeId)
+  | kept (attr : AttrId) (host : NodeId) (mine theirs : V) (peer : NodeId)
   | processed (task : Task) (peer : NodeId)
   | peer (node : NodeId) (joined : Bool)
   | client (request : Nat) (attr : AttrId) (host : NodeId) (value : V)
@@ -165,7 +171,7 @@ inductive Obs (V : Type) where
   | partition (groups : List (List NodeId))
   | merge
   | query (attr : AttrId) (host : Option NodeId) (values : List (NodeId × V))
-  | sent (dest : Option NodeId) (kind : MsgKind)
+  | sent (dest : Option NodeId) (kind : MsgKind) (election : Option Election)
   | delivered (src : NodeId) (kind : MsgKind)
   deriving BEq, Hashable, Repr
 
@@ -243,9 +249,9 @@ def Msg.task : Msg → Option Task
 
 upstream: none (the observations of the notes) -/
 def Note.obs : Note → Option (Obs (Option Val))
-  | .set a h o n => some (.set a h o n)
-  | .same a h v => some (.same a h v)
-  | .kept a h m t => some (.kept a h m t)
+  | .set a h o n p => some (.set a h o n p)
+  | .same a h v p => some (.same a h v p)
+  | .kept a h m t p => some (.kept a h m t p)
   | .newWriter p => some (.newWriter p)
   | .otherWriter p => some (.otherWriter p)
   | .lostWriter p => some (.lostWriter p)
@@ -263,7 +269,7 @@ def Note.obs : Note → Option (Obs (Option Val))
   | .timedOut r => some (.timedOut r)
   | .gaveUp k => some (.gaveUp k)
   | .won => some .won
-  | .sent d k => some (.sent d k)
+  | .sent d k e => some (.sent d k e)
   | .broadcast _ => none
 
 /-- What a transition from `s` makes observable, with the sequence of each observation
@@ -284,7 +290,7 @@ def project (driver : Nat) (s : State) (e : Event) : List (Nat × Obs (Option Va
     let ns := notes n
     let body := match ns.getLast? with
       -- as in C, only a message other than a confirmation is confirmed, and to its sender
-      | some (_, .sent (some p) .confirm) => if p == src && m.task != some .confirm
+      | some (_, .sent (some p) .confirm _) => if p == src && m.task != some .confirm
           then ns.dropLast ++ processed ++ ns.getLast?.toList else ns ++ processed
       | _ => ns ++ processed
     (n, .delivered src m.kind) :: body
@@ -329,15 +335,16 @@ upstream: none (the monitor of trace validation) -/
 def Config.req (c : Config) (m r : Nat) : Bool := c.reqs.lookup r == some m
 
 /-- Match an observation of the model with one of the trace, learning what a client's
-request tells.
+request tells. The state of the sender's election is compared where both have one.
 
 upstream: none (the monitor of trace validation) -/
 def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Option Config
-  | .set a h o n, .set a' h' o' n' =>
-    if a == a' && h == h' && c.val o o' && c.val n n' then some c else none
-  | .same a h v, .same a' h' v' => if a == a' && h == h' && c.val v v' then some c else none
-  | .kept a h m t, .kept a' h' m' t' =>
-    if a == a' && h == h' && c.val m m' && c.val t t' then some c else none
+  | .set a h o n p, .set a' h' o' n' p' =>
+    if a == a' && h == h' && p == p' && c.val o o' && c.val n n' then some c else none
+  | .same a h v p, .same a' h' v' p' =>
+    if a == a' && h == h' && p == p' && c.val v v' then some c else none
+  | .kept a h m t p, .kept a' h' m' t' p' =>
+    if a == a' && h == h' && p == p' && c.val m m' && c.val t t' then some c else none
   | .client m a h v w d wr, .client r a' h' v' w' d' wr' =>
     if a == a' && h == h' && w == w' && d == d' && wr == wr' &&
         !(c.reqs.any fun (r₀, m₀) => r₀ == r || m₀ == m) then
@@ -363,7 +370,8 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .delay a d, .delay a' d' => if a == a' && d == d' then some c else none
   | .syncTo p, .syncTo p' | .protocolTo p, .protocolTo p' => if p == p' then some c else none
   | .partition g, .partition g' => if g == g' then some c else none
-  | .sent d k, .sent d' k' => if d == d' && k == k' then some c else none
+  | .sent d k e, .sent d' k' e' =>
+    if d == d' && k == k' && (e.isNone || e'.isNone || e == e') then some c else none
   | .delivered p k, .delivered p' k' => if p == p' && k == k' then some c else none
   | _, _ => none
 
@@ -396,20 +404,43 @@ def Obs.floats {V : Type} : Obs V → Bool
   | .set .. | .same .. | .kept .. | .delay .. | .electionStarted | .voteStarted _ | .sent .. => true
   | _ => false
 
-/-- Match `mine` with `theirs` as multisets.
+/-- Whether the trace leaves open what the observation would show in full: a message sent
+without the state of the sender's election.
+
+upstream: none (the monitor of trace validation) -/
+def Obs.vague {V : Type} : Obs V → Bool
+  | .sent _ _ none => true
+  | _ => false
+
+/-- A run of observations that float (`Obs.floats`), without the states of the election in the
+messages if an election starts in it: whether a message was sent before or after that depends on
+the order of a hash table, which the model does not follow (`Obs.floats`). This is looser than C: a
+message in such a run may also show a state that the sender had neither before nor after.
+
+upstream: none (the monitor of trace validation) -/
+def hideElection {V : Type} (run : List (Obs V)) : List (Obs V) :=
+  if run.any (· matches .electionStarted) then
+    run.map fun | .sent d k _ => .sent d k none | o => o
+  else run
+
+/-- Match `mine` with `theirs` as multisets. Each is matched with one of `theirs` that shows all it
+could, if there is one, before one that is vague (`Obs.vague`): that one could go with others of
+`mine` as well. (A safeguard: we know of no step of the model that sends messages in different
+states within one run, but for those where an election starts, whose states are hidden.)
 
 upstream: none (the monitor of trace validation) -/
 def Config.matchBag (c : Config) (mine : List (Obs (Option Val)))
     (theirs : List (Obs (Option String))) : Option Config := do
   let (c, rest) ← mine.foldlM (init := (c, theirs)) fun (c, rest) m => do
-    let i ← rest.findIdx? fun o => (c.unify m o).isSome
+    let fits o := (c.unify m o).isSome
+    let i ← (rest.findIdx? fun o => fits o && !o.vague).or (rest.findIdx? fits)
     let c ← c.unify m (← rest[i]?)
     pure (c, rest.eraseIdx i)
   if rest.isEmpty then some c else none
 
 /-- Match `mine` with `theirs`: each maximal run of observations that float
-(`Obs.floats`) as a multiset, against a run of the same length at the same place; the
-others in order. (`fuel` bounds the runs; the length of `mine` is enough.)
+(`Obs.floats`) as a multiset (`hideElection`), against a run of the same length at the same place;
+the others in order. (`fuel` bounds the runs; the length of `mine` is enough.)
 
 upstream: none (the monitor of trace validation) -/
 def Config.matchRuns (c : Config) :
@@ -420,7 +451,7 @@ def Config.matchRuns (c : Config) :
     let run := mine.takeWhile (·.floats)
     let run' := theirs.takeWhile (·.floats)
     if run.length != run'.length then none
-    let c ← c.matchBag run run'
+    let c ← c.matchBag (hideElection run) run'
     match mine.drop run.length, theirs.drop run.length with
     | [], [] => some c
     | m :: ms, o :: os => (← c.unify m o).matchRuns fuel ms os
@@ -480,10 +511,10 @@ upstream: daemons/attrd/attrd_corosync.c:attrd_peer_sync_response @ Pacemaker-2.
 def Obs.mayFollow {V : Type} (o : Obs V) (before shown : List (Obs V)) : Bool :=
   let needs (p : Obs V → Bool) := !before.any p || shown.any p
   let start : Obs V → Bool := (· matches .electionStarted)
-  let vote : Obs V → Bool := (· matches .sent _ .vote)
+  let vote : Obs V → Bool := (· matches .sent _ .vote _)
   let round : Obs V → Bool := (· matches .voteStarted _)
   -- The own values kept whose broadcast is still to come.
-  let owed := shown.countP (· matches .kept ..) - shown.countP (· matches .sent _ .update)
+  let owed := shown.countP (· matches .kept ..) - shown.countP (· matches .sent _ .update _)
   -- Whether nothing that comes together is unfinished, so that a next value may come: no broadcast,
   -- no election that started, and none that the message's writer starts.
   let ready := owed == 0 && (!shown.any start || shown.any round) &&
@@ -493,19 +524,22 @@ def Obs.mayFollow {V : Type} (o : Obs V) (before shown : List (Obs V)) : Bool :=
   | .set a .. | .same a .. | .kept a .. => value a
   | .delay .. => ready
   | .electionStarted => ready && needs fun x => (x matches .set .. | .delay ..)
-  | .sent _ .vote => needs start
+  | .sent _ .vote _ => needs start
   | .voteStarted _ => needs vote
-  | .sent _ .update => !before.any (· matches .kept ..) || 0 < owed
-  | .sent _ .syncResponse => shown.length == before.length
+  | .sent _ .update _ => !before.any (· matches .kept ..) || 0 < owed
+  | .sent _ .syncResponse _ => shown.length == before.length
   | _ => true
 
 /-- The observations of a run of the model that float (`Obs.floats`) which the trace shows as
 `theirs`, in that order, when the run was cut off after them: each another one of `run`, in an
-order in which a node may log them (`Obs.mayFollow`).
+order in which a node may log them (`Obs.mayFollow`). They come without the states of the
+election that the run may not show in the model's order (`hideElection`), whether or not the trace
+shows the election itself.
 
 upstream: none (the monitor of trace validation) -/
 def Config.cutRun (c : Config) (run : List (Obs (Option Val)))
     (theirs : List (Obs (Option String))) : Option (List (Obs (Option Val))) := do
+  let run := hideElection run
   let (_, shown) ← theirs.foldlM (init := (run.zipIdx, [])) fun (rest, shown) o => do
     let x ← rest.find? fun (m, i) =>
       (c.unify m o).isSome && m.mayFollow (run.take i) shown

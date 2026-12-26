@@ -15,9 +15,9 @@ def treq (m : Nat) : Nat := m + 100
 
 /-- An observation of the model as a trace would show it. -/
 def conv : Obs (Option Val) → Obs (Option String)
-  | .set a h o n => .set a h (o.map label) (n.map label)
-  | .same a h v => .same a h (v.map label)
-  | .kept a h m t => .kept a h (m.map label) (t.map label)
+  | .set a h o n p => .set a h (o.map label) (n.map label) p
+  | .same a h v p => .same a h (v.map label) p
+  | .kept a h m t p => .kept a h (m.map label) (t.map label) p
   | .processed t p => .processed t p
   | .peer p j => .peer p j
   | .client r a h v w d wr => .client (treq r) a h (v.map label) w d wr
@@ -45,7 +45,7 @@ def conv : Obs (Option Val) → Obs (Option String)
   | .partition g => .partition g
   | .merge => .merge
   | .query a h vs => .query a h (vs.map fun (h, v) => (h, v.map label))
-  | .sent d k => .sent d k
+  | .sent d k e => .sent d k e
   | .delivered p k => .delivered p k
 
 /-- Let corosync order every message sent (the outbox of the least node first).
@@ -122,7 +122,7 @@ def withSeq (tr : Trace) (j : Nat) (f : List Timed → List Timed) : Trace :=
 
 -- A value nobody set: the last `set` on node 1 says `v2`.
 #guard verdict (withSeq tr2 1 fun os => os.map fun o => match o.obs with
-  | .set 1 0 none (some "v1") => { o with obs := .set 1 0 none (some "v2") }
+  | .set 1 0 none (some "v1") p => { o with obs := .set 1 0 none (some "v2") p }
   | _ => o) == ("rejected", false)
 -- A delivery missing from the log: node 0 processed node 1's protocol update (step 11) but
 -- the line is gone.
@@ -133,7 +133,7 @@ def swapFirst (p : Timed → Timed → Bool) : List Timed → List Timed
   | a :: b :: rest => if p a b && a.t == b.t then b :: a :: rest else a :: swapFirst p (b :: rest)
   | os => os
 -- The order of a value and the request it came with: C logs "Processed" after "Setting".
-#guard (tr2.seqs.getD 1 []).any (fun o => o.obs matches .set 1 0 none (some _))
+#guard (tr2.seqs.getD 1 []).any (fun o => o.obs matches .set 1 0 none (some _) _)
 #guard verdict (withSeq tr2 1 (swapFirst fun a b =>
   (a.obs matches .set ..) && (b.obs matches .processed ..))) == ("rejected", false)
 -- Nor may a new writer be logged after the values of its sync response.
@@ -183,12 +183,29 @@ def slow (t₀ u₀ t₁ u₁ : Nat) : Trace :=
   == ("rejected", false)
 #guard verdict (withSeq tr2 0 fun os => os.filter (·.obs != .delivered 1 .update))
   == ("rejected", false)
-#guard (tr2.seqs.getD 1 []).any (·.obs == .sent none .update)
-#guard verdict (withSeq tr2 1 fun os => os.map fun o =>
-  if o.obs == .sent none .update then { o with obs := .sent (some 0) .update } else o)
+#guard (tr2.seqs.getD 1 []).any (·.obs matches .sent none .update _)
+#guard verdict (withSeq tr2 1 fun os => os.map fun o => match o.obs with
+  | .sent none .update e => { o with obs := .sent (some 0) .update e }
+  | _ => o) == ("rejected", false)
+#guard verdict (withSeq tr2 1 fun os => os.filter (!·.obs matches .sent none .update _))
   == ("rejected", false)
-#guard verdict (withSeq tr2 1 fun os => os.filter (·.obs != .sent none .update))
-  == ("rejected", false)
+
+/-- Change every observation of `tr2` that `f` gives another for; whether it changed any, and the
+verdict. -/
+def altered (f : Obs (Option String) → Option (Obs (Option String))) : Bool × String × Bool :=
+  let change (o : Timed) : Timed := { o with obs := (f o.obs).getD o.obs }
+  let tr := { tr2 with seqs := tr2.seqs.map (·.map change) }
+  (tr.seqs != tr2.seqs, verdict tr)
+-- Whose message brought a value is compared, for one that changed and one that did not.
+#guard altered (fun | .set 1 0 o n 1 => some (.set 1 0 o n 0) | _ => none) == (true, "rejected", false)
+#guard altered (fun | .same a h v p => some (.same a h v (1 - p)) | _ => none)
+  == (true, "rejected", false)
+-- So is the state of the sender's election, if the trace shows it.
+#guard [(MsgKind.update, Election.none), (.syncResponse, .won)].all fun (kind, e) =>
+  altered (fun | .sent d k (some e') => if k == kind && e' == e then some (.sent d k (some .inProgress))
+                                        else none | _ => none) == (true, "rejected", false)
+#guard altered (fun | .sent d k (some _) => some (.sent d k none) | _ => none)
+  == (true, "accepted", true)
 
 -- A message that asks for a confirmation is processed, then confirmed: `Processed` comes
 -- before the confirmation's queueing (attrd_peer_message), not after the handler's last note.
@@ -198,8 +215,8 @@ def confirming : State := (initial { nodes := 2 }).setNode 0
       (some .cluster) true false) false] }
 #guard ((gen { nodes := 2 } confirming (.deliver 0)).map fun (e, _) =>
     project 2 confirming e) ==
-  [[(0, .delivered 1 .update), (0, .set 1 1 none (some 7)), (0, .processed .update 1),
-    (0, .sent (some 1) .confirm)]]
+  [[(0, .delivered 1 .update), (0, .set 1 1 none (some 7) 1), (0, .processed .update 1),
+    (0, .sent (some 1) .confirm (some .won))]]
 -- A confirmation itself asks for none.
 #guard ((gen { nodes := 2 } (confirming.setNode 0 { confirming.node 0 with
     inbox := [.msg 1 (.confirm 3 false) true] }) (.deliver 0)).map fun (e, _) =>
@@ -305,7 +322,7 @@ def run5 : List (List (Nat × Obs (Option Val))) := follow b5 (initialDown b5)
    (· matches .update 0 1 0 (some 1) none), (· matches .deliver 0)])
 def tr5 : Trace := traceOf b5 run5
 
-#guard (tr5.seqs.getD 0 []).any fun o => o.obs == .same 1 0 (some "v1")
+#guard (tr5.seqs.getD 0 []).any fun o => o.obs == .same 1 0 (some "v1") 0
 #guard verdict tr5 == ("accepted", true)
 #guard verdict (withSeq tr5 0 fun os => os.map fun o => match o.obs with
   | .client 102 a h _ w d wr => { o with obs := .client 102 a h (some "V1") w d wr }
@@ -376,7 +393,7 @@ def tr7 : Trace := traceOf b7 run7
 
 #guard run7.length == 23
 #guard run7.getLast? == some [(0, .delivered 1 .noVote), (0, .counted 1 2 true .recorded),
-  (0, .won), (0, .syncTo none), (0, .sent none .syncResponse)]
+  (0, .won), (0, .syncTo none), (0, .sent none .syncResponse (some .won))]
 #guard verdict tr7 == ("accepted", true)
 /-- Change every observation of sequence `j` that `f` gives another for. -/
 def alter (j : Nat) (f : Obs (Option String) → Option (Obs (Option String))) : Trace :=
@@ -418,7 +435,7 @@ def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingSt
   | .rejected .. => ("rejected", false)
   | .inconclusive .. => ("inconclusive", false)
 -- The election's timeout makes it the winner; it cannot win without saying so.
-#guard timeoutVerdict [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse]
+#guard timeoutVerdict [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse (some .won)]
   == ("accepted", true)
 #guard timeoutVerdict [.won, .syncTo none] == ("rejected", false)
 #guard timeoutVerdict [.electionTimedOut, .syncTo none] == ("rejected", false)
@@ -428,11 +445,11 @@ def timeoutVerdict (os : List (Obs (Option String))) (start : State := waitingSt
 def leaving : State := waitingState.setNode 0
   { peers := [0, 1], protocolPeers := [0, 1], election := .inProgress, round := 2, voted := some [0],
     inbox := [.lost 1] }
-#guard timeoutVerdict [.peer 1 false, .lostVoter 1, .won, .syncTo none, .sent none .syncResponse]
+#guard timeoutVerdict [.peer 1 false, .lostVoter 1, .won, .syncTo none, .sent none .syncResponse (some .won)]
   leaving == ("accepted", true)
-#guard timeoutVerdict [.peer 1 false, .won, .syncTo none, .sent none .syncResponse] leaving
+#guard timeoutVerdict [.peer 1 false, .won, .syncTo none, .sent none .syncResponse (some .won)] leaving
   == ("rejected", false)
-#guard timeoutVerdict [.peer 1 false, .lostVoter 0, .won, .syncTo none, .sent none .syncResponse]
+#guard timeoutVerdict [.peer 1 false, .lostVoter 0, .won, .syncTo none, .sent none .syncResponse (some .won)]
   leaving == ("rejected", false)
 
 -- The writer left: the node starts an election, and the second time that it hears of the peer it
@@ -440,12 +457,12 @@ def leaving : State := waitingState.setNode 0
 def writerLeaving : State := waitingState.setNode 0
   { peers := [0, 1], protocolPeers := [0, 1], election := .lost, writer := some 1,
     inbox := [.lost 1] }
-#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote,
+#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote none,
   .voteStarted 1, .lostVoter 1] writerLeaving == ("accepted", true)
-#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote,
+#guard timeoutVerdict [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote none,
   .voteStarted 1, .won] writerLeaving == ("rejected", false)
 #guard timeoutVerdict [.peer 1 false, .lostVoter 1, .lostWriter 1, .electionStarted,
-  .sent none .vote, .voteStarted 1] writerLeaving == ("rejected", false)
+  .sent none .vote none, .voteStarted 1] writerLeaving == ("rejected", false)
 
 -- Another peer has yet to vote: the node says after each check how many votes it waits for.
 def oneOfTwoLeaving : State :=
@@ -469,15 +486,15 @@ def oneOfTwoVerdict (os : List (Obs (Option String))) : String × Bool :=
 -- The end of a write delay starts an election on a node that knows no writer.
 def dampened : State := waitingState.setNode 0
   { peers := [0, 1], attrs := [1], delays := [(1, 2)], timers := [1] }
-#guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] dampened
+#guard timeoutVerdict [.electionStarted, .sent none .vote none, .voteStarted 1] dampened
   == ("accepted", true)
 -- All it logs floats, so the monitor takes the lines in any order, and the search tries the step
 -- whichever comes first.
-#guard timeoutVerdict [.sent none .vote, .electionStarted, .voteStarted 1] dampened
+#guard timeoutVerdict [.sent none .vote none, .electionStarted, .voteStarted 1] dampened
   == ("accepted", true)
-#guard timeoutVerdict [.voteStarted 1, .sent none .vote, .electionStarted] dampened
+#guard timeoutVerdict [.voteStarted 1, .sent none .vote none, .electionStarted] dampened
   == ("accepted", true)
-#guard timeoutVerdict [.electionStarted, .sent none .vote, .voteStarted 1] waitingState
+#guard timeoutVerdict [.electionStarted, .sent none .vote none, .voteStarted 1] waitingState
   == ("rejected", false)
 
 /-- Node 0 waits for node 1's confirmation, and node 1, the writer, has left (finding F-0002). -/
@@ -491,10 +508,10 @@ def abandoned : State :=
 -- The step that crashes the manager shows what it logged before that, and nothing after: not
 -- the removal of the peer's values, nor a second round of the same.
 def lastLines : List (Obs (Option String)) :=
-  [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote, .voteStarted 1]
+  [.peer 1 false, .lostWriter 1, .electionStarted, .sent none .vote none, .voteStarted 1]
 #guard timeoutVerdict lastLines abandoned == ("accepted", true)
 #guard timeoutVerdict (lastLines.take 1) abandoned == ("rejected", false)
-#guard timeoutVerdict (lastLines ++ [.set 1 1 (some "v7") none]) abandoned == ("rejected", false)
+#guard timeoutVerdict (lastLines ++ [.set 1 1 (some "v7") none 1]) abandoned == ("rejected", false)
 
 /-- Node 0 waits for node 1's confirmation, which stays away. -/
 def unconfirmed : State :=
@@ -604,7 +621,7 @@ def tr10 : Trace := traceOf b10 run10
 def tr10cut : Trace := withSeq tr10 1 fun os => os.filter fun o => !(o.obs matches .sent ..)
 
 #guard (tr10.seqs.getD 1 []).map (fun o => (o.t, o.obs)) ==
-  [(90, .protocolTo (some 1)), (90, .sent (some 1) .update)]
+  [(90, .protocolTo (some 1)), (90, .sent (some 1) .update (some .none))]
 #guard (tr10.seqs.getD 2 []).map (fun o => (o.t, o.obs)) == [(100, .daemonCrash 1)]
 #guard verdict tr10 == ("accepted", true)
 -- The step is cut off by the kill.
@@ -654,10 +671,11 @@ def killed (s : State) (tr : Trace) : String :=
   | .rejected .. => "rejected"
   | .inconclusive .. => "inconclusive"
 def arrival : Obs (Option String) := .delivered 1 .syncResponse
-def first : Obs (Option String) := .set 1 1 none (some "v1")
-def second : Obs (Option String) := .set 2 1 none (some "v2")
-def own : List (Obs (Option String)) := [.kept 3 0 (some "v1") (some "v2"), .sent none .update]
-def unchanged : Obs (Option String) := .same 4 1 (some "v2")
+def first : Obs (Option String) := .set 1 1 none (some "v1") 1
+def second : Obs (Option String) := .set 2 1 none (some "v2") 1
+def own : List (Obs (Option String)) := [.kept 3 0 (some "v1") (some "v2") 1,
+  .sent none .update (some .none)]
+def unchanged : Obs (Option String) := .same 4 1 (some "v2") 1
 -- The whole step, its values in another order than the model's.
 #guard killed syncing (killedTrace ([arrival, unchanged, second] ++ own ++
   [first, .processed .syncResponse 1])) == "accepted"
@@ -668,8 +686,8 @@ def unchanged : Obs (Option String) := .same 4 1 (some "v2")
 -- Not after a value the step does not set, a line twice, another value than the message's, a
 -- message without what makes the node send it, what comes after the values without all of them, or
 -- other values when the broadcast of the node's own is missing.
-#guard [[arrival, .set 2 0 none (some "v2")], [arrival, second, second],
-  [arrival, .set 2 1 none (some "v1")], [arrival, .sent none .update],
+#guard [[arrival, .set 2 0 none (some "v2") 1], [arrival, second, second],
+  [arrival, .set 2 1 none (some "v1") 1], [arrival, .sent none .update none],
   [arrival, .electionStarted], [arrival, second, .processed .syncResponse 1],
   [arrival, own.head (by decide), first, second, unchanged]].all
     (fun os => killed syncing (killedTrace os) == "rejected")
@@ -691,7 +709,7 @@ def electing : State := syncing.setNode 0
     inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
       { attr := 2, host := 1, value := some 2 }, { attr := 4, host := 1, value := some 2 }] false)
         false] }
-def election : List (Obs (Option String)) := [.electionStarted, .sent none .vote, .voteStarted 1]
+def election : List (Obs (Option String)) := [.electionStarted, .sent none .vote none, .voteStarted 1]
 #guard killed electing (killedTrace ([arrival, unchanged, second] ++ election ++
   [first, .processed .syncResponse 1])) == "accepted"
 #guard ([1, 2, 3].map fun k => [arrival, second] ++ election.take k).all
@@ -699,18 +717,52 @@ def election : List (Obs (Option String)) := [.electionStarted, .sent none .vote
 #guard killed electing (killedTrace ([arrival, second] ++ election ++ [unchanged])) == "accepted"
 -- The election comes after a value that changed, with its start, its vote and its round together.
 #guard [[arrival, .electionStarted], [arrival, unchanged, .electionStarted],
-  [arrival, .electionStarted, second], [arrival, second, .sent none .vote],
+  [arrival, .electionStarted, second], [arrival, second, .sent none .vote none],
   [arrival, second, .voteStarted 1], [arrival, second, .electionStarted, .voteStarted 1],
   [arrival, second, .electionStarted, first, unchanged]].all (fun os => killed electing (killedTrace os) == "rejected")
 
 /-- The same as `syncing`, but node 0 is a writer too: it votes again before it takes the values. -/
 def won : State := syncing.setNode 0 { syncing.node 0 with election := .won, writer := some 0 }
-def again : List (Obs (Option String)) := [.otherWriter 1, .sent none .vote, .voteStarted 1]
+def again : List (Obs (Option String)) := [.otherWriter 1, .sent none .vote none, .voteStarted 1]
 #guard ([1, 2, 3].map (again.take ·) ++ [again ++ [second]]).all
   (fun os => killed won (killedTrace (arrival :: os)) == "accepted")
 #guard [[.otherWriter 1, second], [.otherWriter 1, .voteStarted 1],
   [.otherWriter 1, first, second, unchanged], again.take 2 ++ [second]].all
     (fun os => killed won (killedTrace (arrival :: os)) == "rejected")
+
+-- The peer is compared for a value of the node's own that it kept.
+#guard killed syncing (killedTrace [arrival, .kept 3 0 (some "v1") (some "v2") 0]) == "rejected"
+-- The broadcast of it carries the state of the election, also in a step cut off.
+#guard ([none, some .none, some .inProgress].map fun e => killed syncing (killedTrace
+  [arrival, .kept 3 0 (some "v1") (some "v2") 1, .sent none .update e])) ==
+  ["accepted", "accepted", "rejected"]
+
+/-- As `electing`, but node 0 also has a value of its own that differs: the broadcast of it carries
+the state before the election or after its start, by the order of the hash table. -/
+def electingOwn : State := electing.setNode 0
+  { electing.node 0 with
+    values := [⟨3, 0, { current := some 1, fromPeer := false }⟩],
+    inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
+      { attr := 3, host := 0, value := some 2 }] false) false] }
+def ownIn (e : Election) : List (Obs (Option String)) :=
+  [.kept 3 0 (some "v1") (some "v2") 1, .sent none .update (some e)]
+#guard killed electingOwn (killedTrace (arrival :: ownIn .none ++ first :: election ++
+  [.processed .syncResponse 1])) == "accepted"
+#guard killed electingOwn (killedTrace (arrival :: first :: election ++ ownIn .inProgress ++
+  [.processed .syncResponse 1])) == "accepted"
+-- Also when the step is cut off, before the election or after it.
+#guard killed electingOwn (killedTrace (arrival :: ownIn .none)) == "accepted"
+#guard killed electingOwn (killedTrace (arrival :: first :: election ++ ownIn .inProgress))
+  == "accepted"
+
+-- Where a run has messages of the same kind in several states, one that the trace shows in full is
+-- not taken for another, whichever comes first.
+def bag (mine : List Election) (theirs : List (Option Election)) : Bool :=
+  (tr2.start.2.matchBag (mine.map (.sent none .update <| some ·))
+    (theirs.map (.sent none .update ·))).isSome
+#guard bag [.lost, .won] [none, some .lost] && bag [.lost, .won] [none, some .won] &&
+  bag [.lost, .won] [some .won, none] && bag [.lost, .won] [none, none]
+#guard !bag [.lost, .won] [none, some .inProgress] && !bag [.lost, .won] [some .won, some .won]
 
 /-- Node 0 has two values of its own that differ from the writer's: it broadcasts each. -/
 def owning : State := syncing.setNode 0
@@ -719,9 +771,10 @@ def owning : State := syncing.setNode 0
                ⟨4, 0, { current := some 1, fromPeer := false }⟩],
     inbox := [.msg 1 (.syncResponse [{ attr := 3, host := 0, value := some 2 },
       { attr := 4, host := 0, value := some 2 }] true) false] }
-def own4 : Obs (Option String) := .kept 4 0 (some "v1") (some "v2")
-#guard killed owning (killedTrace (arrival :: own4 :: .sent none .update :: own)) == "accepted"
-#guard [[arrival, own4, .sent none .update, .sent none .update],
+def own4sent : Obs (Option String) := .sent none .update (some .none)
+def own4 : Obs (Option String) := .kept 4 0 (some "v1") (some "v2") 1
+#guard killed owning (killedTrace (arrival :: own4 :: own4sent :: own)) == "accepted"
+#guard [[arrival, own4, own4sent, own4sent],
   [arrival, own4] ++ own].all (fun os => killed owning (killedTrace os) == "rejected")
 
 /-- The response changes the write delay of attribute 4 with its value. -/
@@ -729,7 +782,7 @@ def delaying : State := syncing.setNode 0
   { syncing.node 0 with
     inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
       { attr := 4, host := 1, value := some 1, delay := 5 }] true) false] }
-def changed4 : List (Obs (Option String)) := [.delay 4 5, .set 4 1 (some "v2") (some "v1")]
+def changed4 : List (Obs (Option String)) := [.delay 4 5, .set 4 1 (some "v2") (some "v1") 1]
 #guard [[arrival, .delay 4 5], arrival :: changed4, arrival :: changed4 ++ [first]].all
   (fun os => killed delaying (killedTrace os) == "accepted")
 #guard [[arrival, changed4.getLast (by decide)], [arrival, changed4.getLast (by decide), first]].all
@@ -742,8 +795,8 @@ def unseen : State := electing.setNode 0
     writer := some 1, values := [⟨3, 0, { current := some 1, fromPeer := false }⟩],
     inbox := [.msg 1 (.syncResponse [{ attr := 1, host := 1, value := some 1 },
       { attr := 2, host := 1, value := some 2 }] true) false] }
-#guard killed unseen (killedTrace [arrival, second, first, .sent none .syncResponse]) == "accepted"
-#guard killed unseen (killedTrace [arrival, second, .sent none .syncResponse]) == "rejected"
+#guard killed unseen (killedTrace [arrival, second, first, .sent none .syncResponse (some .none)]) == "accepted"
+#guard killed unseen (killedTrace [arrival, second, .sent none .syncResponse (some .none)]) == "rejected"
 
 /-! ## The search's guide -/
 
@@ -784,12 +837,13 @@ def skipping : List Trace :=
 def guideChecks : List (GuideCheck State Kind Config) :=
   (skipping ++ [tr2, tr3, tr4, tr5, tr6, tr7, tr8, tr9, tr10, tr10cut, trSplit, trHang, trCrash, trTimeout,
     withSeq tr7 0 List.reverse]).map (guideOf ·) ++
-  [guideOf (timeoutTrace [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse])
+  [guideOf (timeoutTrace [.electionTimedOut, .won, .syncTo none, .sent none .syncResponse (some .won)])
       waitingState,
-    guideOf (timeoutTrace [.electionStarted, .sent none .vote, .voteStarted 1]) dampened,
-    guideOf (timeoutTrace [.sent none .vote, .electionStarted, .voteStarted 1]) dampened,
+    guideOf (timeoutTrace [.electionStarted, .sent none .vote none, .voteStarted 1]) dampened,
+    guideOf (timeoutTrace [.sent none .vote none, .electionStarted, .voteStarted 1]) dampened,
     guideOf (killedTrace [arrival, second]) syncing,
-    guideOf (killedTrace ([arrival, second] ++ election.take 2)) electing]
+    guideOf (killedTrace ([arrival, second] ++ election.take 2)) electing,
+    guideOf (killedTrace (arrival :: first :: election ++ ownIn .inProgress)) electingOwn]
 -- At every configuration that the search can reach, whether it leads to an acceptance or not, the
 -- guide names every kind of event that the monitor allows, and none that the replay refuses. And
 -- the check says something about every kind of event: each has a transition that the monitor

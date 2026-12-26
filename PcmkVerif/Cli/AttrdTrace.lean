@@ -20,7 +20,8 @@ Each observation is an object with its time `t` in milliseconds, optionally the 
 milliseconds after `t` within which it happened (for the driver's faults), optionally
 `stopped` (true for a `daemon-crash` that is the manager stopping by itself), and its `kind`:
 
-    set (attr, host, old, new)       same (attr, host, value)    kept (attr, host, mine, theirs)
+    set (attr, host, old, new, peer)    same (attr, host, value, peer)
+    kept (attr, host, mine, theirs, peer)
     processed (task, peer)           peer (node, joined)
     client (request, attr, host, value, wait, task, delay, writer)
     alert (request, wait)            timed-out (request)         gave-up (left)
@@ -32,12 +33,13 @@ milliseconds after `t` within which it happened (for the driver's faults), optio
     crash (node)    daemon-crash (node)    hang (node)    resume (node)
     partition (groups)    merge
     query (attr, host, values: [[host, value], ...])
-    sent (to, msg)    delivered (peer, msg)
+    sent (to, msg, election)    delivered (peer, msg)
 
 Values are strings or `null` (no value); `task` is one of `update`, `update-both`, `update-delay`,
 `sync-response` and `confirm`; `wait` is `no`, `local` or `cluster`; `writer` is a boolean,
 or `null` when nothing was broadcast; `result` is one of `recorded`, `foreign`, `ignored`,
-`pass` and `lost`; `msg` is a task or `vote` or `no-vote`; `peer` of `sync-to` and
+`pass` and `lost`; `msg` is a task or `vote` or `no-vote`; `election` is `none`, `in-progress`,
+`lost` or `won`, or `null` when the trace does not show it; `peer` of `sync-to` and
 `protocol-to`, `to` of `sent`, and `host` of `query`, are `null` for all.
 -/
 
@@ -87,18 +89,26 @@ def parseCount : String → Except String Count
   | "pass" => pure .pass | "lost" => pure .lost
   | r => throw s!"unknown result {r}"
 
+def electionName : Election → String
+  | .none => "none" | .inProgress => "in-progress" | .lost => "lost" | .won => "won"
+
+def parseElection : String → Except String Election
+  | "none" => pure .none | "in-progress" => pure .inProgress
+  | "lost" => pure .lost | "won" => pure .won
+  | e => throw s!"unknown state of an election {e}"
+
 def parseWait : String → Except String (Option SyncPoint)
   | "no" => pure none | "local" => pure (some .local) | "cluster" => pure (some .cluster)
   | w => throw s!"unknown wait {w}"
 
 /-- An observation as JSON, with values written by `val`. -/
 def obsJson {V : Type} (val : V → Json) : Obs V → Json
-  | .set a h o n => Json.mkObj [("kind", "set"), ("attr", toJson a), ("host", toJson h),
-      ("old", val o), ("new", val n)]
-  | .same a h v => Json.mkObj [("kind", "same"), ("attr", toJson a), ("host", toJson h),
-      ("value", val v)]
-  | .kept a h m t => Json.mkObj [("kind", "kept"), ("attr", toJson a), ("host", toJson h),
-      ("mine", val m), ("theirs", val t)]
+  | .set a h o n p => Json.mkObj [("kind", "set"), ("attr", toJson a), ("host", toJson h),
+      ("old", val o), ("new", val n), ("peer", toJson p)]
+  | .same a h v p => Json.mkObj [("kind", "same"), ("attr", toJson a), ("host", toJson h),
+      ("value", val v), ("peer", toJson p)]
+  | .kept a h m t p => Json.mkObj [("kind", "kept"), ("attr", toJson a), ("host", toJson h),
+      ("mine", val m), ("theirs", val t), ("peer", toJson p)]
   | .processed t p => Json.mkObj [("kind", "processed"), ("task", Json.str (taskName t)),
       ("peer", toJson p)]
   | .peer p j => Json.mkObj [("kind", "peer"), ("node", toJson p), ("joined", toJson j)]
@@ -133,7 +143,8 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .merge => Json.mkObj [("kind", "merge")]
   | .query a h vs => Json.mkObj [("kind", "query"), ("attr", toJson a), ("host", toJson h),
       ("values", Json.arr (vs.map fun (h, v) => Json.arr #[toJson h, val v]).toArray)]
-  | .sent d k => Json.mkObj [("kind", "sent"), ("to", toJson d), ("msg", Json.str (msgKindName k))]
+  | .sent d k e => Json.mkObj [("kind", "sent"), ("to", toJson d),
+      ("msg", Json.str (msgKindName k)), ("election", toJson (e.map electionName))]
   | .delivered p k => Json.mkObj [("kind", "delivered"), ("peer", toJson p),
       ("msg", Json.str (msgKindName k))]
 
@@ -150,9 +161,10 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
   let v (k : String) : Except String (Option String) := field j k
   let n (k : String) : Except String Nat := field j k
   match kind with
-    | "set" => return .set (← n "attr") (← n "host") (← v "old") (← v "new")
-    | "same" => return .same (← n "attr") (← n "host") (← v "value")
-    | "kept" => return .kept (← n "attr") (← n "host") (← v "mine") (← v "theirs")
+    | "set" => return .set (← n "attr") (← n "host") (← v "old") (← v "new") (← n "peer")
+    | "same" => return .same (← n "attr") (← n "host") (← v "value") (← n "peer")
+    | "kept" => return (.kept (← n "attr") (← n "host") (← v "mine") (← v "theirs")
+        (← n "peer"))
     | "processed" => return .processed (← parseTask (← field j "task")) (← n "peer")
     | "peer" => return .peer (← n "node") (← field j "joined")
     | "client" => return (.client (← n "request") (← n "attr") (← n "host") (← v "value")
@@ -185,7 +197,12 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
     | "resume" => return .resume (← n "node")
     | "partition" => return .partition (← field j "groups")
     | "merge" => return .merge
-    | "sent" => return .sent (← field j "to") (← parseMsgKind (← field j "msg"))
+    | "sent" =>
+      let election : Option String ← field j "election"
+      let msg ← parseMsgKind (← field j "msg")
+      if election.isSome && (msg matches .vote | .noVote) then
+        throw "sent: a vote carries no state of the election"
+      return .sent (← field j "to") msg (← election.mapM parseElection)
     | "delivered" => return .delivered (← n "peer") (← parseMsgKind (← field j "msg"))
     | "query" =>
       let vs : List Json ← field j "values"
@@ -211,10 +228,11 @@ def parseObs (j : Json) : Except String Timed := do
 
 /-- The nodes an observation names. -/
 def obsNodes {V : Type} : Obs V → List NodeId
-  | .set _ h _ _ | .same _ h _ | .kept _ h _ _ | .client _ _ h _ _ _ _ => [h]
+  | .set _ h _ _ p | .same _ h _ p | .kept _ h _ _ p => [h, p]
+  | .client _ _ h _ _ _ _ => [h]
   | .processed _ p | .newWriter p | .otherWriter p | .lostWriter p | .lostVoter p | .presumed p
   | .counted p _ _ _ | .delivered p _ => [p]
-  | .syncTo p | .protocolTo p | .sent p _ => p.toList
+  | .syncTo p | .protocolTo p | .sent p _ _ => p.toList
   | .peer n _ | .crash n | .daemonCrash n | .hang n | .resume n => [n]
   | .partition g => g.flatten
   | .query _ h vs => h.toList ++ vs.map (·.1)
@@ -223,13 +241,13 @@ def obsNodes {V : Type} : Obs V → List NodeId
 
 /-- The attribute an observation names. -/
 def obsAttr {V : Type} : Obs V → Option AttrId
-  | .set a _ _ _ | .same a _ _ | .kept a _ _ _ | .client _ a _ _ _ _ _ | .delay a _
+  | .set a _ _ _ _ | .same a _ _ _ | .kept a _ _ _ _ | .client _ a _ _ _ _ _ | .delay a _
   | .query a _ _ => some a
   | .processed _ _ | .peer _ _ | .alert _ _ | .timedOut _ | .gaveUp _ | .won | .newWriter _
   | .otherWriter _ | .lostWriter _ | .lostVoter _ | .electionStarted | .voteStarted _
   | .counted _ _ _ _ | .waiting _ _ | .electionTimedOut | .presumed _ | .syncTo _
   | .protocolTo _ | .crash _ | .daemonCrash _ | .hang _ | .resume _ | .partition _ | .merge
-  | .sent _ _ | .delivered _ _ => none
+  | .sent _ _ _ | .delivered _ _ => none
 
 /-- Read a trace and check what the model needs of it. -/
 def parseTrace (j : Json) : Except String Trace := do

@@ -52,6 +52,19 @@ sys.exit(1 if result == "replay-refused" else 0)
 
 
 class Changes(unittest.TestCase):
+    def test_who_sent_it_and_in_what_state(self) -> None:
+        sent = {"t": 0, "kind": "sent", "to": None, "msg": "update"}
+        states = [None, "none", "lost", "won"]
+        trace = {"nodes": 3, "sequences": [
+            [{"t": 0, "kind": k, "attr": 1, "value": None, "new": None, "peer": 2}
+             for k in ("set", "same", "kept")] + [{**sent, "election": e} for e in states], [], [], []]}
+        made = [w for w, _ in perturb.trials(trace, "run", "attrd", 9) if w["op"] == "alter"]
+        self.assertEqual(sorted((w["kind"], w["altered"]["peer"]) for w in made if w["field"] == "peer"),
+                         [("kept", 0), ("same", 0), ("set", 0)])
+        self.assertEqual(sorted((w["obs"]["election"], w["altered"]["election"]) for w in made
+                                if w["field"] == "election"),
+                         [("lost", "won"), ("none", "lost"), ("won", "lost")])
+
     def test_trials(self) -> None:
         before = copy.deepcopy(TRACE)
         made = list(perturb.trials(TRACE, "run", "attrd", 3))

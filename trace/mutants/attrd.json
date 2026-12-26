@@ -194,5 +194,16 @@
       "path": "daemons/attrd/attrd_corosync.c",
       "function": "update_attr_on_host"
     }
+  },
+  {
+    "id": "learned-writer-is-a-loss",
+    "file": "PcmkVerif/Model/Attrd/Node.lean",
+    "old": "      set { c with node.writer := some peer }\n      note (.newWriter peer)",
+    "new": "      set { c with\n        node.writer := some peer,\n        node.election := if c.node.election = Election.none then .lost else c.node.election }\n      note (.newWriter peer)",
+    "misreading": "a node that learns who the writer is, without having taken part in an election, counts as having lost one",
+    "upstream": {
+      "path": "daemons/attrd/attrd_elections.c",
+      "function": "attrd_check_for_new_writer"
+    }
   }
 ]

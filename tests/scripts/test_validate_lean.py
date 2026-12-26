@@ -32,15 +32,15 @@ def one_node(new: str = "5") -> dict[str, Any]:
     processes both, starting an election."""
     return {"nodes": 1, "attrs": 1, "protocol": "5", "sequences": [[
         {"t": 0, "kind": "protocol-to", "peer": 0},
-        {"t": 0, "kind": "sent", "to": 0, "msg": "update"},
+        {"t": 0, "kind": "sent", "to": 0, "msg": "update", "election": "none"},
         {"t": 1, "kind": "protocol-to", "peer": None},
-        {"t": 1, "kind": "sent", "to": None, "msg": "update"},
+        {"t": 1, "kind": "sent", "to": None, "msg": "update", "election": None},
         {"t": 2, "kind": "delivered", "peer": 0, "msg": "update"},
         {"t": 2, "kind": "processed", "task": "update", "peer": 0},
         {"t": 3, "kind": "delivered", "peer": 0, "msg": "update"},
-        {"t": 3, "kind": "set", "attr": 0, "host": 0, "old": None, "new": new},
+        {"t": 3, "kind": "set", "attr": 0, "host": 0, "old": None, "new": new, "peer": 0},
         {"t": 3, "kind": "election-started"},
-        {"t": 3, "kind": "sent", "to": None, "msg": "vote"},
+        {"t": 3, "kind": "sent", "to": None, "msg": "vote", "election": None},
         {"t": 3, "kind": "vote-started", "round": 1},
         {"t": 3, "kind": "processed", "task": "update", "peer": 0},
     ], []]}
@@ -121,8 +121,9 @@ class Validate(unittest.TestCase):
 
     def test_every_kind_is_read(self) -> None:
         kinds: list[dict[str, Any]] = [
-            {"kind": "same", "attr": 1, "host": 0, "value": "x"},
-            {"kind": "kept", "attr": 1, "host": 0, "mine": "x", "theirs": None},
+            {"kind": "same", "attr": 1, "host": 0, "value": "x", "peer": 1},
+            {"kind": "kept", "attr": 1, "host": 0, "mine": "x", "theirs": None, "peer": 1},
+            {"kind": "set", "attr": 1, "host": 0, "old": None, "new": "x", "peer": 1},
             {"kind": "peer", "node": 1, "joined": True},
             {"kind": "client", "request": 1, "attr": 1, "host": 0, "value": None, "wait": "cluster",
              "task": "update-delay", "delay": 2, "writer": None},
@@ -145,9 +146,10 @@ class Validate(unittest.TestCase):
             {"kind": "processed", "task": "confirm", "peer": 1},
             {"kind": "vote-started", "round": 1}, {"kind": "election-timed-out"},
             {"kind": "waiting", "missing": 1, "members": 2}, {"kind": "presumed", "peer": 1},
-            *({"kind": "sent", "to": to, "msg": m} for to, m in
-              [(None, "update"), (1, "update-both"), (1, "update-delay"), (None, "sync-response"),
-               (1, "confirm"), (None, "vote"), (1, "no-vote")]),
+            *({"kind": "sent", "to": to, "msg": m, "election": e} for to, m, e in
+              [(None, "update", "none"), (1, "update-both", "in-progress"), (1, "update-delay", "lost"),
+               (None, "sync-response", "won"), (1, "confirm", None), (None, "vote", None),
+               (1, "no-vote", None)]),
             {"kind": "delivered", "peer": 1, "msg": "no-vote"},
             *({"kind": "counted", "peer": 1, "round": 1, "no_vote": nv, "result": r}
               for nv, r in [(True, "recorded"), (True, "foreign"), (False, "ignored"),
@@ -171,9 +173,11 @@ class Validate(unittest.TestCase):
         client = {"kind": "client", "request": 1, **value, "wait": "no", "task": "update",
                   "delay": None, "writer": True}
         kinds: list[tuple[dict[str, Any], list[str]]] = [
-            ({"kind": "set", "attr": 1, "host": 1, "old": None, "new": "x"}, ["attr", "host"]),
-            ({"kind": "same", **value}, ["attr", "host"]),
-            ({"kind": "kept", "attr": 1, "host": 1, "mine": "x", "theirs": "y"}, ["attr", "host"]),
+            ({"kind": "set", "attr": 1, "host": 1, "old": None, "new": "x", "peer": 1},
+             ["attr", "host", "peer"]),
+            ({"kind": "same", **value, "peer": 1}, ["attr", "host", "peer"]),
+            ({"kind": "kept", "attr": 1, "host": 1, "mine": "x", "theirs": "y", "peer": 1},
+             ["attr", "host", "peer"]),
             (client, ["attr", "host"]),
             ({"kind": "delay", "attr": 1, "delay": 3}, ["attr"]),
             ({"kind": "query", "attr": 1, "host": 1, "values": []}, ["attr", "host"]),
@@ -181,7 +185,7 @@ class Validate(unittest.TestCase):
             ({"kind": "peer", "node": 1, "joined": True}, ["node"]),
             ({"kind": "counted", "peer": 1, "round": 1, "no_vote": True, "result": "recorded"},
              ["peer"]),
-            ({"kind": "sent", "to": 1, "msg": "update"}, ["to"]),
+            ({"kind": "sent", "to": 1, "msg": "update", "election": None}, ["to"]),
             ({"kind": "delivered", "peer": 1, "msg": "update"}, ["peer"]),
             *(({"kind": k, "peer": 1}, ["peer"]) for k in
               ("new-writer", "other-writer", "lost-writer", "lost-voter", "presumed", "sync-to",
@@ -224,8 +228,15 @@ class Validate(unittest.TestCase):
              "unknown kind bogus"),
             (dict(good, sequences=[[{"t": 0, "kind": "processed", "task": "x", "peer": 0}], []]),
              ["--model", "attrd"], "unknown task x"),
-            (dict(good, sequences=[[{"t": 0, "kind": "sent", "to": None, "msg": "x"}], []]),
+            (dict(good, sequences=[[{"t": 0, "kind": "sent", "to": None, "msg": "x", "election": None}],
+                                   []]),
              ["--model", "attrd"], "unknown kind of message x"),
+            (dict(good, sequences=[[{"t": 0, "kind": "sent", "to": None, "msg": "update",
+                                     "election": "x"}], []]),
+             ["--model", "attrd"], "unknown state of an election x"),
+            (dict(good, sequences=[[{"t": 0, "kind": "sent", "to": None, "msg": "vote",
+                                     "election": "won"}], []]),
+             ["--model", "attrd"], "a vote carries no state of the election"),
             (dict(good, sequences=[[{"t": 0, "kind": "client", "request": 1, "attr": 1, "host": 0,
                                      "value": "x", "wait": "no", "task": "update", "delay": 1,
                                      "writer": True}], []]),

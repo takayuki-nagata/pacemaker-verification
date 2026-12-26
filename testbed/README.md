@@ -516,10 +516,12 @@ shows in `attrd_cib.c`.
 `testbed/validate.py RUN_DIR...` checks that the model of the attribute manager
 (`PcmkVerif.Model.Attrd`, the default `--model attrd`) has each run's trace among its
 behaviours. `reduce_attrd.py` turns `events.jsonl` into the trace of what the attribute managers logged (`trace.json` in
-the run's directory): per node, in log order, the values it set or kept, the messages it
-queued for its process group and those it received (with their kind, which the sender's line
-of each shows), the requests it processed, its peers and its writer, its clients' updates and acknowledgements, the clients
-that gave up waiting, and its answers to queries; the driver's crashes, hangs and partitions,
+the run's directory): per node, in log order, the values it set or kept, with the peer
+whose message brought them, the messages it queued for its process group (with the state of its
+election, where the start of the payload that the line has shows it: in confirmations and sync
+responses, but hardly ever in updates of clients) and those it received (with their kind, which
+the sender's line of each shows), the requests it processed, its peers and its writer, its
+clients' updates and acknowledgements, the clients that gave up waiting, and its answers to queries; the driver's crashes, hangs and partitions,
 each with the span of time in which it took effect; when a manager stopped by itself; and, from
 corosync's log, when nodes merged again and when a loss was noticed. (A hang or a partition too
 short to be noticed is left out: for the model it only delays messages. So is every `delay`,

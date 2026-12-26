@@ -35,10 +35,10 @@ inductive Count where
 /-- What a handler logs that trace validation compares with Pacemaker's log: one item per
 log call that the model follows, with the model's values.
 
-* `set`: a value changed (`Setting <attr>[<host>]: <old> -> <new>`);
+* `set`: a value changed (`Setting <attr>[<host>]: <old> -> <new> | from <peer>`);
 * `same`: a value came again (`<attr>[<host>] from <peer> is unchanged`, at trace level);
 * `kept`: a sync response's other value for the node itself was not taken (`local value
-  ... takes priority over ...`);
+  ... takes priority over ... from <peer>`); these three with the peer whose message it was;
 * `newWriter`, `otherWriter`, `lostWriter`: `Recorded new attribute writer`, `Detected
   another attribute writer`, `Lost attribute writer`;
 * `lostVoter`: a peer that was not the writer left during an election (`Checking election status
@@ -58,7 +58,8 @@ log call that the model follows, with the model's values.
 * `won`: `Recorded local node as attribute writer`;
 * `sent`: a message was queued for the process group, to one node or to all (`Queueing CPG
   message <id> to <target>`, at trace level, with the start of the payload, which shows its
-  kind; lib/cluster/cpg.c:send_cpg_text);
+  kind; lib/cluster/cpg.c:send_cpg_text), with the state of the sender's election that every
+  message but a vote or a no-vote carries (`attr_writer`, attrd_xml_add_writer);
 * of the election (`lib/cluster/election.c`): `voteStarted`, a vote was sent (`Started
   election-attrd round ...`); `counted`, what came of a vote or a no-vote from a node
   (`Count`); `waiting`, how many of how many votes are missing (`still waiting on ... of
@@ -73,9 +74,9 @@ inductive Note where
   | waiting (missing members : Nat)
   | electionTimedOut
   | presumed (peer : NodeId)
-  | set (attr : AttrId) (host : NodeId) (old new : Option Val)
-  | same (attr : AttrId) (host : NodeId) (value : Option Val)
-  | kept (attr : AttrId) (host : NodeId) (mine theirs : Option Val)
+  | set (attr : AttrId) (host : NodeId) (old new : Option Val) (peer : NodeId)
+  | same (attr : AttrId) (host : NodeId) (value : Option Val) (peer : NodeId)
+  | kept (attr : AttrId) (host : NodeId) (mine theirs : Option Val) (peer : NodeId)
   | newWriter (peer : NodeId)
   | otherWriter (peer : NodeId)
   | lostWriter (peer : NodeId)
@@ -89,7 +90,7 @@ inductive Note where
   | timedOut (request : Nat)
   | gaveUp (left : Nat)
   | won
-  | sent (dest : Option NodeId) (kind : MsgKind)
+  | sent (dest : Option NodeId) (kind : MsgKind) (election : Option Election)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a node's handlers emit: messages (`dest = none` broadcasts, `some p` sends to `p`
@@ -154,12 +155,15 @@ upstream: none (the model's record of the log calls it follows) -/
 def note (n : Note) : M Unit :=
   modify fun c => if c.out.ub then c else { c with out.notes := c.out.notes ++ [n] }
 
-/-- Emit a message, logging that it was queued (`Note.sent`).
+/-- Emit a message, logging that it was queued (`Note.sent`), with the state of the node's
+election unless it is a vote or a no-vote, which the election sends itself
+(`lib/cluster/election.c`).
 
 upstream: daemons/attrd/attrd_messages.c:attrd_send_message @ Pacemaker-2.1.11 -/
 def send (dest : Option NodeId) (m : Msg) : M Unit := do
   modify fun c => { c with out.sends := c.out.sends ++ [(dest, m)] }
-  note (.sent dest m.kind)
+  let election := (← get).node.election
+  note (.sent dest m.kind (if m matches .vote _ | .noVote _ then none else some election))
 
 /-- Change the node's values.
 
@@ -333,27 +337,27 @@ def broadcastValue (attr : AttrId) (host : NodeId) (current : Option Val) : M Un
   send none (.update (.children [("attrd_add_value_xml", { attr, host, value := current, delay })])
     none none false (← electionWon))
 
-/-- Apply a value for one attribute and node from a peer. With `filter` (a sync response),
+/-- Apply a value for one attribute and node from `peer`. With `filter` (a sync response),
 a different value for this node itself is not taken: the node broadcasts its own instead. A
 change is written at once (`writeOrElectAttribute`), or, if the attribute has a write delay,
 when its timer, which each change starts anew, expires (`dampenExpired`).
 
 upstream: daemons/attrd/attrd_corosync.c:update_attr_on_host @ Pacemaker-2.1.11 -/
-def updateAttrOnHost (attr : AttrId) (value : Option Val) (host : NodeId) (filter : Bool) :
-    M Unit := do
+def updateAttrOnHost (peer : NodeId) (attr : AttrId) (value : Option Val) (host : NodeId)
+    (filter : Bool) : M Unit := do
   let c ← get
   let v := (findEntry c.node.values attr host).getD { current := none, fromPeer := false }
   modifyValues (setEntry attr host v)
   let changed := v.current != value
   if changed && filter && host = c.self then
-    note (.kept attr host v.current value)
+    note (.kept attr host v.current value peer)
     broadcastValue attr host v.current
   else if changed then
-    note (.set attr host v.current value)
+    note (.set attr host v.current value peer)
     modifyValues (setEntry attr host { v with current := value })
     if (← get).node.delayOf attr = 0 then writeOrElectAttribute
     else modify fun c => { c with node.timers := insertSorted attr c.node.timers }
-  else note (.same attr host value)
+  else note (.same attr host value peer)
   let v := (findEntry (← get).node.values attr host).getD v
   modifyValues (setEntry attr host { v with fromPeer := true })
 
@@ -394,7 +398,7 @@ value of `#attrd-protocol` also records the sending peer's protocol version.
 upstream: daemons/attrd/attrd_corosync.c:attrd_peer_update_one @ Pacemaker-2.1.11 -/
 def peerUpdateOne (peer : NodeId) (v : ValueXml) (both filter : Bool) : M Unit := do
   populateAttribute v.attr v.delay both
-  updateAttrOnHost v.attr v.value v.host filter
+  updateAttrOnHost peer v.attr v.value v.host filter
   recordProtocol peer v.attr v.value
 
 /-- Apply a value without a node from a peer to every node the node holds a value of the
@@ -406,7 +410,7 @@ def peerUpdateAll (peer : NodeId) (attr : AttrId) (value : Option Val) (filter :
     M Unit := do
   populateAttribute attr 0 false
   let hosts := ((← get).node.values.filter (·.attr = attr)).map (·.host)
-  for h in hosts do updateAttrOnHost attr value h filter
+  for h in hosts do updateAttrOnHost peer attr value h filter
   recordProtocol peer attr value
 
 /-- Apply an update from a peer: the request's own value, or the values of its children

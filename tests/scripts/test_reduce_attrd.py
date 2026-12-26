@@ -123,11 +123,11 @@ class Lines(unittest.TestCase):
         self.assertEqual(trace["attributes"], ["#attrd-protocol", "r-a1"])
         self.assertEqual(trace["node_names"], ["node1", "node2"])
         self.assertEqual(obs(trace, 0), [
-            {"kind": "set", "attr": 1, "host": 1, "old": None, "new": "v1"},
-            {"kind": "set", "attr": 1, "host": 1, "old": "v1", "new": None},
-            {"kind": "same", "attr": 1, "host": 0, "value": None},
-            {"kind": "same", "attr": 0, "host": 1, "value": "6"},
-            {"kind": "kept", "attr": 1, "host": 0, "mine": None, "theirs": "v1"},
+            {"kind": "set", "attr": 1, "host": 1, "old": None, "new": "v1", "peer": 1},
+            {"kind": "set", "attr": 1, "host": 1, "old": "v1", "new": None, "peer": 0},
+            {"kind": "same", "attr": 1, "host": 0, "value": None, "peer": 1},
+            {"kind": "same", "attr": 0, "host": 1, "value": "6", "peer": 1},
+            {"kind": "kept", "attr": 1, "host": 0, "mine": None, "theirs": "v1", "peer": 1},
             {"kind": "peer", "node": 1, "joined": True},
             {"kind": "peer", "node": 1, "joined": False},
             {"kind": "protocol-to", "peer": 1},
@@ -141,7 +141,7 @@ class Lines(unittest.TestCase):
             {"kind": "sync-to", "peer": 1},
             {"kind": "delay", "attr": 1, "delay": 5},
             {"kind": "delay", "attr": 1, "delay": 0},
-            {"kind": "kept", "attr": 1, "host": 0, "mine": "v2", "theirs": "v1"},
+            {"kind": "kept", "attr": 1, "host": 0, "mine": "v2", "theirs": "v1", "peer": 1},
         ])
         self.assertEqual([o["t"] for o in trace["sequences"][0]],
                          [100, 101, 102, 103, 104, *range(106, 108), *range(109, 119), 120, 121, 123])
@@ -150,6 +150,20 @@ class Lines(unittest.TestCase):
         self.assertEqual(got, want)
         self.assertEqual(obs(trace, 1), [])
         self.assertEqual(obs(trace, 2), [])
+
+    def test_the_state_of_the_election_in_a_message(self) -> None:
+        ev = Events().nodes("node1", "node2")
+        head = '<confirm t="attrd" task="confirm" call="1"'
+        payloads = [f'{head} attr_writer="{n}"/>' for n in range(5)]
+        # cut before it or within it, or on another element than the first
+        payloads += [head, f'{head} attr_writer="3', f'{head}><op attr_writer="3"/>']
+        for i, payload in enumerate(payloads):
+            ev.send("node1", i + 1, "node2", payload, i)
+        self.assertEqual([o["election"] for o in obs(reduce(ev.events), 0)],
+                         ["none", "in-progress", "lost", "won", "none", None, None, None])
+        ev.send("node1", 9, "node2", f'{head} attr_writer="5"/>', 9)
+        with self.assertRaisesRegex(UnsupportedError, "node1: a message with the state 5 of its election"):
+            reduce(ev.events)
 
     def test_messages(self) -> None:
         """Messages queued, received and processed: the kind of a message received is that of
@@ -169,9 +183,9 @@ class Lines(unittest.TestCase):
         for task in tasks:
             want += [{"kind": "delivered", "peer": 1, "msg": task},
                      {"kind": "processed", "task": task, "peer": 1}]
-        want += [{"kind": "sent", "to": None, "msg": "vote"},
+        want += [{"kind": "sent", "to": None, "msg": "vote", "election": None},
                  {"kind": "delivered", "peer": 0, "msg": "vote"},
-                 {"kind": "sent", "to": 1, "msg": "no-vote"}]
+                 {"kind": "sent", "to": 1, "msg": "no-vote", "election": None}]
         self.assertEqual(obs(trace, 0), want)
         self.assertEqual([o["t"] for o in trace["sequences"][0]], [1, 2, 11, 12, 21, 22, 31, 32, 41, 42, 60, 61, 70])
         self.assertEqual([o["to"] for o in obs(trace, 1)], [0, None, 0, None, 0])

@@ -348,7 +348,7 @@ what was logged but for the election's lines (with the vote's queueing). -/
 def updated (n : Node) (m : Msg) : List (AttrId × Nat) × List AttrId × Bool × List Note :=
   let (n, out) := runOn 0 n (peerMessage 1 m)
   (n.delays, n.timers, n.election == .inProgress, out.notes.filter fun
-    | .electionStarted | .voteStarted _ | .sent _ .vote => false | _ => true)
+    | .electionStarted | .voteStarted _ | .sent _ .vote _ => false | _ => true)
 def upd (b : Body) : Msg := .update b none none false false
 def val (v : Option Val) (delay : Nat := 0) : ValueXml :=
   { attr := 1, host := 1, value := v, delay }
@@ -359,23 +359,23 @@ def val (v : Option Val) (delay : Nat := 0) : ValueXml :=
 -- Of an attribute the node does not know, nothing.
 #guard updated ({ peers := [0] } : Node) (upd (.delay 1 1 3)) == ([], [], false, [])
 -- A changed value waits for the delay, if there is one; an unchanged one starts no timer.
-#guard updated (knows []) (upd (.single (val (some 7)))) == ([], [], true, [.set 1 1 none (some 7)])
+#guard updated (knows []) (upd (.single (val (some 7)))) == ([], [], true, [.set 1 1 none (some 7) 1])
 #guard updated (knows [(1, 2)]) (upd (.single (val (some 7)))) ==
-  ([(1, 2)], [1], false, [.set 1 1 none (some 7)])
-#guard updated (knows [(1, 2)]) (upd (.single (val none))) == ([(1, 2)], [], false, [.same 1 1 none])
+  ([(1, 2)], [1], false, [.set 1 1 none (some 7) 1])
+#guard updated (knows [(1, 2)]) (upd (.single (val none))) == ([(1, 2)], [], false, [.same 1 1 none 1])
 -- The delay of a plain update counts only when it creates the attribute, which logs nothing.
 #guard updated (knows [(1, 2)]) (upd (.single (val (some 7) 5))) ==
-  ([(1, 2)], [1], false, [.set 1 1 none (some 7)])
+  ([(1, 2)], [1], false, [.set 1 1 none (some 7) 1])
 #guard updated ({ peers := [0] } : Node) (upd (.single (val (some 7) 5))) ==
-  ([(1, 5)], [1], false, [.set 1 1 none (some 7)])
+  ([(1, 5)], [1], false, [.set 1 1 none (some 7) 1])
 #guard updated ({ peers := [0] } : Node) (upd (.both (val (some 7) 5))) ==
-  ([(1, 5)], [1], false, [.set 1 1 none (some 7)])
+  ([(1, 5)], [1], false, [.set 1 1 none (some 7) 1])
 -- With update-both, the delay changes before the value.
 #guard updated (knows [(1, 2)]) (upd (.both (val (some 7) 5))) ==
-  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7)])
+  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7) 1])
 -- So it does with each value of a sync response, which carries the sender's delays.
 #guard updated (knows [(1, 2)]) (.syncResponse [val (some 7) 5] false) ==
-  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7)])
+  ([(1, 5)], [1], true, [.delay 1 5, .set 1 1 none (some 7) 1])
 def held : Entry := { attr := 1, host := 0, value := { current := some 7, fromPeer := true } }
 #guard (runOn 0 { (knows [(1, 2)]) with values := [held] } (peerSync none)).2.sends ==
   [(none, .syncResponse [{ attr := 1, host := 0, value := some 7, delay := 2 }] false)]
