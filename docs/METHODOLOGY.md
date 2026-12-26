@@ -200,7 +200,9 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   that restarted within about 2 seconds (3), or the second of two crashes of one node with no start of its manager
   between them (1): nothing else in the trace depends on these. So where nodes restart, a changed trace
   mostly ends without a verdict, not with a rejection, and a run without a verdict has to be triaged
-  by hand.
+  by hand. At commit `be8ba99` the same 500 changes got the same verdicts. The line of a node that
+  checks its election because a voter left (`lostVoter`), new since then, was dropped in 6 places:
+  3 were rejected (`attrd-wait-cluster-merge`) and 3 reached the limit (`attrd-faults`).
 - `testbed/mutate.py` asks the same of a wrong model: would its error have been noticed? It puts one
   error at a time into the model, chosen by hand as misreadings of a C function or of what corosync
   does (`trace/mutants/attrd.json`), and validates saved runs again, with four times the
@@ -231,6 +233,9 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   share says nothing about errors that nobody thought of. A rejection may also have come from
   the search, which leaves out what cannot help in the unchanged model. Like the trial above,
   this is no campaign.
+  At commit `be8ba99`, on the same six runs, `remove-voter-no-check` is rejected with one, reaches
+  the limit with one and is accepted with four; the other 16 got the result that they had, and
+  `remove-voter-logs-only`, added since then, is accepted with all six.
 - What the accepted runs exercised of the model is counted, in the campaigns that have
   `result.transitions`: how often their witnesses took each kind of transition
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
@@ -831,16 +836,31 @@ The two without a verdict:
 So of the runs of this scenario that the validator had not seen, it took 5 of 10 before these changes
 and 8 of 10 after them. The numbers are small, and the claim above stays that of the 25 runs listed.
 
-These ten runs and those of `cib-partitions` and `cib-merge-sync-stop` were validated again at commit
-`b838074`, which counts the transitions that a witness takes (campaigns `C-0116` to `C-0118`), with the same result
-for every run (seed 5926 also without a verdict at 300,000 configurations). The 23 accepted runs took 16 of
-the model's 19 kinds of transitions. `modify` and `replace` stand for the clients of an exploration, and
-no trace has them. No witness took `demote`, a controller telling its CIB manager that it is no longer
-the DC. It did happen: the logs show it (`We are now in R/O mode`) 20 times, in all 15 runs of
-`cib-partitions` and `cib-merge-sync-stop`. But the reducer left that line out then, and the witnesses
-explain the runs without it, so these campaigns do not test what the model says of it. Nor did the reducer then read the line of
-a DC whose sync failed.
+These ten runs and those of `cib-partitions` and `cib-merge-sync-stop` were validated again at
+commit `b838074`, which counts the transitions that a witness takes (campaigns `C-0116` to
+`C-0118`), with the same result for every run (seed 5926 also without a verdict at 300,000
+configurations). The 23 accepted runs took 16 of the model's 19 kinds of transitions. `modify`
+and `replace` stand for the clients of an exploration, and no trace has them. No witness took
+`demote`, a controller telling its CIB manager that it is no longer the DC. It did happen: the
+logs show it (`We are now in R/O mode`) 20 times, in all 15 runs of `cib-partitions` and
+`cib-merge-sync-stop`. But the reducer left that line out then, and the witnesses explain the
+runs without it, so these campaigns do not test what the model says of it. Nor did the reducer
+then read the line of a DC whose sync failed.
 <!-- inv {"C-0116": {"params.runs": 5, "result.accepted": 5, "result.transitions.demote.steps": 0}, "C-0117": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0, "result.transitions.demote.steps": 0}, "C-0118": {"params.runs": 10, "result.accepted": 10, "result.transitions.demote.steps": 0}} -->
+
+These 25 runs (those of `C-0116` to `C-0118`) were validated once more at commit `be8ba99`, with
+the contents of the CIBs compared, and with the lines of a primary that steps down and of a DC
+whose sync failed (campaigns `C-0126` to `C-0128`). Every run got the same result: 23 accepted,
+seed 5926 without a verdict at 300,000 configurations, seed 5927 unsupported. In the accepted
+runs the nodes logged changes with 40,780 of the 56,405 updates that they processed and with 55
+of the 449 copies that they took; with the others they logged no change that is compared (the
+order of elements is not). The witnesses now take `demote` in the 15 runs of `cib-partitions`
+and `cib-merge-sync-stop`, 20 times, once for each line, and so 17 of the 19 kinds. A failed
+sync shows in 4 of the runs of `cib-faults` (seeds 5921, 5922, 5924 and 5925). The new
+observations were written with some of these runs, so this says nothing about runs that the
+validator had not seen. They found one error of the model, corrected in `861274a`: a node that
+restarted lost the attributes of the element `cib`, such as `have-quorum`, which its disk keeps.
+<!-- inv {"C-0126": {"params.runs": 5, "result.accepted": 5, "result.transitions.demote.steps": 10}, "C-0127": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0, "result.transitions.demote.steps": 0}, "C-0128": {"params.runs": 10, "result.accepted": 10, "result.transitions.demote.steps": 10}} -->
 
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's
 CIB while its peers reject it, as F-0010 describes: this happened in every run of
@@ -876,6 +896,12 @@ taking over as DC once more (3), one election fewer; and the DC's acceptance of 
 in the first join (1), which the model takes for a node whose controller started later. So the
 validation of the CIB managers rarely refutes a changed trace within such limits.
 
+Comparing the contents did not change that. At commit `be8ba99` the same 94 changes got the same
+verdicts, and of 8 of new kinds none was rejected: the 7 that alter a value among the changes
+that a node logged reached the limit, and the trace of seed 650 without the line of a primary that
+steps down was accepted: the node then stays the primary in the model, and nothing else in the
+trace contradicts that.
+
 Errors put into the model (`testbed/mutate.py`, also described above) were rarely noticed either. At
 commit `3c4dbf7`, 14 errors (`trace/mutants/cib.json`) were tried on the runs of
 `cib-merge-sync-stop` with seed 650, `cib-partitions` with seed 5810 and `cib-faults` with seed
@@ -895,13 +921,23 @@ reached the limit:
 - `refused-sync-goes-on` was accepted with every run. With it, the witnesses for the four seeds with
   a refused copy let the DC start its election again once (`reelect`), which the unchanged model's
   do not: trace validation allows that at any time, up to a number of times (`Bounds.reelections`),
-  and it has the effect that the error leaves out. So the validation cannot tell whether the model
-  has this step right.
+  and it has the effect that the error leaves out. So the validation of that commit could not tell
+  whether the model has this step right.
 
-The three errors that the model once had (`f1eb045`, `9bb98ed`, `d1ecc47`) are among those without a
-verdict. A missing verdict is thus the usual sign of an error in this model, not a rejection, and is
-to be triaged as one; an acceptance of a run tells something only about the steps that the run
-needs.
+At commit `be8ba99`, where the validation also reads the line of a DC whose sync failed, the four
+seeds with a refused copy no longer accept `refused-sync-goes-on`: all four reach the limit (at most
+200,000 configurations). That is no rejection either, and the three runs without such a copy still
+accept it. On those three runs, the other 13 errors came out as before, counted as above. Two
+errors were added since then. `start-drops-cib-attributes`, which the model had until `861274a`,
+reached the limit with five of the seven runs and was accepted with the other two (seeds 650 and
+5810). `copy-leaves-status`, a copy that does not replace the status section, was tried on the
+first three only: it reached the limit with two, and had no answer within 1,200 seconds with the
+third (seed 5810). None of the runs rejected either of them.
+
+The four errors that the model once had (corrected in `f1eb045`, `9bb98ed`, `d1ecc47` and
+`861274a`) are among those without a verdict. A missing verdict is thus the usual sign of an
+error in this model, not a rejection, and is to be triaged as one; an acceptance of a run tells
+something only about the steps that the run needs.
 
 Suspected bug of Pacemaker (`findings/F-0011.md`): the documentation gives the version
 fields the range of a 32-bit nonnegative integer, but does not say what happens when a
@@ -1110,6 +1146,11 @@ seconds), `election-timeout` (an election that ends after 120 seconds), `dampen`
 ends on a node which knows no writer) or `resume` (a hung node that goes on without a restart): what
 the model says of these four is not tested by any of these runs.
 <!-- inv {"C-0109": {"result.accepted": 5}, "C-0110": {"result.accepted": 5}, "C-0111": {"result.accepted": 5}, "C-0112": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0113": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0114": {"result.accepted": 10}, "C-0115": {"result.accepted": 10}} -->
+
+They were validated once more at commit `be8ba99`, where the model also has the line of a node
+that checks its election because a voter left (campaigns `C-0119` to `C-0125`): all 45 were
+accepted again, with the same 15 kinds of transitions.
+<!-- inv {"C-0119": {"result.accepted": 5}, "C-0120": {"result.accepted": 5}, "C-0121": {"result.accepted": 5}, "C-0122": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0123": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0124": {"result.accepted": 10}, "C-0125": {"result.accepted": 10}} -->
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 
