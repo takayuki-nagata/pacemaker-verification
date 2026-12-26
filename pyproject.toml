@@ -114,4 +114,9 @@ pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_wrong_site_is_found",
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_call_that_does_not_log_is_refused",
     "--deselect", "tests/scripts/test_logcat.py::Catalog::test_a_shared_file_name_is_refused",
+    "--deselect", "tests/scripts/test_logcat.py::Unread::test_every_call_is_accounted_for",
+    "--deselect", "tests/scripts/test_logcat.py::Unread::test_a_wrong_list_is_found",
+    "--deselect", "tests/scripts/test_logcat.py::Unread::test_a_missing_file_is_found",
+    # mutmut's copies of the reducers have the strings of their mutants
+    "--deselect", "tests/scripts/test_logcat.py::Unread::test_kinds_that_no_reducer_reads",
 ]

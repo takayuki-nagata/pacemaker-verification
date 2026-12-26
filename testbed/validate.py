@@ -17,17 +17,18 @@ the daemons of the model (`--model`, the attribute managers by default: testbed/
      "result": "accepted" | "rejected" | "inconclusive" | "unsupported" | "replay-refused",
      "observations": n, "consumed": n, "configs": n, "reason": ...}
 
-and, for an accepted run, `transitions`, how many transitions of each kind of the model its
-witness takes, 0 included. `reason` is for an unsupported run: why the reducer does not take it. The
-whole answer of pcmk-model is in `validate.out.json`, `cib-validate.out.json`. `replay-refused` is a bug of the
-validator: its search found a witness that the replay refused; the answer is kept to look into
-it, and the other runs are still validated. The files of the two models
-are named apart so that a run validated against both keeps both; a validation that ends with
-no verdict or with a run the reducer does not take keeps nothing of an earlier one but what it
-wrote. It prints one
-line per run. Exit status: 0 when every run was accepted, 1 when some run was rejected (and
-every run has a verdict), 2 when some run was inconclusive, unsupported or replay-refused, or
-on a usage or setup error.
+and, for an accepted run, `transitions`, how many transitions of each kind of the model its witness
+takes, 0 included. `reason` is for an unsupported run: why the reducer does not take it.
+`unlisted`, if there, counts the log lines by call (`file.c:line`) that neither the reducers'
+catalog nor the list of calls they do not read accounts for (testbed/unread.py); it says nothing
+about the verdict. The whole answer of pcmk-model is in `validate.out.json`,
+`cib-validate.out.json`. `replay-refused` is a bug of the validator: its search found a witness
+that the replay refused; the answer is kept to look into it, and the other runs are still
+validated. The files of the two models are named apart so that a run validated against both keeps
+both; a validation that ends with no verdict or with a run the reducer does not take keeps nothing
+of an earlier one but what it wrote. It prints one line per run. Exit status: 0 when every run was
+accepted, 1 when some run was rejected (and every run has a verdict), 2 when some run was
+inconclusive, unsupported or replay-refused, or on a usage or setup error.
 
 `--campaign FILE` writes the validation as a `trace` campaign record (coverage/README.md)
 without an id, for `scripts/inventory add-campaign`, crediting the given targets of the area.
@@ -54,7 +55,7 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from difftest.run import campaign_commit  # noqa: E402
-from testbed import reduce_attrd, reduce_cib, workload  # noqa: E402
+from testbed import reduce_attrd, reduce_cib, unread, workload  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,8 +83,9 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
     trace_file, out_file, verdict_file = (run_dir / f for f in files(model))
     for f in (trace_file, out_file, verdict_file):
         f.unlink(missing_ok=True)
+    events = read_jsonl(run_dir / "events.jsonl")
     try:
-        trace = reduce(read_jsonl(run_dir / "events.jsonl"))
+        trace = reduce(events)
     except unsupported as e:
         verdict: dict[str, Any] = {"model": model, "result": "unsupported", "reason": str(e)}
     else:
@@ -103,6 +105,8 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
                                                           "configs")}}
         if out["result"] == "accepted":
             verdict["transitions"] = out["transitions"]
+    if unlisted := unread.unlisted(events):
+        verdict["unlisted"] = unlisted
     verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
     return verdict
 
@@ -220,6 +224,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"validate: {e}", file=sys.stderr)
             return 2
         print(f"{run_dir.name}: {verdict['result']} ({detail(verdict)})")
+        if "unlisted" in verdict:
+            print(f"  log calls that testbed/unread.py does not account for: "
+                  f"{', '.join(f'{call} ({n})' for call, n in verdict['unlisted'].items())}")
         runs.append((summary, verdict))
     results = {v["result"] for _, v in runs}
     if "replay-refused" in results:

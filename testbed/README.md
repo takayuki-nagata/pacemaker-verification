@@ -537,6 +537,13 @@ more, across nodes; it accepts only with a run of the model that a replay checke
 verdict (inconclusive or unsupported) with the reason. A rejected
 run is either a finding or an error of the model (`trace/corpus/`).
 
+The reducers read only log calls that `logcat.py` lists. `unread.py` lists every other log
+call of the source files that hold the modeled code, with the reason why it is not read (a test
+compares the two lists with the upstream source), the kinds in `logcat.py` that no reducer
+reads, and the further files that are not read at all. When a run logged a line of a call that
+neither file accounts for, `validate.py` prints it and keeps it as `unlisted` in the verdict's
+file, with the number of lines; the verdict itself does not change.
+
 With `--model cib` the run is validated against the model of the CIB managers and the
 controllers' join (`PcmkVerif.Model.Cib`) instead: `reduce_cib.py`, whose module documentation
 lists the lines it reads, turns the run into each node's sending and processing of every update

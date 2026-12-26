@@ -80,6 +80,20 @@ class Validate(unittest.TestCase):
         self.assertEqual(json.loads((d / "validation.json").read_text()),
                          {"model": "attrd", "result": "unsupported", "reason": "no nodes"})
 
+    def test_unlisted_calls(self) -> None:
+        d = self.run_dir()
+        with (d / "events.jsonl").open("a") as f:
+            for loc in ("new.c:7", "new.c:7", "attrd_cib.c:1"):
+                f.write(json.dumps({"type": "log", "src": "node1/pacemaker-attrd", "loc": loc,
+                                    "t": 9e9, "seq": 1, "func": "f", "msg": "m"}) + "\n")
+        rc, out, _ = self.main(str(d), "--pcmk-model", str(self.fake(self.answer("accepted"))))
+        self.assertEqual(rc, 0)
+        self.assertIn("  log calls that testbed/unread.py does not account for: "
+                      "attrd_cib.c:1 (1), new.c:7 (2)\n", out)
+        self.assertEqual(json.loads((d / "validation.json").read_text()),
+                         {"model": "attrd", **self.answer("accepted"),
+                          "unlisted": {"attrd_cib.c:1": 1, "new.c:7": 2}})
+
     def test_errors(self) -> None:
         d = self.run_dir()
         rc, _, err = self.main(str(d), "--pcmk-model", str(self.fake(None, status=2)))

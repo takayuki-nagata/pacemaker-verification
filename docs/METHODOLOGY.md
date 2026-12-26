@@ -138,6 +138,20 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   limit of configurations is inconclusive. Such a run, and one the reducer does not take, has no
   verdict: a campaign lists it apart (`no_verdict`, `coverage/README.md`), and it is evidence
   neither for the model nor against it.
+- The reducers read only log calls that `testbed/logcat.py` lists. The other log calls of the
+  source files that hold the modeled code are listed with a reason why they are not read
+  (`testbed/unread.py`, which names the few kinds left out), and a test checks against the
+  upstream source that no call of these files is missing, and that every `.c` file the models
+  cite is among them. The reasons are our reading, which no check confirms. Some calls tell what
+  the models have and no line that is read shows, so trace validation could be stricter there.
+  Among them are, of the attribute manager, the end of a write delay, the values removed with a
+  node, and how many confirmations a request still waits for and how many clients wait; of the
+  CIB managers, what the primary makes of the answers to its request for digests, the start of a
+  primary, a CIB being sent, the requests within a transaction, and the elements that a request
+  named or did not find; and of the DC, the offers it sends, to whom, why, and how many
+  answers it still waits for, the answers to an earlier round it ignores, the end of a sync that
+  succeeded, and why it starts an election again. The test bed does not have the CIB manager log
+  most of its own yet.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
   CPU times is free. An attribute manager that is killed, or whose node crashes, in the

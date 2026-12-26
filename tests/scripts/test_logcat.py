@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of testbed/logcat.py: every listed call is in the pinned upstream source as listed,
-and lines parse into their fields."""
+lines parse into their fields, and every call of the files with the modeled code is either listed
+or among those that testbed/unread.py says are not read."""
 
 from __future__ import annotations
 
+import ast
 import codecs
+import re
 import unittest
+from collections import Counter
 from collections.abc import Collection
 from functools import cache
 from pathlib import Path
@@ -13,7 +17,7 @@ from pathlib import Path
 from tree_sitter import Node
 
 from scripts.inventory.refs import _parser, c_functions
-from testbed import logcat
+from testbed import logcat, unread
 from testbed.logcat import Site
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +58,88 @@ def _calls(root: Node, line: int) -> list[Node]:
         else:
             stack.extend(node.children)
     return out
+
+
+# what the logging macros hand a line to: libqb, and the library's functions for text and XML
+SINKS = {"qb_log", "qb_logt", "qb_log_from_external_source", "crm_log_output_fn",
+         "pcmk_log_xml_as", "pcmk__log_xml_changes_as", "pcmk__log_xml_patchset_as"}
+
+
+def _macros(source: bytes, sinks: Collection[str]) -> set[str]:
+    """The function-like macros defined in `source` that use one of `sinks`, or each other (not a
+    plain name for one, `#define LOG crm_info`, nor a macro of another header). Read as text: the
+    parser takes a macro with a comment in its body for something else."""
+    text = source.decode().replace("\\\n", " ")
+    bodies = {m[1]: set(re.findall(r"\w+", m[2]))
+              for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+(\w+)\((.*)$", text, re.M)}
+    out: set[str] = set()
+    while new := {m for m, words in bodies.items() if m not in out and words & (out | set(sinks))}:
+        out |= new
+    return out
+
+
+@cache
+def _log_macros() -> frozenset[str]:
+    """The macros of Pacemaker's logging headers that log a line."""
+    headers = b"".join(p.read_bytes() for p in
+                       sorted((UPSTREAM / "include" / "crm" / "common").glob("logging*.h")))
+    return frozenset(_macros(headers, SINKS))
+
+
+def _log_calls(root: Node, macros: Collection[str]) -> list[int]:
+    """The lines (from 1) on which the calls of `macros` begin."""
+    out, stack = [], [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "call_expression" and _callee(node) in macros:
+            out.append(node.start_point[0] + 1)
+        stack.extend(node.children)
+    return sorted(out)
+
+
+def cited_files() -> set[str]:
+    """The .c files that the docstrings of the models name (`upstream:`)."""
+    sources = [p.read_text(encoding="utf-8") for area in ("Attrd", "Cib")
+               for p in (ROOT / "PcmkVerif" / "Model" / area).glob("*.lean")]
+    return {m for t in sources for m in re.findall(r"\b((?:lib|daemons)/[\w./-]+\.c):\w", t)}
+
+
+def missing_files(table: Collection[str]) -> set[str]:
+    """The files that a list of calls that are not read must have, and has not."""
+    daemons = {str(p.relative_to(UPSTREAM)) for d in ("attrd", "based")
+               for p in (UPSTREAM / "daemons" / d).glob("*.c")}
+    return (cited_files() | daemons) - set(table)
+
+
+def read_kinds() -> set[str]:
+    """The strings in the code of the reducers: the kinds of lines that they read, among others."""
+    trees = [ast.parse((ROOT / "testbed" / f"reduce_{m}.py").read_text(encoding="utf-8"))
+             for m in ("attrd", "cib")]
+    return {n.value for t in trees for n in ast.walk(t)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+def unread_errors(table: dict[str, dict[str, dict[str, tuple[int, ...]]]]) -> list[str]:
+    """What is wrong with a list of calls that are not read, compared with the upstream source
+    and the catalog."""
+    errors = []
+    for file, functions in table.items():
+        src = _source(file)
+        if src is None:
+            errors.append(f"no file {file}")
+            continue
+        root, defined = src
+        listed = [s.line for s in logcat.SITES if s.file == file]
+        for func, reasons in functions.items():
+            lines = [n for ns in reasons.values() for n in ns]
+            errors += [f"{file}:{n} is not in a definition of {func}" for n in lines
+                       if not any(a <= n <= b for a, b in defined.get(func, []))]
+            listed += lines
+        macros = _log_macros() | _macros((UPSTREAM / file).read_bytes(), _log_macros())
+        want, have = Counter(_log_calls(root, macros)), Counter(listed)
+        errors += [f"{file}:{n} logs and is not accounted for" for n in sorted(want - have)]
+        errors += [f"{file}:{n} is listed twice or does not log" for n in sorted(have - want)]
+    return errors
 
 
 def _string(node: Node) -> str | None:
@@ -266,6 +352,70 @@ class Catalog(unittest.TestCase):
     def test_a_shared_file_name_is_refused(self) -> None:
         s = site("set")._replace(file="lib/common/utils.c", func="pcmk__daemon_can_write", line=1)
         self.assertEqual(site_errors(s), ["utils.c names more than one file of upstream"])
+
+
+class Unread(unittest.TestCase):
+    def test_every_call_is_accounted_for(self) -> None:
+        self.assertLessEqual(LOGGING | RAW | {"crm_perror", "crm_log_xml_trace", "pcmk__config_err"},
+                             _log_macros())
+        self.assertEqual(unread_errors(unread.UNREAD), [])
+        self.assertEqual(missing_files(unread.UNREAD), set())
+        for f in (f for group in unread.OTHER_FILES.values() for f in group):
+            self.assertTrue((UPSTREAM / f).is_file(), f)
+        for f in [*unread.UNREAD, *unread.LIBQB]:
+            self.assertEqual(_basenames().get(logcat.basename(f), 0), f in unread.UNREAD, f)
+
+    def test_a_wrong_list_is_found(self) -> None:
+        file, func = "daemons/attrd/attrd_cib.c", "attribute_timer_cb"
+        good = unread.UNREAD[file]
+        for lines, error in (((), "logs and is not accounted for"),
+                             ((234, 234), "is listed twice or does not log"),
+                             ((233,), "is listed twice or does not log")):
+            with self.subTest(lines=lines):
+                errors = unread_errors({file: {**good, func: {unread.GAP: lines}}})
+                self.assertTrue([e for e in errors if e.endswith(error)], errors)
+        self.assertEqual(unread_errors({file: {**good, func: {}, "write_attribute": {
+            **good["write_attribute"], unread.GAP: (234,)}}}),
+                         [f"{file}:234 is not in a definition of write_attribute"])
+        self.assertEqual(unread_errors({"daemons/attrd/x.c": {}}), ["no file daemons/attrd/x.c"])
+
+    def test_a_missing_file_is_found(self) -> None:
+        for f in ("lib/common/patchset.c", "lib/cluster/election.c", "daemons/based/based_io.c",
+                  "daemons/controld/controld_join_dc.c"):
+            self.assertEqual(missing_files(set(unread.UNREAD) - {f}), {f})
+
+    def test_kinds_that_no_reducer_reads(self) -> None:
+        only = [k for kinds in unread.CATALOG_ONLY.values() for k in kinds]
+        self.assertEqual(sorted({s.kind for s in logcat.SITES} - read_kinds()), sorted(only))
+
+    def test_a_macro_of_the_file_that_logs(self) -> None:
+        """Such as `cs_repeat` of cpg.c, whose lines name the line of its call."""
+        source = (b"#define again(x) do { x; crm_info(\"again\"); } while (0)\n"
+                  b"#define twice(x) again(x); again(x)\n#define none(x) (x)\n"
+                  b"void f(void) {\n    twice(1);\n    none(2);\n}\n")
+        macros = _macros(source, LOGGING)
+        self.assertEqual(macros, {"again", "twice"})
+        self.assertEqual(_log_calls(_parser().parse(source).root_node, macros), [5])
+
+    def test_reasons(self) -> None:
+        reasons = {unread.PLUMBING, unread.FAILURE, unread.REPEATS, unread.OUTSIDE, unread.GAP}
+        self.assertEqual({r for fs in unread.UNREAD.values() for rs in fs.values() for r in rs}, reasons)
+        self.assertLessEqual(set(unread.OTHER_FILES), reasons - {unread.GAP})
+
+    def test_unlisted(self) -> None:
+        def log(loc: str, src: str = "node1/pacemaker-attrd", **more: str) -> dict[str, str]:
+            return {"type": "log", "src": src, "loc": loc, **more}
+        s = site("set")
+        known = [log(f"{logcat.basename(s.file)}:{s.line}"), log("attrd_cib.c:234"),
+                 log("../../include/crm/common/internal.h:98"), log("ringbuffer.c:1"),
+                 log("new.c:1", src="node1/pacemaker-execd"), log("", raw="x"),
+                 {"type": "log", "src": "node1/pacemaker-attrd"}, {"type": "unparsed", "raw": "x"},
+                 {**log("new.c:1"), "type": "fault"}]
+        self.assertEqual(unread.unlisted(known), {})
+        self.assertEqual(unread.unlisted([
+            *known, log("new.c:1"), log("attrd_cib.c:235"), log("../x/new.c:1"),
+            log("b.c:2", src="node2/pacemaker-based"), log("c.c:3", src="pacemaker-controld")]),
+            {"attrd_cib.c:235": 1, "b.c:2": 1, "c.c:3": 1, "new.c:1": 2})
 
 
 class Parse(unittest.TestCase):
