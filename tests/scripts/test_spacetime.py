@@ -12,8 +12,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from scripts import spacetime
+from testbed import validate
 from testbed.reduce_attrd import reduce
 from testbed.trace import read_jsonl
 
@@ -93,6 +95,58 @@ class Figure(unittest.TestCase):
         self.assertIn("parts=[[0, 1]]", notes[1])
         self.assertEqual(list(fig.layout.yaxis.range), [2 + spacetime.VIEW_MS // 4, -spacetime.VIEW_MS])
 
+    def test_witness(self) -> None:
+        """An accepted trace: the transitions without an observation, and the first violations."""
+        trace = small_trace()
+        clean = {"checked": 3, "violated": 0, "first": None}
+        out = {"events": [
+            {"event": "boot", "node": 1, "at": [0, 0, 0]}, {"event": "update", "node": 0, "at": [2, 0, 0]},
+            {"event": "order", "node": 0, "at": [2, 0, 0]}, {"event": "deliver", "node": 1, "at": [2, 1, 1]},
+            {"event": "drift", "at": [2, 1, 1]}, {"event": "reelect", "dc": 1, "at": [2, 1, 1]},
+            {"event": "reoffer", "dc": 1, "node": 0, "at": [2, 1, 1]},
+            {"event": "deliver", "node": 0, "at": [3, 1, 4]}],
+            "properties": {"clean": clean, "seen": {**clean, "violated": 2, "first": {"move": 4, "at": [2, 1, 1]}},
+                           "unseen": {**clean, "violated": 1, "first": {"move": 3, "at": [2, 0, 0]}},
+                           "start": {**clean, "violated": 1, "first": {"move": 0, "at": [0, 0, 0]}}}}
+        w = spacetime.Witness(out)
+        self.assertEqual(w.silent(), {"boot": [1], "order": [3], "drift": [5], "reelect": [6], "reoffer": [7]})
+        self.assertEqual(w.shown(4), [(1, 0), (2, 0)])
+        fig = spacetime.figure(trace, {(1, 0): (0, 0)}, w)
+        t = traces(fig)
+        at = {name: (list(t[name].x), list(t[name].y)) for name in t}
+        self.assertEqual(at["unobserved boot"], ([0.85], [0]))  # before any observation
+        self.assertEqual(at["unobserved order"], ([-0.15], [0]))
+        self.assertEqual(at["unobserved drift"], ([1.85], [2]))  # of no node: with the faults
+        self.assertEqual(at["unobserved reelect"], ([0.85], [2]))  # the CIB's events name the DC
+        # another step at the same place is drawn beside it: the DC's offer to node 0
+        self.assertEqual(at["unobserved reoffer"], ([0.85 - spacetime.SILENT_STEP], [2]))
+        self.assertEqual((t["unobserved order"].visible, t["unobserved boot"].visible), ("legendonly", True))
+        self.assertIn("order (move 3 of the run found)<br>node=0", t["unobserved order"].hovertext[0])
+        self.assertEqual(at["first violation of seen"], ([1, 2], [2, 1]))
+        self.assertEqual(at["first violation of unseen"], ([-0.15], [0]))
+        self.assertEqual(at["first violation of start"], ([1.85], [0]))
+        self.assertNotIn("first violation of clean", t)
+        self.assertEqual(list(t["sent"].marker.opacity), [1.0, 1.0])
+        note = fig.layout.annotations[0].text
+        self.assertIn("not the only one", note)
+        self.assertIn("clean: applied 3 times, violated 0<br>seen: applied 3 times, violated 2, first at move 4", note)
+
+    def test_requests_of_the_cib(self) -> None:
+        trace = {"node_names": ["node1", "node2"], "sequences": [
+            [{"t": 10, "kind": "forwarded", "request": 0}, {"t": 11, "kind": "forwarded", "request": 1},
+             {"t": 12, "kind": "applied", "from": 0, "request": 0, "changes": ["x" * 1000]}],
+            [{"t": 13, "kind": "failed", "from": 0, "request": 0},
+             {"t": 14, "kind": "applied", "from": 0, "request": 7},  # sent before the trace
+             {"t": 15, "kind": "replaced", "from": 0, "old": "0.1.0", "new": "0.1.1"}], []]}
+        links = spacetime.request_links(trace)
+        self.assertEqual(links, {(0, 2): (0, 0), (1, 0): (0, 0)})
+        t = traces(spacetime.figure(trace, links))
+        self.assertEqual(list(t["request applied"].y), [0, 2, None])
+        self.assertEqual(list(t["request failed"].x), [0, 1, None])
+        self.assertEqual(list(t["sent, not received in the trace"].y), [1])
+        self.assertIn('from=0, old="0.1.0"', t["replaced"].hovertext[0])
+        self.assertLess(len(t["applied"].hovertext[0]), spacetime.FIELD_CHARS + 100)
+
     def test_fixture(self) -> None:
         links: dict[tuple[int, int], tuple[int, int]] = {}
         trace = reduce(read_jsonl(FIXTURE / "events.jsonl"), links)
@@ -134,7 +188,7 @@ class Main(unittest.TestCase):
         self.assertIn("plotly.js v", text)  # the JavaScript is in the file
         self.assertNotRegex(text, r'<script[^>]*\bsrc=')
 
-    def marks_of(self, out: dict[str, Any]) -> tuple[spacetime.Marks | None, str | None]:
+    def marks_of(self, out: dict[str, Any]) -> tuple[spacetime.Marks | spacetime.Witness | None, str | None]:
         self.write("validate.out.json", out)
         return spacetime.load_marks(self.run_dir, self.trace)
 
@@ -145,14 +199,14 @@ class Main(unittest.TestCase):
         heads[-1].pop("t")  # the validator's form may leave fields out (`span`)
         stopped = {"result": "inconclusive", "positions": [1] * n, "next": heads, "state": {}}
         self.assertEqual(spacetime.load_marks(self.run_dir, self.trace), (None, None))
-        self.assertEqual(self.marks_of({"result": "accepted"}), (None, None))
+        self.assertEqual(self.marks_of({"result": "replay-refused"}), (None, None))
         marks, warning = self.marks_of(stopped)
         self.assertIsNone(marks)
         self.assertIn("without the trace.json", warning or "")
         self.write("trace.json", self.trace)
         marks, warning = self.marks_of(stopped)
         self.assertIsNone(warning)
-        assert marks is not None
+        assert isinstance(marks, spacetime.Marks)
         self.assertEqual(marks.positions, [1] * n)
         marks, warning = self.marks_of({**stopped, "positions": [1]})
         self.assertIsNone(marks)
@@ -167,8 +221,18 @@ class Main(unittest.TestCase):
         end = [len(s) for s in seqs]
         marks, warning = self.marks_of({**stopped, "positions": end, "next": [None] * n})
         self.assertIsNone(warning)
-        assert marks is not None
+        assert isinstance(marks, spacetime.Marks)
         self.assertEqual(marks.next(self.trace), [])
+        done = {"result": "accepted", "events": [{"event": "deliver", "at": end}]}
+        witness, warning = self.marks_of(done)
+        self.assertIsNone(warning)
+        assert isinstance(witness, spacetime.Witness)
+        self.assertEqual(witness.shown(1), [(j, i) for j in range(n) for i in range(end[j])])
+        for bad, why in (([{"event": "deliver"}], "does not say where its events come"),
+                         ([{"event": "deliver", "at": [1] * n}], "does not end where the trace does")):
+            witness, warning = self.marks_of({**done, "events": bad})
+            self.assertIsNone(witness)
+            self.assertIn(why, warning or "")
         edited = json.loads(json.dumps(self.trace))
         edited["sequences"][0].pop()
         self.write("trace.json", edited)
@@ -176,6 +240,16 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("trace.json differs from the trace reduced now", err)
         self.assertTrue((self.dir / "x.html").exists())
+
+    def test_cib(self) -> None:
+        """The model is named, and with it the reducer and the files."""
+        trace = {"node_names": ["node1"], "sequences": [[{"t": 1, "kind": "forwarded", "request": 0}], []]}
+        self.write("cib-trace.json", trace)
+        self.write("cib-validate.out.json", {"result": "accepted", "events": [{"event": "daemon", "at": [2, 0]}]})
+        with mock.patch.dict(validate.REDUCERS, {"cib": (lambda _: trace, ValueError)}):
+            rc, out, err = self.main(str(self.run_dir), "--model", "cib")
+        self.assertEqual((rc, out.strip()), (0, str(self.run_dir / "cib-spacetime.html")))
+        self.assertIn("the run in cib-validate.out.json does not end where the trace does", err)
 
     def test_errors(self) -> None:
         rc, _, err = self.main(str(self.dir))
