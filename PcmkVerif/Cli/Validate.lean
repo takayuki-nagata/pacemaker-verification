@@ -19,7 +19,14 @@ An accepted trace comes with its witness (`"witness"`, the moves) and the run it
 (`"events"`); it is reported only after `checkWitness` replayed the witness (whose soundness
 is proved in `PcmkVerif.Proofs.Validate`). `"transitions"` counts the transitions of each kind
 in the witness, 0 included (`{"deliver": 12, "crash": 0, ...}`): what this run exercised of the
-model, as the search explains it (another witness may take others). With `--check-guide N` a witness also comes with the
+model, as the search explains it (another witness may take others). Each event of `"events"` has
+`"at"`, how far each sequence of the trace is consumed after it. `"properties"` judges the model's
+properties, those that `pcmk-model explore` checks, on that run (`Validator.judge`):
+
+    {"agreement": {"checked": n, "violated": n, "first": null | {"move": i, "at": [...]}}, ...}
+
+to how many of its states and steps each applies, how many violate it, and after how many moves
+and observations the first of these comes. With `--check-guide N` a witness also comes with the
 kinds of events for which the search's guide and the model disagree at every `N`-th configuration
 of its run, one entry for each (`"guide_gaps"`, empty unless the validator has a bug;
 `Validator.guideGapsAlong`): this takes seconds for each configuration where a trace has many
@@ -37,7 +44,7 @@ cannot be read.
 namespace PcmkVerif.Cli.Validate
 
 open Lean (Json toJson)
-open PcmkVerif.Model.Validate (Move)
+open PcmkVerif.Model.Validate (Move Judged)
 
 /-- The name of a kind of event: the `"event"` of its JSON (`"?"` without one). -/
 def kindName (kind : Json) : String := (kind.getObjValAs? String "event").toOption.getD "?"
@@ -50,6 +57,15 @@ def transitionsJson {K : Type} (kindJson : K → Json) (all : List K) (w : List 
     | .step k _ => m.alter (name k) fun n => some (n.getD 0 + 1)
     | .skip _ => m) {}
   Json.mkObj (all.map fun k => (name k, toJson (taken.getD (name k) 0)))
+
+/-- What the run of a witness says of the properties, by name (`Validator.judge`), with the positions
+of a configuration as `pos` gives them. -/
+def judgedJson {C : Type} (pos : C → List Nat) (js : List (Judged C)) : Json :=
+  Json.mkObj (js.map fun j => (j.name, Json.mkObj [("checked", toJson j.checked),
+    ("violated", toJson j.violated),
+    ("first", match j.first with
+      | some (i, c) => Json.mkObj [("move", toJson i), ("at", toJson (pos c))]
+      | none => Json.null)]))
 
 /-- What a model needs to validate traces from the command line: from the trace and the
 limit on configurations, and `N` to check the guide at every `N`-th configuration of a witness (none:

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Explore
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -234,6 +235,57 @@ def Validator.guideGapsAlong {S K E C : Type} [BEq K] (v : Validator S K E C) (e
         | some c' => v.guideGapsAlong every (at_ + 1) t c' w
         | none => []
       | none => []
+
+/-- What the run of a witness says of a property (`Explore.Property`): to how many of its states and
+steps the property applies, how many violate it, and the first violation, as the number of moves up
+to it (0: the start) and the configuration there. A state counts each time the run comes to it, and
+a violation that lasts counts in every state until it ends.
+
+upstream: none (the validator is ours) -/
+structure Judged (C : Type) where
+  name : String
+  checked : Nat := 0
+  violated : Nat := 0
+  first : Option (Nat × C) := none
+
+/-- Count one state or step: whether the property applies to it, and whether it holds there. As in an
+exploration, a violation counts even where the property says that it does not apply.
+
+upstream: none (the validator is ours) -/
+def Judged.count {C : Type} (j : Judged C) (applies holds : Bool) (at_ : Nat) (c : C) : Judged C :=
+  { j with
+    checked := j.checked + applies.toNat, violated := j.violated + (!holds).toNat,
+    first := if holds then j.first else j.first.or (some (at_, c)) }
+
+/-- Judge properties on the run that a witness replays from `s`: every state but `s` itself, and every
+step. A skip takes no step. A witness that the replay refuses is followed up to the move that is
+none. (`at_` counts the moves so far.)
+
+upstream: none (the validator is ours) -/
+def Validator.judgeFrom {S K E C : Type} (v : Validator S K E C) :
+    Nat → S → C → List (Move K) → List (Explore.Property S E × Judged C) →
+      List (Explore.Property S E × Judged C)
+  | _, _, _, [], js => js
+  | at_, s, c, .skip i :: w, js => match (v.skip c s)[i]? with
+    | some c' => v.judgeFrom (at_ + 1) s c' w js
+    | none => js
+  | at_, s, c, .step k i :: w, js => match (v.gen s k)[i]? with
+    | some (e, t) => match v.step c s e t with
+      | some c' => v.judgeFrom (at_ + 1) t c' w <| js.map fun (p, j) =>
+          (p, (j.count (p.stepApplies s e t) (p.step s e t) (at_ + 1) c').count
+            (p.applies t) (p.state t) (at_ + 1) c')
+      | none => js
+    | none => js
+
+/-- Judge properties on the run that a witness replays from `s`, in every state and every step. This is
+one run that explains the trace, not the only one: another may violate a property that this one does
+not, or the other way round.
+
+upstream: none (the validator is ours) -/
+def Validator.judge {S K E C : Type} (v : Validator S K E C) (ps : List (Explore.Property S E))
+    (s : S) (c : C) (w : List (Move K)) : List (Judged C) :=
+  (v.judgeFrom 0 s c w (ps.map fun p =>
+    (p, ({ name := p.name } : Judged C).count (p.applies s) (p.state s) 0 c))).map (·.2)
 
 /-- The result of `checkGuide`: how many configurations it reached, whether these are all that
 the search can reach, the gaps (`Validator.guideAt`) with where they are, and the kinds that had

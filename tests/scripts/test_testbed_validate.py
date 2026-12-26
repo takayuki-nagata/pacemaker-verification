@@ -13,7 +13,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from testbed import reduce_attrd, reduce_cib, validate
@@ -55,9 +55,12 @@ class Validate(unittest.TestCase):
             rc = validate.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
+    HELD: ClassVar[dict[str, Any]] = {"checked": 4, "violated": 0, "first": None}
+
     def answer(self, result: str) -> dict[str, Any]:
         return {"result": result, "observations": 147, "consumed": 100, "configs": 7,
-                **({"transitions": {"deliver": 3, "crash": 0}} if result == "accepted" else {})}
+                **({"transitions": {"deliver": 3, "crash": 0}, "properties": {"agreement": self.HELD}}
+                   if result == "accepted" else {})}
 
     def test_verdicts_and_status(self) -> None:
         for result, status in [("accepted", 0), ("rejected", 1), ("inconclusive", 2)]:
@@ -165,7 +168,40 @@ class Validate(unittest.TestCase):
         self.assertEqual(record["result"], {"events": 2 * 9163, "observations": 294,
                                             "accepted": 2, "rejected": 0,
                                             "transitions": {"deliver": {"runs": 2, "steps": 6},
-                                                            "crash": {"runs": 0, "steps": 0}}})
+                                                            "crash": {"runs": 0, "steps": 0}},
+                                            "properties": {"agreement": {"runs": 2, "checked": 8,
+                                                                         "violated": []}}})
+
+    def test_properties(self) -> None:
+        bad = {"checked": 2, "violated": 1, "first": {"move": 9, "at": [1, 0]}}
+        none = {"checked": 0, "violated": 0, "first": None}
+        runs: list[tuple[dict[str, Any], dict[str, Any]]] = [
+            ({"seed": 7}, {"properties": {"agreement": bad, "wait-local": none}}),
+            ({"seed": 8}, {"result": "rejected"}),
+            ({"seed": 9}, {"properties": {"agreement": self.HELD, "wait-local": none}})]
+        self.assertEqual(validate.properties(runs), {
+            "agreement": {"runs": 2, "checked": 6, "violated": [7]},
+            "wait-local": {"runs": 0, "checked": 0, "violated": []}})
+        self.assertEqual(validate.properties([({"seed": 8}, {"result": "rejected"})]), {})
+
+    def test_a_violated_property_is_a_candidate_only(self) -> None:
+        answer = {**self.answer("accepted"), "properties": {
+            "agreement": {"checked": 2, "violated": 1, "first": {"move": 9, "at": [1, 0]}},
+            "wait-local": self.HELD}}
+        exe = str(self.fake(answer))
+        rc, out, _ = self.main(str(self.run_dir("a")), "--pcmk-model", exe)
+        self.assertEqual(rc, 0)
+        self.assertIn("  candidate: the run found violates agreement 1 times, first after 9 moves, at [1, 0]\n",
+                      out)
+        self.assertNotIn("wait-local", out)
+        # the campaign names it by the run's seed, so no other run may have the same
+        path = self.dir / "c.json"
+        with mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
+            for runs, status in ((["b"], 0), (["b", "c"], 2)):
+                rc, _, err = self.main(*(str(self.run_dir(f"{r}{status}")) for r in runs), "--pcmk-model", exe,
+                                       "--campaign", str(path), "--area", "attrd", "--target", "attrd/t")
+                self.assertEqual(rc, status, err)
+        self.assertIn("two runs have the same seed", err)
 
     def test_transitions(self) -> None:
         # only accepted runs have a witness
@@ -278,7 +314,8 @@ class Validate(unittest.TestCase):
                 {"seed": 1, "result": "inconclusive",
                  "reason": "100/147 observations, 7 configurations"},
                 {"seed": 2, "result": "unsupported", "reason": "no nodes"}],
-            "transitions": {"deliver": {"runs": 1, "steps": 3}, "crash": {"runs": 0, "steps": 0}}})
+            "transitions": {"deliver": {"runs": 1, "steps": 3}, "crash": {"runs": 0, "steps": 0}},
+            "properties": {"agreement": {"runs": 1, "checked": 4, "violated": []}}})
 
     def test_no_campaign_with_a_seed_twice_and_no_verdict(self) -> None:
         runs = [self.run_dir("a", 1), self.run_dir("b", 1)]
@@ -319,6 +356,9 @@ class Validate(unittest.TestCase):
                          ("accepted", 246, 246))
         taken = verdict["transitions"]
         self.assertEqual((len(taken), taken["crash"], taken["boot"], taken["hang"]), (19, 1, 4, 0))
+        self.assertEqual({k: p["checked"] > 0 for k, p in verdict["properties"].items()},
+                         {"agreement": True, "wait-local": False, "wait-cluster": False,
+                          "wait-cluster-stable": False, "no-undefined-behaviour": True})
 
 
 if __name__ == "__main__":

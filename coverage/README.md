@@ -58,7 +58,7 @@ commit, but not identically, because the versions of the Ubuntu packages are not
 |---|---|---|---|
 | `difftest` | `seed`, `count` | `compared`, `agree`, `disagree`, `skipped` | `disagree` |
 | `explore` | `model`, `properties`, `bounds` | `states`, `complete`, `violations` | `violations` |
-| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected`, optional `no_verdict`, `transitions` | `rejected` |
+| `trace` | `scenario`, `faults`, `workload`, `runs` | `events`, `accepted`, `rejected`, optional `no_verdict`, `transitions`, `properties` | `rejected` |
 | `testbed` | `scenario`, `faults`, `workload`, `runs` | `events`, `passed`, `failed`, optional `errors` | `failed` |
 
 A `difftest` result splits its counts by target in `by_target` (target -> the four
@@ -85,6 +85,18 @@ hang of a node whose attribute manager is down) is no transition, and is not cou
 accepted run took; the trace campaigns recorded before these counts are left out of it. A kind
 may be out of the reach of trace validation (the CIB model's `modify` and `replace`, which stand
 for the clients of an exploration: a trace has its requests as `daemon`).
+
+Its `properties` judge the model's properties, those that explorations check, on the same
+witnesses: for each, to how many of the accepted runs it applied (`runs`), at how many of their
+states and steps (`checked`), and the `seed` of each run whose witness violates it (`violated`),
+as in `{"agreement": {"runs": 5, "checked": 444, "violated": [400]}}`. A state counts each time a run
+comes to it. The states with no node or a single one running count too, so a property of settled
+states applies to every run, the start being one. A violation is a
+candidate: the witness is one run of the model that explains the trace, and Pacemaker may have
+taken another; a step of an attribute manager that a crash cut short counts with all its
+effects. That there is none does not say either that Pacemaker kept the property. So
+violations are no failures and need no `triage`; the report names the campaigns that have them.
+A known finding may be behind one.
 
 A `testbed` campaign records runs of the test bed
 judged only by checks made from outside, without a model (for example that no sanitizer

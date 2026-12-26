@@ -311,11 +311,11 @@ def events (v : Validator State Kind Event Config) : State → Config → List (
   | s, c, .skip i :: w => match (v.skip c s)[i]? with
     | some c' =>
       let what := if c'.pos.getLast? == c.pos.getLast? then "query" else "idle-fault"
-      Json.mkObj [("event", what)] :: events v s c' w
+      Json.mkObj [("event", what), ("at", toJson c'.pos)] :: events v s c' w
     | none => []
   | s, c, .step k i :: w => match (v.gen s k)[i]? with
     | some (e, t) => match v.step c s e t with
-      | some c' => toJson e :: events v t c' w
+      | some c' => (toJson e).mergeObj (Json.mkObj [("at", toJson c'.pos)]) :: events v t c' w
       | none => []
     | none => []
 
@@ -351,6 +351,7 @@ def model : Validate.Model where
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
         ("transitions", Validate.transitionsJson kindJson everyKind w),
+        ("properties", Validate.judgedJson (·.pos) ((validator tr).judge properties s0 c0 w)),
         ("witness", Json.arr (w.map moveJson).toArray),
         ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
         match checkGuide with

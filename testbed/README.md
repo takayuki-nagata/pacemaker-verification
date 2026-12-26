@@ -546,6 +546,11 @@ reads, and the further files that are not read at all. When a run logged a line 
 neither file accounts for, `validate.py` prints it and keeps it as `unlisted` in the verdict's
 file, with the number of lines; the verdict itself does not change.
 
+For an accepted run, the verdict's file has the model's properties too (`properties`), as judged on
+the run of the model that was found, and `validate.py` prints those that it violates, with where it
+does first. These are candidates to look at: the run found explains the trace, but another may
+explain it as well. They change neither the verdict nor the exit status.
+
 With `--model cib` the run is validated against the model of the CIB managers and the
 controllers' join (`PcmkVerif.Model.Cib`) instead: `reduce_cib.py`, whose module documentation
 lists the lines it reads, turns the run into each node's sending and processing of every update

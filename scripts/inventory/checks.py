@@ -256,6 +256,8 @@ class Checker:
                 self.err(path, f"result.{ok} + result.{bad} must equal params.runs")
             if kind == "trace" and "transitions" in result:
                 self.transitions(path, params, result)
+            if kind == "trace" and "properties" in result:
+                self.properties(path, params, result)
             if result.get("errors", 0) > result[bad]:
                 self.err(path, f"result.errors (runs that could not be carried out) must be among result.{bad}")
         triage = c.get("triage", [])
@@ -284,6 +286,21 @@ class Checker:
                 self.err(path, f"result.transitions.{name}: more runs than were accepted")
             if n["steps"] < n["runs"] or (n["runs"] == 0 and n["steps"] > 0):
                 self.err(path, f"result.transitions.{name}: {n['steps']} steps do not go with {n['runs']} runs")
+
+    def properties(self, path: Path, params: dict[str, Any], result: dict[str, Any]) -> None:
+        """The properties judged on the witnesses of the accepted runs: of a named model, each on no
+        more runs than were accepted, at least once on each run counted, and violated by runs of
+        the campaign, no more than were accepted."""
+        if not isinstance(params.get("model"), str):
+            self.err(path, "with result.properties, params.model must name the model")
+        for name, p in result["properties"].items():
+            if max(p["runs"], len(p["violated"])) > result["accepted"]:
+                self.err(path, f"result.properties.{name}: more runs than were accepted")
+            if p["checked"] < p["runs"] or (p["runs"] == 0 and p["checked"] > 0):
+                self.err(path, f"result.properties.{name}: checked {p['checked']} times does not go "
+                               f"with {p['runs']} runs")
+            if foreign := sorted(set(p["violated"]) - set(params.get("seeds", []))):
+                self.err(path, f"result.properties.{name}: seeds {foreign} are not in params.seeds")
 
     def no_verdict(self, path: Path, params: dict[str, Any], result: dict[str, Any]) -> None:
         """The runs of a trace validation without a verdict are runs of the campaign, beside

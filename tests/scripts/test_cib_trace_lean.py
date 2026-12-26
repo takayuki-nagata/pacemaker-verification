@@ -98,6 +98,10 @@ class ValidateCib(unittest.TestCase):
                          {"boot": 1, "elect": 1, "answer": 1, "offer": 1, "finalize": 1, "order": 2,
                           "deliver": 2, "daemon": 1})
         self.assertEqual(len(out["transitions"]), 19)
+        self.assertEqual(sum(out["events"][-1]["at"]), 8)
+        self.assertEqual({k: (p["violated"], p["first"]) for k, p in out["properties"].items()},
+                         dict.fromkeys(("agreement", "converges", "join-highest", "not-rolled-back"), (0, None)))
+        self.assertGreater(out["properties"]["agreement"]["checked"], 0)
 
     def test_rejected(self) -> None:
         result = validate(one_node("0.1.0"))

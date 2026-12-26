@@ -237,7 +237,7 @@ def events (v : Validator State Kind Event Config) : State → Config → List (
   | _, _, .skip _ :: _ => []  -- the validator of the CIB managers offers no skips
   | s, c, .step k i :: w => match (v.gen s k)[i]? with
     | some (e, t) => match v.step c s e t with
-      | some c' => toJson e :: events v t c' w
+      | some c' => (toJson e).mergeObj (Json.mkObj [("at", toJson c'.pos)]) :: events v t c' w
       | none => []
     | none => []
 
@@ -251,6 +251,25 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
       | none => Json.null).toArray),
    ("state", toJson s),
    ("enabled", toJson ((kinds tr.bounds s).map kindJson))]
+
+/-- Whether no join is under way that only a trace's run has: no node whose controller is still to
+start (`State.starting`), and none that answered a DC which has not taken the answer yet
+(`Node.answers`). `State.settled` knows neither, as the runs of an exploration have none. -/
+def noJoinAhead (s : State) : Bool :=
+  s.starting.isEmpty && s.nodes.all fun n => n.status != .running || n.answers.isEmpty
+
+/-- The properties to judge on the run that explains a trace. `agreement` and `converges` are about
+settled states, and say nothing of those with a join ahead (`noJoinAhead`). They run the
+model on from a state by rounds of digests, and for each step of these list all its events
+(`next`), to take one that orders or delivers a message or fires the timer for digests. The
+requests of the daemons that are still to come, thousands in a trace, are none of these, so they
+are left out of the state, which changes no answer. -/
+def judged (tr : Trace) : List (Model.Explore.Property State Event) :=
+  let still (s : State) : State := { s with budget := { s.budget with daemon := [] } }
+  (properties tr.bounds).map fun p =>
+    { p with
+      state := fun s => !noJoinAhead s || p.state (still s),
+      applies := fun s => noJoinAhead s && p.applies (still s) }
 
 /-- The CIB model for `pcmk-model validate`. -/
 def model : Validate.Model where
@@ -266,6 +285,7 @@ def model : Validate.Model where
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
         ("transitions", Validate.transitionsJson kindJson everyKind w),
+        ("properties", Validate.judgedJson (·.pos) ((validator tr).judge (judged tr) s0 c0 w)),
         ("witness", Json.arr (w.map moveJson).toArray),
         ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
         match checkGuide with

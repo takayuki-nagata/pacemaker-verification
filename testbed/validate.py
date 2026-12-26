@@ -105,6 +105,7 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
                                                           "configs")}}
         if out["result"] == "accepted":
             verdict["transitions"] = out["transitions"]
+            verdict["properties"] = out["properties"]
     if unlisted := unread.unlisted(events):
         verdict["unlisted"] = unlisted
     verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
@@ -133,6 +134,21 @@ def transitions(verdicts: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     return counts
 
 
+def properties(runs: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """For each property of the model, of the runs accepted: to how many witnesses it applied
+    (`runs`), at how many of their states and steps (`checked`), and the seeds of the runs whose
+    witness violates it (`violated`). A violation is a candidate to look at, not a verdict."""
+    found: dict[str, dict[str, Any]] = {}
+    for summary, v in runs:
+        for name, p in v.get("properties", {}).items():
+            f = found.setdefault(name, {"runs": 0, "checked": 0, "violated": []})
+            f["runs"] += p["checked"] > 0
+            f["checked"] += p["checked"]
+            if p["violated"]:
+                f["violated"].append(summary["seed"])
+    return found
+
+
 def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targets: list[str],
              commit: str, image: str | None, max_configs: int, model: str = "attrd") -> dict[str, Any]:
     """A trace campaign record (without an id) of runs, each its summary.json and verdict. Raises
@@ -144,8 +160,11 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
     judged = [v for _, v in runs if v["result"] in ("accepted", "rejected")]
     if not judged:
         raise ValueError("no run has a verdict")
-    if len(judged) < len(runs) and len({s["seed"] for s, _ in runs}) < len(runs):
-        raise ValueError("two runs have the same seed, which is to tell the runs without a verdict")
+    held = properties(runs)
+    if ((len(judged) < len(runs) or any(p["violated"] for p in held.values()))
+            and len({s["seed"] for s, _ in runs}) < len(runs)):
+        raise ValueError("two runs have the same seed, which is to tell the runs without a verdict "
+                         "or with a violated property")
     no_verdict = [{"seed": s["seed"], "result": v["result"], "reason": detail(v)}
                   for s, v in runs if v["result"] in NO_VERDICT]
     taken = transitions(judged)
@@ -173,6 +192,7 @@ def campaign(runs: list[tuple[dict[str, Any], dict[str, Any]]], area: str, targe
             "rejected": sum(1 for v in judged if v["result"] == "rejected"),
             **({"no_verdict": no_verdict} if no_verdict else {}),
             **({"transitions": taken} if taken else {}),
+            **({"properties": held} if held else {}),
         },
     }
     if image:
@@ -227,6 +247,10 @@ def main(argv: list[str] | None = None) -> int:
         if "unlisted" in verdict:
             print(f"  log calls that testbed/unread.py does not account for: "
                   f"{', '.join(f'{call} ({n})' for call, n in verdict['unlisted'].items())}")
+        for name, p in verdict.get("properties", {}).items():
+            if p["violated"]:
+                print(f"  candidate: the run found violates {name} {p['violated']} times, "
+                      f"first after {p['first']['move']} moves, at {p['first']['at']}")
         runs.append((summary, verdict))
     results = {v["result"] for _, v in runs}
     if "replay-refused" in results:

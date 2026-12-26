@@ -52,6 +52,24 @@ def transitions(campaigns: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def candidates(campaigns: list[dict[str, Any]]) -> list[str]:
+    """For each property of a model judged on the witnesses of accepted runs of the trace
+    campaigns: to how many runs it applied, and the campaigns with runs whose witness violates it,
+    which are candidates to look at, no failures. Campaigns that did not record them are left out."""
+    judged: dict[tuple[str, str], list[tuple[str, dict[str, Any]]]] = {}
+    for c in campaigns:
+        if c["kind"] == "trace":
+            for name, p in c["result"].get("properties", {}).items():
+                judged.setdefault((c["params"]["model"], name), []).append((c["id"], p))
+    out = []  # runs validated in two campaigns count twice
+    for (model, name), ps in sorted(judged.items()):
+        bad = [f"{cid} ({len(p['violated'])})" for cid, p in sorted(ps) if p["violated"]]
+        out.append(f"  property {name} of the model {model} on the runs found for accepted traces: "
+                   f"applied to {sum(p['runs'] for _, p in ps)} in {len(ps)} campaigns, "
+                   f"candidates for a violation: {', '.join(bad) or 'none'}")
+    return out
+
+
 def report(inv: Inventory) -> str:
     out: list[str] = []
     by_status: dict[str, int] = {}
@@ -112,6 +130,7 @@ def report(inv: Inventory) -> str:
                 ids = "-"
             out.append(f"  {tid:<32} {kind:<9} {state:<8} {line}; campaigns: {ids}")
         out += transitions([c for _, c in inv.campaigns.values() if c.get("area") == name])
+        out += candidates([c for _, c in inv.campaigns.values() if c.get("area") == name])
         fm = data.get("fault_model", [])
         if fm:
             out.append("  faults:")

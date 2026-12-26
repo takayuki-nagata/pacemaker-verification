@@ -874,3 +874,47 @@ def alongGaps (every : Nat) (v : Validator State Kind Event Config) : List Kind 
 #guard alongGaps 1000 (withGuide (·.filter (!· matches .boot ..))) == [.boot 0 [], .boot 1 []]
 #guard alongGaps 1 (validator tr2) == []
 #guard !(checkGuide (validator tr2) (·.ctorIdx) tr2.start.1 tr2.start.2 10).complete
+
+/-! ## Properties judged on the run of a witness -/
+
+/-- What `Validator.judge` says of the properties `ps` on the run found for a trace: for each its
+name, how often it applied and was violated, and after how many moves first. -/
+def judgedOf (tr : Trace) (ps : List (PcmkVerif.Model.Explore.Property State Event)) (start : State := tr.start.1) :
+    List (String × Nat × Nat × Option Nat) :=
+  match search (validator tr) start tr.start.2 100000 with
+  | .accepted w _ => ((validator tr).judge ps start tr.start.2 w).map fun j =>
+      (j.name, j.checked, j.violated, j.first.map (·.1))
+  | _ => []
+-- Every state counts, the first one too, and every step, but no skip; the first violation is
+-- where it comes: node 1 boots at the 12th move and connects at the 15th.
+def counting : List (PcmkVerif.Model.Explore.Property State Event) :=
+  [{ name := "all" }, { name := "steps", applies := fun _ => false, stepApplies := fun _ _ _ => true },
+   { name := "never", state := fun _ => false },
+   { name := "apart", state := fun s => !(s.running 0 && s.running 1) },
+   { name := "no-boot-1", step := fun _ e _ => !(e.action matches .boot 1 _),
+     applies := fun _ => false, stepApplies := fun _ e _ => e.action matches .boot .. }]
+#guard judgedOf tr2 counting ==
+  [("all", 30, 0, none), ("steps", 29, 0, none), ("never", 30, 30, some 0), ("apart", 30, 15, some 15),
+   ("no-boot-1", 2, 1, some 12)]
+#guard judgedOf (skipping.getD 0 tr10) counting == judgedOf tr2 counting
+#guard (judgedOf tr2 properties).all (·.2.2.1 == 0) && (judgedOf tr2 properties).head? ==
+  some ("agreement", 4, 0, none)
+
+/-- The run of `PcmkVerif.Proofs.Attrd.election_sync_overwrites` (F-0007), in which the writer's
+synchronization after its election overwrites a newer value on the other node. -/
+def bOver : Bounds := { nodes := 2, clientOps := 2, daemonCrash := 1 }
+def stepsOver (last : Nat) : List ((Kind → Bool) × Nat) :=
+  let first (p : Kind → Bool) : (Kind → Bool) × Nat := (p, 0)
+  let d (n : Nat) (i : Nat := 0) : (Kind → Bool) × Nat := (fun k => match k with
+    | .deliver m => m == n | _ => false, i)
+  let update (v : Val) : (Kind → Bool) × Nat :=
+    (fun k => match k with | .update 0 1 0 (some v') none => v' == v | _ => false, 0)
+  ([update 1, d 0, d 1, first (· matches .daemonCrash 1), first (· matches .boot 1 [0]),
+    first (· matches .connect 1), first (· matches .start 1), d 0, d 0, d 1, d 1, d 1, d 0, d 0, d 0, d 1, d 1,
+    d 1 1, update 2, d 0, d 0, d 0, d 0, d 0, d 1, d 1, d 1]).take last
+def trOver (last : Nat) : Trace := traceOf bOver (followAt bOver (initial bOver) (stepsOver last))
+-- It ends in disagreement, at its last step.
+#guard (trOver 27).seqs.map (·.length) == [37, 41, 1]
+#guard (judgedOf (trOver 27) properties (initial bOver)).filter (·.2.2.1 != 0) ==
+  [("agreement", 3, 1, some 38)]
+#guard (judgedOf (trOver 26) properties (initial bOver)).map (·.2.2.1) == [0, 0, 0, 0, 0]

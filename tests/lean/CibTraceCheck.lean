@@ -3,6 +3,7 @@
 -- PcmkVerif.Model.Cib.Trace) on a trace made from a run of the model and on altered copies,
 -- run by tests/scripts/test_cib_trace_lean.py with `lake env lean`: every `#guard` must hold.
 import PcmkVerif.Model.Cib
+import PcmkVerif.Cli.CibTrace
 
 open PcmkVerif.Model.Cib PcmkVerif.Model.Validate
 
@@ -640,3 +641,36 @@ def withoutLate : Validator State Kind Event Config :=
   { validator tr₄ with
     guide := fun c s => ((validator tr₄).guide c s).filter fun k => !(k matches .syncLate _) }
 #guard ((guideOf tr₄ withoutLate).gaps.map (·.1)).eraseDups == [.syncLate 0]
+
+/-! ## Properties judged on the run of a witness -/
+
+/-- What `Validator.judge` says of the properties `ps` on the run found for a trace: for each its
+name, how often it applied and was violated, and after how many moves first. -/
+def judgedOf (tr : Trace) (ps : List (PcmkVerif.Model.Explore.Property State Event)) :
+    List (String × Nat × Nat × Option Nat) :=
+  match search (validator tr) tr.start.1 tr.start.2 100000 with
+  | .accepted w _ => ((validator tr).judge ps tr.start.1 tr.start.2 w).map fun j =>
+      (j.name, j.checked, j.violated, j.first.map (·.1))
+  | _ => []
+-- Leaving out the requests that are still to come changes no answer: only a join ahead does.
+#guard judgedOf tr (PcmkVerif.Cli.CibTrace.judged tr) ==
+  [("agreement", 6, 0, none), ("join-highest", 0, 0, none), ("not-rolled-back", 1, 0, none),
+   ("converges", 6, 0, none)]
+#guard [tr, tr₃, tr₆, tr₁₁, tr₁₂].all fun tr =>
+  judgedOf tr (PcmkVerif.Cli.CibTrace.judged tr) == judgedOf tr ((properties tr.bounds).map fun p =>
+    { p with applies := fun s => PcmkVerif.Cli.CibTrace.noJoinAhead s && p.applies s,
+             state := fun s => !PcmkVerif.Cli.CibTrace.noJoinAhead s || p.state s })
+-- Two nodes at rest that hold different CIBs, with no primary whose digests would repair them,
+-- disagree, but not while a node's controller is still to
+-- start, or a DC has an answer to take.
+def apart : State :=
+  let s := initial { nodes := 2 }
+  { s with nodes := (s.nodes.modify 1 fun n =>
+      { n with cib := { n.cib with version := ⟨0, 1, 1⟩ } }).map ({ · with primary := false }) }
+def judgedAt (s : State) : List (Bool × Bool) :=
+  ((PcmkVerif.Cli.CibTrace.judged base).filter fun p => p.name == "agreement" || p.name == "converges").map
+    fun p => (p.applies s, p.state s)
+#guard judgedAt apart == [(true, false), (true, false)]
+#guard judgedAt { apart with starting := [1] } == [(false, true), (false, true)]
+#guard judgedAt { apart with nodes := apart.nodes.modify 1 fun n =>
+  { n with answers := [(0, ⟨0, 0, 1⟩)] } } == [(false, true), (false, true)]

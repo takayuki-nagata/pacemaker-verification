@@ -255,6 +255,14 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
   accepted; a kind that was taken was used to explain a trace, which another witness might
   explain without it. `scripts/inventory report` lists the kinds that were never taken.
+- The properties that explorations check are also judged on the witness of each accepted run, in
+  every state and step (`Validator.judge`; in campaigns, `result.properties`). A violation there is
+  a candidate to be read, not a verdict on Pacemaker: the witness is one run of the model that
+  explains the trace, and Pacemaker may have taken another. That there is none is no evidence
+  either that the run kept the property, for the same reason, and because a property is judged only
+  where it applies. For the CIB managers, a state in which a node's controller is still to start or a
+  DC has still to take an answer to its offer is not judged as settled. An acceptance does not
+  depend on any of this.
 - Like a differential test, it is evidence about the runs that were made, not proof.
 
 The CIB managers have a validator too (`PcmkVerif.Model.Cib.Trace`, `pcmk-model validate

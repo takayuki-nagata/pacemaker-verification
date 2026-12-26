@@ -877,6 +877,39 @@ class InventoryTest(unittest.TestCase):
         del c["params"]["model"]
         self.assertProblem("params.model must name the model")
 
+    def test_properties_of_accepted_runs(self) -> None:
+        """The report says to how many runs each applied, and names the campaigns with a violation,
+        which is no failure."""
+        self.assertNotIn("property agreement", inventory.report(self.fx.check()))
+        c = self.fx.campaigns["C-0003"]
+        c["params"].update(model="attrd", seeds=[4, 5])
+        held = {"agreement": {"runs": 2, "checked": 7, "violated": []}}
+        c["result"]["properties"] = held
+        self.assertEqual(self.fx.errors(), [])
+        line = "  property agreement of the model attrd on the runs found for accepted traces: applied to "
+        self.assertIn(f"{line}2 in 1 campaigns, candidates for a violation: none\n", inventory.report(self.fx.check()))
+        other = copy.deepcopy(c)
+        other["id"] = "C-0005"
+        other["result"]["properties"]["agreement"]["violated"] = [5]
+        self.fx.campaigns["C-0005"] = other
+        self.assertEqual(self.fx.errors(), [])
+        self.assertIn(f"{line}4 in 2 campaigns, candidates for a violation: C-0005 (1)\n",
+                      inventory.report(self.fx.check()))
+        for bad, needle in [
+            ({"runs": 3, "checked": 3, "violated": []}, "result.properties.agreement: more runs than were accepted"),
+            ({"runs": 2, "checked": 2, "violated": [4, 5, 6]}, "agreement: more runs than were accepted"),
+            ({"runs": 2, "checked": 1, "violated": []}, "checked 1 times does not go with 2 runs"),
+            ({"runs": 0, "checked": 1, "violated": []}, "checked 1 times does not go with 0 runs"),
+            ({"runs": 2, "checked": 2, "violated": [6]}, "seeds [6] are not in params.seeds"),
+            ({"runs": 2, "checked": 2}, "'violated' is a required property"),
+        ]:
+            with self.subTest(needle=needle):
+                c["result"]["properties"] = {"agreement": bad}
+                self.assertProblem(needle)
+        c["result"]["properties"] = held
+        del c["params"]["model"]
+        self.assertProblem("params.model must name the model")
+
     def test_trace_runs_without_a_verdict(self) -> None:
         """They are recorded, but count neither for the goal nor as failures, and a fault is not
         traced through their campaign."""
