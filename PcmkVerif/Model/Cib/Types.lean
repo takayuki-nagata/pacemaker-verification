@@ -11,14 +11,17 @@ copy each of the CIB and keep them alike, and of the part of the controller
 **The content of a CIB** is abstracted to a map from keys to values: a key stands for an
 element of the configuration section or of the status section, or for an attribute of the element
 `cib` itself, a value for its contents.
-Two CIBs with the same version and the same map have the same digest, and two that differ in
-either have different digests (`calculate_xml_versioned_digest` covers the version
+In the model, two CIBs with the same version and the same map have the same digest, and two that
+differ in either have different digests (`calculate_xml_versioned_digest` covers the version
 attributes and the whole tree, and the model ignores the attributes it filters out, which
 record who made the last change). The digest also depends on the order of the elements in the
-tree, which the map does not hold: two nodes that set the same elements to the same values in
-different orders would have different digests. Values that requests choose freely (the
-default of the bounds: each request sets a value of its own) keep this from happening. The model does not represent the XML itself, the schema,
-access control or the other sections.
+tree, which the map does not hold: two nodes with the same version that created the same elements
+of one parent in different orders have different digests, and a primary whose CIB has not changed
+since it asked for the digests then sends its copy to the other, which it does not do in the
+model. Requests that each set a value of their own do not rule this out: two elements that the
+nodes created in different orders, as on the two sides of a partition, are enough, until a copy
+replaces one of the two CIBs. The model does not represent the XML itself, the
+schema, access control or the other sections.
 
 **Modes.** The model follows the CIB managers in the mode in which every node applies every
 change itself (not `cib_legacy_mode`): a client's change is broadcast and each node applies

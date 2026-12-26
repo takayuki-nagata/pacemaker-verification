@@ -78,7 +78,8 @@ construction (a message waits in its sender's outbox until a step puts it in the
 order, then reaches every member of the sender's part in one step, and at a split each group
 misses the same last broadcasts), and the parameter `stable` of
 `Spec.Attrd.WaitClusterStable` is a ghost of the model. The module documentation of
-`PcmkVerif.Model.Attrd` states them.
+`PcmkVerif.Model.Attrd` states them. "Approximations of the models" below lists those of both
+models by whether they add runs or leave some out.
 
 Which method a property gets depends on its kind:
 
@@ -453,6 +454,95 @@ Assumed, and therefore not covered: the correctness of corosync (agreement on me
 and total order of messages within a view), the absence of Byzantine behaviour, and
 reliable disks. Clock skew is not modeled yet. Asymmetric partitions may break corosync's
 assumptions; the test bed uses them as stress only.
+
+## Approximations of the models
+
+The models of the daemons differ from the C code on purpose in many places. What a difference
+does to a claim depends on its direction:
+
+| The model has | An exploration | Trace validation |
+|---|---|---|
+| **more** runs than Pacemaker | this approximation by itself hides no violation; a counterexample may be a run that Pacemaker does not have | a trace that Pacemaker should not give may be accepted |
+| **fewer** runs than Pacemaker | a violation may be missed: "no violation" says nothing of the missing runs | a trace of a correct run may be rejected, or end without a verdict |
+
+Each row below is about one approximation taken alone. As both models also leave runs out, "no
+violation" is a statement about the model within its bounds, never about all runs of Pacemaker.
+
+The tables list the approximations by direction: `more`, `fewer`, or `-` where the approximation
+does not apply. The directions are our reading of the code and the model. They are not proved, no
+check compares them with either, and the list has what we know of. The bounds of an exploration
+(numbers of nodes, steps, requests and faults) also leave runs out; they are stated with each
+claim and not repeated here. What a reducer refuses gives no verdict, so an operation that only
+the reducer keeps away from the model is `-` for trace validation. The module documentation named
+in the last column says more. A new model, or a new part of one, adds its rows here.
+
+Of both models:
+
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| Delivered messages and timers may wait any time, without regard to the configured timeouts and intervals (two exceptions: the election's timeout, listed below, and in trace validation the order of the logged times, `Config.inOrder`) | more | more | `Attrd.Cluster`, `Cib.Cluster` |
+| A node (or attribute manager) that starts may join any part of the membership, or none, whatever separated the parts | more | attribute manager: - (its peers' lines show whom it joined); CIB: more (the trace shows that the node started, not which part it joined) | `Attrd.Cluster`, `Cib.Cluster` |
+| The initial state is one settled cluster with node 0 the writer or the DC (trace validation starts with every node down) | fewer | - | `initial`, `initialDown` |
+| Each client request that sets a value (not one that deletes) sets one that no other sets | fewer | - (the values are those of the trace) | `Bounds.values` |
+| The handling of a delivery is one step: nothing else happens on that node meanwhile, and a crash comes before or after it (for the attribute manager, the monitor lets a trace stop within a step) | fewer | fewer | `Attrd.Trace`, `Cib.Trace` |
+
+Of the attribute manager (`PcmkVerif.Model.Attrd`):
+
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| Which of two candidates wins a comparison in the election is a free choice, made anew each time (upstream compares the CPU time used) | more | more | `Attrd.Node` (`Ctx`) |
+| A write delay, where its end starts an election, may end at any time | more | more | `Attrd.Cluster` |
+| An attribute manager that ran into undefined behaviour (`findings/F-0002.md`) may stay in the group for any time before it exits | more | - (its peers' lines show when it left) | `Attrd.Cluster` |
+| Such a step sends nothing, though upstream may have sent what came before the undefined behaviour | fewer | fewer | `Attrd.Trace` |
+| An election times out only once the running nodes have nothing left to process or to send and no node is starting or has failed | fewer | fewer | `Attrd.Cluster` |
+| A client that waited closes its connection in the step that answers it | fewer | fewer | `Attrd.Trace` |
+| A node does not hang while its attribute manager starts or has failed | fewer | fewer | `Attrd.Cluster` |
+| No writes to the CIB, so none that fails and is retried; no detection of election storms | fewer | fewer, where they lead to a line that is read | `Attrd.Node` |
+| A manager that shuts down does not stop processing updates before it leaves | fewer | fewer | `Attrd.Trace` |
+| Requests other than update, update-both and update-delay (removing a peer, clearing failures, refresh), regular expressions, and several operations in one request are left out | fewer | - (the reducer refuses them) | `Attrd.Types`, `Attrd.Node` |
+| Value expansion (`++`), private attributes, utilization sets and Pacemaker Remote nodes are left out | fewer | fewer (the reducer does not look for them, but refuses a line that names a node the run does not have; the test bed's workloads do not use them) | `Attrd.Types` |
+
+Of the copies of the CIB (`PcmkVerif.Model.Cib`). The first group is where the bounds of
+trace validation allow what explorations leave out:
+
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| A node answers the offer of a join in the step in which the DC accepts the answer, so with the version it has then (`Bounds.answers` takes the two apart) | fewer | more: a node may also answer an offer that no DC made, or that is of an earlier round | `Cib.Cluster`, `Cib.Trace` |
+| The DC's CIB manager acts on the request to sync in the step that finalizes the join (`Bounds.lateSyncs` allows it later) | fewer | - | `Cib.Cluster` |
+| In a part that has a DC, no election starts but at a merge or when a sync fails (`Bounds.reelections` lets the DC start one at any time) | fewer | more | `Cib.Cluster` |
+| A DC does not offer a join again on its own (`Bounds.reoffers` allows it at any time, up to a number that is not shown to be enough) | fewer | more, and fewer where the number is too low | `Cib.Cluster` |
+| The controller of a node that starts runs as soon as its CIB manager (with `Bounds.reoffers`, it may start later, and DCs finalize without the node until then) | fewer | more, and fewer (see the offer after a start, below) | `State.starting`, `Cib.Trace` |
+| The CIB manager of a DC that lost an election stays the primary until another node takes over (`Bounds.earlyDemotes`) | fewer | - | `Cib.Cluster` |
+| A transaction after a refused replacement counts no moves that no request made, `findings/F-0014.md` (`Bounds.moves` allows them, without knowing whether the order of the elements gives any) | fewer | more | `movedTransactions` |
+
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| Any node of a part without a DC, or after a merge, may win the election | more | - (the trace shows the DC) | `Cib.Cluster` |
+| The controllers learn of a change of membership, and all nodes of a part of a new DC, in the step in which it happens, so no DC goes on with a join of the old membership | fewer | fewer | `State.unjoin`, `State.afterLoss` |
+| An offer after a start goes to the node alone, or to it and the DC, where upstream often does both in turn | fewer | fewer: an offer made later (`reoffer`) always goes to the DC too, so a run in which the DC offers to a late node alone is rejected | `Cib.Cluster`, `Cib.Trace` |
+| The DC accepts one answer of a node for each offer; upstream it accepts every answer to the current round that is in flight | fewer | fewer | `Cib.Cluster`, `Cib.Trace` |
+| A DC that carries on after a merge offers a join to all nodes that appeared in one step and in the same way, where upstream learns of each separately | fewer | fewer | `State.carriesOn` |
+| The answer to a DC's request to sync is matched by its sender, where upstream matches the call | more, and fewer | more, and fewer | `afterSync` |
+| A hang is a partition that leaves the node alone: its controller learns of the change in that step, not when it resumes | fewer | fewer | `Cib.Cluster`, `testbed/reduce_cib.py` |
+| No node or DC stops in an orderly way while the others run | fewer | - (the reducer refuses a CIB manager that leaves its group while its node runs, other than by a change of corosync's membership) | `Cib.Cluster` |
+| The only updates are those of clients that set one element, creating it if it is missing, or replace the CIB: no removal, no update of several elements, no transaction, and none of the updates that the daemons make, such as the DC's of the nodes' states after a join (`Bounds.daemon`) | fewer | - (the trace lists its updates) | `Cib.Cluster` |
+| Of the failures of a sync, only a copy refused as older and a best offer from a node that has left start the join again; the DC refuses no offer | fewer | fewer | `Cib.Cluster`, `Cib.Trace` |
+| The order of the elements is left out. Copies that differ only in it are equal in the model, so the primary sends no copy after comparing digests, which Pacemaker does; and a transaction or replacement that only moves elements counts no version | fewer | fewer | `Cib.Types`, `applyTransaction` |
+| A write to disk is one step and never fails, where upstream a child process writes the CIB as it was when it started | fewer | fewer (the reducer refuses a write that failed) | `Cib.Node` |
+| A client's `--replace` is the CIB of the node it asks, with one element changed | fewer | - (the reducer refuses it) | `replacement` |
+| A client's request and a transaction never fail (but for an older replacement and, in trace validation, a missing element, `needs`): no refusal by the schema or the ACLs, no `cib_create` of an element that exists (`findings/F-0017.md`), no transaction that a request in it makes fail, or that aborts the CIB manager (`findings/F-0015.md`) | fewer | - (the reducer refuses them) | `Cib.Node` |
+| Replacing a section or by XPath, `cib_erase`, `cib_upgrade`, `cib_bump`, applying a patchset, and the legacy mode are left out | fewer | - (the reducer refuses them, or the test bed does not use them) | `Cib.Types` |
+| A CIB manager or controller does not crash alone | fewer | - (the reducer refuses it) | `Cib.Cluster` |
+| Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
+
+So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
+the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
+in order, an update by a daemon, a removal, or a controller that starts later than its CIB manager.
+
+The monitors of trace validation add approximations of their own, about what the logs show. The
+module documentation of `Attrd.Trace` and `Cib.Trace` lists them, by whether they make a trace
+rejected or accepted wrongly, and "What is tested" above sums them up. The tables above are about
+the models' steps.
 
 ## Design properties
 
