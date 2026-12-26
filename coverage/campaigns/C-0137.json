@@ -1,0 +1,172 @@
+{
+  "id": "C-0137",
+  "date": "2026-12-27",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-faults"
+  ],
+  "commit": "0a3e8fb9927dad951505333bb2dc1ab7e7ae7e6a",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5920,
+      5921,
+      5922,
+      5923,
+      5924,
+      5925,
+      5926,
+      5927,
+      5928,
+      5929
+    ],
+    "testbed_commits": [
+      "5086748eba96183908fb432b726f385f05738f1e"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 1241142,
+    "observations": 40169,
+    "accepted": 8,
+    "rejected": 0,
+    "no_verdict": [
+      {
+        "seed": 5926,
+        "result": "inconclusive",
+        "reason": "3753/4906 observations, 300000 configurations"
+      },
+      {
+        "seed": 5927,
+        "result": "unsupported",
+        "reason": "a failed cib_modify of section nodes, whose missing element the other nodes do not show"
+      }
+    ],
+    "transitions": {
+      "answer": {
+        "runs": 8,
+        "steps": 121
+      },
+      "boot": {
+        "runs": 8,
+        "steps": 47
+      },
+      "crash": {
+        "runs": 8,
+        "steps": 23
+      },
+      "daemon": {
+        "runs": 8,
+        "steps": 9980
+      },
+      "deliver": {
+        "runs": 8,
+        "steps": 28225
+      },
+      "demote": {
+        "runs": 0,
+        "steps": 0
+      },
+      "elect": {
+        "runs": 8,
+        "steps": 28
+      },
+      "finalize": {
+        "runs": 8,
+        "steps": 59
+      },
+      "merge": {
+        "runs": 8,
+        "steps": 8
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 8,
+        "steps": 121
+      },
+      "order": {
+        "runs": 8,
+        "steps": 10069
+      },
+      "partition": {
+        "runs": 8,
+        "steps": 14
+      },
+      "ping": {
+        "runs": 3,
+        "steps": 10
+      },
+      "reelect": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reoffer": {
+        "runs": 7,
+        "steps": 12
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 7,
+        "steps": 19
+      },
+      "write": {
+        "runs": 8,
+        "steps": 1752
+      }
+    },
+    "properties": {
+      "agreement": {
+        "runs": 8,
+        "checked": 6687,
+        "violated": []
+      },
+      "converges": {
+        "runs": 8,
+        "checked": 6687,
+        "violated": []
+      },
+      "join-highest": {
+        "runs": 6,
+        "checked": 9,
+        "violated": [
+          5921,
+          5922,
+          5924,
+          5925
+        ]
+      },
+      "not-rolled-back": {
+        "runs": 8,
+        "checked": 83,
+        "violated": [
+          5920
+        ]
+      }
+    }
+  }
+}

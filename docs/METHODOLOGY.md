@@ -217,6 +217,10 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   by hand. At commit `be8ba99` the same 500 changes got the same verdicts. The line of a node that
   checks its election because a voter left (`lostVoter`), new since then, was dropped in 6 places:
   3 were rejected (`attrd-wait-cluster-merge`) and 3 reached the limit (`attrd-faults`).
+  At commit `0a3e8fb` these 506 changes got the same verdicts again. Another peer in `set`, `same`
+  or `kept`, or another state of the election in `sent`, compared since then, was put in 57 places:
+  all 36 on the four runs named first above were rejected, and of the 21 on `attrd-wait-cluster`
+  and `attrd-faults`, 1 was rejected and 20 reached the limit.
 - `testbed/mutate.py` asks the same of a wrong model: would its error have been noticed? It puts one
   error at a time into the model, chosen by hand as misreadings of a C function or of what corosync
   does (`trace/mutants/attrd.json`), and validates saved runs again, with four times the
@@ -250,6 +254,9 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   At commit `be8ba99`, on the same six runs, `remove-voter-no-check` is rejected with one, reaches
   the limit with one and is accepted with four; the other 16 got the result that they had, and
   `remove-voter-logs-only`, added since then, is accepted with all six.
+  At commit `0a3e8fb` these 18 errors got the same results. A nineteenth, `learned-writer-is-a-loss`,
+  written to try the state of the election in the messages, is rejected with four of the six runs,
+  reaches the limit with one and is accepted with one (`attrd-wait-local`).
 - What the accepted runs exercised of the model is counted, in the campaigns that have
   `result.transitions`: how often their witnesses took each kind of transition
   (`coverage/README.md`). A kind that no run took is not tested by them, whatever number of runs was
@@ -884,6 +891,18 @@ validator had not seen. They found one error of the model, corrected in `861274a
 restarted lost the attributes of the element `cib`, such as `have-quorum`, which its disk keeps.
 <!-- inv {"C-0126": {"params.runs": 5, "result.accepted": 5, "result.transitions.demote.steps": 10}, "C-0127": {"params.runs": 10, "result.accepted": 8, "result.rejected": 0, "result.transitions.demote.steps": 0}, "C-0128": {"params.runs": 10, "result.accepted": 10, "result.transitions.demote.steps": 10}} -->
 
+At commit `0a3e8fb` every run got the same result again (campaigns `C-0136` to `C-0138`), and the
+witnesses were judged by the properties of the model. `agreement` and `converges` are violated in
+one run of `cib-partitions` (seed 5813) and three of `cib-merge-sync-stop` (seeds 650, 654 and
+656); `not-rolled-back` in one of `cib-partitions` (seed 5814), one of `cib-faults` (seed 5920)
+and seven of `cib-merge-sync-stop`; and `join-highest` in four of `cib-faults` (seeds 5921, 5922,
+5924 and 5925). The external checks had failed in these runs of `cib-faults` and
+`cib-merge-sync-stop`, and had been triaged to F-0012 in the four and to F-0010 in the others
+("The cluster on the test bed"); seeds 5813 and 5814 are the two of `cib-partitions` in which one
+node took a copy that its peers refused as older (F-0010, below). We did not read the violations
+one by one.
+<!-- inv {"C-0136": {"result.accepted": 5, "result.properties.agreement.violated": [5813], "result.properties.converges.violated": [5813], "result.properties.not-rolled-back.violated": [5814]}, "C-0137": {"result.accepted": 8, "result.properties.join-highest.violated": [5921, 5922, 5924, 5925], "result.properties.not-rolled-back.violated": [5920]}, "C-0138": {"result.accepted": 10, "result.properties.agreement.violated": [650, 654, 656], "result.properties.converges.violated": [650, 654, 656], "result.properties.not-rolled-back.violated": [651, 652, 653, 655, 656, 657, 658]}} -->
+
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's
 CIB while its peers reject it, as F-0010 describes: this happened in every run of
 `cib-merge-sync-stop` and in 2 of `cib-partitions` (seeds 5813 and 5814). The runs of these
@@ -1173,6 +1192,27 @@ They were validated once more at commit `be8ba99`, where the model also has the 
 that checks its election because a voter left (campaigns `C-0119` to `C-0125`): all 45 were
 accepted again, with the same 15 kinds of transitions.
 <!-- inv {"C-0119": {"result.accepted": 5}, "C-0120": {"result.accepted": 5}, "C-0121": {"result.accepted": 5}, "C-0122": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0123": {"result.accepted": 5, "result.transitions.resume.steps": 0, "result.transitions.timeout.steps": 0, "result.transitions.dampen.steps": 0, "result.transitions.election-timeout.steps": 0}, "C-0124": {"result.accepted": 10}, "C-0125": {"result.accepted": 10}} -->
+
+The validation at commit `0a3e8fb` also compares the peer whose message brought a value and the
+state of the sender's election, where the log shows it: 10,359 of the 28,602 messages sent. All 45
+were accepted again (campaigns `C-0129` to `C-0135`), and their witnesses were judged by the model's
+properties. We read the first violation of each property in each run. All have the form of a known
+finding:
+
+- `agreement`, in every run of `attrd-faults` (F-0003: a node that restarted, or whose part merged
+  with another, broadcasts its own values, which its peers ignore) and of `attrd-election-sync`
+  (F-0007);
+- `wait-local`, in seeds 400 to 402 of `attrd-faults` and 401 and 402 of `attrd-wait-local` (F-0004);
+- `wait-cluster`, in every run of `attrd-wait-cluster` and `attrd-wait-cluster-merge`, and
+  `wait-cluster-stable`, in three and all of them (F-0005; but the first violation of `wait-cluster`
+  in seeds 507 and 509 of `attrd-wait-cluster` has the form of F-0006, a node that joins during
+  the wait);
+- `no-undefined-behaviour`, in every run of `attrd-wait-cluster` (F-0002). The model goes on
+  after that, so what it says of the rest of such a run is weaker.
+
+So the runs of the model that explain these traces show the findings where they are expected.
+That is no new evidence for them, and says nothing of the violations that we did not read.
+<!-- inv {"C-0129": {"result.accepted": 5}, "C-0130": {"result.accepted": 5, "result.properties.wait-local.violated": [401, 402]}, "C-0131": {"result.accepted": 5, "result.properties.no-undefined-behaviour.violated": [505, 506, 507, 508, 509], "result.properties.wait-cluster.violated": [505, 506, 507, 508, 509], "result.properties.wait-cluster-stable.violated": [505, 506, 509]}, "C-0132": {"result.accepted": 5, "result.properties.agreement.violated": [400, 401, 402, 403, 404], "result.properties.wait-local.violated": [400, 401, 402]}, "C-0133": {"result.accepted": 5, "result.properties.agreement.violated": [505, 506, 507, 508, 509]}, "C-0134": {"result.accepted": 10, "result.properties.wait-cluster.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409], "result.properties.wait-cluster-stable.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409]}, "C-0135": {"result.accepted": 10, "result.properties.agreement.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409]}} -->
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
 

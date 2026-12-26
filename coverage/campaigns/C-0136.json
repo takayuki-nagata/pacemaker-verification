@@ -1,0 +1,150 @@
+{
+  "id": "C-0136",
+  "date": "2026-12-27",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-partitions"
+  ],
+  "commit": "0a3e8fb9927dad951505333bb2dc1ab7e7ae7e6a",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-partitions",
+    "faults": [
+      "daemon-crash",
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 5,
+    "seeds": [
+      5810,
+      5811,
+      5812,
+      5813,
+      5814
+    ],
+    "testbed_commits": [],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 653126,
+    "observations": 26942,
+    "accepted": 5,
+    "rejected": 0,
+    "transitions": {
+      "answer": {
+        "runs": 5,
+        "steps": 61
+      },
+      "boot": {
+        "runs": 5,
+        "steps": 15
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon": {
+        "runs": 5,
+        "steps": 6839
+      },
+      "deliver": {
+        "runs": 5,
+        "steps": 18777
+      },
+      "demote": {
+        "runs": 5,
+        "steps": 10
+      },
+      "elect": {
+        "runs": 5,
+        "steps": 25
+      },
+      "finalize": {
+        "runs": 5,
+        "steps": 25
+      },
+      "merge": {
+        "runs": 5,
+        "steps": 10
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 5,
+        "steps": 61
+      },
+      "order": {
+        "runs": 5,
+        "steps": 6869
+      },
+      "partition": {
+        "runs": 5,
+        "steps": 10
+      },
+      "ping": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reelect": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reoffer": {
+        "runs": 1,
+        "steps": 1
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 3,
+        "steps": 3
+      },
+      "write": {
+        "runs": 5,
+        "steps": 1207
+      }
+    },
+    "properties": {
+      "agreement": {
+        "runs": 5,
+        "checked": 4797,
+        "violated": [
+          5813
+        ]
+      },
+      "converges": {
+        "runs": 5,
+        "checked": 4797,
+        "violated": [
+          5813
+        ]
+      },
+      "join-highest": {
+        "runs": 5,
+        "checked": 8,
+        "violated": []
+      },
+      "not-rolled-back": {
+        "runs": 5,
+        "checked": 33,
+        "violated": [
+          5814
+        ]
+      }
+    }
+  }
+}

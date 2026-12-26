@@ -1,0 +1,161 @@
+{
+  "id": "C-0138",
+  "date": "2026-12-27",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-merge-sync-stop"
+  ],
+  "commit": "0a3e8fb9927dad951505333bb2dc1ab7e7ae7e6a",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-merge-sync-stop",
+    "faults": [
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "attrd_updater",
+      "cibadmin",
+      "sh"
+    ],
+    "runs": 10,
+    "seeds": [
+      650,
+      651,
+      652,
+      653,
+      654,
+      655,
+      656,
+      657,
+      658,
+      659
+    ],
+    "testbed_commits": [],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 256747,
+    "observations": 15943,
+    "accepted": 10,
+    "rejected": 0,
+    "transitions": {
+      "answer": {
+        "runs": 10,
+        "steps": 304
+      },
+      "boot": {
+        "runs": 10,
+        "steps": 30
+      },
+      "crash": {
+        "runs": 0,
+        "steps": 0
+      },
+      "daemon": {
+        "runs": 10,
+        "steps": 4406
+      },
+      "deliver": {
+        "runs": 10,
+        "steps": 10360
+      },
+      "demote": {
+        "runs": 10,
+        "steps": 10
+      },
+      "elect": {
+        "runs": 10,
+        "steps": 210
+      },
+      "finalize": {
+        "runs": 10,
+        "steps": 139
+      },
+      "merge": {
+        "runs": 10,
+        "steps": 10
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 10,
+        "steps": 304
+      },
+      "order": {
+        "runs": 10,
+        "steps": 4561
+      },
+      "partition": {
+        "runs": 10,
+        "steps": 10
+      },
+      "ping": {
+        "runs": 0,
+        "steps": 0
+      },
+      "reelect": {
+        "runs": 10,
+        "steps": 185
+      },
+      "reoffer": {
+        "runs": 4,
+        "steps": 4
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 7,
+        "steps": 17
+      },
+      "write": {
+        "runs": 10,
+        "steps": 296
+      }
+    },
+    "properties": {
+      "agreement": {
+        "runs": 10,
+        "checked": 889,
+        "violated": [
+          650,
+          654,
+          656
+        ]
+      },
+      "converges": {
+        "runs": 10,
+        "checked": 889,
+        "violated": [
+          650,
+          654,
+          656
+        ]
+      },
+      "join-highest": {
+        "runs": 8,
+        "checked": 16,
+        "violated": []
+      },
+      "not-rolled-back": {
+        "runs": 10,
+        "checked": 142,
+        "violated": [
+          651,
+          652,
+          653,
+          655,
+          656,
+          657,
+          658
+        ]
+      }
+    }
+  }
+}
