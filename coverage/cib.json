@@ -28,6 +28,34 @@
       "goal": {"compared": 90000}
     },
     {
+      "id": "cib/cib_elements",
+      "kind": "difftest",
+      "description": "sequences of one to four requests on the content of a CIB (elements of the configuration and status sections set, created and removed, alone, several at once or in a transaction, attributes of cib set, and the whole CIB replaced): the result, the content without its order, and how the version is counted; an element is a key whose value is one attribute. Left out are requests that move elements, and a replacement or transaction that succeeds after a refused replacement (F-0014)",
+      "upstream": [
+        {"path": "lib/cib/cib_utils.c", "function": "cib_perform_op"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_modify"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_delete"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_xpath"},
+        {"path": "lib/common/patchset.c", "function": "xml_create_patchset"}
+      ],
+      "goal": {"compared": 90000}
+    },
+    {
+      "id": "cib/cib_attributes",
+      "kind": "difftest",
+      "description": "the same with an element and its attribute as two keys, as trace validation reads a CIB, with elements that lack the attribute, and with updates of an element that has to be there and removals under a condition on its attribute",
+      "upstream": [
+        {"path": "lib/cib/cib_utils.c", "function": "cib_perform_op"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_modify"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_delete"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_replace"},
+        {"path": "lib/cib/cib_ops.c", "function": "cib_process_xpath"},
+        {"path": "lib/common/patchset.c", "function": "xml_create_patchset"}
+      ],
+      "goal": {"compared": 90000}
+    },
+    {
       "id": "cib/agreement",
       "kind": "explore",
       "description": "once the cluster has settled and one more round of pings changes nothing, every running node of a part holds the same CIB (Spec.Cib.Agreement), in the model of PcmkVerif.Model.Cib.Cluster",

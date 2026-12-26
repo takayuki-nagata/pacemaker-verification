@@ -7,6 +7,7 @@ Run with the other tests (see AGENTS.md, "Checks").
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -509,6 +511,9 @@ class ScoresTest(unittest.TestCase):
                     self.assertGreater(sum(map(far, health)), 100)
 
 
+CONTENT_DIGESTS = {"cib_elements": "4ebd9335b2411e2b", "cib_attributes": "c30736169859709a"}
+
+
 class CibTest(unittest.TestCase):
     def test_to_oracle(self) -> None:
         v = cib.version("1", None, "")
@@ -533,7 +538,7 @@ class CibTest(unittest.TestCase):
     def test_requests_are_deterministic_and_cover_every_operation(self) -> None:
         a = list(cib.requests(seed=7, count=50))
         self.assertEqual(a, list(cib.requests(seed=7, count=50)))
-        self.assertEqual({r["op"] for r in a}, {"cib_replace", "cib_apply_patchset"})
+        self.assertEqual({r["op"] for r in a}, {"cib_replace", "cib_apply_patchset", *cib.CONTENT_OPS})
         for r in a:
             cib.to_oracle(r)  # every request has an oracle line
 
@@ -569,6 +574,176 @@ class CibTest(unittest.TestCase):
             for c in cib.PATCH_CURRENT for fmt in cib.FORMATS
             for rm in (None, c, *cib.PATCH_REMOVED) for ad in (None, c, *cib.PATCH_ADDED)
             for in_cib in (False, True)])
+
+    def test_the_xml_of_a_cib(self) -> None:
+        """The same content in the two readings of it."""
+        head = '<cib crm_feature_set="3.19.6" validate-with="none" admin_epoch="1" epoch="5" num_updates="3"'
+        content: list[cib.Change] = [("configuration", 0, 1), ("configuration", 3, 1), ("status", 2, 1),
+                                     ("cib", 0, 1), ("cib", 2, 7)]
+        c = cib.whole("1.5.3", content)
+        self.assertEqual(c["content"][1], {"key": {"section": "configuration", "id": 3}, "value": 1})
+        cases = {
+            "cib_elements": '<configuration><item id="c0" value="1"/><item id="c3" value="1"/></configuration>'
+                            '<status><item id="s2" value="1"/></status>',
+            "cib_attributes": '<configuration><item id="c0"/><item id="c1" value="1"/></configuration>'
+                              '<status><item id="s1"/></status>'}
+        for op, inside in cases.items():
+            with self.subTest(op=op):
+                text = f'{head} have-quorum="1" remote-tls-port="7">{inside}</cib>'
+                self.assertEqual(cib.cib_xml(op, c), text)
+        self.assertEqual(cib.content("cib_elements", cib.cib_xml("cib_elements", c)), ("1.5.3", c["content"]))
+        # an element with an attribute has two keys, and the answer is sorted whatever the order
+        text = (f'{head} no-quorum-panic="4"><configuration><item id="c1" value="2"/><item id="c0"/></configuration>'
+                "<status/></cib>")
+        self.assertEqual(cib.content("cib_attributes", text), ("1.5.3", cib.entries(
+            [("configuration", 0, 1), ("configuration", 2, 1), ("configuration", 3, 2), ("cib", 1, 4)])))
+
+    def test_content_refuses_what_the_requests_cannot_make(self) -> None:
+        good = cib.cib_xml("cib_elements", cib.whole("1.5.3", []))
+        self.assertEqual(cib.content("cib_elements", good), ("1.5.3", []))
+        for bad in (good.replace("3.19.6", "3.19.7"), good.replace(' validate-with="none"', ""),
+                    good.replace("<status></status>", ""), good.replace("status", "state"),
+                    good.replace("<cib ", '<cib cib-last-written="x" '), good.replace("<status>", '<status a="1">'),
+                    good.replace("<status>", "<status>x"), good.removesuffix(">"),
+                    *(good.replace("<status>", f"<status>{e}") for e in (
+                        "<other id='s0' value='1'/>", "<item value='1'/>", "<item id='s0'/>",
+                        "<item id='c0' value='1'/>", "<item id='s0' value='x'/>",
+                        "<item id='s0' value='1' x='1'/>",
+                        "<item id='s0' value='1'><item id='s1' value='1'/></item>"))):
+            with self.subTest(xml=bad), self.assertRaises(ValueError):
+                cib.content("cib_elements", bad)
+        # a version attribute that is gone reads as an empty field, which no version of the model has
+        self.assertEqual(cib.content("cib_elements", good.replace(' epoch="5"', ""))[0], "1..3")
+
+    def test_normalize(self) -> None:
+        c = cib.whole("1.5.3", [("status", 0, 2)])
+        xml = cib.cib_xml("cib_elements", c)
+        step = {"rc": "ok", "config": False, "xml": xml}
+        model = {"rc": "ok", "config": False, "version": "1.5.3", "content": c["content"]}
+        self.assertEqual(cib.normalize("cib_elements", [step, step]), [model, model])
+        self.assertEqual(cib.normalize("cib_attributes", [step])[0]["content"],  # type: ignore[index]
+                         cib.entries([("status", 0, 1), ("status", 1, 2)]))
+        self.assertEqual(cib.normalize("cib_elements", [model, 3]), [model, 3])  # the model's stay
+        self.assertEqual(cib.normalize("cib_elements", [{"xml": step["xml"]}]),
+                         [{"rc": None, "config": None, "version": "1.5.3", "content": c["content"]}])
+        bad = {**step, "xml": xml.replace("item", "other")}
+        self.assertEqual(cib.normalize("cib_elements", [bad, step]), [bad, model])  # a disagreement
+        self.assertEqual(cib.normalize("cib_elements", "ok"), "ok")
+        self.assertEqual(cib.normalize("cib_replace", [step]), [step])
+
+    def test_the_operation_of_each_request(self) -> None:
+        def hexed(line: str) -> list[str]:
+            """The words of an operation, its arguments decoded."""
+            return [bytes.fromhex(w[1:]).decode() if w.startswith("x") and len(w) > 2 else w
+                    for w in line.split(" ")]
+
+        e, a = "cib_elements", "cib_attributes"
+        s0: cib.Change = ("status", 0, 2)
+        c: cib.Change = ("configuration", 1, 3)
+        both: list[cib.Change] = [("configuration", 2, 1), ("configuration", 3, 3)]  # element 1 and its attribute
+        gone: list[cib.Change] = [("status", 0, None), ("status", 1, None)]
+        cases: list[tuple[str, dict[str, Any], list[str]]] = [
+            (e, {"op": "modify", **cib.entries([c])[0]},
+             ["modify", "c", "configuration", '<item id="c1" value="3"/>']),
+            (e, cib.patch([s0], "item"), ["modify", "c", "status", '<item id="s0" value="2"/>']),
+            (e, cib.patch([s0, ("status", 1, 1)], "section"),
+             ["modify", "c", "status", '<status><item id="s0" value="2"/><item id="s1" value="1"/></status>']),
+            (e, cib.patch([s0, c], "whole"),
+             ["modify", "-", "null", '<cib><configuration><item id="c1" value="3"/></configuration>'
+                                     '<status><item id="s0" value="2"/></status></cib>']),
+            (e, cib.patch([("cib", 1, 4)], "whole"), ["modify", "-", "null", '<cib no-quorum-panic="4"></cib>']),
+            (e, cib.patch([("status", 0, None)], "item"), ["delete", "-", "status", '<item id="s0"/>']),
+            (e, cib.patch([("status", 0, None)], "section"),
+             ["delete", "-", "status", '<status><item id="s0"/></status>']),
+            (e, cib.patch([("status", 0, None), ("configuration", 1, None)], "xpath"),
+             ["delete", "xm", "//item[@id='c1']|//item[@id='s0']", "null"]),
+            (a, cib.patch(both, "item"), ["modify", "c", "configuration", '<item id="c1" value="3"/>']),
+            (a, cib.patch(both[:1], "item"), ["modify", "c", "configuration", '<item id="c1"/>']),
+            (a, cib.patch(gone, "item"), ["delete", "-", "status", '<item id="s0"/>']),
+            (a, cib.needing("configuration", 1, 3, None),
+             ["modify", "-", "configuration", '<item id="c1" value="3"/>']),
+            (a, cib.needing("status", 0, 3, 2), ["delete", "xm", "//item[@id='s0' and @value='2']", "null"]),
+        ]
+        for op, request, expected in cases:
+            with self.subTest(op=op, request=request):
+                self.assertEqual(hexed(cib.operation(op, request)), expected)
+        self.assertEqual(cib.needing("configuration", 1, 3, None), {
+            "op": "patch", "changes": cib.entries(both[1:]), "form": "item", "needs": cib.entries(both[:1]),
+            "strict": True})
+        self.assertEqual(cib.needing("status", 0, 3, 2), {
+            "op": "patch", "changes": cib.entries(gone), "form": "xpath", "needs": cib.entries([("status", 1, 2)])})
+
+    def test_the_line_of_a_sequence(self) -> None:
+        old = cib.whole("0.0.1", [])
+        change: list[cib.Change] = [("status", 0, 2)]
+        removal: list[cib.Change] = [("status", 0, None)]
+        line = cib.to_oracle({"op": "cib_elements", "input": {"cib": old, "requests": [
+            {"op": "replace", "cib": old}, cib.transaction([(change, "section"), (removal, "xpath")]),
+            {"op": "transaction", "requests": [cib.entries(change)]}, cib.transaction([]),
+            cib.patch(change, "item")]}})
+        xml = scores.encode_str(cib.cib_xml("cib_elements", old))
+        self.assertEqual(line, " ".join([
+            "perform", xml, "5", "replace - null", xml,
+            "commit 2", cib.operation("cib_elements", cib.patch(change, "section")),
+            cib.operation("cib_elements", cib.patch(removal, "xpath")),
+            "commit 1", cib.operation("cib_elements", cib.patch(change, "item")), "commit 0",
+            cib.operation("cib_elements", cib.patch(change, "item"))]))
+
+    def test_whole_sorts_as_the_model_does(self) -> None:
+        mixed: list[cib.Change] = [("cib", 0, 1), ("status", 1, 1), ("status", 0, 1), ("configuration", 5, 1)]
+        self.assertEqual(cib.whole("1.2.3", mixed), {"version": "1.2.3", "content": cib.entries(
+            [("configuration", 5, 1), ("status", 0, 1), ("status", 1, 1), ("cib", 0, 1)])})
+
+    def test_hand_written_requests_on_the_content(self) -> None:
+        """What the hand-written sequences are, by their digest: a change of them has to be one that
+        is meant. The assertions before it say what they have to contain."""
+        reqs = [r for r in cib.requests(seed=0, count=0) if r["op"] in cib.CONTENT_OPS]
+        for op, digest in CONTENT_DIGESTS.items():
+            with self.subTest(op=op):
+                mine = [r["input"] for r in reqs if r["op"] == op]
+                base = mine[0]["cib"]
+                self.assertEqual(base["version"], "1.5.3")
+                firsts = [i["requests"] for i in mine if len(i["requests"]) == 1]
+                replaced = {r["cib"]["version"] for [r] in firsts if r["op"] == "replace"}
+                self.assertEqual(replaced, {"1.5.3", "1.5.2", "1.4.9", "0.9.9", "1.5.4", "1.6.0", "2.0.0"})
+                self.assertIn([{"op": "replace", "cib": base}], firsts)
+                self.assertIn([cib.transaction([])], firsts)
+                self.assertEqual({r.get("form") for [r] in firsts if r["op"] == "patch"},
+                                 {"item", "section", "whole", "xpath"})
+                self.assertEqual([i["cib"]["version"] for i in mine[-12:]],
+                                 [v for v in ("0.2147483646.0", "0.0.2147483646", "2147483647.0.0") for _ in range(4)])
+                text = json.dumps(mine, sort_keys=True).encode()
+                self.assertEqual(hashlib.sha256(text).hexdigest()[:16], digest)
+
+    def test_random_requests_on_the_content_reach_the_kinds_of_input(self) -> None:
+        fixed = len(list(cib.requests(seed=0, count=0)))
+        reqs = list(cib.requests(seed=0, count=2000))[fixed:]
+        for op in cib.CONTENT_OPS:
+            with self.subTest(op=op):
+                inputs = [r["input"] for r in reqs if r["op"] == op]
+                self.assertEqual(len(inputs), 2000)
+                self.assertEqual({len(i["requests"]) for i in inputs}, {1, 2, 3, 4})
+                requests = [r for i in inputs for r in i["requests"]]
+                kinds = Counter(r["op"] for r in requests)
+                for kind in ("patch", "replace", "transaction", *(["modify"] if op == "cib_elements" else [])):
+                    self.assertGreater(kinds[kind], 300)
+                patches = [r for r in requests if r["op"] == "patch"]
+                self.assertEqual({r["form"] for r in patches}, {"item", "section", "whole", "xpath"})
+                if op == "cib_attributes":
+                    lone = [i for i in inputs if any(
+                        k["key"]["id"] % 2 == 0 and k["key"]["section"] != "cib"
+                        and {**k["key"], "id": k["key"]["id"] + 1} not in [x["key"] for x in i["cib"]["content"]]
+                        for k in i["cib"]["content"])]
+                    self.assertGreater(len(lone), 300)  # an element without its attribute
+                    self.assertGreater(sum("strict" in r for r in patches), 100)
+                    self.assertGreater(sum("needs" in r and "strict" not in r for r in patches), 100)
+                changes = [c for r in patches for c in cib.changes_of(r["changes"])]
+                self.assertEqual({s for s, _, _ in changes}, {"configuration", "status", "cib"})
+                self.assertGreater(sum(v is None for _, _, v in changes), 100)
+                self.assertEqual({len(r["requests"]) for r in requests if r["op"] == "transaction"}, {1, 2, 3})
+                same = sum(r["op"] == "replace" and r["cib"]["content"] == i["cib"]["content"]
+                           for i in inputs for r in i["requests"])
+                self.assertGreater(same, 50)
 
     def test_cib_random_requests_reach_the_kinds_of_input(self) -> None:
         """Together the assertions fail when a kind of input is lost: mutation testing leaves

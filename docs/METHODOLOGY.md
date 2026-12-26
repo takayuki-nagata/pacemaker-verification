@@ -100,8 +100,12 @@ harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools
 `crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
 compare them. So far there are two differential tests: of score arithmetic, through
 `oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them,
-and of the version checks of the CIB, through `oracle/harness/cib.c`, with generated inputs;
-upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
+and of the CIB, through `oracle/harness/cib.c`, with generated inputs: its version checks, and what
+sequences of requests make of its content and version. Of the latter, the loop that applies the
+requests of a transaction is the harness's own code, which follows the daemon's, as no library has
+it; the order of the elements is not compared; and the model answers `unsupported` where the order
+matters (`PcmkVerif.Cli.Cib` lists the cases).
+Upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
 restricted to the modeled subset; the model answers `unsupported` outside it, and those
 cases are skipped, not counted as agreement, and not given to the oracle. An input on which
 the harness, run on that input alone, crashes, gives no answer or more than one, or writes
