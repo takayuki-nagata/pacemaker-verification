@@ -1211,7 +1211,9 @@ finding:
   after that, so what it says of the rest of such a run is weaker.
 
 So the runs of the model that explain these traces show the findings where they are expected.
-That is no new evidence for them, and says nothing of the violations that we did not read.
+By themselves they are no new evidence for them, and they say nothing of the violations that we
+did not read. For F-0006 they led to the logs of seeds 507 and 509, which show its first case
+(`findings/F-0006.md`).
 <!-- inv {"C-0129": {"result.accepted": 5}, "C-0130": {"result.accepted": 5, "result.properties.wait-local.violated": [401, 402]}, "C-0131": {"result.accepted": 5, "result.properties.no-undefined-behaviour.violated": [505, 506, 507, 508, 509], "result.properties.wait-cluster.violated": [505, 506, 507, 508, 509], "result.properties.wait-cluster-stable.violated": [505, 506, 509]}, "C-0132": {"result.accepted": 5, "result.properties.agreement.violated": [400, 401, 402, 403, 404], "result.properties.wait-local.violated": [400, 401, 402]}, "C-0133": {"result.accepted": 5, "result.properties.agreement.violated": [505, 506, 507, 508, 509]}, "C-0134": {"result.accepted": 10, "result.properties.wait-cluster.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409], "result.properties.wait-cluster-stable.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409]}, "C-0135": {"result.accepted": 10, "result.properties.agreement.violated": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409]}} -->
 
 **Checked** on the test bed: see "The cluster on the test bed" below.
