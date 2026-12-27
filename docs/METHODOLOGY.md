@@ -983,14 +983,13 @@ The two without a verdict:
 
 - seed 5926 ended without one at 200,000 configurations. Where the search got furthest, one node had
   just restarted, and another had not taken the copy that the DC had sent to it alone after a
-  ping. The probable reason is that the two CIBs then differed only in the order of their elements:
-  Pacemaker's digest covers that order, but the model leaves it out, so its two CIBs were equal there
-  and its DC sent no copy (trace validation allows that copy since);
+  ping. The two CIBs then differed only in the order of their elements: Pacemaker's digest covers
+  that order, but the model leaves it out, so its two CIBs were equal there and its DC sent no copy;
 - seed 5927 is unsupported: an update failed on a node that had just restarted, and on the others
   it succeeded without changing their CIBs, so their logs do not show which element it needs.
 
 So of the runs of this scenario that the validator had not seen, it took 5 of 10 before these changes
-and 8 of 10 after them. The numbers are small, and the claim above stays that of the 25 runs listed.
+and 8 of 10 after them (for ten later ones, see below).
 
 These ten runs and those of `cib-partitions` and `cib-merge-sync-stop` were validated again at
 commit `b838074`, which counts the transitions that a witness takes (campaigns `C-0116` to
@@ -1029,6 +1028,48 @@ and seven of `cib-merge-sync-stop`; and `join-highest` in four of `cib-faults` (
 node took a copy that its peers refused as older (F-0010, below). We did not read the violations
 one by one.
 <!-- inv {"C-0136": {"result.accepted": 5, "result.properties.agreement.violated": [5813], "result.properties.converges.violated": [5813], "result.properties.not-rolled-back.violated": [5814]}, "C-0137": {"result.accepted": 8, "result.properties.join-highest.violated": [5921, 5922, 5924, 5925], "result.properties.not-rolled-back.violated": [5920]}, "C-0138": {"result.accepted": 10, "result.properties.agreement.violated": [650, 654, 656], "result.properties.converges.violated": [650, 654, 656], "result.properties.not-rolled-back.violated": [651, 652, 653, 655, 656, 657, 658]}} -->
+
+The two causes were then found, and the validation was changed for them:
+
+- in seed 5926, one is the order of the elements: when node2 took the copy of the DC, it logged six
+  moves of elements and no other change. Trace validation now takes the line of the DC on different
+  digests as an observation, and lets its CIBs differ in their order there. The other came to light
+  only with that: before a crash node2 had written its CIB to disk again with the same version, but
+  another `have-quorum`, which the search did not try. The reducer now tells the search when such
+  writes happened;
+- in seed 5927, the driver's record of its commands names the element: the one that `crm_attribute`
+  was setting for a node at that time. The reducer now takes it from there.
+
+The digests that the CIB managers send to the DC's are observations too: two CIBs with the same
+digest have to be equal in the model, but for what a digest leaves out. Different digests say
+nothing of the contents, as the order may be the reason. The traces of the 25 runs have 131 such
+answers, and one line on different digests (seed 5926). The logs have more, as a trace ends with the
+driver's activity: among them a second such line, in seed 5814, after which the node that took the
+copy logged two moves of elements and no other change.
+
+At commit `a950043` all 25 runs are accepted (campaigns `C-0142` to `C-0144`). As the validation was
+changed for seeds 5926 and 5927, this says nothing about runs that it had not seen; and only seed
+5926 needs the CIBs to differ in their order, so nothing else tests that step.
+
+<!-- inv {"C-0142": {"result.accepted": 5, "result.properties.agreement.violated": [5813], "result.properties.converges.violated": [5813], "result.properties.join-highest.violated": [], "result.properties.not-rolled-back.violated": [5814]}, "C-0143": {"result.accepted": 10, "result.rejected": 0, "result.properties.agreement.violated": [5926], "result.properties.converges.violated": [5926], "result.properties.join-highest.violated": [5921, 5922, 5924, 5925], "result.properties.not-rolled-back.violated": [5920, 5926]}, "C-0144": {"result.accepted": 10, "result.properties.agreement.violated": [650, 654, 656], "result.properties.converges.violated": [650, 654, 656], "result.properties.join-highest.violated": [], "result.properties.not-rolled-back.violated": [651, 652, 653, 655, 656, 657, 658]}} -->
+
+For that, ten more runs of `cib-faults` were made at `a950043` with new seeds, fixed beforehand
+(5930 to 5939), and validated at the same commit with nothing changed for them: all ten were
+accepted (campaign `C-0141`), with at most 300,000 configurations. Nine took between 47,000 and
+56,000, but seed 5938 took 226,339, so it would have had no verdict with the limit of 200,000 used
+for the ten runs before. Their traces have 67 answers with digests and no line on different ones. So
+of the runs of this scenario that the validator had not seen, it took 5 of 10, then 8 of 10, then 10
+of 10 (9 with the earlier limit). The numbers are small: another run may still end without a
+verdict.
+
+<!-- inv {"C-0141": {"params.runs": 10, "params.max_configs": 300000, "result.accepted": 10, "result.rejected": 0, "result.properties.agreement.violated": [5939], "result.properties.converges.violated": [5939], "result.properties.join-highest.violated": [5930, 5931, 5932, 5934, 5937], "result.properties.not-rolled-back.violated": [5939]}} -->
+
+The witnesses of these ten violate `join-highest` in the five runs in which the external checks
+found F-0012 (seeds 5930, 5931, 5932, 5934 and 5937), and `agreement`, `converges` and
+`not-rolled-back` in seed 5939, one of the three with F-0010 ("The cluster on the test bed"). The
+violations in seed 5939 begin where the log shows node3 without updates that the others have. In the
+25 runs the properties are violated as before, and in seed 5926, which had no witness then,
+`agreement`, `converges` and `not-rolled-back` are, a run with F-0010 as well.
 
 So the model has runs in which a copy that lacks updates ordered before it replaces a node's
 CIB while its peers reject it, as F-0010 describes: this happened in every run of
@@ -1070,6 +1111,14 @@ that a node logged reached the limit, and the trace of seed 650 without the line
 steps down was accepted: the node then stays the primary in the model, and nothing else in the
 trace contradicts that.
 
+Nor did comparing the digests. At commit `a950043`, of 80 changes to the trace of seed 650, with a
+limit of 56,412 configurations, 9 were rejected, 62 reached the limit and 9 were accepted; of 34 to
+that of seed 5920, with a limit of 101,092, 3 were rejected, 19 reached the limit, 8 had no answer
+within 300 seconds and 4 were accepted. Of the 9 answers with a digest that were altered, 8 reached
+the limit. The other was accepted: the change gave the only digest in the trace of seed 5920 another
+number, which leaves nothing to compare it with. The other accepted changes had lost a line that the
+model can do without, among them the 3 answers with digests.
+
 Errors put into the model (`testbed/mutate.py`, also described above) were rarely noticed either. At
 commit `3c4dbf7`, 14 errors (`trace/mutants/cib.json`) were tried on the runs of
 `cib-merge-sync-stop` with seed 650, `cib-partitions` with seed 5810 and `cib-faults` with seed
@@ -1101,6 +1150,16 @@ reached the limit with five of the seven runs and was accepted with the other tw
 5810). `copy-leaves-status`, a copy that does not replace the status section, was tried on the
 first three only: it reached the limit with two, and had no answer within 1,200 seconds with the
 third (seed 5810). None of the runs rejected either of them.
+
+At commit `a950043` three errors in the exchange of digests were tried on the runs with seeds 650,
+5810, 5920, 5925 and 5926, with four times the configurations that the unchanged model took, at most
+200,000, and 300 seconds as the limits. `ping-ignores-changes` had no verdict with any of them: it
+reached the limit with seed 650 and had no answer in time with the others. `ping-always-copies`, a
+copy also when the CIBs are equal, had none with three and was accepted with seeds 5920 and 5925.
+`ping-compares-versions`, which sends a copy only when the versions differ, was accepted with all
+five, with as many configurations as the unchanged model took. So no run shows that a primary sends
+a copy to a node with the same version and another content; in seed 5926 the model takes the copy
+for one of another order. That step rests on our reading of the code alone.
 
 The four errors that the model once had (corrected in `f1eb045`, `9bb98ed`, `d1ecc47` and
 `861274a`) are among those without a verdict. A missing verdict is thus the usual sign of an
@@ -1567,7 +1626,7 @@ Campaign `C-0099` (commit `ba644c6`, same image) is the external checks of the t
   - 2 failed `attrd-converge` (seeds 5913 and 5919; F-0003).
   - 2 failed `wait-local` (seeds 5911 and 5915; F-0004).
 
-Campaign `C-0104` (commit `5086748`, same image) is the external checks of the last ten runs of
+Campaign `C-0104` (commit `5086748`, same image) is the external checks of ten more runs of
 `cib-faults` (seeds 5920 to 5929):
 
 - `cib-faults`: 8 failed.
@@ -1577,7 +1636,17 @@ Campaign `C-0104` (commit `5086748`, same image) is the external checks of the l
   - 1 failed `attrd-converge` (seed 5922; F-0003).
   - 4 failed `wait-local` (seeds 5921, 5926, 5927 and 5928; F-0004).
 
-The failures were triaged, and every failure in these thirty campaigns is accounted for:
+Campaign `C-0140` (commit `a950043`, same image) is the external checks of ten later runs of
+`cib-faults` (seeds 5930 to 5939):
+
+- `cib-faults`: 10 failed.
+  <!-- inv {"C-0140": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+  - 7 failed `cib-replace-split`: by F-0012 in seeds 5930, 5931, 5932, 5934 and 5937, and by F-0010
+    in seeds 5935, 5939 and, with a second copy, 5937.
+  - 4 failed `attrd-converge` (seeds 5931, 5933, 5935 and 5938; F-0003).
+  - 2 failed `wait-local` (seeds 5930 and 5936; F-0004).
+
+The failures were triaged, and every failure in these thirty-one campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1617,7 +1686,7 @@ the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now f
 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached its goal: its
 only failures, in `C-0005`, were problems of the test bed. `cluster/faults` has more runs than
 its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`, `C-0076`), and on
-F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`) and F-0014 (`C-0098`), with the scenario
+F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`) and F-0014 (`C-0098`), with the scenario
 `cib-faults`.
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`, `C-0077`) and F-0005
 (`C-0077`), and `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`).
@@ -1628,7 +1697,8 @@ and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C
 on F-0015 (`C-0100`), and `cluster/cib-failed-create` on F-0017 (`C-0101`). Among the test
 bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
-(`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`, for
+(`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`,
+`C-0140`, for
 `crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
 and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074` and `C-0080`, and for
 `daemon-crash` `C-0063` and `C-0069`) failed on a finding.

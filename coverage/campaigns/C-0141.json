@@ -1,0 +1,165 @@
+{
+  "id": "C-0141",
+  "date": "2026-12-27",
+  "kind": "trace",
+  "area": "cib",
+  "targets": [
+    "cib/trace-faults"
+  ],
+  "commit": "a9500433c1fd1eb18ee0b8f8074ac363860fbb36",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "cib",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5930,
+      5931,
+      5932,
+      5933,
+      5934,
+      5935,
+      5936,
+      5937,
+      5938,
+      5939
+    ],
+    "testbed_commits": [
+      "a9500433c1fd1eb18ee0b8f8074ac363860fbb36"
+    ],
+    "max_configs": 300000
+  },
+  "result": {
+    "events": 1254082,
+    "observations": 51752,
+    "accepted": 10,
+    "rejected": 0,
+    "transitions": {
+      "answer": {
+        "runs": 10,
+        "steps": 144
+      },
+      "boot": {
+        "runs": 10,
+        "steps": 58
+      },
+      "crash": {
+        "runs": 10,
+        "steps": 28
+      },
+      "daemon": {
+        "runs": 10,
+        "steps": 12823
+      },
+      "deliver": {
+        "runs": 10,
+        "steps": 36397
+      },
+      "demote": {
+        "runs": 0,
+        "steps": 0
+      },
+      "elect": {
+        "runs": 10,
+        "steps": 33
+      },
+      "finalize": {
+        "runs": 10,
+        "steps": 70
+      },
+      "merge": {
+        "runs": 10,
+        "steps": 10
+      },
+      "modify": {
+        "runs": 0,
+        "steps": 0
+      },
+      "offer": {
+        "runs": 10,
+        "steps": 144
+      },
+      "order": {
+        "runs": 10,
+        "steps": 13000
+      },
+      "partition": {
+        "runs": 10,
+        "steps": 18
+      },
+      "ping": {
+        "runs": 10,
+        "steps": 31
+      },
+      "reelect": {
+        "runs": 1,
+        "steps": 1
+      },
+      "reoffer": {
+        "runs": 8,
+        "steps": 12
+      },
+      "replace": {
+        "runs": 0,
+        "steps": 0
+      },
+      "sync-late": {
+        "runs": 10,
+        "steps": 19
+      },
+      "write": {
+        "runs": 10,
+        "steps": 2325
+      }
+    },
+    "properties": {
+      "agreement": {
+        "runs": 10,
+        "checked": 8385,
+        "violated": [
+          5939
+        ]
+      },
+      "converges": {
+        "runs": 10,
+        "checked": 8385,
+        "violated": [
+          5939
+        ]
+      },
+      "join-highest": {
+        "runs": 9,
+        "checked": 17,
+        "violated": [
+          5930,
+          5931,
+          5932,
+          5934,
+          5937
+        ]
+      },
+      "not-rolled-back": {
+        "runs": 10,
+        "checked": 101,
+        "violated": [
+          5939
+        ]
+      }
+    }
+  }
+}
