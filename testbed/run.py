@@ -565,7 +565,8 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--out", type=Path, default=DEFAULT_OUT)
     up.add_argument("--hold", type=float, default=0, help="seconds to keep it running")
     up.add_argument("--selftest-sanitizer", action="store_true",
-                    help="also run a program with a heap overflow on node1; the sanitizer check must see it")
+                    help="also run a program with a signed and a heap overflow on node1; the sanitizer "
+                         "check must see both")
     r = sub.add_parser("run", help="runs of a scenario")
     r.add_argument("scenario")
     r.add_argument("--seed", type=int, default=0)
@@ -613,27 +614,45 @@ def main(argv: list[str] | None = None) -> int:
 
 
 OVERFLOW_C = """#include <stdlib.h>
-int main(void) { char *p = malloc(4); p[4] = 1; free(p); return 0; }
+int main(int argc, char **argv) {
+    int big = 2147483647;
+    char *p = malloc(4);
+    (void) argv;
+    big += argc;  /* UBSan */
+    p[4] = (char) big;  /* AddressSanitizer: ends the program */
+    free(p);
+    return 0;
+}
 """
+SELFTEST_REPORTS = {"asan": "heap-buffer-overflow", "ubsan": "signed integer overflow"}
 
 
 def selftest_sanitizer(lab: Lab) -> bool:
-    """A heap overflow under the nodes' ASAN_OPTIONS must leave a report the check finds;
-    the report is then moved out of the way so that it does not count against the daemons."""
+    """A signed overflow and a heap overflow in one program, built with both sanitizers as the
+    daemons are and run with a node's environment, must each leave a report that the check
+    finds; the reports are then moved out of the way so that they do not count against the
+    daemons."""
     n = lab.nodes[0]
-    (n.disk / "var-log" / "sanitizer-selftest.c").write_text(OVERFLOW_C)
+    logs = n.disk / "var-log"
+    (logs / "sanitizer-selftest.c").write_text(OVERFLOW_C)
     exe = "/tmp/overflow"
-    p = lab.exec(n, ["cc", "-fsanitize=address", "-g", "-o", exe, "/var/log/sanitizer-selftest.c"])
+    p = lab.exec(n, ["cc", "-fsanitize=address,undefined", "-g", "-o", exe,
+                     "/var/log/sanitizer-selftest.c"])
     if p.returncode:
         log(f"selftest-sanitizer: cannot build: {p.stderr.strip()}")
         return False
     lab.exec(n, [exe])
-    clean, details = checks.sanitizer(lab.dir, [n.name])
-    log(f"selftest-sanitizer: the check {'did NOT find' if clean else 'found'} the report: {details[:1]}")
-    for f in (n.disk / "var-log" / "sanitizer").glob("asan.*"):
-        if "heap-buffer-overflow" in f.read_text(errors="replace"):
-            f.rename(n.disk / "var-log" / f"selftest-{f.name}")
-    return not clean
+    _, details = checks.sanitizer(lab.dir, [n.name])
+    ok = True
+    for kind, text in SELFTEST_REPORTS.items():
+        found = [d for d in details if f" {kind}." in d and text in d]
+        ok = ok and bool(found)
+        log(f"selftest-sanitizer: the check {'found' if found else 'did NOT find'} the {kind} "
+            f"report: {found[:1]}")
+        for f in (logs / "sanitizer").glob(f"{kind}.*"):
+            if text in f.read_text(errors="replace"):
+                f.rename(logs / f"selftest-{f.name}")
+    return ok
 
 
 def cmd_up(args: argparse.Namespace) -> int:
@@ -666,6 +685,7 @@ def cmd_up(args: argparse.Namespace) -> int:
         if args.selftest_sanitizer:
             ok = selftest_sanitizer(lab) and ok
         res = checks.sanitizer(run_dir, names)
+        ok = ok and res[0]
         log(f"sanitizer: {res}")
         fence.close()
         rec.close()

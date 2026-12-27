@@ -1,0 +1,5 @@
+# UBSan reports that every run would have (UBSAN_OPTIONS in testbed/lab.py). Each line needs
+# a finding that records what it hides.
+# findings/F-0018.md: the header of an IPC message is read at an address that is not aligned
+alignment:pcmk__valid_ipc_header
+alignment:pcmk__client_data2xml

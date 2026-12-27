@@ -379,7 +379,8 @@ that Pacemaker passed those checks in the recorded runs; no model is involved.
 
 A run is judged by these checks:
 
-- no sanitizer report;
+- no sanitizer report (of UBSan only in campaigns after `C-0140`, and without the reports that
+  `testbed/sanitizer/ubsan.supp` leaves out; see "The cluster on the test bed" below);
 - no unexpected daemon exit;
 - no log line that means an internal error;
 - after the cluster settles, one DC and equal CIBs and attribute values on every node;
@@ -397,8 +398,9 @@ A run is judged by these checks:
 
 The last check rests on the test bed's fencing, which really powers the fenced node off.
 Self-tests are meant to show that the checks detect a fence agent that lies and a
-sanitizer report. They passed when the test bed was built but are not recorded as
-campaigns yet.
+sanitizer report. They passed when the test bed was built, that of the sanitizer report, which
+then tried AddressSanitizer alone, again on 2026-12-27 with a report of each sanitizer. They are
+not recorded as campaigns.
 
 A run that passes shows that, in that run, these checks found nothing. That is evidence
 about those schedules of commands and faults, not about others. It also says nothing about
@@ -1423,6 +1425,16 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 `C-0098` to `C-0101` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
+
+Up to `C-0140`, the check `sanitizer` saw the reports of AddressSanitizer only. In a program
+built with both sanitizers UBSan wrote its reports to standard error, which Pacemaker's
+subdaemons send to `/dev/null` (that of `pacemakerd` goes to the node's `init.log`, which no
+check reads), so undefined behaviour that UBSan would report in a daemon went unnoticed; the
+self-test of the check tried AddressSanitizer alone. That these runs passed `sanitizer` therefore
+says nothing about the undefined behaviour that only UBSan reports. They have not been run
+again. This is now corrected (`testbed/sanitizer/report-path.c`), and the self-test covers both.
+At once UBSan reported an unaligned read in the daemons' IPC servers (`findings/F-0018.md`),
+which the test bed leaves out since, as every run would fail on it.
 
 The first campaigns, `C-0002` to `C-0005` (image `f62c6583f451`), were made with earlier
 checks. The checks have changed since, and those campaigns have not been run again, so

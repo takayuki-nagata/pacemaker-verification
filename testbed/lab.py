@@ -74,10 +74,18 @@ TRACE_FILES = ("attrd_attributes.c,attrd_cib.c,attrd_corosync.c,attrd_ipc.c,attr
 PCMK_DEBUG = "pacemaker-attrd,pacemaker-controld"
 
 # The sanitizers write one file per process under the node's /var/log/sanitizer; leak
-# detection needs ptrace and is off.
+# detection needs ptrace and is off. log_path alone does not reach UBSan in a program that has
+# AddressSanitizer too, so a preloaded library sets both (testbed/sanitizer/report-path.c);
+# AddressSanitizer refuses to start after a preloaded library unless told not to check.
+# UBSAN_OPTIONS names AddressSanitizer's files on purpose: UBSan starts at its first report, and
+# then gives its log_path to AddressSanitizer, whose report would replace UBSan's in one file.
+SANITIZER_DIR = Path("/usr/local/lib/testbed")
+REPORT_PATH_LIB = SANITIZER_DIR / "report-path.so"
+SUPPRESSIONS = SANITIZER_DIR / "ubsan.supp"
 ASAN_OPTIONS = ("log_path=/var/log/sanitizer/asan:detect_leaks=0:abort_on_error=0:"
-                "quarantine_size_mb=16:malloc_context_size=10")
-UBSAN_OPTIONS = "log_path=/var/log/sanitizer/ubsan:print_stacktrace=1:halt_on_error=0"
+                "quarantine_size_mb=16:malloc_context_size=10:verify_asan_link_order=0")
+UBSAN_OPTIONS = ("log_path=/var/log/sanitizer/asan:print_stacktrace=1:halt_on_error=0:"
+                 f"suppressions={SUPPRESSIONS}")
 
 
 class LabError(RuntimeError):
@@ -202,6 +210,7 @@ class Lab:
         CTL_MOUNT.mkdir(exist_ok=True)
         self._install_agents()
         self._install_clients()
+        self._install_sanitizer()
         self._network()
         CGROUP.mkdir(exist_ok=True)
         for n in self.nodes:
@@ -243,6 +252,15 @@ class Lab:
                 shutil.copyfile(src, out)
                 os.chmod(out, 0o755 if src.suffix == ".sh" else 0o644)
 
+    def _install_sanitizer(self) -> None:
+        """Build the library that sends the sanitizers' reports to the node's files, and
+        install UBSan's suppressions (testbed/sanitizer/)."""
+        SANITIZER_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / "sanitizer" / "ubsan.supp", SUPPRESSIONS)
+        os.chmod(SUPPRESSIONS, 0o644)
+        run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o", str(REPORT_PATH_LIB),
+             str(HERE / "sanitizer" / "report-path.c")])
+
     def _network(self) -> None:
         run(["ip", "netns", "add", SWITCH])
         in_net(SWITCH, ["ip", "link", "add", "br0", "type", "bridge"])
@@ -283,6 +301,7 @@ class Lab:
             "TZ": "UTC",
             "ASAN_OPTIONS": ASAN_OPTIONS,
             "UBSAN_OPTIONS": UBSAN_OPTIONS,
+            "LD_PRELOAD": str(REPORT_PATH_LIB),
             "PCMK_logfile": "/var/log/pacemaker/pacemaker.log",
             "PCMK_logfacility": "none",
             "PCMK_debug": PCMK_DEBUG,

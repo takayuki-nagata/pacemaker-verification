@@ -340,6 +340,16 @@ error before pacemakerd would kill the paused manager.
 These checks are listed in `testbed/checks.py`; a run passes when all of them pass.
 
 - **`sanitizer`:** no AddressSanitizer or UBSan report, from any daemon or command.
+  - With both sanitizers in one program, UBSan does not follow its `log_path` and writes to
+    standard error, which the subdaemons send to `/dev/null`. A small library,
+    `testbed/sanitizer/report-path.c`, is built when the cluster is set up and preloaded into
+    the nodes' processes to correct this. In the campaigns up to `C-0140` it did not exist, and
+    the check saw no UBSan report of a daemon.
+  - The library names the sanitizers' libraries by version and does nothing where they are not
+    found: after a change of the image, run `up --selftest-sanitizer`.
+  - UBSan reports each place once per process.
+  - `testbed/sanitizer/ubsan.supp` lists what UBSan leaves out because every run would have it:
+    the alignment of the IPC header in two functions (finding F-0018).
 - **`crash`:** no subdaemon exited unexpectedly, and all daemons run at the end. A daemon
   killed on purpose opens a window on its node (below), in which one respawn of that daemon
   is expected, and one of each daemon that exits by design when it loses the killed one
@@ -450,8 +460,9 @@ run by hand and not recorded as campaigns:
 
 - **`selftest-lying-fence`:** the fence service answers success without powering off the
   node that runs `p1`. `exclusive` must fail.
-- **`up --selftest-sanitizer`:** a program with a heap overflow runs under the nodes'
-  sanitizer options. `sanitizer` must find its report.
+- **`up --selftest-sanitizer`:** a program with a signed overflow and a heap overflow, built
+  with both sanitizers as the daemons are, runs in a node's environment. `sanitizer` must find
+  UBSan's report and AddressSanitizer's.
 
 ## The trace (`events.jsonl`)
 

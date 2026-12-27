@@ -246,6 +246,27 @@ class LabConfigTest(unittest.TestCase):
         self.assertIn("transport: udpu", conf)
         self.assertIn("move_to_root_cgroup: no", conf)
 
+    def test_sanitizer_environment(self) -> None:
+        """Both sanitizers get AddressSanitizer's log_path; the preloaded library gives UBSan its
+        own (testbed/lab.py says why)."""
+        cluster = lab.Lab(ROOT / "nowhere")
+        env = cluster.node_env(cluster.nodes[0])
+        for options in (env["ASAN_OPTIONS"], env["UBSAN_OPTIONS"]):
+            self.assertIn("log_path=/var/log/sanitizer/asan:", options)
+        self.assertIn(":verify_asan_link_order=0", env["ASAN_OPTIONS"])
+        self.assertIn(f":suppressions={lab.SUPPRESSIONS}", env["UBSAN_OPTIONS"])
+        self.assertEqual(env["LD_PRELOAD"], str(lab.REPORT_PATH_LIB))
+
+    def test_every_suppression_names_a_finding(self) -> None:
+        finding = None
+        for line in (ROOT / "testbed" / "sanitizer" / "ubsan.supp").read_text().splitlines():
+            if line.startswith("#"):
+                finding = next((w.rstrip(":") for w in line.split() if w.startswith("findings/")), None)
+            elif line:
+                self.assertRegex(line, r"^[a-z-]+:\w+$")  # one check in one function
+                assert finding is not None, line
+                self.assertTrue((ROOT / finding).is_file(), finding)
+
     def test_quote(self) -> None:
         self.assertEqual(lab._quote("a1"), "a1")
         self.assertEqual(lab._quote("<a x='1'/>"), "'<a x='\\''1'\\''/>'")
@@ -1172,6 +1193,29 @@ class AnsweringLab(FakeLab):
             raise lab.LabError(f"{n.name} is not running")
         self.argvs.append(argv)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+class SanitizerSelftestTest(unittest.TestCase):
+    def test_both_reports_are_needed(self) -> None:
+        """The self-test passes only when the check finds the report of each sanitizer, and it
+        moves the reports out of the check's sight."""
+        reports = {"asan.7": "==7==ERROR: AddressSanitizer: heap-buffer-overflow on\n",
+                   "ubsan.7": "o.c:6:9: runtime error: signed integer overflow: 1\n"}
+        for left in (("asan.7", "ubsan.7"), ("asan.7",), ("ubsan.7",), ()):
+            with self.subTest(left), tempfile.TemporaryDirectory() as d:
+                cluster = AnsweringLab(Path(d))
+                logs = Path(d) / "node1" / "var-log"
+                (logs / "sanitizer").mkdir(parents=True)
+                node: Any = cluster.nodes[0]
+                node.disk = Path(d) / "node1"
+                fake: Any = cluster
+                fake.dir = Path(d)
+                for name in left:
+                    (logs / "sanitizer" / name).write_text(reports[name])
+                self.assertEqual(tbrun.selftest_sanitizer(fake), len(left) == 2)
+                self.assertEqual(list((logs / "sanitizer").iterdir()), [])
+                self.assertEqual({p.name for p in logs.glob("selftest-*")},
+                                 {f"selftest-{name}" for name in left})
 
 
 class FakeRecorder:
