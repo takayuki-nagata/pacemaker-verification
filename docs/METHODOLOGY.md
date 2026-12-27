@@ -557,7 +557,7 @@ trace validation allow what explorations leave out:
 | Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
 
 Of the controllers (`PcmkVerif.Model.Controld`). There is no trace validation of them, so the table
-speaks of explorations only; none is recorded yet. The first group is of one controller, the second
+speaks of explorations only. The first group is of one controller, the second
 of the cluster:
 
 | Approximation | Exploration | Where |
@@ -588,6 +588,7 @@ of the cluster:
 | A cluster that has settled at the start had its DC started first and the others in the order of their names, the same CIB everywhere, and one join | fewer | `Controld.Cluster` (`initial`) |
 | Quorum is more than half of the nodes: no `two_node` of corosync, so a cluster of two nodes loses it at every split | fewer | `Controld.Cluster` (`Cluster.quorate`) |
 | The CIB manager of a node whose controller gave up for good goes on, where upstream `pacemakerd` stops all of Pacemaker there | more, and fewer | `Controld.Cluster` (`gen`) |
+| `pacemakerd` does not kill a controller that does not answer it | more | `Controld.Cluster` |
 | No node hangs, and all controllers have the same feature set | fewer | `Controld.Cluster` |
 | A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | `Controld.Cluster` (`gen`) |
 
@@ -725,9 +726,9 @@ changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overfl
 use after free) violate no statement here.
 
 The first three of the expected properties of the controllers are decided on the states of the model of
-a cluster of them (`PcmkVerif.Model.Controld.Properties`), but **no exploration is recorded yet**, and
-no check of the logs looks for them. (The check `single-dc` of the test bed comes near
-`expectOneDc`: see "The DC of a cluster" below.) For `expectOneDc` and `expectAllCounted`, theorems
+a cluster of them (`PcmkVerif.Model.Controld.Properties`) and explored: see "The DC of a cluster"
+below for the results. No check of the logs looks for them. (The check `single-dc` of the test bed comes near
+`expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems
 show that what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for
 `expectSettles` only that there is a run of the model that settles, as two fair runs are followed from
 a state and not all of them. `expectRecordMatches` is left out, like the records it is about. The
@@ -1294,15 +1295,56 @@ settles. Nothing here specifies the election or the join themselves: not that th
 nodes the DC takes in. Of the join, only the version of the CIB that it copies is specified
 (`PcmkVerif.Spec.Cib.JoinHighest`).
 
-**Nothing is proved, explored or tested** of them: there is a model of a cluster of controllers
-(`PcmkVerif.Model.Controld`) and a decision of each statement on its states, which theorems show to
-establish it (`PcmkVerif.Proofs.ControldCluster`), but no exploration is recorded yet. The check
-`single-dc` of the test bed is related but weaker: `crm_mon` on every node names the same DC. It
+**Modeled** (`PcmkVerif.Model.Controld`): the controllers in the election and the join, with the
+faults of `PcmkVerif.Model.Controld.Cluster`. "Approximations of the models" lists what is left out.
+
+**Explored** at commit `da32ee9`: the three statements, the expected properties `expectOneDc` and
+`expectAllCounted`, something of `expectSettles` (`settles`: see "Expected properties"), and that no
+controller reads a transition graph that is not there (`graph-present`). In all of these
+explorations a change of the membership comes to a controller right after that of the process group
+(`joint_views`), though Pacemaker learns of them from two connections. "All states" are those of
+the model within the faults named, and "settled" is the number of states with a settled part, the only ones
+of which the first five properties say anything:
+
+| Campaigns | Nodes, start | Faults | States | Settled | Violated |
+|---|---|---|---|---|---|
+| `C-0146`, `C-0147` | 2, settled | 1 partition | 95,983 (all) | 138 | `LongestRunning` (42 steps) |
+| `C-0148`, `C-0149` | 2, before the start | none | 2,975 (all) | 12 | `LongestRunning` (36 steps) |
+| `C-0150` | 2, settled | 1 controller dies | 43,824 (all) | 22 | none |
+| `C-0151` | 2, settled | 1 node crashes and boots | 705,332 (all) | 346 | none |
+| `C-0152` | 3, settled | 1 partition | 1,449,115 (to a depth of 12 steps) | 7,137 | none |
+| `C-0153`, `C-0154` | 2, before the start | 1 failure of the CIB manager | 89,113 (to a depth of 600 steps) | 44 | `expectAllCounted`, `expectOneDc` (54 steps), `settles` (27 steps); `LongestRunning` was not asked |
+| `C-0155` | 1, before the start | 1 failure of the CIB manager | 60 (all) | 4 | `expectAllCounted` (20 steps); nothing else was asked |
+
+<!-- inv {"C-0146": {"result.states": 95983, "result.exhausted": true, "result.violations": 0, "result.applicable.one-dc": 138}, "C-0147": {"result.states": 95983, "result.exhausted": true, "result.violations": 9}, "C-0148": {"result.states": 2975, "result.exhausted": true, "result.violations": 0, "result.applicable.one-dc": 12}, "C-0149": {"result.states": 2975, "result.exhausted": true, "result.violations": 6}} -->
+<!-- inv {"C-0150": {"result.states": 43824, "result.exhausted": true, "result.violations": 0, "result.applicable.one-dc": 22}, "C-0151": {"result.states": 705332, "result.exhausted": true, "result.violations": 0, "result.applicable.one-dc": 346}, "C-0152": {"result.states": 1449115, "result.complete": true, "result.violations": 0, "params.bounds.depth": 12, "result.applicable.one-dc": 7137}} -->
+<!-- inv {"C-0153": {"result.states": 89113, "result.complete": true, "result.violations": 0, "params.bounds.depth": 600, "result.applicable.one-dc": 44}, "C-0154": {"result.states": 89113, "result.violations": 12}, "C-0155": {"result.states": 60, "result.exhausted": true, "result.violations": 1, "result.applicable.all-counted": 4}} -->
+
+A twelfth step is early in a run of three nodes: the explorations of two nodes needed 36 to 54 steps to
+violate a property of settled states. So `C-0152` says little of three nodes: that it finds
+`LongestRunning` kept is because no violation is that near. `C-0156` asked only for `graph-present`, with two
+nodes, a controller that dies, one more transition, one use of processor time and one early
+timer: 5,190,482 states (all), and it is violated (45 steps).
+<!-- inv {"C-0156": {"result.states": 5190482, "result.exhausted": true, "result.violations": 28}} -->
+Nothing was explored of two faults of the environment in one run, or with the membership and the
+process group apart.
+
+**Not tested**: no trace of the controllers is validated against the model. The check
+`single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 
-By our reading of the code, Pacemaker need not satisfy `LongestRunning`: the election compares the
-feature sets, the processor time that the controllers used and the names of the nodes, not how
-long they have run (`PcmkVerif.Model.Controld.Design.designPreferred`). No run has shown that yet.
+Suspected bugs of Pacemaker, none reproduced on a real cluster:
+
+- `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
+  transition reads a transition graph that is gone (`graph-present`);
+- `findings/F-0020.md`: a DC whose synchronization of the CIB from itself fails once rejects itself
+  in every join from then on (`expectOneDc`, `expectAllCounted`, `settles`);
+- `findings/F-0021.md`: `LongestRunning` does not hold, as the election compares the
+  feature sets, the processor time that the controllers used and the names of the nodes, not how
+  long they have run (`PcmkVerif.Model.Controld.Design.designPreferred`);
+- `findings/F-0022.md`: a controller that does not answer keeps all others from joining, though one
+  that hangs altogether should be killed by `pacemakerd` first. This is outside of what the explorations
+  cover, and shown by a replayed run of the model, which has no `pacemakerd` that checks its daemons.
 
 ### The attribute manager (`daemons/attrd/`)
 

@@ -2,9 +2,106 @@
   "area": "controld",
   "targets": [
     {
-      "id": "controld/election-join",
+      "id": "controld/one-dc",
       "kind": "explore",
-      "description": "the expected properties of the election of the DC and of the join (PcmkVerif.Model.Controld.Expect) and the specification (PcmkVerif.Spec.Controld), in the model of a cluster of controllers (PcmkVerif.Model.Controld.Cluster)",
+      "description": "exactly one of the running controllers of a settled part is the DC (Spec.Controld.OneDc), in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_count_vote"
+        },
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_check"
+        },
+        {
+          "path": "daemons/controld/controld_election.c",
+          "function": "do_election_count_vote"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_next_states"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_actions"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "joint_views": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/dc-recorded",
+      "kind": "explore",
+      "description": "the CIB of each node of a settled part names its DC (Spec.Controld.DcRecorded), in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_count_vote"
+        },
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_check"
+        },
+        {
+          "path": "daemons/controld/controld_election.c",
+          "function": "do_election_count_vote"
+        },
+        {
+          "path": "daemons/controld/controld_membership.c",
+          "function": "crm_update_quorum"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_final"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "joint_views": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/longest-running",
+      "kind": "explore",
+      "description": "no controller of a settled part has been running longer than that of its DC (Spec.Controld.LongestRunning), in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_count_vote"
+        },
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_check"
+        },
+        {
+          "path": "daemons/controld/controld_election.c",
+          "function": "do_election_count_vote"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "joint_views": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-one-dc",
+      "kind": "explore",
+      "description": "a settled part has one DC, all its nodes agree which, and each has a running controller (Expect.expectOneDc), in the model of PcmkVerif.Model.Controld.Cluster",
       "upstream": [
         {
           "path": "lib/cluster/election.c",
@@ -42,8 +139,115 @@
       "goal": {
         "nodes": 3,
         "depth": 12,
+        "joint_views": 1,
         "faults": {
           "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/all-counted",
+      "kind": "explore",
+      "description": "the DC of a settled part counts exactly the nodes of the part (Expect.expectAllCounted), in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_filter_offer"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        },
+        {
+          "path": "daemons/controld/controld_join_client.c",
+          "function": "do_cl_join_finalize_respond"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_next_states"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_actions"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "joint_views": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/settles",
+      "kind": "explore",
+      "description": "after a fault, and when only timers are left, two fair runs without a further fault settle every part (part of Expect.expectSettles), in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_count_vote"
+        },
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_check"
+        },
+        {
+          "path": "daemons/controld/controld_election.c",
+          "function": "do_election_count_vote"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_filter_offer"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        },
+        {
+          "path": "daemons/controld/controld_join_client.c",
+          "function": "do_cl_join_finalize_respond"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_next_states"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_actions"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "joint_views": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
+      "id": "controld/graph-present",
+      "kind": "explore",
+      "description": "no controller reads a transition graph that is not there, in the model of PcmkVerif.Model.Controld.Cluster",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        },
+        {
+          "path": "daemons/controld/controld_transition.c",
+          "function": "do_te_control"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "transitions": 1,
+        "faults": {
+          "daemon-crash": 1
         }
       }
     }

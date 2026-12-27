@@ -1,0 +1,58 @@
+{
+  "id": "C-0148",
+  "date": "2026-12-28",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/all-counted",
+    "controld/dc-recorded",
+    "controld/expect-one-dc",
+    "controld/graph-present",
+    "controld/one-dc",
+    "controld/settles"
+  ],
+  "commit": "da32ee9e0b02707324f75c4a105f6a7b7ec735ab",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 1,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "delay": 1
+      },
+      "joint_views": 1,
+      "nodes": 2,
+      "transitions": 0
+    },
+    "max_states": 2000000
+  },
+  "result": {
+    "states": 2975,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 12,
+      "dc-recorded": 12,
+      "expect-one-dc": 12,
+      "graph-present": 6042,
+      "in-fuel": 6042,
+      "one-dc": 12,
+      "settles": 18
+    }
+  }
+}

@@ -13,11 +13,12 @@ The bounds (`coverage/README.md`) of an exploration of a cluster of controllers
      "cib_failures": f, "transitions": r, "cpu_ticks": c, "changes": m,
      "faults": {"partition": k, "crash-reboot": k, "daemon-crash": k, "delay": 1}}
 
-`nodes` (default 2) is the number of nodes, and `depth` (12) that of steps. The others are 0 by default.
-With `cold` 1, a run begins before any controller was started, else in a cluster that has settled.
-With `joint_views` 1, a change of the membership comes to a controller right after that of the
-process group. The other numbers are how often each event may happen (`PcmkVerif.Model.Controld.Budget`). `delay` is
-always modelled, so it may only be given as 1, to record that.
+`nodes` (default 2) is the number of nodes, and `depth` (12) that of steps. The others are 0 by
+default. With `cold` 1, a run begins before any controller was started, else in a cluster that has
+settled. With `joint_views` 1, a change of the membership comes to a controller right after that of
+the process group. The other numbers are how often each event may happen
+(`PcmkVerif.Model.Controld.Budget`). `delay` is always modelled, so it may only be given as 1, to
+record that.
 -/
 
 namespace PcmkVerif.Cli.ControldExplore

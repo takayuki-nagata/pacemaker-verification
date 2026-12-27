@@ -16,16 +16,16 @@ validating the traces of test bed runs. The copies of the CIB among the nodes (t
 managers and the controller's join) are modeled, specified, explored within small bounds,
 and tested by validating the traces of test bed runs in which no node restarts. Which
 controller is the DC once the cluster has settled is specified; the election
-and the join of the controllers are modeled, but no exploration of that model is recorded yet:
-it is compared only with our own reading of the code.
+and the join of the controllers are modeled, and explored within small bounds, but not compared
+with runs of Pacemaker.
 The cluster's daemons are checked in the scenarios of a multi-node test bed
 (`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:
 
 - **proved** (by the Lean kernel): the model satisfies the specification;
-- **explored** (exhaustive enumeration, so far for the attribute manager and the copies of
-  the CIB): the model
+- **explored** (exhaustive enumeration, so far for the attribute manager, the copies of
+  the CIB, and the election of the DC with the join): the model
   satisfies a property in every state reachable within stated bounds;
 - **tested** (differential tests, and trace validation for the attribute manager and the copies
   of the CIB): the model agrees with Pacemaker 2.1.11 on the inputs and the test bed runs that

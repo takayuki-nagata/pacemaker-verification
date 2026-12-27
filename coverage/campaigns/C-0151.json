@@ -1,0 +1,62 @@
+{
+  "id": "C-0151",
+  "date": "2026-12-28",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/all-counted",
+    "controld/dc-recorded",
+    "controld/expect-one-dc",
+    "controld/graph-present",
+    "controld/longest-running",
+    "controld/one-dc",
+    "controld/settles"
+  ],
+  "commit": "da32ee9e0b02707324f75c4a105f6a7b7ec735ab",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "longest-running",
+      "in-fuel"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "crash-reboot": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "nodes": 2,
+      "transitions": 0
+    },
+    "max_states": 2000000
+  },
+  "result": {
+    "states": 705332,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 346,
+      "dc-recorded": 346,
+      "expect-one-dc": 346,
+      "graph-present": 1621932,
+      "in-fuel": 1621932,
+      "longest-running": 346,
+      "one-dc": 346,
+      "settles": 1670
+    }
+  }
+}

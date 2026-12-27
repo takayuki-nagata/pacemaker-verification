@@ -155,6 +155,11 @@ def crashed : Option Cluster := (play (warm { crashReboot := 1 }) [.crash 0]).ma
 
 /-! ## Runs that do not do what one would expect -/
 
+-- The controller that was started later becomes the DC, as it used more processor time.
+#guard (initial { nodes := 2, cold := true }).any fun s =>
+  s.members.map (·.cpu) == [1, 2] && (rest s).isDc 1 && (rest s).settled [0, 1] &&
+    (rest s).members.map (·.rank) == [1, 2] && !longestRunningB (rest s) [0, 1]
+
 /-- A cold start in which node 1, which used more processor time, becomes the DC and asks its own CIB
 manager to copy its CIB to all. (The explorer's shortest run to `settles` being violated.) -/
 def first : Option Cluster :=

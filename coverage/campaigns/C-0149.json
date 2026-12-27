@@ -1,0 +1,48 @@
+{
+  "id": "C-0149",
+  "date": "2026-12-28",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/longest-running"
+  ],
+  "commit": "da32ee9e0b02707324f75c4a105f6a7b7ec735ab",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "longest-running",
+      "in-fuel"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 1,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "delay": 1
+      },
+      "joint_views": 1,
+      "nodes": 2,
+      "transitions": 0
+    },
+    "max_states": 2000000
+  },
+  "result": {
+    "states": 2975,
+    "complete": true,
+    "exhausted": true,
+    "violations": 6,
+    "applicable": {
+      "in-fuel": 6042,
+      "longest-running": 12
+    }
+  },
+  "triage": [
+    {
+      "finding": "F-0021"
+    }
+  ]
+}
