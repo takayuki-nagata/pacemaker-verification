@@ -612,6 +612,10 @@ class CibTest(unittest.TestCase):
                         "<item id='s0' value='1'><item id='s1' value='1'/></item>"))):
             with self.subTest(xml=bad), self.assertRaises(ValueError):
                 cib.content("cib_elements", bad)
+        with self.assertRaisesRegex(ValueError, "^not XML: <cib"):
+            cib.content("cib_elements", "<cib")
+        with self.assertRaisesRegex(ValueError, "^not a CIB of these requests: <cib/>$"):
+            cib.content("cib_elements", "<cib/>")
         # a version attribute that is gone reads as an empty field, which no version of the model has
         self.assertEqual(cib.content("cib_elements", good.replace(' epoch="5"', ""))[0], "1..3")
 
@@ -660,17 +664,17 @@ class CibTest(unittest.TestCase):
             (a, cib.patch(both, "item"), ["modify", "c", "configuration", '<item id="c1" value="3"/>']),
             (a, cib.patch(both[:1], "item"), ["modify", "c", "configuration", '<item id="c1"/>']),
             (a, cib.patch(gone, "item"), ["delete", "-", "status", '<item id="s0"/>']),
-            (a, cib.needing("configuration", 1, 3, None),
+            (a, cib.updating("configuration", 1, 3),
              ["modify", "-", "configuration", '<item id="c1" value="3"/>']),
-            (a, cib.needing("status", 0, 3, 2), ["delete", "xm", "//item[@id='s0' and @value='2']", "null"]),
+            (a, cib.removing_if("status", 0, 2), ["delete", "xm", "//item[@id='s0' and @value='2']", "null"]),
         ]
         for op, request, expected in cases:
             with self.subTest(op=op, request=request):
                 self.assertEqual(hexed(cib.operation(op, request)), expected)
-        self.assertEqual(cib.needing("configuration", 1, 3, None), {
+        self.assertEqual(cib.updating("configuration", 1, 3), {
             "op": "patch", "changes": cib.entries(both[1:]), "form": "item", "needs": cib.entries(both[:1]),
             "strict": True})
-        self.assertEqual(cib.needing("status", 0, 3, 2), {
+        self.assertEqual(cib.removing_if("status", 0, 2), {
             "op": "patch", "changes": cib.entries(gone), "form": "xpath", "needs": cib.entries([("status", 1, 2)])})
 
     def test_the_line_of_a_sequence(self) -> None:
@@ -688,6 +692,21 @@ class CibTest(unittest.TestCase):
             cib.operation("cib_elements", cib.patch(removal, "xpath")),
             "commit 1", cib.operation("cib_elements", cib.patch(change, "item")), "commit 0",
             cib.operation("cib_elements", cib.patch(change, "item"))]))
+
+    def test_a_line_holds_the_cibs_in_the_reading_of_its_operation(self) -> None:
+        c = cib.whole("1.5.3", [("status", 2, 1), ("status", 3, 4)])
+        for op in cib.CONTENT_OPS:
+            with self.subTest(op=op):
+                xml = scores.encode_str(cib.cib_xml(op, c))
+                self.assertEqual(cib.perform_line(op, {"cib": c, "requests": [{"op": "replace", "cib": c}]}),
+                                 f"perform {xml} 1 replace - null {xml}")
+
+    def test_malformed_requests_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            cib.cib_xml("cib_elements", {"version": "1.5", "content": []})
+        with self.assertRaises(ValueError):  # a form is missing
+            cib.perform_line("cib_elements", {"cib": cib.whole("1.5.3", []), "requests": [
+                {**cib.transaction([([("status", 0, 1)], "item")] * 2), "forms": ["item"]}]})
 
     def test_whole_sorts_as_the_model_does(self) -> None:
         mixed: list[cib.Change] = [("cib", 0, 1), ("status", 1, 1), ("status", 0, 1), ("configuration", 5, 1)]

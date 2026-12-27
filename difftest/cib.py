@@ -93,7 +93,7 @@ def elements(op: str, changes: list[Change], section: str) -> dict[int, str | No
         elif n % 2:
             out[n // 2] = None if v is None else str(v)
         else:
-            out.setdefault(n // 2, None)
+            out.setdefault(n // 2)
     return out
 
 
@@ -121,17 +121,21 @@ def cib_xml(op: str, cib: dict[str, Any]) -> str:
 def operation(op: str, r: dict[str, Any]) -> str:
     """The harness's operation for a patch or a modify: <op> <flags> <section> <input>.
 
-    `form` says how a request that can be made in several ways is made; pcmk-model ignores it:
+    `form` says how a request that can be made in several ways is made (`item` when it is absent);
+    pcmk-model ignores it:
     `whole` (an update of the whole CIB), `section` (of its section), `item` (of an element alone),
     `xpath` (a removal by XPath). A modify is of an element alone, and may create it, as
     `cibadmin --modify --allow-create`."""
-    changes = changes_of([r] if r["op"] == "modify" else r["changes"])
-    form = r.get("form", "item")
+    changes = changes_of([r] if "key" in r else r["changes"])
+    form = r.get("form")
     needs = changes_of(r.get("needs", []))
     sections = [s for s in SECTIONS if any(c[0] == s for c in changes)]
     removes = all(v is None for _, _, v in changes)
     if form == "xpath":
-        condition = "".join(f" and @value='{v}'" for _, _, v in needs)
+        condition = ""
+        if needs:
+            [(_, _, value)] = needs
+            condition = f" and @value='{value}'"
         path = "|".join(f"//item[@id='{s[0]}{n}'{condition}]"
                         for s in sections for n in elements(op, changes, s))
         return f"delete xm {encode_str(path)} null"
@@ -153,8 +157,8 @@ def perform_line(op: str, inp: dict[str, Any]) -> str:
         if r["op"] == "replace":
             out.append(f'replace - null {encode_str(cib_xml(op, r["cib"]))}')
         elif r["op"] == "transaction":
-            forms = r.get("forms", ["item"] * len(r["requests"]))
-            subs = [operation(op, {"op": "patch", "changes": c, "form": f})
+            forms = r.get("forms", [None] * len(r["requests"]))
+            subs = [operation(op, {"changes": c, "form": f})
                     for c, f in zip(r["requests"], forms, strict=True)]
             out.append(" ".join(["commit", str(len(subs)), *subs]))
         else:
@@ -174,7 +178,7 @@ def content(op: str, text: str) -> tuple[str, list[dict[str, Any]]]:
     version_text = ".".join(attributes.pop(f, "") for f in FIELDS)
     items = [e for section in root for e in section]
     if ({k: attributes.pop(k, None) for k in FIXED} != FIXED or [c.tag for c in root] != list(SECTIONS)
-            or any(section.attrib for section in root) or "".join(root.itertext())
+            or any(section.attrib for section in root) or any(root.itertext())
             or any(e.tag != "item" or len(e) or "id" not in e.attrib or e.attrib.keys() - {"id", "value"}
                    or (op == "cib_elements" and "value" not in e.attrib) for e in items)):
         raise ValueError(f"not a CIB of these requests: {text}")
@@ -214,8 +218,9 @@ CONTENT_OPS = ("cib_elements", "cib_attributes")
 # ---- the hand-written requests on the content ----
 
 def sets(op: str, section: str, n: int, value: int) -> list[Change]:
-    """The changes that set element `n` of a section to a value (and create it)."""
-    if op == "cib_elements" or section == "cib":
+    """The changes that set element `n` of a section to a value (and create it); not for the
+    section "cib", whose keys are attributes."""
+    if op == "cib_elements":
         return [(section, n, value)]
     return [(section, 2 * n, 1), (section, 2 * n + 1, value)]
 
@@ -242,14 +247,18 @@ def whole(v: str, changes: list[Change]) -> dict[str, Any]:
     return {"version": v, "content": entries(sorted(changes, key=lambda c: (order.index(c[0]), c[1])))}
 
 
-def needing(section: str, n: int, value: int, present: int | None) -> dict[str, Any]:
-    """An update of an element that has to be there (`present` None), which fails otherwise, or a
-    removal of it if it has the value `present`, which otherwise does nothing (cib_attributes)."""
-    if present is None:
-        return {"op": "patch", "changes": entries([(section, 2 * n + 1, value)]), "form": "item",
-                "needs": entries([(section, 2 * n, 1)]), "strict": True}
-    return {"op": "patch", "changes": entries(unsets("cib_attributes", section, n)), "form": "xpath",
-            "needs": entries([(section, 2 * n + 1, present)])}
+def updating(section: str, n: int, value: int) -> dict[str, Any]:
+    """An update of element `n`, which has to be there: the request fails otherwise
+    (cib_attributes)."""
+    return {"op": "patch", "changes": entries([(section, 2 * n + 1, value)]), "form": "item",
+            "needs": entries([(section, 2 * n, 1)]), "strict": True}
+
+
+def removing_if(section: str, n: int, value: int) -> dict[str, Any]:
+    """A removal of element `n` if its attribute has a value; otherwise it does nothing
+    (cib_attributes)."""
+    return {"op": "patch", "changes": entries([(section, 2 * n, None), (section, 2 * n + 1, None)]),
+            "form": "xpath", "needs": entries([(section, 2 * n + 1, value)])}
 
 
 def single_requests(op: str, base: list[Change]) -> list[dict[str, Any]]:
@@ -264,7 +273,7 @@ def single_requests(op: str, base: list[Change]) -> list[dict[str, Any]]:
                 if op == "cib_elements":
                     out.append({"op": "modify", "key": key(s, n), "value": v})
                 else:
-                    out += [needing(s, n, v, None), needing(s, n, v, v)]
+                    out += [updating(s, n, v), removing_if(s, n, v)]
             out += [patch(unsets(op, s, n), f) for f in ("item", "section", "xpath")]
             if op == "cib_attributes":  # the element without its attribute
                 out += [patch([(s, 2 * n, 1)], f) for f in ("item", "section", "whole")]
@@ -278,8 +287,8 @@ def single_requests(op: str, base: list[Change]) -> list[dict[str, Any]]:
             [a], [back], [a, back], [a, a], [a, there], [there, a], [gone], [new], [gone, new],
             [new, (unsets(op, s, 2), "item")], [gone, (sets(op, s, 1, 1), "item")],
             [(unsets(op, s, 0), "item"), (sets(op, s, 0, 1), "item")])]
-    out += [transaction([]), patch(sets(op, "cib", 0, 1), "whole"), patch(sets(op, "cib", 0, 2), "whole"),
-            patch(sets(op, "cib", 1, 1), "whole"),
+    out += [transaction([]), patch([("cib", 0, 1)], "whole"), patch([("cib", 0, 2)], "whole"),
+            patch([("cib", 1, 1)], "whole"),
             patch(sets(op, "status", 0, 2) + sets(op, "configuration", 0, 2), "whole")]
     contents = [base, base[:-1], [], [*base[:-1], ("cib", 0, 2)]]
     contents += [[c for c in base if c[0] != s] + sets(op, s, 0, 2) for s in SECTIONS]
@@ -399,7 +408,8 @@ def random_request(rng: random.Random, op: str, v: list[int], cib: list[Change])
         section, n, value = rng.choice(SECTIONS), rng.randrange(4), rng.randint(1, 3)
         if op == "cib_elements":
             return {"op": "modify", "key": key(section, n), "value": value}
-        return needing(section, n, value, rng.choice([None, 1, 2, 3]))
+        present = rng.choice([None, 1, 2, 3])
+        return updating(section, n, value) if present is None else removing_if(section, n, present)
     return patch(*random_changes(rng, op))
 
 
