@@ -175,7 +175,21 @@ structure Bounds where
   with the same digest may have different values of: none in explorations, where a key stands for a
   whole element. -/
   undigested : List Key := []
-  deriving BEq, Hashable, Repr
+  deriving BEq, Repr
+
+/-- The hash of the budgets left in a state: of the numbers that steps count down. It leaves out
+what no step changes, and `daemon`, the requests of a trace, which are thousands: of two states with
+other requests left, the hashes may agree, which costs a search only a comparison. (In trace
+validation, how far the trace is consumed tells which requests are left.)
+
+upstream: none (for the sets of states of the searches) -/
+def Bounds.hashLeft (b : Bounds) : UInt64 :=
+  mixHash (hash b.modifies) <| mixHash (hash b.replaces) <| mixHash (hash b.pings) <|
+    mixHash (hash b.crashReboot) <| mixHash (hash b.partition) <| mixHash (hash b.reelections) <|
+    mixHash (hash b.reoffers) <| mixHash (hash b.lateSyncs) <|
+    mixHash (hash b.moves) (hash b.reorders)
+
+instance : Hashable Bounds := ⟨Bounds.hashLeft⟩
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
 sorted by their least node; a down node is in none), the unjoined nodes (sorted), the number
@@ -519,10 +533,17 @@ def State.carriesOn (s : State) (a b : List NodeId) : Option (NodeId × List Nod
     | _, _ => none
   (side a b).orElse fun _ => side b a
 
-/-- The kinds of events enabled in `s`.
+/-- The kinds of the daemons' requests enabled in `s`: every one that is left, on every running node.
 
 upstream: none (the transition relation of the model) -/
-def kinds (bounds : Bounds) (s : State) : List Kind :=
+def daemonKinds (bounds : Bounds) (s : State) : List Kind :=
+  let open_ := s.budget.daemon.zipIdx.filterMap fun (r, i) => r.map fun _ => i
+  (nodeIds bounds.nodes).filter s.running |>.flatMap fun n => open_.map (Kind.daemon n)
+
+/-- The kinds of events enabled in `s`, with `daemons` for those of the daemons' requests.
+
+upstream: none (the transition relation of the model) -/
+def kindsWith (daemons : List Kind) (bounds : Bounds) (s : State) : List Kind :=
   let ids := nodeIds bounds.nodes
   let running := ids.filter s.running
   let delivers := running.filter (fun n => !(s.node n).inbox.isEmpty) |>.map .deliver
@@ -533,8 +554,6 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
   let replaces := if s.budget.replaces = 0 then [] else
     running.flatMap fun n => (keys bounds).filter (!·.status) |>.flatMap fun k =>
       values.flatMap fun v => [false, true].map (Kind.replace n k v)
-  let open_ := s.budget.daemon.zipIdx.filterMap fun (r, i) => r.map fun _ => i
-  let daemons := running.flatMap fun n => open_.map (Kind.daemon n)
   let reelects := if s.budget.reelections = 0 then [] else
     running.filter (fun n => (s.node n).dc && !s.unjoined.contains n) |>.map .reelect
   let pings := if s.budget.pings = 0 then [] else
@@ -575,6 +594,26 @@ def kinds (bounds : Bounds) (s : State) : List Kind :=
     else []
   delivers ++ orders ++ modifies ++ replaces ++ daemons ++ reelects ++ pings ++ writes ++ elects ++
     demotes ++ answers ++ offers ++ finalizes ++ reoffers ++ syncs ++ crashes ++ boots ++ partitions ++ merges
+
+/-- The kinds of events enabled in `s`.
+
+upstream: none (the transition relation of the model) -/
+def kinds (bounds : Bounds) (s : State) : List Kind :=
+  kindsWith (daemonKinds bounds s) bounds s
+
+/-- Whether a daemon may make request number `i` on node `n`.
+
+upstream: none (the transition relation of the model) -/
+def daemonEnabled (bounds : Bounds) (s : State) (n : NodeId) (i : Nat) : Bool :=
+  decide (n < bounds.nodes) && s.running n && (s.budget.daemon[i]?.bind id).isSome
+
+/-- Whether `k` is one of `kinds`, without listing the daemons' requests, which are many in a trace.
+
+upstream: none (the transition relation of the model) -/
+def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool :=
+  match k with
+  | .daemon n i => daemonEnabled bounds s n i
+  | k => decide (k ∈ kindsWith [] bounds s)
 
 /-- The CIB a client gives `cibadmin --replace` on node `n`: `n`'s CIB with `k` set to `v`
 and, if `adminBump`, `admin_epoch` one more.

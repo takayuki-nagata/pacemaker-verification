@@ -411,11 +411,6 @@ def Config.consume (tr : Trace) (c : Config) (s t : State) (items : List (Nat ×
         ts ++ (window.head?.map (·.t)).toList)
   if ts.all (c.inOrder tr) then some c else none
 
-/-- Whether a kind of event is enabled (one of `kinds`).
-
-upstream: none (the transition relation of the model) -/
-def enabled (bounds : Bounds) (s : State) (k : Kind) : Bool := decide (k ∈ kinds bounds s)
-
 /-- Whether a kind of event may make a transition the monitor allows, by the next observation of
 the sequence it would be observed on: a daemon's request only as the next `forwarded` of its node,
 an election only as the next `setDc` of its node, an answer only as the next `answered` of its
@@ -456,6 +451,15 @@ def worth (heads : List (Option Timed)) (driver : Nat) (s : State) : Kind → Bo
 upstream: none (the monitor of trace validation) -/
 def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
   (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
+
+/-- The kinds of the daemons' requests that `worth` lets pass: for each node, at most the one that its
+next observation shows, if it is enabled.
+
+upstream: none (the monitor of trace validation) -/
+def daemonsNext (heads : List (Option Timed)) (b : Bounds) (s : State) : List Kind :=
+  (nodeIds b.nodes).filterMap fun n => match (heads.getD n none).map Timed.obs with
+    | some (Obs.forwarded i) => if daemonEnabled b s n i then some (.daemon n i) else none
+    | _ => none
 
 /-- An observation of what a node did with a message that every node shows (`applied`, `failed`,
 `replaced`, `notApplied`, `digested`): the node that sent it, and the version of the node's CIB after.
@@ -943,7 +947,9 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
   kinds := kinds b
   enabled := enabled b
   gen := gen
-  guide c s := (kinds b s).filter (worth (c.heads tr) tr.nodes s)
+  guide c s :=
+    let heads := c.heads tr
+    (kindsWith (daemonsNext heads b s) b s).filter (worth heads tr.nodes s)
   step c s e t := c.consume tr s t (project tr.nodes s e t)
   skip _ _ := []
   done c s := ((List.range tr.seqs.length).all fun j => (c.head tr j).isNone) && tr.copiesCame s

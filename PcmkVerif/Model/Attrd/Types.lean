@@ -274,6 +274,28 @@ structure Node where
   expected : List Expected := []
   inbox : List Delivery := []
   outbox : List (Option NodeId × Msg) := []
-  deriving BEq, Hashable, Repr
+  deriving BEq, Repr
+
+/-- The hash of the first `n` elements of a list, without making a list of them.
+
+upstream: none (for the sets of states of the searches) -/
+def hashFirst {α : Type} [Hashable α] : Nat → List α → UInt64
+  | n + 1, a :: l => mixHash (hash a) (hashFirst n l)
+  | _, _ => 7
+
+/-- The hash of a node's state, with only the first four entries of `waitlist` and `expected`, which
+have hundreds in a trace: nodes that differ only in the others have the same hash, which costs a
+search only a comparison. (Explorations have no more than a few.)
+
+upstream: none (for the sets of states of the searches) -/
+def Node.hashShort (n : Node) : UInt64 :=
+  mixHash (hash n.status) <| mixHash (hash n.values) <| mixHash (hash n.attrs) <|
+    mixHash (hash n.delays) <| mixHash (hash n.timers) <| mixHash (hash n.peers) <|
+    mixHash (hash n.writer) <| mixHash (hash n.election) <| mixHash (hash n.round) <|
+    mixHash (hash n.voted) <| mixHash (hash n.protocolPeers) <| mixHash (hash n.waitKey) <|
+    mixHash (hashFirst 4 n.waitlist) <| mixHash (hashFirst 4 n.expected) <|
+    mixHash (hash n.inbox) (hash n.outbox)
+
+instance : Hashable Node := ⟨Node.hashShort⟩
 
 end PcmkVerif.Model.Attrd

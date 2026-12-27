@@ -319,7 +319,16 @@ structure Config where
   labels : List (Val × String) := []
   /-- The nodes whose last step was cut off by a crash still to come (`consumeCut`). -/
   cut : List NodeId := []
-  deriving BEq, Hashable, Repr
+  deriving BEq, Repr
+
+/-- The hash of a configuration, without `labels`, which never changes in a search, and `reqs`, which
+`pos` nearly determines (only the order of requests made at almost the same time is open):
+configurations that differ only in these have the same hash, which costs a search only a comparison.
+
+upstream: none (for the sets of configurations of the searches) -/
+def Config.hashShort (c : Config) : UInt64 := mixHash (hash c.pos) (hash c.cut)
+
+instance : Hashable Config := ⟨Config.hashShort⟩
 
 /-- Whether a value of the model is the value of the trace.
 

@@ -628,7 +628,8 @@ theorem design_stepDown (bounds : Bounds) (s : State) (n : NodeId)
       (Kind.demote n ∈ if c then a else b) ↔
         if c then Kind.demote n ∈ a else Kind.demote n ∈ b := by
     intro c _ a b; split <;> rfl
-  simp only [kinds, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_filter, hi,
+  simp only [kinds, kindsWith, daemonKinds, List.mem_append, List.mem_map, List.mem_flatMap,
+    List.mem_filter, hi,
     List.mem_cons, reduceCtorEq, List.not_mem_nil, and_false, exists_false, or_false, false_or,
     ite_self, Kind.demote.injEq, exists_eq_right] at h
   rcases h with ⟨_, h⟩ | ⟨a, _, h⟩

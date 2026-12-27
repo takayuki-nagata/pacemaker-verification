@@ -126,7 +126,18 @@ structure Bounds where
   strings of the trace instead, numbered, as Pacemaker takes equal strings for the same
   value. -/
   values : List Val := []
-  deriving BEq, Hashable, Repr
+  deriving BEq, Repr
+
+/-- The hash of the budgets left in a state: of the numbers that steps count down, without what no
+step changes.
+
+upstream: none (for the sets of states of the searches) -/
+def Bounds.hashLeft (b : Bounds) : UInt64 :=
+  mixHash (hash b.clientOps) <| mixHash (hash b.delayOps) <| mixHash (hash b.crashReboot) <|
+    mixHash (hash b.hang) <| mixHash (hash b.partition) <|
+    mixHash (hash b.daemonCrash) (hash b.giveUps)
+
+instance : Hashable Bounds := ⟨Bounds.hashLeft⟩
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
 sorted by their least node; a hung or down node is in none), each node's view of the
@@ -141,7 +152,17 @@ structure State where
   requests : List Request := []
   ub : Bool := false
   budget : Bounds
-  deriving BEq, Hashable, Repr
+  deriving BEq, Repr
+
+/-- The hash of a global state, with only the first four requests, as a trace has hundreds: states that
+differ only in the others have the same hash, which costs a search only a comparison.
+
+upstream: none (for the sets of states of the searches) -/
+def State.hashShort (s : State) : UInt64 :=
+  mixHash (hash s.nodes) <| mixHash (hash s.parts) <| mixHash (hash s.views) <|
+    mixHash (hashFirst 4 s.requests) <| mixHash (hash s.ub) (hash s.budget)
+
+instance : Hashable State := ⟨State.hashShort⟩
 
 /-- An event: one step of a node or of the environment.
 

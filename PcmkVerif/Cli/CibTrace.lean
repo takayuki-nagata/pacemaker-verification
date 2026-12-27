@@ -293,8 +293,9 @@ def judged (tr : Trace) : List (Model.Explore.Property State Event) :=
 /-- How many digests the run of a witness found to differ though the CIBs are alike in the model
 (`Bounds.reorders`). -/
 def reordered (tr : Trace) (s0 : State) (w : List (Move Kind)) : Nat :=
+  let v := validator tr  -- once: it reads the whole trace
   let last := w.foldl (fun s m => match m with
-    | .step k i => (((validator tr).gen s k)[i]?.map (·.2)).getD s
+    | .step k i => ((v.gen s k)[i]?.map (·.2)).getD s
     | .skip _ => s) s0
   s0.budget.reorders - last.budget.reorders
 

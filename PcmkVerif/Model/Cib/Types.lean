@@ -74,7 +74,16 @@ content is the model's abstraction of the tree) -/
 structure Cib where
   version : Version
   content : List (Key × Val) := []
-  deriving Hashable, Repr, DecidableEq
+  deriving Repr, DecidableEq
+
+/-- The hash of a CIB: of its version only, as the content may have hundreds of elements in a trace.
+CIBs of one version may differ, as those of two parts do that each made changes; the rest of the state
+usually tells such states apart, and where it does not, a search only makes a comparison more.
+
+upstream: none (for the sets of states of the searches) -/
+def Cib.hashVersion (c : Cib) : UInt64 := hash c.version
+
+instance : Hashable Cib := ⟨Cib.hashVersion⟩
 
 /-- The value of `k` in a content, if any.
 

@@ -129,9 +129,86 @@ open PcmkVerif.Model.Validate PcmkVerif.Model.Cib PcmkVerif.Proofs.Validate
 cluster within the trace's bounds. -/
 theorem validator_next (tr : Trace) (s : State) : (validator tr).next s = next tr.bounds s := rfl
 
-/-- Every kind that `enabled` accepts is one of the cluster's. -/
-theorem enabled_mem (b : Bounds) (s : State) (k : Kind) (h : enabled b s k = true) :
-    k ∈ kinds b s := of_decide_eq_true h
+/-- The kinds with the daemons' requests `l` are `l` and those of the other events. -/
+theorem mem_kindsWith (l : List Kind) (b : Bounds) (s : State) (k : Kind) :
+    k ∈ kindsWith l b s ↔ k ∈ l ∨ k ∈ kindsWith [] b s := by
+  simp only [kindsWith, List.mem_append, List.not_mem_nil, or_false]
+  constructor <;> intro h <;> simp only [or_assoc] at h ⊢ <;> grind
+
+/-- The enabled requests of the daemons are those that `daemonEnabled` accepts. -/
+theorem mem_daemonKinds (b : Bounds) (s : State) (k : Kind) :
+    k ∈ daemonKinds b s ↔ ∃ n i, k = .daemon n i ∧ daemonEnabled b s n i = true := by
+  simp only [daemonKinds, nodeIds, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
+    List.mem_filterMap, List.mem_zipIdx_iff_getElem?, Option.map_eq_some_iff, Prod.exists,
+    daemonEnabled, Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨n, ⟨hn, hr⟩, i, ⟨r, j, hj, x, rfl, rfl⟩, rfl⟩
+    exact ⟨n, j, rfl, ⟨hn, hr⟩, by simp [hj]⟩
+  · rintro ⟨n, i, rfl, ⟨hn, hr⟩, hi⟩
+    cases h : s.budget.daemon[i]? with
+    | none => simp [h] at hi
+    | some r =>
+      cases r with
+      | none => simp [h] at hi
+      | some x => exact ⟨n, ⟨hn, hr⟩, i, ⟨some x, i, h, x, rfl, rfl⟩, rfl⟩
+
+/-- `enabled` accepts exactly the kinds of the cluster. -/
+theorem enabled_iff (b : Bounds) (s : State) (k : Kind) :
+    enabled b s k = true ↔ k ∈ kinds b s := by
+  rw [kinds, mem_kindsWith, mem_daemonKinds]
+  cases k with
+  | daemon n i =>
+    have : Kind.daemon n i ∉ kindsWith [] b s := by
+      have hi : ∀ (c : Prop) [Decidable c] (l m : List Kind),
+          (Kind.daemon n i ∈ if c then l else m) ↔
+            if c then Kind.daemon n i ∈ l else Kind.daemon n i ∈ m := by
+        intro c _ l m; split <;> rfl
+      simp only [kindsWith, List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filter, hi,
+        List.mem_cons, List.not_mem_nil, reduceCtorEq, and_false, exists_false, or_false, ite_self,
+        false_or, not_exists, not_and]
+      intro x _
+      split
+      · split <;> simp
+      · simp
+    simp only [this, or_false]
+    exact ⟨fun h => ⟨n, i, rfl, h⟩, fun ⟨_, _, e, h⟩ => by cases e; exact h⟩
+  | _ => simp [enabled]
+
+/-- An observation that the comparison takes for the forwarding of a request is one. -/
+theorem eq_forwarded {i : Nat} : ∀ {o : Obs Nat}, (o == .forwarded i) = true → o = .forwarded i
+  | .forwarded _, h => congrArg Obs.forwarded (of_decide_eq_true h)
+  | .applied .., h | .failed .., h | .replaced .., h | .notApplied .., h | .setDc _, h
+  | .answered _, h | .offered .., h | .finalized .., h | .wrote _, h | .demoted, h
+  | .syncFailed _, h | .digested .., h | .differs .., h | .partition _, h | .merge _, h
+  | .crash _, h | .boot _, h => (Bool.false_ne_true h).elim
+
+/-- The search tries exactly the kinds of the cluster that `worth` lets pass, though it does not list
+the daemons' requests to find them. (That the monitor refuses every other kind is not proved here.) -/
+theorem mem_guide (tr : Trace) (c : Config) (s : State) (k : Kind) :
+    k ∈ (validator tr).guide c s ↔
+      k ∈ kinds tr.bounds s ∧ worth (c.heads tr) tr.nodes s k = true := by
+  simp only [validator, validatorWith, List.mem_filter, kinds]
+  rw [mem_kindsWith, mem_kindsWith (daemonKinds _ _), mem_daemonKinds]
+  refine and_congr_left fun hw => or_congr_left ?_
+  simp only [daemonsNext, nodeIds, List.mem_filterMap, List.mem_range]
+  constructor
+  · rintro ⟨n, _, h⟩
+    split at h
+    · split at h
+      · rename_i i _ he
+        exact ⟨n, i, by simpa using h.symm, he⟩
+      · simp at h
+    · simp at h
+  · rintro ⟨n, i, rfl, he⟩
+    have hn : n < tr.bounds.nodes := by
+      simp only [daemonEnabled, Bool.and_eq_true, decide_eq_true_eq] at he
+      exact he.1.1
+    refine ⟨n, hn, ?_⟩
+    simp only [worth, Option.any_eq_true] at hw
+    obtain ⟨o, ho, hf⟩ := hw
+    have := eq_forwarded hf
+    rw [ho]
+    simp [this, he]
 
 /-- A trace of the CIB managers that the replay accepts with a witness is made by a run of the
 model from every node down with an empty CIB, within the trace's bounds: each move is a
@@ -140,6 +217,6 @@ in order, and at the end the whole trace is consumed. -/
 theorem checkWitness_accepts (tr : Trace) (w : List (Move Kind))
     (h : checkWitness (validator tr) tr.start.1 tr.start.2 w = true) :
     Accepted (validator tr) tr.start.1 tr.start.2 :=
-  checkWitness_sound (validator tr) (enabled_mem tr.bounds) w _ _ h
+  checkWitness_sound (validator tr) (fun s k => (enabled_iff tr.bounds s k).mp) w _ _ h
 
 end PcmkVerif.Proofs.Cib
