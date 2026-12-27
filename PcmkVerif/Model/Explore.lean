@@ -11,8 +11,9 @@ way. It is ours, not Pacemaker's: the models of the daemons are transition syste
 
 The enumeration is total: it runs one layer of the breadth-first search per unit of fuel
 (the depth), and stops early, as incomplete, when it has seen as many states as allowed.
-Its soundness (a complete run without violations means that every state and step within
-the depth satisfies the properties) is not proved; the explored claims trust it.
+A complete run without violations means that every state and step within the depth satisfies
+the properties: `PcmkVerif.Proofs.Explore.explore_sound` proves it of these definitions. The
+explored claims still trust the compiled code that runs them.
 -/
 
 namespace PcmkVerif.Model.Explore
@@ -138,26 +139,37 @@ def Search.add {S E : Type} [BEq S] [Hashable S] (props : List (Property S E))
   else if st.parent.size ≥ maxStates then ({ st with truncated := true }, false)
   else (Search.checkState props { st with parent := st.parent.insert s from? } s, true)
 
+/-- Check the step `e` from `s`, which the search has recorded, to `t`.
+
+upstream: none (the explorer is ours) -/
+def Search.checkStep {S E : Type} [BEq S] [Hashable S] (props : List (Property S E))
+    (st : Search S E) (s : S) (e : E) (t : S) : Search S E :=
+  props.foldl (init := st) fun st p =>
+    let st := if p.stepApplies s e t then st.count p.name else st
+    if p.step s e t then st else st.violate p.name s [e] t
+
+/-- Take the steps `steps` from `s`: check each and add the state it leads to, until the limit on
+states is reached. Returns the search and `out` with the new states.
+
+upstream: none (the explorer is ours) -/
+def Search.expand {S E : Type} [BEq S] [Hashable S] (props : List (Property S E))
+    (maxStates : Nat) (s : S) : List (E × S) → Search S E → Array S → Search S E × Array S
+  | [], st, out => (st, out)
+  | (e, t) :: steps, st, out =>
+    if st.truncated then (st, out)
+    else
+      let (st, added) := Search.add props maxStates (st.checkStep props s e t) t (some (s, e))
+      Search.expand props maxStates s steps st (if added then out.push t else out)
+
 /-- Expand every state of `frontier`: check each step from it and add each new state.
 Returns the search and the next frontier.
 
 upstream: none (the explorer is ours) -/
 def Search.layer {S E : Type} [BEq S] [Hashable S] (sys : System S E)
     (props : List (Property S E)) (maxStates : Nat) (st : Search S E) (frontier : Array S) :
-    Search S E × Array S := Id.run do
-  let mut st := st
-  let mut out : Array S := #[]
-  for s in frontier do
-    for (e, t) in sys.next s do
-      if st.truncated then break
-      for p in props do
-        if p.stepApplies s e t then st := st.count p.name
-        unless p.step s e t do st := st.violate p.name s [e] t
-      let (st', added) := Search.add props maxStates st t (some (s, e))
-      st := st'
-      if added then out := out.push t
-    if st.truncated then break
-  return (st, out)
+    Search S E × Array S :=
+  frontier.foldl (init := (st, #[])) fun (st, out) s =>
+    if st.truncated then (st, out) else Search.expand props maxStates s (sys.next s) st out
 
 /-- Run `depth` more layers from `frontier`.
 

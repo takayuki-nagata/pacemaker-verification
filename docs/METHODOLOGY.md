@@ -54,12 +54,14 @@ enumerations count; random walks find bugs but support no claim.
 
 The explorer is a `Model`-layer program under the same rules (total, computable, no
 forbidden constructs), but its verdict comes from running compiled code, not from the
-kernel. The trusted base of an explored claim therefore adds the explorer's code, the Lean
-compiler and runtime, the C compiler that builds them, and the record of the run (bounds,
-`complete`, number of states), which the inventory (`scripts/inventory/`) checks for shape
-only. A
-property that matters is proved where possible. That the explorer visits every reachable
-state is not proved.
+kernel. That in a complete exploration without violations every state and step within the depth
+satisfies the properties is proved of the explorer's definitions
+(`PcmkVerif.Proofs.Explore.explore_sound`). The trusted base of an explored
+claim still adds that the compiled code follows them: the Lean compiler and runtime, the C compiler
+that builds them, the code that reads the bounds and writes the result
+(`PcmkVerif.Cli`), and the record of the run (bounds, `complete`, number of states), which the
+inventory (`scripts/inventory/`) checks for shape only. A property that matters is proved where
+possible.
 
 An exploration checks Boolean properties of states and steps. For the copies of the CIB,
 `PcmkVerif.Proofs.Cib` proves that each check of `PcmkVerif.Model.Cib.Properties`, where it
