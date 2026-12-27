@@ -607,9 +607,12 @@ specification has no place for it, as it rests on the documentation. Such statem
 `spec.lock`, and were not approved by the maintainer. That Pacemaker violates one is an observation,
 not a proof that it has a bug. Each names the harm of a violation and the faults under which it is
 expected. `AGENTS.md` ("Order of writing") has them written first, before the specification, which
-then takes those that the documentation supports. So far only the copies of the CIB have them, four
+then takes those that the documentation supports. The copies of the CIB have four
 (`PcmkVerif.Model.Cib.Expect`), written after the specification, the model and the findings, so
-that they say little of what such statements find when written first.
+that they say little of what such statements find when written first. The controllers have four
+(`PcmkVerif.Model.Controld.Expect`), on the election of the DC and the join, written before the
+documentation and the code were read for them, though with the outline known from the model of the
+CIB's copies; see the end of this section.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -665,6 +668,17 @@ F-0014 and F-0017 thus have a statement that they violate, which the specificati
 them. `expectConverges` adds little to `Agreement`: only a cluster whose copies would keep
 changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
 use after free) violate no statement here.
+
+The expected properties of the controllers have **not been compared with anything yet**: there is
+no model of the controllers, and no check of the logs looks for them. Nor is it recorded yet whether
+the documentation says any of it.
+
+| Property | Statement, in short |
+|---|---|
+| `expectOneDc` | a part of the cluster that has settled has one DC, and all its nodes agree which |
+| `expectAllCounted` | the DC of a settled part counts exactly the nodes that are there |
+| `expectSettles` | a part settles by itself once no request and no fault comes any more: elections and joins end |
+| `expectRecordMatches` | when a node has joined, the DC decides from a record of what really ran there when it reported |
 
 ## Inventory
 
