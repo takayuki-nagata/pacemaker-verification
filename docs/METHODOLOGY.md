@@ -616,15 +616,22 @@ freely). A property and the model may share a misreading of the code, which only
 show. The checks of the logs are no part of the test bed's external checks, and no campaign
 records them, so this document claims no result of them.
 
-Those of the controllers (`coverage/design/controld.json`) are compared with no logs yet. Four, on the
-elections (which of two nodes is preferred, the age of the processor time compared, what a vote does,
-and who wins), are compared with the model of `lib/cluster/election.c` (`PcmkVerif.Model.Election`) by
-theorems like those of the CIB (`PcmkVerif.Proofs.Election`). The table of the states and of 15 of the
-inputs, `designTable`, is compared with upstream's: a test (`tests/scripts/test_design_controld.py`)
-reads that from the C code and requires that the two are the same, with the actions of the election and
-the join in the order in which the controller does them. The model of a controller
-(`PcmkVerif.Model.Controld`) uses this table and has no other. All the others are only our reading of
-the code: that model is not compared with them yet.
+Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
+(`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with
+all but two of them by theorems (`PcmkVerif.Proofs.ControldDesign` and `PcmkVerif.Proofs.Election`)
+like those of the CIB. That the model has a property is shown of its function for one action or event,
+mostly for a node with nothing else to do; the record gives the conditions. For the properties that
+name something that can happen, examples show that the model has such a step; they start in one state
+that we chose, and most run a whole step. Neither says anything of a cluster. The two left out are
+
+- the table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
+  no theorem about the model can find an error in it. It is compared with upstream's: a test
+  (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are the
+  same, with the actions of the election and the join in the order in which the controller does them;
+- what the DC records of the resources of a node that joined (`designHistory`), which the model leaves
+  out.
+
+No logs have been compared with the properties of the controllers yet.
 
 ## Expected properties
 

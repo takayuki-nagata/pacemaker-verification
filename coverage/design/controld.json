@@ -7,10 +7,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designTable",
       "statement": "for 15 of its inputs, the state that an input leads to, and what the controller does then for the election and the join",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the model uses this table and has no other, so a theorem could not tell the two apart"
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -24,16 +24,20 @@
       "lean": "PcmkVerif.Model.Controld.Design.designEntered",
       "statement": "entering a state: who forgets the DC, whose CIB manager becomes a secondary, which timers run, and that a controller that enters recovery gives up",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_entered"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "a timeout that is set to 0 has no timer"
+        "a timeout that is set to 0 has no timer",
+        "shown of the inputs of the table, when no action was left over from before; the timers are read from the actions that the change leaves, which the state machine does first",
+        "not shown of the changes of the state around a transition (the scheduler is to run again, a transition starts or ends)"
       ]
     },
     {
@@ -41,31 +45,53 @@
       "lean": "PcmkVerif.Model.Controld.Design.designRole",
       "statement": "a node acts as the DC from takeover to release and nothing else changes it",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_role",
+          "PcmkVerif.Proofs.Controld.act_dc",
+          "PcmkVerif.Proofs.Controld.take_dc"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_keep_role"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of each action and of each change of the state, not of what an event does before the state machine runs"
+      ]
     },
     {
       "id": "controld/raised",
       "lean": "PcmkVerif.Model.Controld.Design.designRaised",
       "statement": "which input an event raises in the DC and in another node",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.raised_timers",
+          "PcmkVerif.Proofs.Controld.raised_won",
+          "PcmkVerif.Proofs.Controld.raised_syncFailed",
+          "PcmkVerif.Proofs.Controld.raised_dcTimerStarted",
+          "PcmkVerif.Proofs.Controld.raised_otherDc",
+          "PcmkVerif.Proofs.Controld.raised_messages",
+          "PcmkVerif.Proofs.Controld.raised_dcLeft",
+          "PcmkVerif.Proofs.Controld.raised_dcReaped",
+          "PcmkVerif.Proofs.Controld.raised_selfReaped",
+          "PcmkVerif.Proofs.Controld.raised_peerAppeared"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "the events are those of the election and the join only"
+        "the events are those of the election and the join only",
+        "shown of a node with nothing in its queue and no actions left; the loss of the DC only in a node that is not the DC, and what the membership brings only outside the two phases of the join, where the check of the join raises inputs too; changes of the process group of a controller that is not stopping",
+        "that a node is no longer in the process group itself, and that a node appears as Corosync's membership brings it last, are not shown",
+        "a client that edits the CIB is not in the model"
       ]
     },
     {
@@ -140,30 +166,44 @@
       "lean": "PcmkVerif.Model.Controld.Design.designReaction",
       "statement": "what a controller does with the result of a vote, also when the vote did not count",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_reaction"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_forget_dc",
+          "PcmkVerif.Proofs.Controld.can_call_election"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a node with an empty queue that takes some node for the DC and whose CIB manager is the primary, so that a change shows"
+      ]
     },
     {
       "id": "controld/voting",
       "lean": "PcmkVerif.Model.Controld.Design.designVoting",
       "statement": "which controllers vote, and what the others do instead",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_voting",
+          "PcmkVerif.Proofs.Election.vote_anew"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_abstain"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a node with an empty queue"
+      ]
     },
     {
       "id": "controld/won",
@@ -177,7 +217,8 @@
       },
       "happens": {
         "theorems": [
-          "PcmkVerif.Proofs.Election.can_win_by_number"
+          "PcmkVerif.Proofs.Election.can_win_by_number",
+          "PcmkVerif.Proofs.Election.can_forget_voter"
         ]
       },
       "logs": {
@@ -194,16 +235,25 @@
       "lean": "PcmkVerif.Model.Controld.Design.designPhase",
       "statement": "the phases of a node in the join, one step at a time",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.phase_round",
+          "PcmkVerif.Proofs.Controld.phase_offer",
+          "PcmkVerif.Proofs.Controld.phase_request",
+          "PcmkVerif.Proofs.Controld.phase_verdict",
+          "PcmkVerif.Proofs.Controld.phase_confirm",
+          "PcmkVerif.Proofs.Controld.phase_leave"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "a node that leaves while it is being fenced: its phase is reset later"
+        "a node that leaves while it is being fenced: its phase is reset later",
+        "that a node leaves is shown only of the DC as it hears of the loss, not of the look at all nodes after a change of the membership, nor of a node that asks for an offer and is not active",
+        "an offer is shown only as one of those to all nodes, not to a node that appeared"
       ]
     },
     {
@@ -211,121 +261,171 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOffered",
       "statement": "who gets an offer, and when the round gets a new number",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_offered"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "a node whose name is not known yet is not in the model"
+      ]
     },
     {
       "id": "controld/judged",
       "lean": "PcmkVerif.Model.Controld.Design.designJudged",
       "statement": "which requests to join the DC ignores, accepts and rejects",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_judged",
+          "PcmkVerif.Proofs.Controld.judged_best"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a node that has an offer and did not answer it yet; a request without the version of the CIB, or of a node that sends no feature set, is not in the model"
+      ]
     },
     {
       "id": "controld/join-check",
       "lean": "PcmkVerif.Model.Controld.Design.designJoinCheck",
       "statement": "when the two phases of the join are over",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_joinCheck"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a DC with an empty queue; when the check is made is how the model defines its steps"
+      ]
     },
     {
       "id": "controld/join-count",
       "lean": "PcmkVerif.Model.Controld.Design.designJoinCount",
       "statement": "what the DC does before the scheduler when not all active nodes, or too many, have joined",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_joinCount"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a DC with an empty queue"
+      ]
     },
     {
       "id": "controld/finalizing",
       "lean": "PcmkVerif.Model.Controld.Design.designFinalizing",
       "statement": "the CIBs are synchronized only once every offer is answered and no transition runs",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_finalizing"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_wait_for_silent",
+          "PcmkVerif.Proofs.Controld.can_hold_finalization",
+          "PcmkVerif.Proofs.Controld.can_leave_waiting"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a node that has a transition graph; for the others see controld/waiting"
+      ]
     },
     {
       "id": "controld/waiting",
       "lean": "PcmkVerif.Model.Controld.Design.designWaiting",
       "statement": "which actions stop the state machine while a transition runs, and what they do without a graph",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_waiting"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_hold_finalization",
+          "PcmkVerif.Proofs.Controld.can_finalize_without_graph",
+          "PcmkVerif.Proofs.Controld.can_leave_message"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of the two actions; which inputs bring the one that has a transition stop is read from the C code only (haltActs)"
+      ]
     },
     {
       "id": "controld/stopped",
       "lean": "PcmkVerif.Model.Controld.Design.designStopped",
       "statement": "what a stop of the state machine keeps, and when it begins anew",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_stopped",
+          "PcmkVerif.Proofs.Controld.run_stopped"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_finalize_without_graph",
+          "PcmkVerif.Proofs.Controld.can_leave_message"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "which events wake the state machine again is how the model defines its steps"
+      ]
     },
     {
       "id": "controld/synced",
       "lean": "PcmkVerif.Model.Controld.Design.designSynced",
       "statement": "what follows a synchronization that succeeded or failed",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_synced",
+          "PcmkVerif.Proofs.Controld.synced_verdicts"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_withhold_nack",
+          "PcmkVerif.Proofs.Controld.can_mix_rounds",
+          "PcmkVerif.Proofs.Controld.can_lead_unwon"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "the synchronization is not tied to a round: the docstring says so, the definition does not"
+        "the synchronization is not tied to a round: the docstring says so, the definition does not",
+        "shown of a node with nothing in its queue, no actions left, and no failure of that node's CIB before",
+        "verdicts is shown as the condition under which the model goes on to them, and what is sent in synced_verdicts: that may be nothing, when nobody waits for one"
       ]
     },
     {
@@ -333,10 +433,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designHistory",
       "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the model has no records of resources; it only says when one is replaced"
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the model has no records of resources; it only says when one is replaced"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -350,61 +450,86 @@
       "lean": "PcmkVerif.Model.Controld.Design.designDcWritten",
       "statement": "the CIB learns who the DC is at the end of a join or when the quorum changes",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_dcWritten"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "that nothing else writes it is how the model defines its steps"
+      ]
     },
     {
       "id": "controld/from-dc",
       "lean": "PcmkVerif.Model.Controld.Design.designFromDc",
       "statement": "a waiting node takes the first DC it hears of and drops the messages of another; a DC takes only its own",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_fromDc",
+          "PcmkVerif.Proofs.Controld.fromDc_taken"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_take_other_dc",
+          "PcmkVerif.Proofs.Controld.can_drop_second_dc"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of a node with no actions left; that it forgets the DC and asks again is read from the actions left to it"
+      ]
     },
     {
       "id": "controld/offer-answered",
       "lean": "PcmkVerif.Model.Controld.Design.designOfferAnswered",
       "statement": "an offer is answered only if it is the last one and the DC is still known",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_offerAnswered",
+          "PcmkVerif.Proofs.Controld.answered_out",
+          "PcmkVerif.Proofs.Controld.query_forgotten"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_leave_unanswered"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "the model keeps only the last query, so that an earlier one is not answered is how it is made (query_forgotten)"
+      ]
     },
     {
       "id": "controld/verdict",
       "lean": "PcmkVerif.Model.Controld.Design.designVerdict",
       "statement": "a rejection ends the controller for good, and an accepted node confirms",
       "satisfied": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_verdict"
+        ]
       },
       "happens": {
-        "gap": "the model of a controller is not compared with it yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_die_by_any_nack"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "a controller that cannot tell what it knows of its resources"
+        "a controller that cannot tell what it knows of its resources",
+        "shown of a node with nothing in its queue and no actions left, and that is not to stay down already"
       ]
     }
   ]

@@ -8,12 +8,12 @@ cluster, read from the code and written without a procedure: each says what hold
 what a step can lead to. They are our reading of the implementation, **not** what Pacemaker
 should do, and a disagreement with the documentation is no error here.
 
-They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. Those
-of the elections are compared with the model of `lib/cluster/election.c`
-(`PcmkVerif.Proofs.Election`), and the table of the states with upstream's
-(`tests/scripts/test_design_controld.py`); the others with nothing yet, though there is a model of
-one controller (`PcmkVerif.Model.Controld`). `coverage/design/controld.json` lists them, and what is
-missing for each. The properties are the definitions with the prefix `design`.
+They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. The
+model of one controller (`PcmkVerif.Model.Controld`) was compared with them afterwards
+(`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), and the table of the states
+with upstream's (`tests/scripts/test_design_controld.py`); logs were not.
+`coverage/design/controld.json` lists them, and what is missing for each. The properties are the
+definitions with the prefix `design`.
 
 Two properties of the join are with those of the CIB and not repeated here: which offer is the best
 (`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for
@@ -268,7 +268,9 @@ inductive Event where
 /-- **Which input an event raises**, in a controller that acts as the DC (`dc`) or not; `none` where
 it raises none. So these start elections: the loss of the DC, a second DC, a node without a DC whose
 timer runs out, a join that does not get on, and an edited CIB. The loss of a node that is not the
-DC starts none, and the DC answers a node that appears with a join, not with an election.
+DC starts none, and the DC answers a node that appears with a join, not with an election. (A
+controller that is stopping, or has no connection to the CIB manager, raises nothing as a
+controller, itself included, joins or leaves the process group.)
 
 A DC that starts the timer of a node without a DC, as when it drops a message of another DC, calls
 for an election too.
