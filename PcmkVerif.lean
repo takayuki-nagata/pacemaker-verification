@@ -13,6 +13,7 @@ import PcmkVerif.Model.Attrd
 import PcmkVerif.Model.Cib
 import PcmkVerif.Model.Cib.Design
 import PcmkVerif.Model.Cib.Expect
+import PcmkVerif.Model.Controld
 import PcmkVerif.Model.Controld.Design
 import PcmkVerif.Model.Controld.Expect
 import PcmkVerif.Proofs.Basic

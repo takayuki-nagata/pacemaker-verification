@@ -556,6 +556,23 @@ trace validation allow what explorations leave out:
 | A CIB manager or controller does not crash alone | fewer | - (the reducer refuses it) | `Cib.Cluster` |
 | Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
 
+Of one controller (`PcmkVerif.Model.Controld`). There is no exploration or trace validation of it yet,
+so the table says what these would have more or less of, from what one controller does:
+
+| Approximation | Runs | Where |
+|---|---|---|
+| A timer may run out at any time while it is set, and one with a period of 0, which upstream never starts, too | more | `Controld.Node` (`timer`) |
+| The processor time of a vote and whether the last loss is recent are free choices at each step | more | `Election` (`Reading`) |
+| The CIB manager may answer at any time, and a synchronization may end in any way, whatever the CIBs are | more | `Controld.Node` (`queryDone`, `syncDone`) |
+| One event and all that follows from it in the state machine is one step; changes of the membership and answers of the CIB manager that are ready at the same time come after it, where upstream several can come before the state machine runs | fewer | `Controld.Node` (`step`) |
+| A controller that finalizes without a transition graph, which upstream reads through a null pointer, is gone | fewer | `Controld.Node` (`doFinalize`) |
+| No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | `Controld.Node` |
+| A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | `Controld.Node` |
+| A node of the process group that was lost for a minute does not count as a member again | fewer | `Controld.Node` (`groupChanged`) |
+| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again at any time while none does. What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
+| No failure of the CIB manager but of a synchronization and of the record of a node that joined, none of the executor, and no change of the CIB by a client that calls for an election | fewer | `Controld.Node` |
+| Election storms are not detected, which upstream only logs | - | `Election` |
+
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
 the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
 in order, an update by a daemon, a removal, or a controller that starts later than its CIB manager.
@@ -573,7 +590,8 @@ properties*, which say what the C code does, read from it and written without a 
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, and the election of the DC and the join
-(`PcmkVerif.Model.Controld.Design`), of which only the elections have a model yet. They differ
+(`PcmkVerif.Model.Controld.Design`), of which a model of one controller was written
+afterwards. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -604,8 +622,9 @@ and who wins), are compared with the model of `lib/cluster/election.c` (`PcmkVer
 theorems like those of the CIB (`PcmkVerif.Proofs.Election`). The table of the states and of 15 of the
 inputs, `designTable`, is compared with upstream's: a test (`tests/scripts/test_design_controld.py`)
 reads that from the C code and requires that the two are the same, with the actions of the election and
-the join in the order in which the controller does them. All the others are only our reading of the
-code.
+the join in the order in which the controller does them. The model of a controller
+(`PcmkVerif.Model.Controld`) uses this table and has no other. All the others are only our reading of
+the code: that model is not compared with them yet.
 
 ## Expected properties
 
@@ -680,7 +699,7 @@ changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overfl
 use after free) violate no statement here.
 
 The expected properties of the controllers have **not been compared with a model or with logs yet**:
-there is a model of one node's elections, but none of the controllers, and no check of the logs looks
+there is a model of one controller, but none of a cluster of them, and no check of the logs looks
 for them. (The check
 `single-dc` of the test bed comes near `expectOneDc`: see "The DC of a cluster" below.) The
 documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
@@ -1246,8 +1265,8 @@ settles. Nothing here specifies the election or the join themselves: not that th
 nodes the DC takes in. Of the join, only the version of the CIB that it copies is specified
 (`PcmkVerif.Spec.Cib.JoinHighest`).
 
-**Nothing is proved, explored or tested** of them: there is no model of the controllers yet, only of
-one node's elections (`PcmkVerif.Model.Election`). The check
+**Nothing is proved, explored or tested** of them: there is only a model of one controller
+(`PcmkVerif.Model.Controld`), and the statements are about a cluster. The check
 `single-dc` of the test bed is related but weaker: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 

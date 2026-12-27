@@ -15,7 +15,8 @@ CIB (`PcmkVerif.Model.Cib.Cluster`), so they were not written in ignorance of th
 documentation was read afterwards: each docstring says what it supports, which is stated in
 `PcmkVerif.Spec.Controld` where it is definite enough, and what the property adds. One case was then
 left out as documented: a node whose CRM feature set is too old to be let in again (`Part.members`).
-No model, exploration or check has been compared with the properties yet.
+No model, exploration or check has been compared with the properties yet: there is a model of one
+controller, but none of a cluster of them.
 
 That a join does not bring back an older CIB is not repeated here: see
 `PcmkVerif.Spec.Cib.JoinHighest` and `PcmkVerif.Model.Cib.Expect`. Nor do they speak of what a DC

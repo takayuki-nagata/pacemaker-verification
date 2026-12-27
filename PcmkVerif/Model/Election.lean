@@ -4,8 +4,8 @@
 
 The elections that the controllers hold for the DC and the attribute managers for the writer: what
 one node does with its own candidacy and with the votes and no-votes that it gets. What a daemon
-does with the result is in the model of that daemon. This one is meant for the controllers, which have
-no model yet; that of the attribute manager has its own, simpler one.
+does with the result is in the model of that daemon. The controllers (`PcmkVerif.Model.Controld`)
+use this one; the model of the attribute manager has its own, simpler one.
 
 A node is a number, and the order of the numbers is that of the names (`strcasecmp`). Feature
 sets are numbers too, in the order of `compare_version`.

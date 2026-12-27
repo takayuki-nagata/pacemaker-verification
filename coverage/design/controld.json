@@ -7,10 +7,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designTable",
       "statement": "for 15 of its inputs, the state that an input leads to, and what the controller does then for the election and the join",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -24,10 +24,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designEntered",
       "statement": "entering a state: who forgets the DC, whose CIB manager becomes a secondary, which timers run, and that a controller that enters recovery gives up",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -41,10 +41,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designRole",
       "statement": "a node acts as the DC from takeover to release and nothing else changes it",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -56,10 +56,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designRaised",
       "statement": "which input an event raises in the DC and in another node",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -140,10 +140,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designReaction",
       "statement": "what a controller does with the result of a vote, also when the vote did not count",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -155,10 +155,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designVoting",
       "statement": "which controllers vote, and what the others do instead",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -194,10 +194,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designPhase",
       "statement": "the phases of a node in the join, one step at a time",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -211,10 +211,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOffered",
       "statement": "who gets an offer, and when the round gets a new number",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -226,10 +226,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designJudged",
       "statement": "which requests to join the DC ignores, accepts and rejects",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -241,10 +241,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designJoinCheck",
       "statement": "when the two phases of the join are over",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -256,10 +256,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designJoinCount",
       "statement": "what the DC does before the scheduler when not all active nodes, or too many, have joined",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -271,10 +271,40 @@
       "lean": "PcmkVerif.Model.Controld.Design.designFinalizing",
       "statement": "the CIBs are synchronized only once every offer is answered and no transition runs",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/waiting",
+      "lean": "PcmkVerif.Model.Controld.Design.designWaiting",
+      "statement": "which actions stop the state machine while a transition runs, and what they do without a graph",
+      "satisfied": {
+        "gap": "the model of a controller is not compared with it yet"
+      },
+      "happens": {
+        "gap": "the model of a controller is not compared with it yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/stopped",
+      "lean": "PcmkVerif.Model.Controld.Design.designStopped",
+      "statement": "what a stop of the state machine keeps, and when it begins anew",
+      "satisfied": {
+        "gap": "the model of a controller is not compared with it yet"
+      },
+      "happens": {
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -286,10 +316,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designSynced",
       "statement": "what follows a synchronization that succeeded or failed",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -303,10 +333,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designHistory",
       "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -320,10 +350,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designDcWritten",
       "statement": "the CIB learns who the DC is at the end of a join or when the quorum changes",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -335,10 +365,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designFromDc",
       "statement": "a waiting node takes the first DC it hears of and drops the messages of another; a DC takes only its own",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -350,10 +380,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOfferAnswered",
       "statement": "an offer is answered only if it is the last one and the DC is still known",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -365,10 +395,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designVerdict",
       "statement": "a rejection ends the controller for good, and an accepted node confirms",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the model of a controller is not compared with it yet"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"

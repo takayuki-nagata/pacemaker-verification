@@ -8,12 +8,12 @@ cluster, read from the code and written without a procedure: each says what hold
 what a step can lead to. They are our reading of the implementation, **not** what Pacemaker
 should do, and a disagreement with the documentation is no error here.
 
-They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks.
-Those of the elections are compared with the model of `lib/cluster/election.c`
+They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. Those
+of the elections are compared with the model of `lib/cluster/election.c`
 (`PcmkVerif.Proofs.Election`), and the table of the states with upstream's
-(`tests/scripts/test_design_controld.py`); the others with nothing yet. `coverage/design/controld.json`
-lists them, and what is missing for each. The properties are the definitions with the prefix
-`design`.
+(`tests/scripts/test_design_controld.py`); the others with nothing yet, though there is a model of
+one controller (`PcmkVerif.Model.Controld`). `coverage/design/controld.json` lists them, and what is
+missing for each. The properties are the definitions with the prefix `design`.
 
 Two properties of the join are with those of the CIB and not repeated here: which offer is the best
 (`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for
@@ -716,12 +716,78 @@ changes: the DC checks how far the join is, and does not finalize it again. When
 verdict and the CIBs were synchronized in this round, that check ends the join.
 
 A finalization that waits for the transition is tried again when the controller next has something
-to do, whatever its state is then.
+to do, whatever its state is then (`designWaiting`, `designStopped`).
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 -/
 def designFinalizing (f : Finalizing) : Prop :=
   (f.syncs = true ↔ f.unanswered = 0 ∧ 0 < f.judged ∧ f.transitionDone = true) ∧
   (f.waits = true ↔ f.unanswered = 0 ∧ 0 < f.judged ∧ f.transitionDone = false)
+
+/-- The transition graph of a controller: `gone` in one that never was the DC, and from the end of
+its role until it becomes the DC again; `done` when no transition runs; or `running`.
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 -/
+inductive Graph where
+  | gone | done | running
+  deriving DecidableEq, Repr
+
+/-- A controller that does an action that wants no transition to run.
+
+* `finalizes`: the action is `Action.finalize`, when every offer was answered and a node waits for
+  its verdict; else the one that has a transition stop. That comes with `nodeJoin` in `idle` and
+  `transitionEngine`, with `joinResult` in these and `policyEngine`, and with `finalized` in
+  `finalizeJoin` (and with inputs that nothing raises in such a state, or that are not modelled);
+* `stops`: the state machine stops there (`Stopped`);
+* `undefined`: it reads the graph through a null pointer.
+
+upstream: daemons/controld/controld_transition.c:do_te_invoke @ Pacemaker-2.1.11 (`A_TE_HALT`,
+`A_TE_CANCEL`; and daemons/controld/controld_join_dc.c:do_dc_join_finalize) -/
+structure Waiting where
+  finalizes : Bool
+  dc : Bool
+  graph : Graph
+  stops : Bool
+  undefined : Bool
+
+/-- **What waits for the end of a transition**: the DC stops at both actions while one runs, so not
+only when it finalizes, but mostly from the first offer of a join on. Having a transition stop does
+nothing in a controller that is not the DC. Finalizing does not look at the role: when the DC loses
+it while a finalization waits, that is tried again without a graph. (A DC always has one, so the
+property does not say what the other action does without.)
+
+upstream: daemons/controld/controld_transition.c:do_te_invoke @ Pacemaker-2.1.11 (and
+daemons/controld/controld_join_dc.c:do_dc_join_finalize) -/
+def designWaiting (w : Waiting) : Prop :=
+  (w.finalizes = false → (w.dc = true → w.graph ≠ .gone) →
+    (w.stops = true ↔ w.dc = true ∧ w.graph = .running) ∧ w.undefined = false) ∧
+  (w.finalizes = true → (w.stops = true ↔ w.graph = .running) ∧
+    (w.undefined = true ↔ w.graph = .gone))
+
+/-- The state machine as it stops at an action.
+
+* `asked`: since it last began it was asked to run: by an input that was raised, or as an offer was
+  answered or refused;
+* `kept`: the action is still to be done, with the others that were left. If they came with a
+  message, they wait with it behind what is in the queue; else they join the next entry taken;
+* `goesOn`: it begins anew at once, with the first entry of the queue.
+
+upstream: daemons/controld/controld_messages.c:register_fsa_input_adv @ Pacemaker-2.1.11
+(`I_WAIT_FOR_EVENT`) -/
+structure Stopped where
+  asked : Bool
+  kept : Bool
+  goesOn : Bool
+
+/-- **What a stop does to other inputs**: they are not lost, but wait. The state machine begins anew
+only if it was asked to since it began. Otherwise what is in the queue, such as a vote or a request
+to join, waits for the next event that asks for it: a message, a change of the membership, a timer
+or the end of the transition, but not an answer of the CIB manager that raises nothing. That goes on
+for each: while a transition runs, a DC that wants it to stop is mostly one message behind.
+
+upstream: daemons/controld/controld_fsa.c:s_crmd_fsa @ Pacemaker-2.1.11 (its loop; and
+lib/common/mainloop.c:crm_trigger_dispatch) -/
+def designStopped (s : Stopped) : Prop :=
+  s.kept = true ∧ (s.goesOn = true ↔ s.asked = true)
 
 /-- The end of the synchronization of the CIBs for a join.
 
