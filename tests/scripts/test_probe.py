@@ -31,7 +31,7 @@ case $FAKE_MODE in
   stop) echo ARMED; sleep 0.2; stopped node2 ;;
   two) echo ARMED; sleep 0.2; stopped node2; stopped node3 ;;
   never) echo ARMED; exec sleep 600 ;;
-  quiet) echo ARMED ;;
+  quiet) echo ARMED; sleep 0.2 ;;
   fail) echo "ERROR: no BTF" ; exit 1 ;;
 esac
 """
