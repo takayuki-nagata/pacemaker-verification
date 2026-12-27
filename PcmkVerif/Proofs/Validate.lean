@@ -2,6 +2,7 @@
 import PcmkVerif.Model.Validate
 import PcmkVerif.Model.Attrd.Trace
 import PcmkVerif.Model.Cib.Trace
+import PcmkVerif.Proofs.Cib
 
 /-!
 # The replay of a witness is sound
@@ -128,12 +129,6 @@ open PcmkVerif.Model.Validate PcmkVerif.Model.Cib PcmkVerif.Proofs.Validate
 /-- The transitions the validator of a trace of the CIB managers replays are those of the
 cluster within the trace's bounds. -/
 theorem validator_next (tr : Trace) (s : State) : (validator tr).next s = next tr.bounds s := rfl
-
-/-- The kinds with the daemons' requests `l` are `l` and those of the other events. -/
-theorem mem_kindsWith (l : List Kind) (b : Bounds) (s : State) (k : Kind) :
-    k ∈ kindsWith l b s ↔ k ∈ l ∨ k ∈ kindsWith [] b s := by
-  simp only [kindsWith, List.mem_append, List.not_mem_nil, or_false]
-  constructor <;> intro h <;> simp only [or_assoc] at h ⊢ <;> grind
 
 /-- The enabled requests of the daemons are those that `daemonEnabled` accepts. -/
 theorem mem_daemonKinds (b : Bounds) (s : State) (k : Kind) :

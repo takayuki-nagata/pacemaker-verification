@@ -296,6 +296,17 @@ theorem Reaches.trans {bounds : Bounds} {s t u : State} (h₁ : Reaches bounds s
   | refl => exact h₂
   | step e he _ ih => exact .step e he (ih h₂)
 
+/-- The kinds with the daemons' requests `l` are `l` and those of the other events. -/
+theorem mem_kindsWith (l : List Kind) (b : Bounds) (s : State) (k : Kind) :
+    k ∈ kindsWith l b s ↔ k ∈ l ∨ k ∈ kindsWith [] b s := by
+  simp only [kindsWith, List.mem_append, List.not_mem_nil, or_false]
+  constructor <;> intro h <;> simp only [or_assoc] at h ⊢ <;> grind
+
+/-- A transition of a kind that is not a request of the daemons is one of `next`. -/
+theorem mem_next {bounds : Bounds} {s : State} {k : Kind} {et : Event × State}
+    (hk : k ∈ kindsWith [] bounds s) (ht : (gen s k).head? = some et) : et ∈ next bounds s :=
+  List.mem_flatMap.mpr ⟨k, (mem_kindsWith _ _ _ _).mpr (.inr hk), List.mem_of_head? ht⟩
+
 theorem quiet_reaches (bounds : Bounds) :
     ∀ (fuel : Nat) (s : State), Reaches bounds s (quiet bounds fuel s)
   | 0, s => .refl s
@@ -303,18 +314,19 @@ theorem quiet_reaches (bounds : Bounds) :
     simp only [quiet]
     split
     · rename_i e t hf
-      exact .step e (List.mem_of_find?_eq_some hf) (quiet_reaches bounds fuel t)
+      obtain ⟨k, hk, ht⟩ := List.exists_of_findSome?_eq_some hf
+      exact .step e (mem_next (List.mem_filter.mp hk).1 ht) (quiet_reaches bounds fuel t)
     · exact .refl s
 
 theorem pingOf_reaches (bounds : Bounds) (s : State) (n : NodeId) :
     Reaches bounds s ((pingOf bounds s n).getD s) := by
   unfold pingOf
-  cases hf : (next bounds s).find? (fun (e, _) => match e.action with
-      | .ping m => m == n
-      | _ => false) with
-  | none => exact .refl s
-  | some et =>
-    exact .step et.1 (List.mem_of_find?_eq_some hf) (.refl _)
+  split
+  · rename_i h
+    cases hf : (gen s (.ping n)).head? with
+    | none => exact .refl s
+    | some et => exact .step et.1 (mem_next (of_decide_eq_true h) hf) (.refl _)
+  · exact .refl s
 
 theorem foldl_pingOf_reaches (bounds : Bounds) :
     ∀ (ns : List NodeId) (s : State),

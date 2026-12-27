@@ -38,16 +38,16 @@ keep changing at every round (the specification says nothing of one that never s
 namespace PcmkVerif.Model.Cib
 
 /-- The state reached from `s` by processing what is on its way, in at most `fuel` steps: at
-each step the first event of `next` that orders a message or delivers one.
+each step the first event of `next` that delivers a message or orders one. (Only the kinds that do
+are tried, as `next` makes the transitions of all others too.)
 
 upstream: none (a run of the model, for the properties) -/
 def quiet (bounds : Bounds) : Nat → State → State
   | 0, s => s
   | fuel + 1, s =>
-    match (next bounds s).find? (fun (e, _) => match e.action with
-      | .order _ => true
-      | .deliver _ _ => true
-      | _ => false) with
+    match ((kindsWith [] bounds s).filter fun
+      | .order _ | .deliver _ => true
+      | _ => false).findSome? (fun k => (gen s k).head?) with
     | some (_, t) => quiet bounds fuel t
     | none => s
 
@@ -62,9 +62,7 @@ event of `n` in `next`, or none.
 
 upstream: none (a run of the model, for the properties) -/
 def pingOf (bounds : Bounds) (s : State) (n : NodeId) : Option State :=
-  ((next bounds s).find? fun (e, _) => match e.action with
-    | .ping m => m == n
-    | _ => false).map (·.2)
+  if enabled bounds s (.ping n) then (gen s (.ping n)).head?.map (·.2) else none
 
 /-- One more round of digests from `s`: the budget of pings raised by the number of running
 primaries, the timer of each of them fired in the order of the nodes, and then every message
@@ -107,11 +105,12 @@ def repaired (bounds : Bounds) (s : State) : State :=
 
 /-- `Spec.Cib.Agreement` for every part, decided: from a state where nothing is on its way, no
 node is unjoined and no join is unfinished, the state the rounds of digests lead to, if it has settled, has the
-running nodes of every part hold the same CIB.
+running nodes of every part hold the same CIB. (Whether it has settled takes another round, so it is
+asked last, only where the CIBs differ.)
 
 upstream: none (the decision of a property of the specification) -/
 def agreementB (bounds : Bounds) (s : State) : Bool :=
-  !s.settled || !settledB bounds (repaired bounds s) || (repaired bounds s).agree
+  !s.settled || (let u := repaired bounds s; u.agree || !settledB bounds u)
 
 /-- The states `agreementB` says something of.
 

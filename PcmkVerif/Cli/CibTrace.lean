@@ -278,17 +278,12 @@ def noJoinAhead (s : State) : Bool :=
   s.starting.isEmpty && s.nodes.all fun n => n.status != .running || n.answers.isEmpty
 
 /-- The properties to judge on the run that explains a trace. `agreement` and `converges` are about
-settled states, and say nothing of those with a join ahead (`noJoinAhead`). They run the
-model on from a state by rounds of digests, and for each step of these list all its events
-(`next`), to take one that orders or delivers a message or fires the timer for digests. The
-requests of the daemons that are still to come, thousands in a trace, are none of these, so they
-are left out of the state, which changes no answer. -/
+settled states, and say nothing of those with a join ahead (`noJoinAhead`). -/
 def judged (tr : Trace) : List (Model.Explore.Property State Event) :=
-  let still (s : State) : State := { s with budget := { s.budget with daemon := [] } }
   (properties tr.bounds).map fun p =>
     { p with
-      state := fun s => !noJoinAhead s || p.state (still s),
-      applies := fun s => noJoinAhead s && p.applies (still s) }
+      state := fun s => !noJoinAhead s || p.state s,
+      applies := fun s => noJoinAhead s && p.applies s }
 
 /-- How many digests the run of a witness found to differ though the CIBs are alike in the model
 (`Bounds.reorders`). -/
