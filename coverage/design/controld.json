@@ -73,10 +73,12 @@
       "lean": "PcmkVerif.Model.Controld.Design.designPreferred",
       "statement": "a vote prefers the lower feature set, then more processor time, then the lower name",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.design_preferred"
+        ]
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "gap": "the statement decides every pair of candidates and names no step that must be possible"
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -90,10 +92,16 @@
       "lean": "PcmkVerif.Model.Controld.Design.designCpuKept",
       "statement": "the processor time in a vote may be an old value while it is used every two seconds",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.design_cpuKept",
+          "PcmkVerif.Proofs.Election.getUptime_kept",
+          "PcmkVerif.Proofs.Election.getUptime_either"
+        ]
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.can_keep_cpu"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
@@ -105,16 +113,26 @@
       "lean": "PcmkVerif.Model.Controld.Design.designCounted",
       "statement": "who loses by a vote, who takes it up, and which messages do not count",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.design_counted",
+          "PcmkVerif.Proofs.Election.heard_recorded",
+          "PcmkVerif.Proofs.Election.heard_ends",
+          "PcmkVerif.Proofs.Election.heard_keeps",
+          "PcmkVerif.Proofs.Election.loss_set"
+        ]
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.can_all_lose",
+          "PcmkVerif.Proofs.Election.can_tell_old_result"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
       "limits": [
-        "well-formed messages only"
+        "well-formed messages only",
+        "whether a message is recorded, and whether the timer goes on, are read from the step of a node that has no votes yet and whose timer runs; separate theorems say what becomes of the votes"
       ]
     },
     {
@@ -152,15 +170,24 @@
       "lean": "PcmkVerif.Model.Controld.Design.designWon",
       "statement": "a node wins with as many answers as there are active nodes, or when the time runs out",
       "satisfied": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.design_won",
+          "PcmkVerif.Proofs.Election.check_won"
+        ]
       },
       "happens": {
-        "gap": "there is no model of the controllers yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Election.can_win_by_number"
+        ]
       },
       "logs": {
         "gap": "no check of the logs for the controllers is written yet"
       },
-      "limits": []
+      "limits": [
+        "shown of the answers and the numbers when one node at least is active; upstream a table of votes that has become empty also wins when no node is, not even the one that counts",
+        "the timer is taken to start with every vote; upstream it does not with a timeout of zero",
+        "that a node wins when the time runs out is how the model defines that step, not shown by a theorem"
+      ]
     },
     {
       "id": "controld/phase",

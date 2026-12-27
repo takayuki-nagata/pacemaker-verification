@@ -9,8 +9,9 @@ what a step can lead to. They are our reading of the implementation, **not** wha
 should do, and a disagreement with the documentation is no error here.
 
 They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks.
-Nothing is compared with these properties yet, but for the table of the states, which
-`tests/scripts/test_design_controld.py` compares with upstream's. `coverage/design/controld.json`
+Those of the elections are compared with the model of `lib/cluster/election.c`
+(`PcmkVerif.Proofs.Election`), and the table of the states with upstream's
+(`tests/scripts/test_design_controld.py`); the others with nothing yet. `coverage/design/controld.json`
 lists them, and what is missing for each. The properties are the definitions with the prefix
 `design`.
 
@@ -422,7 +423,7 @@ def designCounted (c : Counted) : Prop :=
       (c.result = some c.before ∧
         (c.own = true ∨ c.senderActive = false)))) ∧
   (c.answered = true ↔ c.Loses) ∧ (c.lossNow = true ↔ c.Loses) ∧
-  (c.keepsCount = true ↔ ¬ c.Loses ∧ ¬ c.TakesUp) ∧
+  (c.before = .waiting → (c.keepsCount = true ↔ ¬ c.Loses ∧ ¬ c.TakesUp)) ∧
   (c.recorded = true ↔ ¬ c.Loses ∧ c.own = true ∧ c.current = true ∧ c.senderActive = true ∧
     c.before = .waiting)
 
@@ -508,7 +509,8 @@ structure Count where
 /-- **When a node wins**: when as many nodes answered as are active, or, whatever the answers, when
 the time runs out. It is the numbers that are compared, not which nodes they are. So a node that
 never answers delays an election and does not stop it, and nodes that cannot hear each other's votes
-can all win.
+can all win. (`active` is taken to be one at least: with none, not even itself, a node that had
+answers and lost them all as their senders left would win.)
 
 upstream: lib/cluster/election.c:election_check @ Pacemaker-2.1.11 (and `election_timer_cb`;
 daemons/controld/controld_election.c:do_election_check) -/

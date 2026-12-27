@@ -573,7 +573,7 @@ properties*, which say what the C code does, read from it and written without a 
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, and the election of the DC and the join
-(`PcmkVerif.Model.Controld.Design`), which have no model yet. They differ
+(`PcmkVerif.Model.Controld.Design`), of which only the elections have a model yet. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -598,11 +598,14 @@ freely). A property and the model may share a misreading of the code, which only
 show. The checks of the logs are no part of the test bed's external checks, and no campaign
 records them, so this document claims no result of them.
 
-Those of the controllers are compared with nothing yet (`coverage/design/controld.json`), but for the
-table of the states and of 15 of the inputs, `designTable`: a test (`tests/scripts/test_design_controld.py`)
-reads upstream's table from the C code and requires that the two are the same, with the actions of the
-election and the join in the order in which the controller does them. All the others are only
-our reading of the code.
+Those of the controllers (`coverage/design/controld.json`) are compared with no logs yet. Four, on the
+elections (which of two nodes is preferred, the age of the processor time compared, what a vote does,
+and who wins), are compared with the model of `lib/cluster/election.c` (`PcmkVerif.Model.Election`) by
+theorems like those of the CIB (`PcmkVerif.Proofs.Election`). The table of the states and of 15 of the
+inputs, `designTable`, is compared with upstream's: a test (`tests/scripts/test_design_controld.py`)
+reads that from the C code and requires that the two are the same, with the actions of the election and
+the join in the order in which the controller does them. All the others are only our reading of the
+code.
 
 ## Expected properties
 
@@ -677,7 +680,8 @@ changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overfl
 use after free) violate no statement here.
 
 The expected properties of the controllers have **not been compared with a model or with logs yet**:
-there is no model of the controllers, and no check of the logs looks for them. (The check
+there is a model of one node's elections, but none of the controllers, and no check of the logs looks
+for them. (The check
 `single-dc` of the test bed comes near `expectOneDc`: see "The DC of a cluster" below.) The
 documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
 others it says less than they do, as their docstrings record.
@@ -1242,7 +1246,8 @@ settles. Nothing here specifies the election or the join themselves: not that th
 nodes the DC takes in. Of the join, only the version of the CIB that it copies is specified
 (`PcmkVerif.Spec.Cib.JoinHighest`).
 
-**Nothing is proved, explored or tested** of them: there is no model of the controllers. The check
+**Nothing is proved, explored or tested** of them: there is no model of the controllers yet, only of
+one node's elections (`PcmkVerif.Model.Election`). The check
 `single-dc` of the test bed is related but weaker: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 

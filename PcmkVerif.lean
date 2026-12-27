@@ -8,6 +8,7 @@ import PcmkVerif.Model.Basic
 import PcmkVerif.Model.Score
 import PcmkVerif.Model.Explore
 import PcmkVerif.Model.Validate
+import PcmkVerif.Model.Election
 import PcmkVerif.Model.Attrd
 import PcmkVerif.Model.Cib
 import PcmkVerif.Model.Cib.Design
@@ -16,6 +17,7 @@ import PcmkVerif.Model.Controld.Design
 import PcmkVerif.Model.Controld.Expect
 import PcmkVerif.Proofs.Basic
 import PcmkVerif.Proofs.Score
+import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib
 import PcmkVerif.Proofs.CibDesign
