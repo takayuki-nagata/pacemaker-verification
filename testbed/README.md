@@ -263,6 +263,28 @@ settled, after it. The run is expected to fail `cib-failed-create` on every node
 two and not for the third. The version of node1's CIB is queried around each create as well,
 for the reader of the trace: no check judges it, since other updates may raise it.
 
+`cib-version-overflow` (target `cluster/cib-version-overflow`) reproduces
+`findings/F-0011.md` without faults: each version field of the CIB is set to 2,147,483,647
+(`INT_MAX`), its documented maximum, and then incremented. Every node is asked for the version
+after each step.
+1. `num_updates` is set (to one less: the change itself adds one), and the `status` section changed. The schema is not checked for such a
+   change, so the overflowed value stays, negative in this build. Requests outside the `status`
+   section are then refused, as the CIB no longer conforms to the schema: among them the
+   DC's updates of the node list and of the feature set, on whose failure the controller exits,
+   to be respawned and fail again, and the attribute manager's transactions. The steps set `a1`
+   and ask the CIB for it, for the reader of the trace: no check judges the answer. They wait
+   10 s twice here, as the cluster does not settle. A change of the configuration sets
+   `num_updates` to 0, and the cluster recovers. The fencer, which applies each patchset to a copy
+   of the CIB, overflows as well, in `xml_patch_version_check`.
+2. `epoch` is set. A change of the configuration is refused by the schema (exit status 78), and
+   `cibadmin --bump` as older than the CIB (103).
+3. `admin_epoch` is set, with `epoch` 0. `cibadmin --erase` is refused as older (103), and the
+   configuration can be changed again.
+
+The run is expected to fail `sanitizer`, and `crash` and `bad-news` for the controllers in the first
+part. UBSan reports a place once per process, so the overflow of `cibadmin --erase`, in the
+same line as that of `--bump`, has no report of its own.
+
 `attrd-rejoin-restart` and `attrd-rejoin-fenced` are such scenarios, written to reproduce
 `findings/F-0003.md`. In each, the other nodes hold a reboot-lifetime value for node1 that
 node1 does not have, and node1 rejoins after a restart:
