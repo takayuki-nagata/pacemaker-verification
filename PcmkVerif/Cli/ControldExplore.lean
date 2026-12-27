@@ -9,14 +9,14 @@ import PcmkVerif.Cli.Explore
 The bounds (`coverage/README.md`) of an exploration of a cluster of controllers
 (`PcmkVerif.Model.Controld.Cluster`):
 
-    {"nodes": n, "depth": d, "start": "settled", "joint_views": 0, "early_timers": t,
+    {"nodes": n, "depth": d, "cold": 0, "joint_views": 0, "early_timers": t,
      "cib_failures": f, "transitions": r, "cpu_ticks": c, "changes": m,
      "faults": {"partition": k, "crash-reboot": k, "daemon-crash": k, "delay": 1}}
 
-`nodes` (default 2) is the number of nodes, `depth` (12) that of steps, and `start` is `settled` (the
-default) or `cold`, before any controller was started. With `joint_views` 1 (default 0), a change of
-the membership comes to a controller right after that of the process group. The other numbers
-(default 0) are how often each event may happen (`PcmkVerif.Model.Controld.Budget`). `delay` is
+`nodes` (default 2) is the number of nodes, and `depth` (12) that of steps. The others are 0 by default.
+With `cold` 1, a run begins before any controller was started, else in a cluster that has settled.
+With `joint_views` 1, a change of the membership comes to a controller right after that of the
+process group. The other numbers are how often each event may happen (`PcmkVerif.Model.Controld.Budget`). `delay` is
 always modelled, so it may only be given as 1, to record that.
 -/
 
@@ -77,14 +77,12 @@ def faultKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget))
 def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   let .obj kvs := j | throw "bounds: an object is required"
   for (k, _) in kvs.toArray do
-    unless k ∈ ["nodes", "depth", "start", "joint_views", "faults"] || (budgetKeys.lookup k).isSome do
+    unless k ∈ ["nodes", "depth", "cold", "joint_views", "faults"] || (budgetKeys.lookup k).isSome do
       throw s!"bounds: unknown key {k}"
   let nodes ← Explore.boundNat j "nodes" 2
   let depth ← Explore.boundNat j "depth" 12
-  let cold ← match j.getObjVal? "start" with
-    | .error _ | .ok (.str "settled") => pure false
-    | .ok (.str "cold") => pure true
-    | .ok _ => throw "bounds: start must be settled or cold"
+  let cold ← Explore.boundNat j "cold" 0
+  unless cold ≤ 1 do throw "bounds: cold must be 0 or 1"
   let joint ← Explore.boundNat j "joint_views" 0
   unless joint ≤ 1 do throw "bounds: joint_views must be 0 or 1"
   let mut b : Budget := {}
@@ -101,7 +99,7 @@ def parseBounds (j : Json) : Except String (Bounds × Nat) := do
         | some (_, set) => b := set b n
         | none => throw s!"bounds: unknown fault {k}"
   | .ok _ => throw "bounds: faults must be an object"
-  pure ({ nodes, cold, jointViews := joint = 1, budget := b }, depth)
+  pure ({ nodes, cold := cold = 1, jointViews := joint = 1, budget := b }, depth)
 
 /-- The model of the controllers for `pcmk-model explore`. -/
 def model : Explore.Model where
@@ -111,7 +109,7 @@ def model : Explore.Model where
     let props := properties.filter (selected.contains ·.name)
     let faults := ("delay", 1) :: (faultKeys.map fun (k, get, _) => (k, get b.budget)).filter (·.2 != 0)
     let used := Json.mkObj ([("nodes", toJson b.nodes), ("depth", toJson depth),
-      ("start", toJson (if b.cold then "cold" else "settled")),
+      ("cold", toJson b.cold.toNat),
       ("joint_views", toJson b.jointViews.toNat),
       ("faults", Json.mkObj (faults.map fun (k, n) => (k, toJson n)))] ++
       budgetKeys.map fun (k, get, _) => (k, toJson (get b.budget)))

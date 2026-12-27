@@ -173,7 +173,7 @@ class Explore(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("6 states, complete=True, exhausted=True, violations=0", out)
         # A cold start, in which the controller that started later may have used more processor time.
-        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 600, "start": "cold", '
+        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 600, "cold": 1, '
                                '"joint_views": 1}')
         self.assertEqual(rc, 1, out)
         self.assertIn("complete=True, exhausted=True", out)
@@ -186,7 +186,7 @@ class Explore(unittest.TestCase):
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_controld_bounds(self) -> None:
         """What the bounds of the controllers' model refuse, and that each budget adds states."""
-        for bad in ('{"faults": {"hang": 1}}', '{"start": "warm"}', '{"joint_views": 2}',
+        for bad in ('{"faults": {"hang": 1}}', '{"cold": 2}', '{"joint_views": 2}',
                     '{"client_ops": 1}', '{"faults": {"delay": 2}}', '{"faults": 1}', '[]'):
             rc, _, err = self.main("controld", "--bounds", bad)
             self.assertEqual(rc, 2, bad)
