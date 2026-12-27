@@ -9,13 +9,14 @@ reviewed it. It is developed with AI coding agents (see "How this project is mad
 
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
 tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epoch`,
-`num_updates`) is modeled, specified, proved and tested; the
-version check of a patchset is modeled and tested, with proved properties beyond the
-documentation. The attribute manager (pacemaker-attrd) is modeled, specified, explored within
-small bounds, and tested by validating the traces of test bed runs. The copies of the CIB
-among the nodes (the CIB managers and the controller's join) are modeled, specified, explored
-within small bounds, and tested by validating the traces of test bed runs in which no node
-restarts. The cluster's daemons are checked in the scenarios of a multi-node test bed
+`num_updates`) is modeled, specified, proved and tested; the version check of a patchset is
+modeled and tested, with proved properties beyond the documentation. The attribute manager
+(pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
+validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
+managers and the controller's join) are modeled, specified, explored within small bounds,
+and tested by validating the traces of test bed runs in which no node restarts. Which
+controller is the DC once the cluster has settled is specified; the controllers have no
+model yet. The cluster's daemons are checked in the scenarios of a multi-node test bed
 (`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 
 What the project claims:

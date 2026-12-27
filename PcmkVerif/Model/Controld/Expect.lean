@@ -8,12 +8,14 @@ what somebody who runs a cluster would take for granted of that. They are **this
 expectations**: they rest on general reasons, have no authority, and were not approved by the
 maintainer. That Pacemaker violates one is an observation, and no proof of a bug.
 
-They were written before the specification, the design properties and a model of the controllers, and
-before the documentation and the C code were read for them, as `AGENTS.md` ("Order of writing")
+They were written before the specification, the design properties and a model of the controllers,
+and before the documentation and the C code were read for them, as `AGENTS.md` ("Order of writing")
 asks. The authors knew the outline of the election and the join from the model of the copies of the
-CIB (`PcmkVerif.Model.Cib.Cluster`), so they were not written in ignorance of the code. What the
-documentation says of these matters is not quoted here yet, and nothing has been compared with
-them yet: a loss that is by design may still count as a violation of one.
+CIB (`PcmkVerif.Model.Cib.Cluster`), so they were not written in ignorance of the code. The
+documentation was read afterwards: each docstring says what it supports, which is stated in
+`PcmkVerif.Spec.Controld` where it is definite enough, and what the property adds. One case was then
+left out as documented: a node whose CRM feature set is too old to be let in again (`Part.members`).
+No model, exploration or check has been compared with the properties yet.
 
 That a join does not bring back an older CIB is not repeated here: see
 `PcmkVerif.Spec.Cib.JoinHighest` and `PcmkVerif.Model.Cib.Expect`. Nor do they speak of what a DC
@@ -24,11 +26,16 @@ definitions with the prefix `expect`.
 
 namespace PcmkVerif.Model.Controld.Expect
 
-/-- One part of the cluster at one moment: nodes that can all communicate with each other, and with no
-other node. `Node` has only nodes that are meant to run a controller of their own.
+/-- One part of the cluster at one moment: nodes that can all communicate with each other, and with
+no other node. `Node` has only nodes that are meant to run a controller of their own.
 
-* `members`: its nodes that are up, on which the cluster was started since they last booted and nobody
-  has asked it to stop. A node whose controller gave up is one of them, though it names no DC;
+* `members`: its nodes that are up, on which the cluster was started since they last booted and
+  nobody has asked it to stop. A node whose controller gave up is one of them, though it names no
+  DC, but not one that dropped out and that the cluster may not take in again because its CRM
+  feature set is older: "If the CRM feature set is changing in the Pacemaker version you are
+  upgrading to", then "If one of the older nodes drops out of the cluster for any reason, it will
+  not be able to rejoin until it is upgraded" (*Pacemaker Administration*, "Rolling (node by
+  node)");
 * `settled`: no step is left that would start an election or a join or change any of the following,
   without a new request or fault: no message is on its way that would, no timer will run out that
   would, and no node is starting or stopping. A node that waits for something that will never come
@@ -57,6 +64,10 @@ is out of the cluster though nobody took it out.
 
 It says nothing of a part that never settles, for which there is `expectSettles`.
 
+The documentation says that "one node in a Pacemaker cluster will be elected DC": see
+`PcmkVerif.Spec.Controld.OneDc`, and `DcRecorded` there for what the CIB says of it. This adds that
+every controller agrees, and that every node which should have one has one that runs.
+
 Example: three nodes that all take node 2 for the DC, which acts as one, satisfy it. Three nodes
 of which 1 and 2 both act as the DC violate it, and so do three without a DC, three of which one
 names a DC that has left, and three of which one has no running controller.
@@ -72,8 +83,15 @@ Expected after any faults, once they are over, of nodes that run the same versio
 harm: a node that is there and not counted stays unused, or is fenced though it is healthy; one that
 is counted and gone is given resources that then run nowhere.
 
-Example: a node that restarts, joins and is counted again satisfies it; one whose join the DC dropped
-halfway, and that waits for an offer that never comes, violates it.
+The documentation comes near it, and does not say it: the controller maintains "a consistent view of
+the cluster membership" (*Pacemaker Explained*, "Pacemaker Architecture"), and the join state of a
+node tells "whether it is eligible to run resources" ("Node State"). It does not say that every node
+which is there gets that far, and for one whose controller never appears among the others, it has
+the cluster wait without end unless told otherwise (`node-pending-timeout` in *Pacemaker Explained*,
+"Cluster Options", 0 by default: "A value of 0 means never fence pending nodes").
+
+Example: a node that restarts, joins and is counted again satisfies it; one whose join the DC
+dropped halfway, and that waits for an offer that never comes, violates it.
 
 upstream: none (an expectation of ours) -/
 def expectAllCounted {Node : Type} (p : Part Node) : Prop :=
@@ -97,13 +115,20 @@ structure Aftermath where
 /-- **A part settles by itself**: once no request and no fault comes any more, there is a time after
 which no election and no join is started, and the DC and the nodes it counts stay the same.
 
-Expected after any faults. The harm: while the nodes elect a DC or join, the DC may start nothing, so
-that resources that failed stay down as long as it goes on.
+Expected after any faults. The harm: while the nodes elect a DC or join, the DC may start nothing,
+so that resources that failed stay down as long as it goes on.
 
-It does not say how soon, though a user minds that too. Without it the statements about a settled part
-would say nothing of a cluster that elects a DC again and again. An election that starts again
-because its timer is shorter than an answer takes is not meant (`fair`): in a model whose
-timers run out at any time, such a run is no violation.
+It does not say how soon, though a user minds that too. Without it the statements about a settled
+part would say nothing of a cluster that elects a DC again and again. An election that starts again
+because its timer is shorter than an answer takes is not meant (`fair`): in a model whose timers run
+out at any time, such a run is no violation.
+
+The documentation says of a DC that failed that "a new one is quickly established" (*Pacemaker
+Explained*, "Pacemaker Architecture"), and of an election without a winner that "the node that
+initiated the election will declare itself the winner" after `election-timeout` (*Pacemaker
+Explained*, "Cluster Options"; the option's own description says instead: "Declare an election
+failed if it is not decided within this much time"). By either an election ends. That none follows
+it without a cause, and that the joins end, is added here.
 
 Example: a part that holds two elections, as two nodes called for one at the same time, then a
 join, and then rests satisfies it; two nodes that each start a new election whenever the other wins
@@ -113,9 +138,9 @@ upstream: none (an expectation of ours) -/
 def expectSettles (a : Aftermath) : Prop :=
   a.fair → ∃ k, ∀ j, k ≤ j → a.settled j
 
-/-- One node taken into the cluster by one join, up to the first decision of the DC after it to start,
-stop or place a resource that relies on the record of this node. Having the node find out what runs
-on it is no such decision.
+/-- One node taken into the cluster by one join, up to the first decision of the DC after it to
+start, stop or place a resource that relies on the record of this node. Having the node find out
+what runs on it is no such decision.
 
 * `actual r`: the state in which resource `r` was active on that node when the node reported to the
   DC in this join, as it was and not only as the node knew it; none if `r` was not active there;
@@ -130,18 +155,23 @@ structure Admission (Resource State : Type) where
   recorded : Resource → Option State
   changed : Resource → Prop
 
-/-- **When a node has joined, the DC decides from what really runs there**: from a record that has the
-resources that were active on the node when it reported, in their states, and no others.
+/-- **When a node has joined, the DC decides from what really runs there**: from a record that has
+the resources that were active on the node when it reported, in their states, and no others.
 
 Expected under every fault, for every join that completes, also when a daemon of the node was
-restarted and has to find out again what runs. The harm: a resource that runs there and is not in the
-record is started on a second node, which may destroy its data; one that is in the record and does
-not run is not started anywhere.
+restarted and has to find out again what runs. The harm: a resource that runs there and is not in
+the record is started on a second node, which may destroy its data; one that is in the record and
+does not run is not started anywhere.
 
-Example: a node that lost contact, went on running a database, and came back with the
-database in the DC's record satisfies it; if the record is the one from before, in which the database
-was stopped, it is violated, and so it is if the node reports nothing, having lost what it knew, and
-the DC decides without finding out.
+The documentation says how the cluster learns what runs on a node that starts: it probes every
+resource there "in order to determine the resource's current state before it takes any further
+action" (*Pacemaker Explained*, "Node History"). That the record is right for a node that was
+running all the time and joins again is added here.
+
+Example: a node that lost contact, went on running a database, and came back with the database in
+the DC's record satisfies it; if the record is the one from before, in which the database was
+stopped, it is violated, and so it is if the node reports nothing, having lost what it knew, and the
+DC decides without finding out.
 
 upstream: none (an expectation of ours) -/
 def expectRecordMatches {Resource State : Type} (a : Admission Resource State) : Prop :=

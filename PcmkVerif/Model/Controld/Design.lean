@@ -8,11 +8,11 @@ cluster, read from the code and written without a procedure: each says what hold
 what a step can lead to. They are our reading of the implementation, **not** what Pacemaker
 should do, and a disagreement with the documentation is no error here.
 
-They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. The
-specification, which should come first, has nothing on this part yet. Nothing is compared with these
-properties yet, but for the table of the states, which `tests/scripts/test_design_controld.py`
-compares with upstream's. `coverage/design/controld.json` lists them, and what is missing for each.
-The properties are the definitions with the prefix `design`.
+They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks.
+Nothing is compared with these properties yet, but for the table of the states, which
+`tests/scripts/test_design_controld.py` compares with upstream's. `coverage/design/controld.json`
+lists them, and what is missing for each. The properties are the definitions with the prefix
+`design`.
 
 Two properties of the join are with those of the CIB and not repeated here: which offer is the best
 (`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for

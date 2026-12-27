@@ -573,8 +573,7 @@ properties*, which say what the C code does, read from it and written without a 
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, and the election of the DC and the join
-(`PcmkVerif.Model.Controld.Design`), which have no model yet, and no specification either,
-though that should come first. They differ
+(`PcmkVerif.Model.Controld.Design`), which have no model yet. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -677,9 +676,11 @@ them. `expectConverges` adds little to `Agreement`: only a cluster whose copies 
 changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
 use after free) violate no statement here.
 
-The expected properties of the controllers have **not been compared with anything yet**: there is
-no model of the controllers, and no check of the logs looks for them. Nor is it recorded yet whether
-the documentation says any of it.
+The expected properties of the controllers have **not been compared with a model or with logs yet**:
+there is no model of the controllers, and no check of the logs looks for them. (The check
+`single-dc` of the test bed comes near `expectOneDc`: see "The DC of a cluster" below.) The
+documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
+others it says less than they do, as their docstrings record.
 
 | Property | Statement, in short |
 |---|---|
@@ -1220,6 +1221,34 @@ format 1 patchsets that pass the check, patchsets applied without the version ch
 NUL, replacing a section or by XPath, the legacy mode of the CIB managers, a crash of a CIB
 manager or a controller alone, and, in the trace validation, the contents of the CIBs beyond
 their versions (in the campaigns up to `C-0118`) and the order of their elements.
+
+### The DC of a cluster (`daemons/controld/`)
+
+**Specified** (`PcmkVerif.Spec.Controld`), of a part of the cluster that can communicate, once it has
+settled; our reading, which the maintainer approved on the strength of its explanation (see "Who
+checks what"):
+
+- `OneDc`: exactly one of its running controllers is the DC (*Pacemaker Administration*: "At any
+  given time, one node in a Pacemaker cluster will be elected DC");
+- `DcRecorded`: the CIB of each of its nodes names that DC (*Pacemaker Explained*, `dc-uuid`:
+  "Node ID of the cluster's current designated controller (DC)");
+- `LongestRunning`: none of its controllers has been running longer than the DC's (*Pacemaker
+  Administration*: "Pacemaker ensures that the longest-running node is the cluster's DC").
+
+`OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
+though that the election compares processor time was known from the attribute manager, which uses
+the same code; `DcRecorded` was added afterwards. The statements say nothing of a cluster that never
+settles. Nothing here specifies the election or the join themselves: not that they end, nor which
+nodes the DC takes in. Of the join, only the version of the CIB that it copies is specified
+(`PcmkVerif.Spec.Cib.JoinHighest`).
+
+**Nothing is proved, explored or tested** of them: there is no model of the controllers. The check
+`single-dc` of the test bed is related but weaker: `crm_mon` on every node names the same DC. It
+does not look at which controller acts as the DC.
+
+By our reading of the code, Pacemaker need not satisfy `LongestRunning`: the election compares the
+feature sets, the processor time that the controllers used and the names of the nodes, not how
+long they have run (`PcmkVerif.Model.Controld.Design.designPreferred`). No run has shown that yet.
 
 ### The attribute manager (`daemons/attrd/`)
 
