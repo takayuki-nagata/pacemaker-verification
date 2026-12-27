@@ -346,9 +346,9 @@ class Requests(unittest.TestCase):
         ev.done("node1", "cib_modify", "node1/c/1", "0.1.1", 102)
         ev.forward("node1", "cib_modify", "c/1", 101)
         tr = ev.trace()
-        digested = [[(o["from"], o["version"], o["digest"]) for o in seq if o["kind"] == "digested"]
+        digested = [[(o["t"], o["from"], o["version"], o["digest"]) for o in seq if o["kind"] == "digested"]
                     for seq in tr["sequences"]]
-        self.assertEqual(digested, [[(0, "0.1.0", 0)], [(0, "0.1.0", 1), (0, "0.1.0", 0)], []])
+        self.assertEqual(digested, [[(100, 0, "0.1.0", 0)], [(100, 0, "0.1.0", 1), (100, 0, "0.1.0", 0)], []])
         self.assertEqual([o for seq in tr["sequences"] for o in seq if o["kind"] == "differs"],
                          [{"t": 101, "kind": "differs", "from": 1, "own": "0.1.0", "other": "0.1.0"}])
         self.assertEqual(tr["pings"], 3)
@@ -357,6 +357,19 @@ class Requests(unittest.TestCase):
         self.assertEqual(len(changes), 4)
         self.assertEqual(len(tr["undigested"]), 1)
         self.assertIn(tr["undigested"][0], [c["key"] for c in changes])
+
+    def test_a_digest_shows_the_version_that_the_node_holds(self) -> None:
+        # the write goes right after the line, the last one that shows the version written
+        for text, shown in (
+                ("Reporting our current digest to node1: abc for 0.1.0",
+                 {"kind": "digested", "from": 0, "version": "0.1.0", "digest": 0}),
+                ("Local CIB 0.1.0.abc differs from node2: 0.2.3.def 0x5a",
+                 {"kind": "differs", "from": 1, "own": "0.1.0", "other": "0.2.3"})):
+            with self.subTest(kind=shown["kind"]):
+                ev = Events().nodes("node1", "node2").started("node1", "node2")
+                ev.log("node1", text, 100).wrote("node1", "0.1.0", 110)
+                self.assertEqual(ev.trace()["sequences"][0][-2:],
+                                 [{"t": 100, **shown}, {"t": 100, "kind": "wrote", "version": "0.1.0"}])
 
     def test_a_digest_compared_without_a_version(self) -> None:
         ev = self.two()
