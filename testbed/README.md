@@ -267,15 +267,16 @@ for the reader of the trace: no check judges it, since other updates may raise i
 `findings/F-0011.md` without faults: each version field of the CIB is set to 2,147,483,647
 (`INT_MAX`), its documented maximum, and then incremented. Every node is asked for the version
 after each step.
-1. `num_updates` is set (to one less: the change itself adds one), and the `status` section changed. The schema is not checked for such a
-   change, so the overflowed value stays, negative in this build. Requests outside the `status`
-   section are then refused, as the CIB no longer conforms to the schema: among them the
-   DC's updates of the node list and of the feature set, on whose failure the controller exits,
-   to be respawned and fail again, and the attribute manager's transactions. The steps set `a1`
-   and ask the CIB for it, for the reader of the trace: no check judges the answer. They wait
-   10 s twice here, as the cluster does not settle. A change of the configuration sets
-   `num_updates` to 0, and the cluster recovers. The fencer, which applies each patchset to a copy
-   of the CIB, overflows as well, in `xml_patch_version_check`.
+1. `num_updates` is set (to one less: the change itself adds one), and the `status` section
+   changed. The schema is not checked for a request of that section, so the overflowed value
+   stays, negative in this build. Other requests that modify the CIB are then refused, as it no
+   longer conforms to the schema: among them the attribute manager's transactions and the
+   controllers' updates of the node list, on whose failure a controller exits, to be respawned and
+   fail again. It begins with the election that the DC starts when a client changes the
+   status. The steps set `a1` and ask the CIB for it, for the reader of the trace: no check judges
+   the answer. They wait 10 s twice here, as the cluster does not settle. A change of the
+   configuration sets `num_updates` to 0, and the cluster recovers. The fencer, which applies
+   each patchset to a copy of the CIB, overflows as well, in `xml_patch_version_check`.
 2. `epoch` is set. A change of the configuration is refused by the schema (exit status 78), and
    `cibadmin --bump` as older than the CIB (103).
 3. `admin_epoch` is set, with `epoch` 0. `cibadmin --erase` is refused as older (103), and the

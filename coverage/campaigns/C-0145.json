@@ -1,0 +1,44 @@
+{
+  "id": "C-0145",
+  "date": "2026-12-27",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/cib-version-overflow"
+  ],
+  "commit": "c8e1e13d4140ab584765aa21d7892e3e395fbe3b",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "cib-version-overflow",
+    "faults": [],
+    "workload": [
+      "attrd_updater",
+      "cibadmin",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  "result": {
+    "events": 710674,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0011"
+    }
+  ]
+}

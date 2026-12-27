@@ -1186,9 +1186,11 @@ field at the maximum, `INT_MAX`, is to be incremented. Three places add one with
 checking: the check of a patchset's version above, the advance of the version on every
 update (`xml_create_patchset`), and `update_counter`. That is signed overflow, undefined
 behaviour in C; UBSan reports it in the check of a patchset when the harness runs against
-the sanitizer build. A field that wraps around would become negative, and a field beyond
-the range is not rejected but read as -1 (`processReplace_beyond_range` above): either way
-the CIB would count as older than it is.
+the sanitizer build, and in all three places on the test bed (`C-0145`), where the field wrapped
+around. A negative `num_updates` stays, and the CIB then no longer conforms to its schema; an
+overflow of `epoch` or `admin_epoch` is refused with the change that causes it. A CIB with a
+negative field, or one beyond the range, which is not rejected but read as -1
+(`processReplace_beyond_range` above), counts as older than it is.
 
 Not covered (as `out_of_scope` in `coverage/cib.json`): digests and the body of a patchset,
 format 1 patchsets that pass the check, patchsets applied without the version check,
@@ -1422,7 +1424,7 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101` in
+`C-0098` to `C-0101`, `C-0104`, `C-0140` and `C-0145` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1621,6 +1623,17 @@ objects of which the second exists already:
   That a failed change has no effect is this project's expectation, not a documented promise.
   <!-- inv {"C-0101": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
+Campaign `C-0145` (commit `c8e1e13`, same image) is the external checks of 10 runs of
+`cib-version-overflow`, which reproduces `findings/F-0011.md` without faults by setting each
+version field of the CIB to `INT_MAX` and incrementing it. It is the first campaign whose check
+`sanitizer` sees the reports of UBSan:
+
+- `cib-version-overflow`: all 10 failed, each only `sanitizer`, `crash` and `bad-news` (F-0011). In
+  every run UBSan reported the overflows in the CIB manager and the fencer of all three nodes, and
+  after that of `num_updates` the controllers of two or three nodes exited over and over until a
+  change of the configuration. The overflows of `epoch` and `admin_epoch` were refused.
+  <!-- inv {"C-0145": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
 Campaign `C-0098` (commit `8cd9ce9`, same image) is the external checks of the 10 runs of
 `cib-faults` above:
 
@@ -1670,7 +1683,7 @@ Campaign `C-0140` (commit `a950043`, same image) is the external checks of ten l
   - 4 failed `attrd-converge` (seeds 5931, 5933, 5935 and 5938; F-0003).
   - 2 failed `wait-local` (seeds 5930 and 5936; F-0004).
 
-The failures were triaged, and every failure in these thirty-one campaigns is accounted for:
+The failures were triaged, and every failure in these thirty-two campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1693,6 +1706,10 @@ The failures were triaged, and every failure in these thirty-one campaigns is ac
     ordered before it, as the sync is a snapshot taken before its place in corosync's
     order. Its peers then reject the CIB it sends back, as their version is greater, so
     the DC's CIB differs from theirs until a later join or configuration change.
+  - `findings/F-0011.md`: a version field of the CIB at its documented maximum overflows when it is
+    incremented. After a client's change of the status left `num_updates` negative, controllers
+    failed until the configuration was changed; at the largest `epoch` the configuration
+    cannot be changed.
   - `findings/F-0012.md`: a DC that offers the join to one node alone, which restarted or was
     parted from it, compares that node's CIB with the best answer of an earlier join, not with
     the CIBs of the present, and can ask it for a CIB older than its own.
@@ -1718,7 +1735,8 @@ F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`) and F-0014 (`C-0098`)
 on F-0003 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`)
 and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`).
 `cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
-on F-0015 (`C-0100`), and `cluster/cib-failed-create` on F-0017 (`C-0101`). Among the test
+on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`), and
+`cluster/cib-version-overflow` on F-0011 (`C-0145`). Among the test
 bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
 (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`,
