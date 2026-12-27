@@ -148,8 +148,10 @@ monitor is known to refuse (below).
   `PcmkVerif.Model.Attrd.Trace` lists those we know of). It also takes the observations of a step whole
   if it can, and else, of a step that a crash cut off, the most that match (`validatorWith`,
   `Config.consumeCut`); that taking fewer would never lead to acceptance is not proved.
-- That the bounds taken from a trace (`Trace.bounds`) lose no run is tested only in that traces made
-  from runs of the models are accepted; for one bound of the CIB model it is not known (below).
+- That the bounds taken from a trace (`Trace.bounds`) lose no run is proved for the attribute manager:
+  after a rejection the model has no run that the monitor accepts within any bounds with the trace's
+  nodes and attributes (`PcmkVerif.Proofs.Attrd.rejected_sound`). For the CIB it is tested only in that
+  traces made from runs of the model are accepted, and for one bound it is not known (below).
 - A search that reaches its limit of configurations is inconclusive. Such a run, and one the
   reducer does not take, has no verdict: a campaign lists it apart (`no_verdict`,
   `coverage/README.md`), and it is evidence neither for the model nor against it.
