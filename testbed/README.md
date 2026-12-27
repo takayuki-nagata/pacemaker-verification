@@ -559,7 +559,9 @@ taking over, its acceptance of offers and its finalization, the end of a primary
 failed as the DC refused the copy, and the faults
 (`cib-trace.json`, `cib-validation.json`). The CIBs are compared by their versions and
 by what each node logged that an update or a copy changed in its CIB, without the order of
-elements (not by what the clients asked for, which no log shows). A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
+elements (not by what the clients asked for, which no log shows; only for an update that failed on
+some nodes and changed nothing on the others does the reducer take it from the command that the
+driver ran). A run is unsupported when a `daemon-crash` took a CIB manager or controller, or an
 update failed, among others (one that failed on some nodes only, as an element it changes was
 missing there, is supported, and so is one that failed for that reason on every node that
 processed it, though nothing then checks that it had to fail). A run in which a write to disk failed, or a CIB

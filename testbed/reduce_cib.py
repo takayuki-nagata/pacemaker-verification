@@ -73,10 +73,23 @@ have it:
   model had to fail; where only the deeper one is missing there, the model makes the change, and
   the trace is not accepted. Of a node that made the change nothing checks that the deeper element
   was there, as nothing does for a request that failed on no node.
-  When the others changed several elements of the section, or created or removed that element,
-  the run is not supported. A request that failed on every node that processed it, as one of a
-  node alone in its part of a partition may, needs an element that no request creates: it changes no CIB,
-  as the log says, and nothing checks that it had to fail;
+  When the others changed several elements of the section, or created or removed that element, the
+  run is not supported; and when they changed nothing, as the element had the value already, their
+  logs do not name it. Then the driver's record may: when a single `crm_attribute` that the driver
+  ran on the origin was running at the forwarding (one that the driver recorded no exit status of,
+  as it timed out or could not run, counts as running from then on: the tool may not have ended),
+  and it set an attribute of a node for good (`-N NODE -n NAME -l forever -v VALUE`), the request
+  is taken for its update (a guess: the log names the client, not the process), which changes the
+  nvpair of that name of that node. The one nvpair that the run's changes show with that name in
+  the `instance_attributes` of that node is needed, and the request sets its value: where the value
+  was another, the model counts a version that the node's log does not have. Nothing else checks
+  the guess: a wrong one passes when its nvpair had the value already and was missing on the node
+  that failed too. Had the tool not found the nvpair, it would have sent the whole `node` element,
+  which fails only where that is missing, and the nvpair with it. Without such a command, or with
+  no such nvpair or several, or with a value that the tool expands (`name++`, `name+=N`), the run
+  is not supported. A request that failed on every node that processed it, as one of a node alone
+  in its part of a partition may, needs an element that no request creates: it changes no CIB, as
+  the log says, and nothing checks that it had to fail;
 - a `cib_delete` by an XPath with one condition `//TAG[@ATTR='VALUE']/...`: the element TAG that
   the other nodes removed something in must have that attribute with that value. When there are
   several, the run is not supported.
@@ -381,6 +394,36 @@ def compatible(a: Processing, b: Processing) -> bool:
         agree(x, y) for x, y in zip(a.content, b.content, strict=True))  # type: ignore[arg-type]
 
 
+class NodeAttribute(NamedTuple):
+    """A permanent attribute of a node that a `crm_attribute` sets."""
+
+    node: str
+    name: str
+    value: str
+
+
+def node_attribute(argv: list[str]) -> NodeAttribute | None:
+    """What `crm_attribute -N NODE -n NAME -l forever -v VALUE` sets; none for another command, or a
+    value that the tool may expand (`name++`, `name+=N`)."""
+    options = dict(zip(argv[1::2], argv[2::2], strict=False))
+    if (argv[:1] != ["crm_attribute"] or len(argv) != 9 or set(options) != {"-N", "-n", "-l", "-v"}
+            or options["-l"] != "forever" or "+" in options["-v"]):
+        return None
+    return NodeAttribute(options["-N"], options["-n"], options["-v"])
+
+
+def set_by(driver: list[dict[str, Any]], origin: str, t: int) -> NodeAttribute | None:
+    """What the `crm_attribute` that the driver ran on `origin` at `t` (ms) sets, if it was the only
+    one then and sets a permanent attribute of a node. One without an exit status may still run:
+    it timed out (or never ran, when the node was down)."""
+    ends = {ev["op_id"]: ev["t"] // 1_000_000 for ev in driver
+            if ev.get("type") == "op-end" and ev.get("rc") is not None}
+    running = [ev["argv"] for ev in driver if ev.get("type") == "op-start" and ev["node"] == origin
+               and ev["argv"][:1] == ["crm_attribute"]
+               and ev["t"] // 1_000_000 <= t <= ends.get(ev["op_id"], t)]
+    return node_attribute(running[0]) if len(running) == 1 else None
+
+
 class Request:
     """A request of the trace: its operation, its origin, and the changes each node that
     processed it made (for a transaction, of each of its requests)."""
@@ -391,6 +434,12 @@ class Request:
         self.subs: dict[str, list[list[Change]]] = {}
         self.section = ""
         self.failed: set[str] = set()  # the nodes it failed on
+
+    def unshown(self) -> bool:
+        """Whether it is an update of the nodes section that failed on a node as an element was
+        missing, and that the others, which had it, processed without a change."""
+        return (self.section == "nodes" and bool(self.failed) and self.failed != set(self.changes)
+                and not any(self.changes.values()))
 
     def needs(self, changes: list[Change]) -> list[Change]:
         """The elements without which the request does nothing (the module's documentation),
@@ -416,6 +465,18 @@ class Request:
         if len(found) > 1:
             raise UnsupportedError(f"a cib_delete of {self.section}, which matched several elements")
         return [(path, attr, value) for path in found]
+
+
+def nvpair(attribute: NodeAttribute, index: dict[str, int], known: set[tuple[str, str, str | None]]) \
+        -> str | None:
+    """The path of the nvpair of a node's permanent attribute, if the changes `known` show just one."""
+    if attribute.node not in index:
+        return None
+    at = f"/cib/configuration/nodes/node[@id='{attribute.node.removeprefix('node')}']/"
+    found = {path for path, attr, value in known if path.startswith(at) and attr == "name"
+             and value == attribute.name
+             and re.fullmatch(r"instance_attributes\[[^/]*\]/nvpair\[[^/]*\]", path[len(at):])}
+    return found.pop() if len(found) == 1 else None
 
 
 class Keys:
@@ -1190,11 +1251,11 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
         r.drop_offers()  # of a round the trace ends in
     match_answers(readers)
     seqs = [readers[n].end() for n in nodes]
-    known = {(p, a) for req in requests.values()
+    shown = {c for req in requests.values()
              for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]
-             for p, a, _ in ch if a != "*"}
-    known |= {(p, a) for seq in seqs for o in seq for p, a, _ in o.get("changes", ()) if a != "*"}
-    keys = Keys(known)
+             for c in ch if c[1] != "*"}
+    shown |= {c for seq in seqs for o in seq for c in o.get("changes", ()) if c[1] != "*"}
+    keys = Keys({(p, a) for p, a, _ in shown})
     order = sorted(requests, key=lambda rid: at[rid])  # stable: a node's own order
     number = {rid: i for i, rid in enumerate(order)}
     out_requests: list[dict[str, Any]] = []
@@ -1209,8 +1270,16 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                 keys.json(merged([s[i] for s in subs])) for i in range(count)]})
         else:
             changes_ = merged(list(req.changes.values()))
+            needs: list[Change] | None = None
+            origin, client, _ = rid.split("/")
+            if req.unshown() and client == "crm_attribute" and (
+                    asked := set_by(driver, origin, at[rid])) is not None and (
+                    path := nvpair(asked, index, shown)) is not None:
+                changes_, needs = [(path, "value", asked.value)], [(path, "", "")]
+            if needs is None:
+                needs = req.needs(changes_)
             out: dict[str, Any] = {"op": "patch", "changes": keys.json(changes_)}
-            if needs := req.needs(changes_):
+            if needs:
                 out["needs"] = keys.json(needs)
             if req.failed:
                 out["strict"] = True

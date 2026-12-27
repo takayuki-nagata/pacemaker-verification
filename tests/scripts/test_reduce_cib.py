@@ -534,6 +534,73 @@ class Conditions(unittest.TestCase):
                                       if "request" in o and o["kind"] != "forwarded"],
                                      2 * len(hosts) * ["failed"])
 
+    SET = ("crm_attribute", "-N", "node2", "-n", "standby", "-l", "forever", "-v", "off")
+
+    def unshown(self, *ops: tuple[str, tuple[str, ...], int, int | None], rc: int | None = 0,
+                node: str = "node[@id='2']/instance_attributes[@id='nodes-2']",
+                names: tuple[str, ...] = ("standby",), client: str = "crm_attribute",
+                section: str = "nodes") -> Events:
+        """node1 forwards at 200 an update that changes nothing on it and fails on node2, after it
+        created an nvpair of each of `names` under `node`; `ops` are the driver's operations:
+        node, command, start and end, with the exit status `rc`."""
+        ev = Events().nodes("node1", "node2").started("node1", "node2")
+        ev.forward("node1", "cib_modify", "c/1", 100)
+        ev.patch("node1", 101, *(line for i, n in enumerate(names) for line in (
+            f"++ /cib/configuration/nodes/{node}:  <nvpair id=\"p{i}\" name=\"{n}\" value=\"off\"/>",)))
+        ev.done("node1", "cib_modify", "node1/c/1", "0.2.0", 101, section="nodes")
+        for i, (at, argv, start, end) in enumerate(ops):
+            ev.driver("op-start", start, node=at, op="x", op_id=i, argv=list(argv))
+            if end is not None:
+                ev.driver("op-end", end, node=at, op_id=i, rc=rc)
+        ev.forward("node1", "cib_modify", f"{client}/5", 200)
+        ev.done("node1", "cib_modify", f"node1/{client}/5", "0.2.0", 201, section=section)
+        return ev.done("node2", "cib_modify", f"node1/{client}/5", "0.1.0", 202, rc=-6, section=section)
+
+    def test_what_was_missing_by_the_command_that_ran(self) -> None:
+        other = ("crm_attribute", "-N", "node2", "-n", "r", "-l", "reboot", "-v", "off")
+        for ops in ((("node1", self.SET, 150, 250),), (("node1", self.SET, 200, 200),),
+                    (("node1", self.SET, 150, None),),
+                    # others that did not run then or there, or that are another tool
+                    (("node1", other, 110, 199), ("node1", self.SET, 150, 250), ("node2", other, 150, 250),
+                     ("node1", other, 201, 250), ("node1", ("attrd_updater", "-n", "a"), 150, 250))):
+            with self.subTest(ops=ops):
+                tr = self.unshown(*ops, names=("other", "standby")).trace()
+                created, failed = tr["requests"]
+                element, _, _, value = created["changes"][4:]
+                self.assertEqual(failed, {"op": "patch", "strict": True, "changes": [value],
+                                          "needs": [element]})
+                self.assertEqual([(o["kind"], o.get("changes")) for s in tr["sequences"][:2] for o in s
+                                  if o.get("request") == 1], [("forwarded", None), ("applied", []),
+                                                              ("failed", None)])
+
+    def test_the_command_sets_its_value(self) -> None:
+        # not the one that the nvpair has: the model then counts a version that the log lacks
+        created, failed = self.unshown(("node1", (*self.SET[:-1], "on"), 150, 250)).trace()["requests"]
+        value, asked = created["changes"][-1], failed["changes"][0]
+        self.assertEqual(asked["key"], value["key"])
+        self.assertNotIn(asked["value"], (value["value"], None))
+
+    def test_a_command_that_does_not_tell_what_was_missing(self) -> None:
+        good = ("node1", self.SET, 150, 250)
+        cases: list[Events] = [self.unshown(*ops) for ops in (
+            (), (good, good), (("node2", self.SET, 150, 250),), (("node1", self.SET, 201, 250),),
+            (("node1", self.SET, 150, 199),),
+            *((("node1", argv, 150, 250),) for argv in (
+                self.SET[:-2], (*self.SET, "-q"), (*self.SET[:-1], "standby++"),
+                (*self.SET[:6], "reboot", *self.SET[7:]),
+                ("crm_attribute", "-N", "node3", *self.SET[3:]),
+                ("crm_attribute", "-t", *self.SET[2:]))))]
+        cases += [self.unshown(good, names=n) for n in ((), ("other",), ("standby", "standby"))]
+        # the first command timed out, and may have gone on
+        cases += [self.unshown(("node1", self.SET, 110, 140), good, rc=None)]
+        cases += [self.unshown(good, node=n) for n in (
+            "node[@id='1']/instance_attributes[@id='nodes-1']", "node[@id='2']/utilization[@id='u']")]
+        cases += [self.unshown(good, client="cibadmin"),
+                  self.unshown(good, section="crm_config")]
+        for i, ev in enumerate(cases):
+            with self.subTest(i=i), self.assertRaisesRegex(UnsupportedError, "whose missing element"):
+                ev.trace()
+
     def test_what_was_missing_is_not_clear(self) -> None:
         for lines in (
                 ("+  /cib/status/node_state[@id='1']:  @a=b",

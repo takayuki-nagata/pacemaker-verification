@@ -51,8 +51,9 @@ than accepted wrongly:
   which drops the status section: one that refuses the update where the element is missing, or a
   removal by an XPath that matches nothing there. The reducer gives the request that condition
   (`needs` of `Request.patch`) for the forms its documentation lists, from the changes the other
-  nodes made; an update with another condition, or one in a transaction, whose outcome differs
-  between the nodes makes the trace rejected;
+  nodes made, or for one form from the command that the test bed's driver ran; an update with
+  another condition, or one in a transaction, whose outcome differs between the nodes makes the
+  trace rejected;
 * a request of a transaction logs a line of its own, with the version of the working copy
   (`Note.applied`): the reducer drops those lines and keeps the commit's. It drops as well the
   lines of the observed forms that are not updates: the forwarding of a request to sync from
@@ -105,7 +106,10 @@ traces that no run of Pacemaker gives:
 * a request is what the nodes that processed it logged that they changed: the log does not show the
   contents that the client asked for. So the comparison of contents tests what the nodes held before
   and that they agree, not whether Pacemaker did what it was asked: a wrong change that all these
-  nodes made alike, or that the only one made, passes, whether Pacemaker or the reducer is wrong;
+  nodes made alike, or that the only one made, passes, whether Pacemaker or the reducer is wrong.
+  One form of a request is taken from the command that the test bed's driver ran instead, a guess that
+  passes unnoticed when it is wrong but the element it names had the value already and was missing where
+  the request failed;
 * a node's changes are compared by what they lead to: a change that sets an element to the value it
   has in the model already, or removes one that is not there, passes, as Pacemaker logs an attribute
   that only moved among those of its element too. So a content of the model that differs from the
