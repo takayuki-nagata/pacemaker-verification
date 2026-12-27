@@ -48,8 +48,8 @@ with the transition graph).
 PcmkVerif/Spec/     specification: declarative statements (recorded in spec.lock)
 PcmkVerif/Model/    executable model that follows the C code; <Area>/Design.lean holds properties
                     read from the C code, and <Area>/Expect.lean expectations of ours that go
-                    beyond the documentation (see "Order of writing"; so far for Cib, and
-                    for Controld expectations only, not yet compared with the documentation)
+                    beyond the documentation (see "Order of writing"; so far for Cib and
+                    Controld, the latter not yet compared with the documentation or a model)
 PcmkVerif/Proofs/   theorems: Model satisfies Spec, and how it relates to the design and expected
                     properties
 PcmkVerif/Cli/      pcmk-model, the JSON-lines entry point for differential tests
@@ -62,8 +62,8 @@ tests/scripts/      unit tests of the Python checks, the difftest driver and the
 tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests,
                     ExploreCheck.lean, the explorer's tests on small systems, and
                     TraceCheck.lean and CibTraceCheck.lean, the trace validators' tests on
-                    traces of model runs, and CibDesignTable.lean, which prints a table
-                    for a test to compare
+                    traces of model runs, and CibDesignTable.lean and
+                    ControldDesignTable.lean, which print a table each for a test to compare
 upstream/pacemaker  git submodule: ClusterLabs/pacemaker at tag Pacemaker-2.1.11 (read-only)
 oracle/             the oracle container image (see "Oracle image")
 oracle/harness/     C programs that call Pacemaker's library functions (for example score

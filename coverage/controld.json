@@ -1,0 +1,65 @@
+{
+  "area": "controld",
+  "targets": [
+    {
+      "id": "controld/election-join",
+      "kind": "explore",
+      "description": "the expected properties of the election of the DC and of the join (PcmkVerif.Model.Controld.Expect), in a model of the controllers that is not written yet",
+      "upstream": [
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_count_vote"
+        },
+        {
+          "path": "lib/cluster/election.c",
+          "function": "election_check"
+        },
+        {
+          "path": "daemons/controld/controld_election.c",
+          "function": "do_election_count_vote"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_filter_offer"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        },
+        {
+          "path": "daemons/controld/controld_join_client.c",
+          "function": "do_cl_join_finalize_respond"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_next_states"
+        },
+        {
+          "path": "daemons/controld/controld_matrix.c",
+          "function": "fsa_actions"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 12,
+        "faults": {
+          "partition": 1
+        }
+      }
+    }
+  ],
+  "fault_model": [
+    "delay",
+    "partition",
+    "hang",
+    "crash-reboot",
+    "daemon-crash"
+  ],
+  "out_of_scope": [
+    "the transitions: what the DC orders the nodes to do, and the results of operations",
+    "how a controller starts and shuts down, but for the states and inputs of the join",
+    "Pacemaker Remote nodes and guest nodes",
+    "controllers of different versions, but for the feature sets in a vote and in a request to join",
+    "cluster layers other than Corosync"
+  ]
+}

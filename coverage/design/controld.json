@@ -1,0 +1,354 @@
+{
+  "area": "controld",
+  "module": "PcmkVerif.Model.Controld.Design",
+  "properties": [
+    {
+      "id": "controld/table",
+      "lean": "PcmkVerif.Model.Controld.Design.designTable",
+      "statement": "for 15 of its inputs, the state that an input leads to, and what the controller does then for the election and the join",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "compared with upstream's table by tests/scripts/test_design_controld.py; the inputs of the start and stop of the controller, of the transitions and of the executor are left out"
+      ]
+    },
+    {
+      "id": "controld/entered",
+      "lean": "PcmkVerif.Model.Controld.Design.designEntered",
+      "statement": "entering a state: who forgets the DC, whose CIB manager becomes a secondary, which timers run, and that a controller that enters recovery gives up",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "a timeout that is set to 0 has no timer"
+      ]
+    },
+    {
+      "id": "controld/role",
+      "lean": "PcmkVerif.Model.Controld.Design.designRole",
+      "statement": "a node acts as the DC from takeover to release and nothing else changes it",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/raised",
+      "lean": "PcmkVerif.Model.Controld.Design.designRaised",
+      "statement": "which input an event raises in the DC and in another node",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "the events are those of the election and the join only"
+      ]
+    },
+    {
+      "id": "controld/preferred",
+      "lean": "PcmkVerif.Model.Controld.Design.designPreferred",
+      "statement": "a vote prefers the lower feature set, then more processor time, then the lower name",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "versions and names are numbers in the order that the C functions give them"
+      ]
+    },
+    {
+      "id": "controld/cpu-kept",
+      "lean": "PcmkVerif.Model.Controld.Design.designCpuKept",
+      "statement": "the processor time in a vote may be an old value while it is used every two seconds",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/counted",
+      "lean": "PcmkVerif.Model.Controld.Design.designCounted",
+      "statement": "who loses by a vote, who takes it up, and which messages do not count",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "well-formed messages only"
+      ]
+    },
+    {
+      "id": "controld/reaction",
+      "lean": "PcmkVerif.Model.Controld.Design.designReaction",
+      "statement": "what a controller does with the result of a vote, also when the vote did not count",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/voting",
+      "lean": "PcmkVerif.Model.Controld.Design.designVoting",
+      "statement": "which controllers vote, and what the others do instead",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/won",
+      "lean": "PcmkVerif.Model.Controld.Design.designWon",
+      "statement": "a node wins with as many answers as there are active nodes, or when the time runs out",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/phase",
+      "lean": "PcmkVerif.Model.Controld.Design.designPhase",
+      "statement": "the phases of a node in the join, one step at a time",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "a node that leaves while it is being fenced: its phase is reset later"
+      ]
+    },
+    {
+      "id": "controld/offered",
+      "lean": "PcmkVerif.Model.Controld.Design.designOffered",
+      "statement": "who gets an offer, and when the round gets a new number",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/judged",
+      "lean": "PcmkVerif.Model.Controld.Design.designJudged",
+      "statement": "which requests to join the DC ignores, accepts and rejects",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/join-check",
+      "lean": "PcmkVerif.Model.Controld.Design.designJoinCheck",
+      "statement": "when the two phases of the join are over",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/join-count",
+      "lean": "PcmkVerif.Model.Controld.Design.designJoinCount",
+      "statement": "what the DC does before the scheduler when not all active nodes, or too many, have joined",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/finalizing",
+      "lean": "PcmkVerif.Model.Controld.Design.designFinalizing",
+      "statement": "the CIBs are synchronized only once every offer is answered and no transition runs",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/synced",
+      "lean": "PcmkVerif.Model.Controld.Design.designSynced",
+      "statement": "what follows a synchronization that succeeded or failed",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "the synchronization is not tied to a round: the docstring says so, the definition does not"
+      ]
+    },
+    {
+      "id": "controld/history",
+      "lean": "PcmkVerif.Model.Controld.Design.designHistory",
+      "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "what the controller knows of the operations is not compared with what really runs"
+      ]
+    },
+    {
+      "id": "controld/dc-written",
+      "lean": "PcmkVerif.Model.Controld.Design.designDcWritten",
+      "statement": "the CIB learns who the DC is at the end of a join or when the quorum changes",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/from-dc",
+      "lean": "PcmkVerif.Model.Controld.Design.designFromDc",
+      "statement": "a waiting node takes the first DC it hears of and drops the messages of another; a DC takes only its own",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/offer-answered",
+      "lean": "PcmkVerif.Model.Controld.Design.designOfferAnswered",
+      "statement": "an offer is answered only if it is the last one and the DC is still known",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/verdict",
+      "lean": "PcmkVerif.Model.Controld.Design.designVerdict",
+      "statement": "a rejection ends the controller for good, and an accepted node confirms",
+      "satisfied": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "happens": {
+        "gap": "there is no model of the controllers yet"
+      },
+      "logs": {
+        "gap": "no check of the logs for the controllers is written yet"
+      },
+      "limits": [
+        "a controller that cannot tell what it knows of its resources"
+      ]
+    }
+  ]
+}

@@ -571,16 +571,18 @@ A correct model may violate the specification, when Pacemaker does, so the speci
 tell an error of the model from one of Pacemaker. A third kind of statement is for that: *design
 properties*, which say what the C code does, read from it and written without a procedure, each
 about one step. `AGENTS.md` ("Order of writing") has them written
-before the model; so far only the copies of the CIB have them (`PcmkVerif.Model.Cib.Design`), and
-those were written after their model. They differ
+before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
+they were written after the model, and the election of the DC and the join
+(`PcmkVerif.Model.Controld.Design`), which have no model yet, and no specification either,
+though that should come first. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
 - from the model: they do not say how a step computes its result, and leave open what they do
   not name. The model is not used to write them, but both are readings of the same code.
 
-They are compared in two ways, listed by property in `coverage/design/cib.json` with the reason
-where one is missing:
+Those of the CIB are compared in two ways, listed by property in `coverage/design/cib.json` with the
+reason where one is missing:
 
 - **with the model**, by theorems (`PcmkVerif.Proofs.CibDesign`) in two directions: what the
   model's functions for a request, a copy, a write, a start and the join do has the property,
@@ -596,6 +598,12 @@ them (the table of the join is not shown to bound the model, which lets election
 freely). A property and the model may share a misreading of the code, which only the logs can
 show. The checks of the logs are no part of the test bed's external checks, and no campaign
 records them, so this document claims no result of them.
+
+Those of the controllers are compared with nothing yet (`coverage/design/controld.json`), but for the
+table of the states and of 15 of the inputs, `designTable`: a test (`tests/scripts/test_design_controld.py`)
+reads upstream's table from the C code and requires that the two are the same, with the actions of the
+election and the join in the order in which the controller does them. All the others are only
+our reading of the code.
 
 ## Expected properties
 

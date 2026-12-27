@@ -1,0 +1,915 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+/-!
+# The controllers: design properties of the election and the join
+
+Statements of what the C code of the controller (`pacemaker-controld`) and of the elections
+(`lib/cluster/election.c`) does when the nodes elect the DC and when the DC takes nodes into the
+cluster, read from the code and written without a procedure: each says what holds of one step, or
+what a step can lead to. They are our reading of the implementation, **not** what Pacemaker
+should do, and a disagreement with the documentation is no error here.
+
+They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. The
+specification, which should come first, has nothing on this part yet. Nothing is compared with these
+properties yet, but for the table of the states, which `tests/scripts/test_design_controld.py`
+compares with upstream's. `coverage/design/controld.json` lists them, and what is missing for each.
+The properties are the definitions with the prefix `design`.
+
+Two properties of the join are with those of the CIB and not repeated here: which offer is the best
+(`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for
+(`designFinalized` there).
+
+Scope: cluster nodes on Corosync that run the same version of Pacemaker, but for the feature set in
+a vote and in a request to join; messages that are well formed. Left out: how the controller starts,
+shuts down and gives up, beyond the table; the exit for good of one that gets an offer from a DC
+with a feature set incompatible with its own; that a takeover makes the CIB manager the primary and
+writes options into the CIB; the order of the queue of inputs, into which some are put at the front;
+Pacemaker Remote nodes; the state in the CIB of nodes that fail; what the DC does once the nodes
+have joined, the scheduler's `I_ELECTION` when it is asked without a synchronized CIB included.
+-/
+
+namespace PcmkVerif.Model.Controld.Design
+
+/-! ## The states -/
+
+/-- The states of the controller.
+
+upstream: daemons/controld/controld_fsa.h:crmd_fsa_state @ Pacemaker-2.1.11 (without `S_ILLEGAL`) -/
+inductive State where
+  | idle | election | integration | finalizeJoin | notDc | policyEngine | recovery | releaseDc
+  | starting | pending | stopping | terminate | transitionEngine | halt
+  deriving DecidableEq, Repr
+
+/-- The inputs of the controller that the election and the join raise or react to, and the two for
+errors. Left out are those of its start and its stop, of the transitions and of the executor, and
+five that the table has for the states of the election or the join but that nothing raises:
+`I_RESTART`, `I_RECOVERED`, `I_RELEASE_FAIL`, `I_CIB_UPDATE` and `I_HALT` (so `State.halt` is never
+entered).
+
+upstream: daemons/controld/controld_fsa.h:crmd_fsa_input @ Pacemaker-2.1.11 -/
+inductive Input where
+  | nodeJoin | joinOffer | joinRequest | joinResult | election | electionDc | dcTimeout | notDc
+  | pending | releaseDc | releaseSuccess | integrated | finalized | error | fail
+  deriving DecidableEq, Repr
+
+/-- What the controller does for the election and the join on an input, in the order in which it
+does them (by priority, whatever the order in the table):
+
+* `dcTimerStop`, `dcTimerStart`: the timer of a node without a DC (`dc-deadtime`);
+* `recover`: give up, which ends in the exit of the controller (see also `designEntered`);
+* `answerVerdict`, `answerOffer`: as a member, answer the DC's verdict on the request (`Verdict`)
+  and its offer (`OfferAnswered`);
+* `vote`, `voteLate`: vote for itself, the same at two priorities (`A_ELECTION_VOTE`,
+  `A_ELECTION_START`);
+* `query`, `announce`: ask a DC for an offer;
+* `takeOver`, `release`, `released`: become the DC, stop being it, and end that;
+* `recordDc`: write into the CIB who the DC is;
+* `offerAll`, `offerOne`, `takeRequest`, `finalize`, `takeConfirmation`: the DC's steps of a join.
+
+upstream: daemons/controld/controld_fsa.c:s_crmd_fsa_actions @ Pacemaker-2.1.11 (and
+daemons/controld/controld_fsa.h, the actions) -/
+inductive Action where
+  | dcTimerStop | recover | answerVerdict | answerOffer | vote | query | dcTimerStart | takeOver
+  | release | recordDc | voteLate | offerAll | offerOne | takeRequest | takeConfirmation | finalize
+  | announce | released
+  deriving DecidableEq, Repr
+
+/-- **The table of the states**: the state that an input leads to, and what the controller does
+then. The actions of `designEntered` come on top when the state changes.
+
+A won election makes a node the DC only in `election`. A DC that calls for an election goes there
+without giving up its role: it does that when it loses.
+
+upstream: daemons/controld/controld_matrix.c:fsa_next_states @ Pacemaker-2.1.11 (and `fsa_actions`;
+tests/scripts/test_design_controld.py compares every entry) -/
+def designTable (s : State) (i : Input) : State × List Action :=
+  match i with
+  | .nodeJoin => match s with
+    | .idle | .integration | .finalizeJoin | .policyEngine | .transitionEngine =>
+      (.integration, [.offerOne])
+    | .recovery | .starting => (.recovery, [])
+    | _ => (s, [])
+  | .joinOffer => match s with
+    | .starting | .stopping | .terminate | .halt => (s, [])
+    | .notDc | .pending => (.pending, [.dcTimerStop, .answerOffer])
+    | .recovery | .releaseDc => (s, [.dcTimerStop, .answerOffer])
+    | .election => (.election, [.vote])
+    | _ => (s, [.answerOffer])
+  | .joinRequest => match s with
+    | .idle | .finalizeJoin | .policyEngine | .transitionEngine => (.integration, [.offerOne])
+    | .integration => (.integration, [.takeRequest])
+    | _ => (s, [])
+  | .joinResult => match s with
+    | .idle | .policyEngine | .transitionEngine => (.integration, [.offerAll])
+    | .recovery | .starting => (.recovery, [])
+    | .integration | .finalizeJoin => (s, [.answerVerdict, .takeConfirmation])
+    | .notDc => (.pending, [.announce])
+    | .pending => (.pending, [.answerVerdict])
+    | _ => (s, [])
+  | .election => match s with
+    | .idle | .election | .integration | .finalizeJoin | .notDc | .policyEngine | .pending
+      | .transitionEngine =>
+      (.election, [.vote])
+    | .halt => (.halt, [.vote])
+    | _ => (s, [])
+  | .electionDc => match s with
+    | .idle | .notDc | .policyEngine | .transitionEngine => (.integration, [.vote])
+    | .integration | .finalizeJoin => (.integration, [.vote, .offerAll])
+    | .recovery | .starting => (.recovery, [])
+    | .election => (.integration, [.dcTimerStop, .takeOver, .offerAll])
+    | .releaseDc => (.releaseDc, [.vote])
+    | _ => (s, [])
+  | .dcTimeout => match s with
+    | .idle | .integration | .finalizeJoin | .policyEngine | .recovery | .releaseDc
+      | .transitionEngine =>
+      (.recovery, [])
+    | .election | .notDc | .pending => (.election, [.vote])
+    | .halt => (.election, [])
+    | _ => (s, [])
+  | .notDc => match s with
+    | .idle | .integration | .finalizeJoin | .policyEngine | .recovery | .transitionEngine =>
+      (.recovery, [.dcTimerStop, .release, .released])
+    | .starting => (.recovery, [])
+    | .pending => (.notDc, [.dcTimerStop])
+    | .election => (.election, [.dcTimerStop, .voteLate])
+    | .releaseDc => (.releaseDc, [.dcTimerStop, .release, .released])
+    | _ => (s, [])
+  | .pending => match s with
+    | .idle | .election | .integration | .finalizeJoin | .policyEngine | .transitionEngine =>
+      (.pending, [.dcTimerStop, .dcTimerStart, .release, .released])
+    | .notDc | .pending => (.pending, [.dcTimerStop, .dcTimerStart])
+    | .starting => (.pending, [.query, .dcTimerStart])
+    | .releaseDc => (.releaseDc, [.dcTimerStop, .dcTimerStart])
+    | _ => (s, [])
+  | .releaseDc => match s with
+    | .idle | .election | .integration | .finalizeJoin | .policyEngine | .releaseDc
+      | .transitionEngine =>
+      (.releaseDc, [.dcTimerStop, .release, .released])
+    | .starting => (.recovery, [])
+    | .recovery => (.recovery, [.dcTimerStop, .release, .released])
+    | _ => (s, [])
+  | .releaseSuccess => match s with
+    | .idle | .integration | .finalizeJoin | .policyEngine | .recovery | .starting
+      | .transitionEngine =>
+      (.recovery, [])
+    | .releaseDc | .pending => (.pending, [])
+    | _ => (s, [])
+  | .integrated => match s with
+    | .recovery | .starting | .pending => (.recovery, [])
+    | .integration => (.finalizeJoin, [.finalize])
+    | _ => (s, [])
+  | .finalized => match s with
+    | .recovery | .starting | .pending => (.recovery, [])
+    | .finalizeJoin => (.policyEngine, [.recordDc])
+    | _ => (s, [])
+  | .error => match s with
+    | .idle | .integration | .finalizeJoin | .policyEngine | .transitionEngine | .halt =>
+      (.recovery, [.dcTimerStop, .recover, .release, .voteLate, .released])
+    | .notDc | .releaseDc | .starting | .pending => (.recovery, [.recover])
+    | .stopping | .terminate => (.terminate, [])
+    | .election => (.recovery, [.dcTimerStop, .recover, .release, .released])
+    | _ => (s, [.dcTimerStop, .release, .released])
+  | .fail => match s with
+    | .election | .releaseDc | .halt => (.releaseDc, [])
+    | .integration | .finalizeJoin | .policyEngine => (.integration, [.offerAll])
+    | .starting | .pending | .stopping => (.stopping, [])
+    | .idle | .notDc => (.recovery, [])
+    | .transitionEngine => (.policyEngine, [])
+    | .terminate => (.terminate, [])
+    | _ => (s, [.dcTimerStop, .release, .released])
+
+/-- A controller around one change of its state.
+
+* `namesDc`: whether it takes some node for the DC afterwards;
+* `cibSecondary`: whether it tells its CIB manager to be a secondary;
+* `integrationTimer`, `finalizationTimer`: whether these timers (`join-integration-timeout`,
+  `join-finalization-timeout`) run afterwards;
+* `givesUp`: whether it does `Action.recover`, also where the table does not have it;
+* `electionTimerBefore`, `electionTimer`: whether that of its own election ran before, and
+  afterwards;
+* `dcTimer`: whether that of a node without a DC (`dc-deadtime`) runs afterwards.
+
+Afterwards is before the election and the join do anything else in the new state.
+
+upstream: daemons/controld/controld_fsa.c:do_state_transition @ Pacemaker-2.1.11 -/
+structure Entered where
+  before : State
+  after : State
+  namesDc : Bool
+  cibSecondary : Bool
+  integrationTimer : Bool
+  finalizationTimer : Bool
+  givesUp : Bool
+  electionTimerBefore : Bool
+  electionTimer : Bool
+  dcTimer : Bool
+
+/-- **What a change of the state does besides the table**: a node that enters `election` or
+`pending` forgets who the DC is, and in `pending` its CIB manager becomes a secondary; one that
+enters `recovery` gives up, whatever input led there; the timers of the two phases of the join run
+exactly in their states, from when these are entered (an input that leaves the state as it is does
+not start them again, and one that is set to 0 never runs); the timer of an election stops, unless
+the node enters `election` or leaves `releaseDc`; and that of a node without a DC stops in any state
+but `pending`, so it does not run during an election.
+
+upstream: daemons/controld/controld_fsa.c:do_state_transition @ Pacemaker-2.1.11
+(with daemons/controld/controld_timers.c:do_timer_control) -/
+def designEntered (e : Entered) : Prop :=
+  e.before ≠ e.after →
+    (e.after = .election ∨ e.after = .pending → e.namesDc = false) ∧
+    (e.after = .pending → e.cibSecondary = true) ∧
+    (e.givesUp = true ↔ e.after = .recovery) ∧
+    (e.integrationTimer = true ↔ e.after = .integration) ∧
+    (e.finalizationTimer = true ↔ e.after = .finalizeJoin) ∧
+    (e.after ≠ .pending → e.dcTimer = false) ∧
+    (e.electionTimer = true ↔
+      e.electionTimerBefore = true ∧ (e.after = .election ∨ e.before = .releaseDc))
+
+/-- **Who acts as the DC**: a node does from `takeOver` to `release`, whatever its state, and
+nothing else changes it: not a lost election by itself, and not a partition. (`takeOver` and
+`release` never come together in the table.)
+
+upstream: daemons/controld/controld_election.c:do_dc_takeover @ Pacemaker-2.1.11 (and
+`do_dc_release`, the only places that set and clear `R_THE_DC`) -/
+def designRole (done : List Action) (before after : Bool) : Prop :=
+  (.takeOver ∈ done → after = true) ∧ (.release ∈ done → after = false) ∧
+    (.takeOver ∉ done → .release ∉ done → after = before)
+
+/-! ## What raises the inputs -/
+
+/-- Something that happens to a controller.
+
+* `dcLeft`: the node that it takes for the DC left the membership or the controllers' process group;
+* `peerAppeared`: another node is now in both;
+* `selfLeft`: it is itself no longer in one of them;
+* `otherDc electing`: a message came that another node sent in the role of the DC (an offer, a
+  verdict, or what it announces after a change of the membership, but not its votes), while this
+  node is in the state `election` or not. A DC looks at nothing else of that message;
+* `dcTimer`: the timer of a node without a DC ran out;
+* `integrationTimer waiting`: that of the first phase of the join ran out, while a node had still
+  not answered the offer (`waiting`) or none was left;
+* `finalizationTimer finalizing`: that of the second phase ran out, while the DC was in that phase
+  or not;
+* `cibEdited`: a client that is not trusted to keep the join intact changed the nodes or the status
+  section of the CIB;
+* `won`: it won an election; `syncFailed`: the synchronization of the CIBs for the join failed;
+* `asked`, `requested`, `confirmed`: a node asked for an offer, requested to join, confirmed;
+* `offered`, `judged`: a DC sent it an offer, or its verdict on the request;
+* `dcTimerStarted`: it started the timer of a node without a DC (`Action.dcTimerStart`, or after a
+  message that it dropped, `designFromDc`).
+
+upstream: none (the events; each has its place in `designRaised`) -/
+inductive Event where
+  | dcLeft | peerAppeared | selfLeft | otherDc (electing : Bool) | dcTimer
+  | integrationTimer (waiting : Bool) | finalizationTimer (finalizing : Bool) | cibEdited | won
+  | syncFailed | asked | requested | confirmed | offered | judged | dcTimerStarted
+  deriving DecidableEq, Repr
+
+/-- **Which input an event raises**, in a controller that acts as the DC (`dc`) or not; `none` where
+it raises none. So these start elections: the loss of the DC, a second DC, a node without a DC whose
+timer runs out, a join that does not get on, and an edited CIB. The loss of a node that is not the
+DC starts none, and the DC answers a node that appears with a join, not with an election.
+
+A DC that starts the timer of a node without a DC, as when it drops a message of another DC, calls
+for an election too.
+
+The votes are in `designReaction`, the checks of the join in `designJoinCheck` and
+`designJoinCount`.
+
+upstream: daemons/controld/controld_callbacks.c:peer_update_callback @ Pacemaker-2.1.11 (and
+`crmd_ha_msg_filter` there; controld_membership.c:reap_dead_nodes;
+controld_timers.c:crm_timer_popped; controld_cib.c:do_cib_updated;
+controld_election.c:election_win_cb; controld_join_dc.c:finalize_sync_callback;
+controld_messages.c:handle_request; controld_timers.c:do_timer_control) -/
+def designRaised (dc : Bool) : Event → Option Input
+  | .dcLeft => if dc then none else some .election
+  | .peerAppeared => if dc then some .nodeJoin else none
+  | .selfLeft => some .error
+  | .otherDc electing => if dc && !electing then some .election else none
+  | .dcTimer => some .dcTimeout
+  | .integrationTimer waiting => some (if waiting then .integrated else .election)
+  | .finalizationTimer finalizing => if finalizing then some .election else none
+  | .cibEdited => if dc then some .election else none
+  | .won | .syncFailed => some .electionDc
+  | .asked => if dc then some .nodeJoin else none
+  | .requested => if dc then some .joinRequest else none
+  | .confirmed => if dc then some .joinResult else none
+  | .offered => some .joinOffer
+  | .judged => some .joinResult
+  | .dcTimerStarted => if dc then some .election else none
+
+/-! ## The election -/
+
+/-- What a node puts in its vote: the version of its feature set, the processor time that its
+controller used (outside the kernel), and its name. Numbers stand for versions and names, in the
+order of `compare_version` and `strcasecmp`.
+
+upstream: lib/cluster/election.c:election_vote @ Pacemaker-2.1.11 (and `parse_election_message`) -/
+structure Candidate where
+  version : Nat
+  cpu : Nat
+  name : Nat
+
+/-- **Which of two nodes is preferred as the DC**: the one with the lower feature set; if that is
+equal, the one whose controller used more processor time; if that is equal too, the one whose name
+comes first. It is not when a node was started that counts.
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (and `compare_age`) -/
+def designPreferred (a b : Candidate) (aPreferred : Prop) : Prop :=
+  aPreferred ↔ a.version < b.version ∨ (a.version = b.version ∧ (b.cpu < a.cpu ∨
+    (b.cpu = a.cpu ∧ a.name ≤ b.name)))
+
+/-- One use of a controller's own processor time in an election, in its vote or to compare it with
+that of a vote: when it was used last (`lastUse`, `now` in whole seconds) and with which value, and
+the time it really used by now.
+
+upstream: lib/cluster/election.c:get_uptime @ Pacemaker-2.1.11 -/
+structure CpuUse where
+  lastUse : Nat
+  lastValue : Nat
+  now : Nat
+  actual : Nat
+  value : Nat
+
+/-- **The processor time may be an old one**: a value is kept while it is used at least every two
+seconds, however long that goes on, and is read again after a longer pause. So during a long
+series of votes nodes compare values that no longer hold, but do not change their order.
+
+upstream: lib/cluster/election.c:get_uptime @ Pacemaker-2.1.11 (`STORM_INTERVAL`) -/
+def designCpuKept (u : CpuUse) : Prop :=
+  u.value = if u.now ≤ u.lastUse + 2 then u.lastValue else u.actual
+
+/-- Where a node's own part in the last election stands: it is to vote (at first, or as it was
+preferred to a node that voted), waits for the answers to its vote, lost, or won.
+
+upstream: lib/cluster/election.c:election_s @ Pacemaker-2.1.11 (`state`, an `election_result`) -/
+inductive Standing where
+  | toVote | waiting | lost | won
+  deriving DecidableEq, Repr
+
+/-- A vote or the answer to one, a no-vote, that a controller processes.
+
+* `canWin`: it is not in the state `starting`; `active`: it is itself an active member;
+* `noVote`: the message is a no-vote; `fromSelf`: it is its own vote, which it gets as all do;
+* `own`: the vote, or the one that the no-vote answers, is its own; `current`: and its last one;
+* `senderActive`: the sender is an active member when the message is processed;
+* `preferred`: it is preferred to the sender (`designPreferred`), by its processor time then;
+* `lostLately`: it lost at most two seconds ago, and the DC it knew has not left since;
+* `before`, `after`: where it stands;
+* `recorded`: the message counts as a voice for it; `answered`: it sends the sender a no-vote;
+* `keepsCount`: it keeps the answers that it has, and its timer goes on, if it waited for some;
+* `lossNow`: the two seconds of `lostLately` start now;
+* `result`: what the controller is told, `none` for an error.
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 -/
+structure Counted where
+  canWin : Bool
+  active : Bool
+  noVote : Bool
+  fromSelf : Bool
+  own : Bool
+  current : Bool
+  senderActive : Bool
+  preferred : Bool
+  lostLately : Bool
+  before : Standing
+  after : Standing
+  recorded : Bool
+  answered : Bool
+  keepsCount : Bool
+  lossNow : Bool
+  result : Option Standing
+
+/-- The node loses by this message: it cannot take part, or it is the vote of another active node
+and that one is preferred, or the node lost lately.
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (`we_lose`, `LOSS_DAMPEN`)
+-/
+def Counted.Loses (c : Counted) : Prop :=
+  c.canWin = false ∨ c.active = false ∨
+    (c.noVote = false ∧ c.fromSelf = false ∧ c.senderActive = true ∧
+      (c.preferred = false ∨ c.lostLately = true))
+
+/-- The node takes up this message: the vote of another active node, to which it is preferred, and
+it did not lose lately.
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (`election_start`) -/
+def Counted.TakesUp (c : Counted) : Prop :=
+  c.canWin = true ∧ c.active = true ∧ c.noVote = false ∧ c.fromSelf = false ∧
+    c.senderActive = true ∧ c.preferred = true ∧ c.lostLately = false
+
+/-- **What a vote or a no-vote does.** A node answers the vote of a node that is preferred with a
+no-vote, and otherwise is to vote itself, without an answer. Either ends its own election: its timer
+stops, and it forgets the answers.
+
+What can happen:
+
+* a node loses to one to which it is preferred, when it lost within the last two seconds, and that
+  loss starts these anew. So all nodes can lose at the same time;
+* a message that does not count, as it comes from a node that left or is not in the membership yet,
+  or answers a vote that is not the last or that already lost, still tells the controller where the
+  node stood before: `designReaction` says what it does then.
+
+Many votes taken up in a short time (an "election storm") are only logged.
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (and `record_vote`,
+`send_no_vote`; daemons/controld/controld_election.c:do_election_count_vote, which forgets the
+answers when the node is to vote) -/
+def designCounted (c : Counted) : Prop :=
+  (c.Loses → c.after = .lost ∧ c.result = some .lost) ∧
+  (c.TakesUp → c.after = .toVote ∧ c.result = some .toVote) ∧
+  (¬ c.Loses → ¬ c.TakesUp → c.after = c.before ∧
+    ((c.result = none ∧ c.own = false ∧ c.noVote = true ∧ c.senderActive = true) ∨
+      (c.result = some c.before ∧
+        (c.own = true ∨ c.senderActive = false)))) ∧
+  (c.answered = true ↔ c.Loses) ∧ (c.lossNow = true ↔ c.Loses) ∧
+  (c.keepsCount = true ↔ ¬ c.Loses ∧ ¬ c.TakesUp) ∧
+  (c.recorded = true ↔ ¬ c.Loses ∧ c.own = true ∧ c.current = true ∧ c.senderActive = true ∧
+    c.before = .waiting)
+
+/-- What a controller does after a vote or a no-vote.
+
+* `result`: what it was told (`Counted.result`);
+* `dc`: it acts as the DC; `starting`: it is in the state `starting`;
+* `raised`: the input that this raises;
+* `forgetsDc`: it no longer takes any node for the DC;
+* `cibSecondary`: it tells its CIB manager to be a secondary.
+
+upstream: daemons/controld/controld_election.c:do_election_count_vote @ Pacemaker-2.1.11 -/
+structure Reaction where
+  result : Option Standing
+  dc : Bool
+  starting : Bool
+  raised : Option Input
+  forgetsDc : Bool
+  cibSecondary : Bool
+
+/-- **What a controller does with the result**: one that is to vote raises an election; one that
+lost forgets the DC, and gives up its role if it is the DC, or else waits for a new one.
+
+The controller does not know whether the result is new, so a message that did not count
+(`designCounted`), such as the late vote of a node that has left, can have an effect all the same: a
+member that lost the last election forgets the DC and goes back to `pending`, and one that has taken
+part in none since its controller started, so that it is still to vote, calls for one.
+
+upstream: daemons/controld/controld_election.c:do_election_count_vote @ Pacemaker-2.1.11 -/
+def designReaction (r : Reaction) : Prop :=
+  (r.result = some .toVote → r.raised = some .election) ∧
+  (r.result = some .lost → r.raised =
+    if r.dc then some .releaseDc else if r.starting then none else some .pending) ∧
+  (r.result = some .waiting ∨ r.result = some .won ∨ r.result = none → r.raised = none) ∧
+  (r.forgetsDc = true ↔ r.result = some .lost) ∧
+  (r.cibSecondary = true ↔ r.result = some .lost ∧ r.dc = true)
+
+/-- A controller that is asked to vote for itself (`Action.vote`, `Action.voteLate`), in the state
+it is in after the change of the state.
+
+* `started`: its start is complete; `active`: it is an active member;
+* `votes`: it sends a vote to all, and waits for the answers;
+* `raised`: the input raised instead.
+
+upstream: daemons/controld/controld_election.c:do_election_vote @ Pacemaker-2.1.11 -/
+structure Voting where
+  state : State
+  started : Bool
+  dc : Bool
+  active : Bool
+  votes : Bool
+  raised : Option Input
+
+/-- **Which controllers vote**: active ones that have started and neither give up nor stop. Those
+that have not or do give up the role of the DC, or wait for one. One that is no active member does
+neither. A new vote forgets the answers to the one before.
+
+upstream: daemons/controld/controld_election.c:do_election_vote @ Pacemaker-2.1.11 (and
+lib/cluster/election.c:election_vote) -/
+def designVoting (v : Voting) : Prop :=
+  let barred := v.started = false ∨ v.state = .starting ∨ v.state = .recovery ∨
+    v.state = .stopping ∨ v.state = .terminate
+  (v.votes = true ↔ ¬ barred ∧ v.active = true) ∧
+  (barred → v.raised = some (if v.dc then .releaseDc else .pending)) ∧
+  (¬ barred → v.raised = none)
+
+/-- A node that waits for the answers to its vote, at one of the moments when it can win.
+
+* `timeout`: `election-timeout` ran out since its last vote, or else something had it count the
+  answers: a vote or a no-vote, or a change of the membership;
+* `electing`: it is in the state `election`;
+* `answers`: from how many nodes it has a no-vote or its own vote, without those that left since;
+* `active`: how many nodes are active members now, itself included.
+
+upstream: lib/cluster/election.c:election_check @ Pacemaker-2.1.11 (and `election_timer_cb`) -/
+structure Count where
+  timeout : Bool
+  electing : Bool
+  answers : Nat
+  active : Nat
+  wins : Bool
+
+/-- **When a node wins**: when as many nodes answered as are active, or, whatever the answers, when
+the time runs out. It is the numbers that are compared, not which nodes they are. So a node that
+never answers delays an election and does not stop it, and nodes that cannot hear each other's votes
+can all win.
+
+upstream: lib/cluster/election.c:election_check @ Pacemaker-2.1.11 (and `election_timer_cb`;
+daemons/controld/controld_election.c:do_election_check) -/
+def designWon (c : Count) : Prop :=
+  c.wins = true ↔ c.timeout = true ∨ (c.electing = true ∧ 0 < c.answers ∧ c.active ≤ c.answers)
+
+/-! ## The join, on the DC -/
+
+/-- How far the DC has got with a node.
+
+upstream: include/crm/cluster.h:crm_join_phase @ Pacemaker-2.1.11 -/
+inductive Phase where
+  | nackQuiet | nack | none | welcomed | integrated | finalized | confirmed
+  deriving DecidableEq, Repr
+
+/-- What changes the phase of a node: a new round of the join, an offer to it, a request that the DC
+accepts or rejects (`sent`: a rejection that the node is to be told), the DC's verdict sent to it,
+its confirmation (`sameRound`: of the round that the DC is in), and its leaving. A node that leaves
+only the process group of the controllers while the DC is having it fenced is `leave` only later,
+when it leaves the membership or the fencing is done; one that asks for an offer and is no active
+member is `leave` too.
+
+upstream: daemons/controld/controld_join_dc.c:crm_update_peer_join @ Pacemaker-2.1.11 (its
+callers) -/
+inductive PhaseCause where
+  | round | offer | accept | reject (sent : Bool) | verdict | confirm (sameRound : Bool) | leave
+  deriving DecidableEq, Repr
+
+/-- **How the phase of a node goes on**: forward one at a time only, by an offer, an accepted
+request, a verdict and a confirmation, in this order. A message that comes at another time leaves
+it. A new offer starts over from any phase, and a confirmation of an earlier round is a rejection.
+
+upstream: daemons/controld/controld_join_dc.c:crm_update_peer_join @ Pacemaker-2.1.11 (and
+`start_join_round`, `join_make_offer`, `do_dc_join_filter_offer`, `finalize_join_for`,
+`do_dc_join_ack`; controld_callbacks.c:peer_update_callback) -/
+def designPhase (cause : PhaseCause) (before after : Phase) : Prop :=
+  match cause with
+  | .round | .leave => after = .none
+  | .offer => after = .welcomed
+  | .accept => after = if before = .welcomed then .integrated else before
+  | .reject sent => after = if sent then .nack else .nackQuiet
+  | .verdict => after = if before = .integrated then .finalized else before
+  | .confirm sameRound =>
+    after = if before = .finalized then (if sameRound then .confirmed else .nack) else before
+
+/-- Why the DC makes offers: a new round for all (`offerAll`), a node that asked for one, or a node
+that appeared, which the DC does not say which (both `offerOne`).
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_offer_one @ Pacemaker-2.1.11 (and
+`do_dc_join_offer_all`) -/
+inductive Offering where
+  | all | asked | appeared
+  deriving DecidableEq, Repr
+
+/-- One node when the DC makes offers: whether it is an active member whose name the DC knows
+(`reachable`), whether it is the one that asked or the DC itself, its phase, and whether it gets an
+offer; and the number of the round before and after.
+
+upstream: daemons/controld/controld_join_dc.c:join_make_offer @ Pacemaker-2.1.11 -/
+structure OfferMade where
+  why : Offering
+  reachable : Bool
+  asker : Bool
+  dc : Bool
+  phase : Phase
+  offered : Bool
+  roundBefore : Nat
+  roundAfter : Nat
+
+/-- **Who gets an offer**: in a new round all active nodes, the DC too; when a node asked, that node
+and the DC; when a node appeared, those that have none yet or were rejected. Only a new round has a
+new number: later offers of the same round have its number, and requests that answer earlier ones
+still count.
+
+upstream: daemons/controld/controld_join_dc.c:join_make_offer @ Pacemaker-2.1.11 (and
+`do_dc_join_offer_all`, `do_dc_join_offer_one`) -/
+def designOffered (o : OfferMade) : Prop :=
+  (o.offered = true ↔ o.reachable = true ∧ match o.why with
+    | .all => True
+    | .asked => o.asker = true ∨ o.dc = true
+    | .appeared => o.phase = .none ∨ o.phase = .nack ∨ o.phase = .nackQuiet) ∧
+  o.roundAfter = if o.why = .all then o.roundBefore + 1 else o.roundBefore
+
+/-- What the DC does with a request to join.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11 -/
+inductive Judgement where
+  | ignored | accepted | rejected
+  deriving DecidableEq, Repr
+
+/-- A request to join that the DC processes in the state `integration`.
+
+* `sameRound`: it is of the round that the DC is in;
+* `syncFailed`: the DC could not get the CIB of that node since the node appeared last;
+* `active`: the node is an active member;
+* `compatible`: its feature set has the major version of the DC's and no lower minor version;
+* `best`: its CIB becomes the best offer (`PcmkVerif.Model.Cib.Design.designBestOffer`);
+* `schemaKnown`: the DC knows the schema that its CIB names.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11 (with
+daemons/controld/controld_utils.c:feature_set_compatible) -/
+structure Request where
+  sameRound : Bool
+  syncFailed : Bool
+  active : Bool
+  compatible : Bool
+  best : Bool
+  schemaKnown : Bool
+  judgement : Judgement
+
+/-- **Which requests are accepted.** One of another round is ignored, without an answer. The schema
+only matters for the best offer: a node whose CIB names an unknown schema is accepted when another
+CIB will replace it. (A node with an incompatible feature set mostly makes no request, as it gave up
+on the offer.)
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11 -/
+def designJudged (r : Request) : Prop :=
+  (r.judgement = .ignored ↔ r.sameRound = false) ∧
+  (r.judgement = .rejected ↔ r.sameRound = true ∧ (r.syncFailed = true ∨ r.active = false ∨
+    r.compatible = false ∨ (r.best = true ∧ r.schemaKnown = false)))
+
+/-- A check of how far the join is, which the DC makes after a request to join, after offers because
+a node appeared, when it finds nobody to finalize, when a synchronization or its record of a node
+that confirmed is done, and when a node leaves.
+
+* `state`: `integration` or `finalizeJoin`;
+* `sameMembership`: Corosync reported no new membership since the DC last went through its nodes to
+  make offers, whether or not a node got one;
+* `reported`: the DC already reacted to that membership;
+* `welcomed`, `integrated`, `finalized`: how many nodes are in these phases;
+* `haveCib`: in this round a synchronization succeeded and the DC has not begun to finalize again
+  since, or it has, and the best CIB is its own (also while that waits for a transition).
+
+upstream: daemons/controld/controld_join_dc.c:check_join_state @ Pacemaker-2.1.11 -/
+structure JoinCheck where
+  state : State
+  sameMembership : Bool
+  reported : Bool
+  welcomed : Nat
+  integrated : Nat
+  finalized : Nat
+  haveCib : Bool
+  raised : Option Input
+
+/-- **When a phase of the join is over**: the first when no offer is unanswered, the second when all
+nodes that were accepted have confirmed. Nodes that were rejected do not hold it up. A new
+membership has the DC make offers again before anything else.
+
+upstream: daemons/controld/controld_join_dc.c:check_join_state @ Pacemaker-2.1.11 -/
+def designJoinCheck (c : JoinCheck) : Prop :=
+  (c.sameMembership = false → c.raised = if c.reported then none else some .nodeJoin) ∧
+  (c.sameMembership = true → c.state = .integration →
+    c.raised = if c.welcomed = 0 then some .integrated else none) ∧
+  (c.sameMembership = true → c.state = .finalizeJoin → c.raised =
+    if c.haveCib = true ∧ c.welcomed = 0 ∧ c.integrated = 0 ∧ c.finalized = 0 then some .finalized
+    else none)
+
+/-- The DC when it enters `policyEngine`, from any other state: how many nodes have a verdict and
+have not confirmed, how many have confirmed and how many are active members; `sameMembership` as in
+`JoinCheck`; and the input that it raises.
+
+upstream: daemons/controld/controld_fsa.c:check_join_counts @ Pacemaker-2.1.11 -/
+structure JoinCount where
+  finalized : Nat
+  confirmed : Nat
+  active : Nat
+  sameMembership : Bool
+  raised : Option Input
+
+/-- **A last look at the join before the scheduler**: an election when more nodes have joined than
+are active, and new offers when fewer have and the membership changed. When fewer have joined and
+the membership is the same, or a node has not confirmed, it is only logged and the DC goes on
+without them.
+
+upstream: daemons/controld/controld_fsa.c:check_join_counts @ Pacemaker-2.1.11 (called by
+`do_state_transition`) -/
+def designJoinCount (c : JoinCount) : Prop :=
+  c.raised = if 0 < c.finalized then none else if c.active < c.confirmed then some .election
+    else if c.confirmed < c.active ∧ c.sameMembership = false then some .nodeJoin else none
+
+/-- The DC when it is to finalize a join (`Action.finalize`): how many nodes have not answered the
+offer, and how many were accepted or rejected; whether no transition is running; whether it asks for
+the synchronization of the CIBs; and whether it tries again later without a new input.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 -/
+structure Finalizing where
+  unanswered : Nat
+  judged : Nat
+  transitionDone : Bool
+  syncs : Bool
+  waits : Bool
+
+/-- **When a join is finalized**: only when every node with an offer has answered or left, and no
+transition is running, for the end of which the DC waits. When there is nobody to accept or reject,
+as all have joined already, the DC makes its check of the join (`designJoinCheck`) instead.
+
+So the timeout of the first phase does not leave a silent node behind: the DC goes to the second
+phase and waits there, until the node answers, which starts the first phase again, or the timeout of
+the second phase starts an election. So a controller that is in the process group and never answers
+keeps the others from joining. When it only leaves the process group while accepted nodes wait for
+their verdict, they go on waiting for that timeout, unless a controller appears or the membership
+changes: the DC checks how far the join is, and does not finalize it again. When nobody waits for a
+verdict and the CIBs were synchronized in this round, that check ends the join.
+
+A finalization that waits for the transition is tried again when the controller next has something
+to do, whatever its state is then.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_finalize @ Pacemaker-2.1.11 -/
+def designFinalizing (f : Finalizing) : Prop :=
+  (f.syncs = true ↔ f.unanswered = 0 ∧ 0 < f.judged ∧ f.transitionDone = true) ∧
+  (f.waits = true ↔ f.unanswered = 0 ∧ 0 < f.judged ∧ f.transitionDone = false)
+
+/-- The end of the synchronization of the CIBs for a join.
+
+* `ok`: it succeeded; `oldData`: it failed as the CIB sent was older than the one it met;
+* `dc`, `finalizing`: the node is still the DC, and in the state `finalizeJoin`;
+* `unanswered`: how many nodes have not answered their offer;
+* `accepted`: how many nodes are accepted and have no verdict yet; `pendingConfirm`: how many have
+  one and have not confirmed; `sameMembership` as in `JoinCheck`;
+* `raised`: the input that a failure raises; after a success, `designJoinCheck` says what is raised;
+* `barred`: requests of the node whose CIB was asked for are rejected from now on, until it leaves;
+* `verdicts`: the DC sends its verdicts to the nodes that it accepted or rejected.
+
+upstream: daemons/controld/controld_join_dc.c:finalize_sync_callback @ Pacemaker-2.1.11 -/
+structure Synced where
+  ok : Bool
+  oldData : Bool
+  dc : Bool
+  finalizing : Bool
+  unanswered : Nat
+  accepted : Nat
+  pendingConfirm : Nat
+  sameMembership : Bool
+  raised : Option Input
+  barred : Bool
+  verdicts : Bool
+
+/-- **What follows the synchronization**: verdicts when it succeeded, and, where the table has it
+for `electionDc`, a new round of the join when it failed, without the node whose CIB was asked for
+unless that CIB was just too old. The input for that is the one of a won election, whatever the node
+is by then: in the state `election` it makes the node the DC without having won.
+
+Nothing compares the round: the end of a synchronization that an earlier round asked for is taken
+for that of the present one. So the verdicts of this round can be sent while its own
+synchronization, perhaps from another node, still runs, and a late failure starts another round.
+
+The verdicts are not sent when only rejected nodes are left and no offer is unanswered: the join is
+over then, and those nodes are not told.
+
+upstream: daemons/controld/controld_join_dc.c:finalize_sync_callback @ Pacemaker-2.1.11 (and
+`record_failed_sync_node`, `finalize_join_for`) -/
+def designSynced (s : Synced) : Prop :=
+  (s.ok = false → s.raised = some .electionDc) ∧
+  (s.barred = true ↔ s.ok = false ∧ s.oldData = false) ∧
+  (s.verdicts = true ↔ s.ok = true ∧ s.dc = true ∧ s.finalizing = true ∧
+    (s.sameMembership = false ∨ 0 < s.unanswered ∨ 0 < s.accepted ∨ 0 < s.pendingConfirm))
+
+/-- The record that the CIB has of the resources of one node, around the DC's processing of the
+confirmation of that node in its phase `finalized` and in the same round.
+
+* `held r`: what the node's controller knew of resource `r` when it confirmed: the results of the
+  operations that it saw since it last connected to the executor, so at most since it was started;
+* `reported r`: what the confirmation says; `now r`: what the DC's own controller knows as the DC
+  processes the confirmation;
+* `own`: the confirmation is the DC's own;
+* `after r`: the record afterwards, if the CIB manager applies it (else the DC gives up);
+* `lockBefore r`, `lockAfter r`: whether the record keeps `r` for the node while it is shut down
+  (`shutdown-lock`).
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_ack @ Pacemaker-2.1.11 (and
+daemons/controld/controld_execd.c:controld_query_executor_state) -/
+structure HistoryTaken (Resource Result : Type) where
+  held : Resource → Option Result
+  reported : Resource → Option Result
+  now : Resource → Option Result
+  own : Bool
+  after : Resource → Option Result
+  lockBefore : Resource → Bool
+  lockAfter : Resource → Bool
+
+/-- **What the DC records of a node that joined**: exactly what the node's controller knew, in place
+of all that the CIB had, at once. The DC takes its own knowledge as it is when it processes its
+confirmation (or what the confirmation says, if it cannot tell then: outside this statement).
+
+It is the knowledge of the controller, not of the executor, and it begins with the connection to the
+executor. So a controller that was restarted while resources ran reports none of them, and the
+record of them is gone, until the resources are probed.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_ack @ Pacemaker-2.1.11 (and
+daemons/controld/controld_execd.c:build_active_RAs, which reads `resource_history`;
+daemons/controld/controld_cib.c:controld_node_state_deletion_strings) -/
+def designHistory {Resource Result : Type} (h : HistoryTaken Resource Result) : Prop :=
+  h.reported = h.held ∧ h.after = (if h.own then h.now else h.reported) ∧
+    ∀ r, h.lockAfter r = true → h.lockBefore r = true
+
+/-- One moment when a controller may write who the DC is (`dc-uuid`) into the CIB.
+
+* `joined`: the join just ended (`Action.recordDc`);
+* `quorumChanged`: the cluster gained or lost quorum;
+* `writes`: it writes its own identity.
+
+upstream: daemons/controld/controld_membership.c:crm_update_quorum @ Pacemaker-2.1.11 -/
+structure DcWrite where
+  dc : Bool
+  joined : Bool
+  quorumChanged : Bool
+  writes : Bool
+
+/-- **When the CIB learns who the DC is**: at the end of a join, or when the quorum changes. So from
+the takeover to the end of the first join it names the DC before, or none, unless the quorum
+changes. No node writes that there is no DC.
+
+upstream: daemons/controld/controld_membership.c:crm_update_quorum @ Pacemaker-2.1.11 (and
+daemons/controld/controld_join_dc.c:do_dc_join_final) -/
+def designDcWritten (w : DcWrite) : Prop :=
+  w.writes = true ↔ w.dc = true ∧ (w.joined = true ∨ w.quorumChanged = true)
+
+/-! ## The join, on the node that joins -/
+
+/-- A message of a DC that a controller processes, an offer or a verdict that accepts it, and the
+sender's place in what it knows.
+
+* `dc`: it acts as the DC itself; `fromSelf`: it sent the message;
+* `known`: it takes some node for the DC; `fromKnown`: that node sent the message;
+* `taken`: it takes the sender for the DC and goes on;
+* `asksAgain`: it forgets the DC, asks all nodes for a DC and waits for an offer again.
+
+upstream: daemons/controld/controld_utils.c:update_dc @ Pacemaker-2.1.11 -/
+structure FromDc where
+  dc : Bool
+  fromSelf : Bool
+  known : Bool
+  fromKnown : Bool
+  taken : Bool
+  asksAgain : Bool
+
+/-- **Whom a node believes to be the DC**: the first that sends it an offer or accepts it, as long
+as it knows none. A message of another one is dropped, and has the node ask again. A DC believes
+only itself, and that it starts to wait for an offer raises an election (`Event.dcTimerStarted`).
+
+A member that gets an offer goes back to `pending` first and forgets its DC as it does
+(`designEntered`), so it takes the offer of any DC. Only a node that is waiting already drops that
+of a second one.
+
+upstream: daemons/controld/controld_utils.c:update_dc @ Pacemaker-2.1.11 (and
+daemons/controld/controld_join_client.c:do_cl_join_query) -/
+def designFromDc (m : FromDc) : Prop :=
+  (m.taken = true ↔ (m.dc = true → m.fromSelf = true) ∧ (m.known = true → m.fromKnown = true)) ∧
+  (m.asksAgain = true ↔ m.taken = false)
+
+/-- The answer to an offer that a node took, once its CIB manager told it the version of its CIB.
+
+* `newer`: it processed another offer meanwhile; `known`: it still takes some node for the DC;
+* `requests`: it sends a request to join, with the version and the round of the offer, to the
+  node that it takes for the DC now.
+
+upstream: daemons/controld/controld_join_client.c:join_query_callback @ Pacemaker-2.1.11 -/
+structure OfferAnswered where
+  newer : Bool
+  known : Bool
+  requests : Bool
+
+/-- **When an offer is answered**: only the last one, and only if the node did not forget the DC
+meanwhile, as it does when an election reaches it. Otherwise it answers nothing, and the DC goes on
+waiting.
+
+upstream: daemons/controld/controld_join_client.c:join_query_callback @ Pacemaker-2.1.11 (and
+`do_cl_join_offer_respond`) -/
+def designOfferAnswered (a : OfferAnswered) : Prop :=
+  a.requests = true ↔ a.newer = false ∧ a.known = true
+
+/-- The verdict of a DC on a node's request, which the node processes.
+
+* `accepts`: the node may join;
+* `dc`, `fromSelf` as in `FromDc`; `taken`: `designFromDc` lets it take the message;
+* `confirms`: it confirms to the DC, with what it knows of its resources and the round of the
+  verdict;
+* `raised`: the input that this raises;
+* `staysDown`: its controller is not started again after it exits.
+
+upstream: daemons/controld/controld_join_client.c:do_cl_join_finalize_respond @ Pacemaker-2.1.11 -/
+structure Verdict where
+  accepts : Bool
+  dc : Bool
+  fromSelf : Bool
+  taken : Bool
+  confirms : Bool
+  raised : Option Input
+  staysDown : Bool
+
+/-- **What a node does with the verdict**, in a state in which the table has it answer one: a
+rejection ends its controller for good, whichever node sent it and for whichever round. One that is
+accepted confirms, and is a member from then on, before the DC has its confirmation. It does not
+compare the round: that is left to the DC. (Its controller fails when it cannot tell what it knows
+of its resources: outside this statement.)
+
+upstream: daemons/controld/controld_join_client.c:do_cl_join_finalize_respond @ Pacemaker-2.1.11 -/
+def designVerdict (v : Verdict) : Prop :=
+  (v.accepts = false → v.raised = some .error ∧ v.staysDown = true ∧ v.confirms = false) ∧
+  (v.accepts = true → v.staysDown = false ∧
+    (v.confirms = true ↔ v.taken = true ∧ ¬ (v.dc = false ∧ v.fromSelf = true)) ∧
+    v.raised = if v.confirms = true ∧ v.dc = false then some .notDc else none)
+
+end PcmkVerif.Model.Controld.Design
