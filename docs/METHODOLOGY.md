@@ -556,22 +556,40 @@ trace validation allow what explorations leave out:
 | A CIB manager or controller does not crash alone | fewer | - (the reducer refuses it) | `Cib.Cluster` |
 | Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
 
-Of one controller (`PcmkVerif.Model.Controld`). There is no exploration or trace validation of it yet,
-so the table says what these would have more or less of, from what one controller does:
+Of the controllers (`PcmkVerif.Model.Controld`). There is no trace validation of them, so the table
+speaks of explorations only; none is recorded yet. The first group is of one controller, the second
+of the cluster:
 
-| Approximation | Runs | Where |
+| Approximation | Exploration | Where |
 |---|---|---|
-| A timer may run out at any time while it is set, and one with a period of 0, which upstream never starts, too | more | `Controld.Node` (`timer`) |
-| The processor time of a vote and whether the last loss is recent are free choices at each step | more | `Election` (`Reading`) |
-| The CIB manager may answer at any time, and a synchronization may end in any way, whatever the CIBs are | more | `Controld.Node` (`queryDone`, `syncDone`) |
+| A timer with a period of 0, which upstream never starts, runs too | more | `Controld.Node` (`timer`) |
+| Whether the last loss of an election is recent is a free choice at each step | more | `Election` (`Reading`) |
 | One event and all that follows from it in the state machine is one step; changes of the membership and answers of the CIB manager that are ready at the same time come after it, where upstream several can come before the state machine runs | fewer | `Controld.Node` (`step`) |
 | A controller that finalizes without a transition graph, which upstream reads through a null pointer, is gone | fewer | `Controld.Node` (`doFinalize`) |
 | No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | `Controld.Node` |
 | A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | `Controld.Node` |
 | A node of the process group that was lost for a minute does not count as a member again | fewer | `Controld.Node` (`groupChanged`) |
-| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again at any time while none does. What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
+| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
 | No failure of the CIB manager but of a synchronization and of the record of a node that joined, none of the executor, and no change of the CIB by a client that calls for an election | fewer | `Controld.Node` |
 | Election storms are not detected, which upstream only logs | - | `Election` |
+
+| Approximation | Exploration | Where |
+|---|---|---|
+| A timer runs out only when nothing else is left to do in the part of the node, but for as many as `Budget.earlyTimers` allows; then any timer that is set may, whatever its length and that of the others | more, and fewer | `Controld.Cluster` (`kinds`) |
+| The processor times are numbers in every order at the start, 0 after a restart, and grow only by `Budget.cpuTicks`, whatever a controller does | fewer | `Controld.Cluster` (`cpuOrders`) |
+| A step and the ordering of its first message are one step, and a controller waits until all that it sent is ordered: no fault, early timer or step of the CIB comes in between, and a controller that dies alone still sends the rest | fewer | `Controld.Cluster` (`Cluster.apply`, `Member.work`) |
+| With `Bounds.jointViews`, a change of the membership comes to a controller right after that of the process group, where upstream they come from two connections in any order | fewer | `Controld.Cluster` (`Cluster.newRing`) |
+| Of the CIB there are only its version and the DC that it names. What a DC writes of itself reaches all copies of its part at once, never fails, and counts no version | fewer | `Controld.Cluster` (`Cluster.apply`) |
+| A synchronization copies the CIB as it is when the DC learns that it ended, and fails by itself only if the node asked is gone, then maybe at once, or its CIB is older than the DC's; else within `Budget.cibFailures` | more, and fewer | `Controld.Cluster` (`Cluster.syncEnd`) |
+| A request for the version of the CIB is answered, and never fails | fewer | `Controld.Cluster` (`gen`) |
+| Nodes that stay together miss the same number of the latest messages of those they part from, and a message to one node is not missed | fewer | `Controld.Cluster` (`Cluster.cuts`) |
+| Parts merge two at a time, and a node that boots joins at most one part | fewer | `Controld.Cluster` (`gen`) |
+| A client's change gives a part a version newer than any other, so two parts that both changed never have equal versions | fewer | `Controld.Cluster` (`gen`) |
+| A cluster that has settled at the start had its DC started first and the others in the order of their names, the same CIB everywhere, and one join | fewer | `Controld.Cluster` (`initial`) |
+| Quorum is more than half of the nodes: no `two_node` of corosync, so a cluster of two nodes loses it at every split | fewer | `Controld.Cluster` (`Cluster.quorate`) |
+| The CIB manager of a node whose controller gave up for good goes on, where upstream `pacemakerd` stops all of Pacemaker there | more, and fewer | `Controld.Cluster` (`gen`) |
+| No node hangs, and all controllers have the same feature set | fewer | `Controld.Cluster` |
+| A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | `Controld.Cluster` (`gen`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
 the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
@@ -590,7 +608,7 @@ properties*, which say what the C code does, read from it and written without a 
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, and the election of the DC and the join
-(`PcmkVerif.Model.Controld.Design`), of which a model of one controller was written
+(`PcmkVerif.Model.Controld.Design`), of which a model was written
 afterwards. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
@@ -622,7 +640,8 @@ all but two of them by theorems (`PcmkVerif.Proofs.ControldDesign` and `PcmkVeri
 like those of the CIB. That the model has a property is shown of its function for one action or event,
 mostly for a node with nothing else to do; the record gives the conditions. For the properties that
 name something that can happen, examples show that the model has such a step; they start in one state
-that we chose, and most run a whole step. Neither says anything of a cluster. The two left out are
+that we chose, and most run a whole step. Neither says anything of the cluster
+(`PcmkVerif.Model.Controld.Cluster`), which has no design properties of its own. The two left out are
 
 - the table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
   no theorem about the model can find an error in it. It is compared with upstream's: a test
@@ -705,10 +724,13 @@ them. `expectConverges` adds little to `Agreement`: only a cluster whose copies 
 changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
 use after free) violate no statement here.
 
-The expected properties of the controllers have **not been compared with a model or with logs yet**:
-there is a model of one controller, but none of a cluster of them, and no check of the logs looks
-for them. (The check
-`single-dc` of the test bed comes near `expectOneDc`: see "The DC of a cluster" below.) The
+The first three of the expected properties of the controllers are decided on the states of the model of
+a cluster of them (`PcmkVerif.Model.Controld.Properties`), but **no exploration is recorded yet**, and
+no check of the logs looks for them. (The check `single-dc` of the test bed comes near
+`expectOneDc`: see "The DC of a cluster" below.) For `expectOneDc` and `expectAllCounted`, theorems
+show that what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for
+`expectSettles` only that there is a run of the model that settles, as two fair runs are followed from
+a state and not all of them. `expectRecordMatches` is left out, like the records it is about. The
 documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
 others it says less than they do, as their docstrings record.
 
@@ -1272,8 +1294,9 @@ settles. Nothing here specifies the election or the join themselves: not that th
 nodes the DC takes in. Of the join, only the version of the CIB that it copies is specified
 (`PcmkVerif.Spec.Cib.JoinHighest`).
 
-**Nothing is proved, explored or tested** of them: there is only a model of one controller
-(`PcmkVerif.Model.Controld`), and the statements are about a cluster. The check
+**Nothing is proved, explored or tested** of them: there is a model of a cluster of controllers
+(`PcmkVerif.Model.Controld`) and a decision of each statement on its states, which theorems show to
+establish it (`PcmkVerif.Proofs.ControldCluster`), but no exploration is recorded yet. The check
 `single-dc` of the test bed is related but weaker: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 

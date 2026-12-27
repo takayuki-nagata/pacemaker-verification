@@ -1,0 +1,203 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
+-- Tests of the model of a cluster of controllers (PcmkVerif.Model.Controld.Cluster and Properties):
+-- its functions, and runs replayed event by event, run by
+-- tests/scripts/test_controld_model_lean.py with `lake env lean`: every `#guard` must hold.
+import PcmkVerif.Model.Controld
+
+open PcmkVerif.Model
+open PcmkVerif.Model.Controld
+
+/-- Take the kinds of events in turn, each its first outcome; none if one is not enabled. -/
+def play (s : Cluster) (ks : List Kind) : Option Cluster :=
+  ks.foldlM (fun s k => if (kinds s).contains k then (gen s k).head?.map (·.2) else none) s
+
+/-- The state that a fair run reaches. -/
+def rest (s : Cluster) : Cluster := fairRun false (settleFuel s) s
+
+/-- Every property holds of the state. -/
+def fine (s : Cluster) : Bool := properties.all fun p => p.state s
+
+/-! ## Functions -/
+
+#guard cpuOrders 2 == [[1, 1], [2, 1], [1, 2]]
+#guard (cpuOrders 3).length == 13
+#guard (initial { nodes := 3 }).length == 39
+#guard (initial { nodes := 3, cold := true }).length == 13
+#guard droppable [1] [.msg 1 .announce false, .msg 0 .announce false, .msg 1 .announce false] == 2
+#guard droppable [1] [.msg 1 .announce false, .group [] [0, 1]] == 0
+#guard droppable [1] [.msg 1 .announce false, .msg 1 .announce true, .msg 1 .announce false] == 1
+#guard dropLast (· matches .msg 1 _ _) 1 [.msg 1 .announce false, .msg 0 .announce false,
+  .msg 1 (.noop false) false] == [.msg 1 .announce false, .msg 0 .announce false]
+
+/-! ## The initial states -/
+
+-- Every initial state of a settled cluster has settled, and without a budget nothing happens.
+#guard [2, 3].all fun n => (initial { nodes := n }).all fun s =>
+  s.parts.all s.settled && fine s && (kinds s).isEmpty
+-- A cluster that starts cold settles, with a DC that all nodes name, record and count.
+#guard [1, 2, 3].all fun n => [false, true].all fun joint =>
+  (initial { nodes := n, cold := true, jointViews := joint }).all fun s =>
+    !s.parts.any s.settled && settlesB s && (rest s).parts.all (expectOneDcB (rest s)) &&
+      (rest s).parts.all (allCountedB (rest s)) && (rest s).parts.all (dcRecordedB (rest s))
+
+-- What it comes to is an initial state of a settled cluster, but for the order in which the controllers
+-- were started, as the DC is not always the first, and the number of the last vote of each.
+def unranked (s : Cluster) : Cluster :=
+  { s with members := s.members.map fun m =>
+      { m with rank := 0, ctl := { m.ctl with election := { m.ctl.election with count := 0 } } } }
+#guard (initial { nodes := 2, cold := true }).all fun s =>
+  ((initial { nodes := 2 }).map unranked).contains (unranked (rest s))
+#guard !(initial { nodes := 2, cold := true }).all fun s =>
+  (rest s).parts.all (longestRunningB (rest s))
+
+/-- The first initial state, in which the DC is node 0 and the processor times are equal. -/
+def warm (b : Budget) (nodes : Nat := 2) (joint : Bool := true) : Cluster :=
+  (initial { nodes, jointViews := joint, budget := b }).headD
+    { members := [], parts := [], rings := [], budget := {} }
+
+/-! ## Faults -/
+
+-- Each side of a split has a DC of its own, and after a merge there is one again.
+def split (nodes : Nat) (joint : Bool) : Option Cluster :=
+  (play (warm { partition := 1 } nodes joint) [.partition (List.range nodes) [1]]).map rest
+#guard [2, 3].all fun n => [false, true].all fun joint => (split n joint).any fun s =>
+  s.parts.length == 2 && s.isDc 0 && s.isDc 1 && fine s && s.parts.all s.settled &&
+    s.members.map (·.dcUuid) == (List.range n).map fun k => some (if k = 1 then 1 else 0)
+#guard [2, 3].all fun n => [false, true].all fun joint =>
+  ((split n joint).bind (play · [.merge ((List.range n).erase 1) [1]])).any fun s =>
+    let t := rest s
+    !s.parts.all s.settled && t.parts == [List.range n] && t.parts.all t.settled &&
+      t.parts.all (expectOneDcB t) && t.parts.all (allCountedB t) && t.parts.all (dcRecordedB t)
+
+-- A split may take a broadcast from the nodes of the other side, but not one to a node alone.
+#guard (gen ((warm { partition := 1 }).enqueue [1] (.msg 0 (.noop true) false))
+  (.partition [0, 1] [1])).map (·.1.dropped) == [[], [(1, 1)]]
+#guard (gen ((warm { partition := 1 }).enqueue [1] (.msg 0 (.offer 1) true))
+  (.partition [0, 1] [1])).map (·.1.dropped) == [[]]
+
+-- The DC crashes: the other takes over, and the one that boots again is let in. It started later.
+def crashed : Option Cluster := (play (warm { crashReboot := 1 }) [.crash 0]).map rest
+#guard crashed.any fun s => s.isDc 1 && s.parts == [[1]] && fine s && (s.member 1).rank == 1
+#guard (crashed.bind (play · [.boot 0 [1]])).any fun s =>
+  let t := rest s
+  !s.settled [0, 1] && t.isDc 1 && t.settled [0, 1] && fine t &&
+    (t.members.map (·.rank)) == [2, 1]
+-- So it is when only the controller dies, which leaves the process group and is started again.
+#guard (play (warm { daemonCrash := 1 }) [.kill 0]).any fun s =>
+  (s.member 0).joined && kinds s == [.leave 0] && (rest s).isDc 1 && fine (rest s)
+
+-- What a DC sends goes to the nodes one after another, and it does nothing in between.
+#guard (play (warm {}) []).any fun s =>
+  let t := s.apply 0 { n := (s.member 0).ctl,
+                       out := [.send none (.noop true), .send (some 1) (.offer 1), .writeDc] }
+  (t.member 0).inbox == [.msg 0 (.noop true) false] &&
+    (t.member 1).inbox == [.msg 0 (.noop true) false] && kinds t == [.order 0, .deliver 1] &&
+    (t.order 0).members.map (·.inbox.length) == [1, 2]
+
+-- A synchronization fails when the node asked is not there, and is refused when its CIB is older.
+#guard (split 2 true).any fun s => s.syncEnd 0 1 == .failed && s.syncEnd 0 0 == .ok
+#guard (play (warm { changes := 1 }) []).any fun s =>
+  (s.modify 0 ({ · with version := ⟨0, 2, 0⟩ })).syncEnd 0 1 == .old &&
+    (s.modify 1 ({ · with version := ⟨0, 2, 0⟩ })).syncEnd 0 1 == .ok
+
+-- What one part sends does not reach the other, whether to all or to one node.
+#guard (split 2 true).any fun s =>
+  let from0 (to : Option Nat) := (s.modify 0 ({ · with outbox := [(to, .noop true)] })).order 0
+  ((from0 none).member 0).inbox.length == 1 && ((from0 none).member 1).inbox.isEmpty &&
+    ((from0 (some 1)).member 1).inbox.isEmpty
+
+-- What a split and a merge tell: who left or is there, and a new membership, with quorum only for
+-- more than half of the nodes.
+#guard (play (warm { partition := 1 }) [.partition [0, 1] [1]]).any fun s =>
+  s.members.map (·.inbox) ==
+    [[.group [1] [0], .view ⟨2, [0], false⟩], [.group [0] [1], .view ⟨3, [1], false⟩]] &&
+  s.rings == [2, 3]
+#guard ((split 2 true).bind (play · [.merge [0] [1]])).any fun s =>
+  s.members.all (·.inbox == [.group [] [0, 1], .view ⟨4, [0, 1], true⟩]) && s.rings == [4, 4]
+#guard (play (warm { partition := 1 } 3 false) [.partition [0, 1, 2] [2]]).any fun s =>
+  s.members.map (·.views) == [[⟨2, [0, 1], true⟩], [⟨2, [0, 1], true⟩], [⟨3, [2], false⟩]]
+
+-- A controller that starts takes itself to be online before anything is delivered to it.
+#guard (initial { nodes := 2, cold := true }).all fun s => (play s [.spawn 1]).any fun s =>
+  ((s.member 1).ctl.peers.map (·.online)) == [false, true] && s.isDc 1 == false
+
+-- A controller that is gone is not the DC, and a transition that runs keeps a part from settling.
+#guard (play (warm { daemonCrash := 1 }) [.kill 0]).any fun s =>
+  (s.member 0).ctl.dc && !s.isDc 0 && s.namesDc 0 == none
+#guard !((warm {}).modify 0 fun m => { m with ctl := { m.ctl with graph := .running } }).settled [0, 1]
+
+-- A synchronization brings the version and the DC that the CIB of the node asked names.
+#guard
+  let s := (warm {}).modify 1 ({ · with version := ⟨0, 7, 0⟩, dcUuid := some 1 })
+  let s := s.modify 0 fun m => { m with ctl := { m.ctl with syncs := [1] } }
+  (gen s (.sync 0 0 none)).any fun (_, t) =>
+    t.members.map (fun m => (m.version, m.dcUuid)) == [(⟨0, 7, 0⟩, some 1), (⟨0, 7, 0⟩, some 1)]
+
+-- But not to a node whose CIB is newer, which refuses it.
+#guard
+  let s := (warm {} 3).modify 2 ({ · with version := ⟨0, 7, 0⟩, dcUuid := some 2 })
+  let s := s.modify 0 fun m => { m with ctl := { m.ctl with syncs := [0] } }
+  (gen s (.sync 0 0 none)).any fun (e, t) => e.action == .sync 0 0 .ok &&
+    t.members.map (fun m => (m.version.epoch, m.dcUuid)) == [(1, some 0), (1, some 0), (7, some 2)]
+
+-- While messages are left to send, no budget has the controller do anything either.
+#guard
+  let s := warm { transitions := 1, cibFailures := 1, earlyTimers := 1 }
+  let s := s.modify 0 fun m => { m with ctl := { m.ctl with syncs := [0], records := 1 } }
+  let t := s.modify 0 ({ · with outbox := [(some 1, .noop true)] })
+  (kinds s).contains (.recalculate 0) && (kinds s).contains (.sync 0 0 (some .failed)) &&
+    (kinds s).contains (.record 0 false) && kinds t == [.order 0]
+
+-- What a client and the processor time change.
+#guard (play (warm { changes := 1, cpuTicks := 1 }) [.change [0, 1], .tick 1]).any fun s =>
+  s.members.map (·.version) == [⟨0, 2, 0⟩, ⟨0, 2, 0⟩] && s.members.map (·.cpu) == [1, 2] &&
+    s.budget == {}
+
+/-! ## Runs that do not do what one would expect -/
+
+/-- A cold start in which node 1, which used more processor time, becomes the DC and asks its own CIB
+manager to copy its CIB to all. (The explorer's shortest run to `settles` being violated.) -/
+def first : Option Cluster :=
+  ((initial { nodes := 2, cold := true, jointViews := true, budget := { cibFailures := 1 } }).find?
+    fun s => (s.member 1).cpu == 2).bind (play ·
+    [.spawn 0, .deliver 0, .deliver 0, .deliver 0, .start 0, .deliver 0, .spawn 1, .deliver 0,
+     .deliver 1, .deliver 1, .deliver 0, .deliver 1, .start 1, .deliver 0, .deliver 1,
+     .timer 1 .dc false, .deliver 0, .deliver 1, .deliver 1, .deliver 0, .query 0, .order 1,
+     .deliver 1, .deliver 1, .query 1, .deliver 1])
+
+-- Without a failure it settles.
+#guard first.any settlesB
+-- That fails once: the DC rejects itself in every round from then on. It never sees its rejection in
+-- the state in which it would act on it, as the join ends before, and begins the next round.
+def failed : Option Cluster := first.bind (play · [.sync 1 0 (some .failed)])
+#guard failed.any fun s => (s.member 1).ctl.failedSyncs == [1] && !settlesB s
+#guard failed.any fun s =>
+  let t := fairRun true 400 s
+  let u := fairRun true 800 s
+  t.isDc 1 && u.isDc 1 && 10 < (t.member 1).ctl.joinId &&
+    10 + (t.member 1).ctl.joinId < (u.member 1).ctl.joinId
+-- Or it does, and its controller gives up for good.
+#guard failed.any fun s => (rest s).settled [0, 1] && ((rest s).member 1).ctl.staysDown &&
+  !expectOneDcB (rest s) [0, 1] && oneDcB (rest s) [0, 1]
+
+/-- A run in which node 1 does nothing though its controller is in the process group, and the timers
+of node 0 run out. -/
+def silent : Nat → Cluster → Cluster
+  | 0, s => s
+  | fuel + 1, s =>
+    let work := (s.member 0).work 0
+    let ts := (s.member 0).timers.map (Kind.timer 0 · true)
+    match (work ++ ts).findSome? fun k => (gen s k).head? with
+    | some (_, t) => silent fuel t
+    | none => s
+
+-- The controller of node 1 is started again and does not answer: the DC offers it a join, waits for
+-- it, calls for an election, and starts all over, with no node let in, itself included.
+def alone : Option Cluster :=
+  (play (warm { daemonCrash := 1, earlyTimers := 1000 }) [.kill 1, .leave 1, .deliver 0, .spawn 1])
+#guard alone.any fun s =>
+  let t := silent 300 s
+  let u := silent 600 s
+  t.isDc 0 && u.isDc 0 && 3 < (t.member 0).ctl.joinId &&
+    3 + (t.member 0).ctl.joinId < (u.member 0).ctl.joinId && !u.counted [0, 1] 0 &&
+    (u.member 0).ctl.phase 1 != .confirmed

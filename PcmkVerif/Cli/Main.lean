@@ -6,6 +6,7 @@ import PcmkVerif.Cli.Cib
 import PcmkVerif.Cli.Explore
 import PcmkVerif.Cli.Attrd
 import PcmkVerif.Cli.CibExplore
+import PcmkVerif.Cli.ControldExplore
 import PcmkVerif.Cli.Validate
 import PcmkVerif.Cli.AttrdTrace
 import PcmkVerif.Cli.CibTrace
@@ -20,7 +21,8 @@ The command line of the model:
                                 and `PcmkVerif.Cli.Cib`)
     pcmk-model explore ...      explore a model within bounds (`PcmkVerif.Cli.Explore`;
                                 the models: `PcmkVerif.Cli.Attrd`,
-                                `PcmkVerif.Cli.CibExplore`)
+                                `PcmkVerif.Cli.CibExplore`,
+                                `PcmkVerif.Cli.ControldExplore`)
     pcmk-model validate ...     validate a trace against a model (`PcmkVerif.Cli.Validate`;
                                 the attrd traces: `PcmkVerif.Cli.AttrdTrace`)
     pcmk-model --version
@@ -31,7 +33,8 @@ namespace PcmkVerif.Cli
 def version : String := "pcmk-model 0.1.0 (models " ++ PcmkVerif.Model.upstreamTag ++ ")"
 
 /-- The models that `pcmk-model explore` knows. -/
-def models : List (String × Explore.Model) := [("attrd", Attrd.model), ("cib", CibExplore.model)]
+def models : List (String × Explore.Model) := [("attrd", Attrd.model), ("cib", CibExplore.model),
+  ("controld", ControldExplore.model)]
 
 /-- The models that `pcmk-model validate` knows. -/
 def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model), ("cib", CibTrace.model)]

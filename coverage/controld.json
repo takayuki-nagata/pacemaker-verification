@@ -4,7 +4,7 @@
     {
       "id": "controld/election-join",
       "kind": "explore",
-      "description": "the expected properties of the election of the DC and of the join (PcmkVerif.Model.Controld.Expect) and the specification (PcmkVerif.Spec.Controld), in a model of a cluster of controllers that is not written yet (PcmkVerif.Model.Controld is of one controller)",
+      "description": "the expected properties of the election of the DC and of the join (PcmkVerif.Model.Controld.Expect) and the specification (PcmkVerif.Spec.Controld), in the model of a cluster of controllers (PcmkVerif.Model.Controld.Cluster)",
       "upstream": [
         {
           "path": "lib/cluster/election.c",

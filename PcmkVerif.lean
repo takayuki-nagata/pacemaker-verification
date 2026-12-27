@@ -24,6 +24,7 @@ import PcmkVerif.Proofs.Cib
 import PcmkVerif.Proofs.CibDesign
 import PcmkVerif.Proofs.CibExpect
 import PcmkVerif.Proofs.ControldDesign
+import PcmkVerif.Proofs.ControldCluster
 import PcmkVerif.Proofs.Validate
 import PcmkVerif.Proofs.AttrdTrace
 import PcmkVerif.Proofs.AttrdBounds

@@ -15,9 +15,9 @@ modeled and tested, with proved properties beyond the documentation. The attribu
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,
 and tested by validating the traces of test bed runs in which no node restarts. Which
-controller is the DC once the cluster has settled is specified; of the controllers, only
-what one of them does in the election and the join is modeled so far, and compared only with
-our own reading of the code.
+controller is the DC once the cluster has settled is specified; the election
+and the join of the controllers are modeled, but no exploration of that model is recorded yet:
+it is compared only with our own reading of the code.
 The cluster's daemons are checked in the scenarios of a multi-node test bed
 (`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Tests of the model of one controller (PcmkVerif.Model.Controld). The model is Lean code:
-tests/lean/ControldCheck.lean checks its functions and replays runs of one controller with `#guard`,
-which this runs through lake."""
+"""Tests of the models of one controller and of a cluster of them (PcmkVerif.Model.Controld). The
+models are Lean code: tests/lean/ControldCheck.lean and ControldClusterCheck.lean check their functions
+and replay runs with `#guard`, which this runs through lake."""
 
 from __future__ import annotations
 
@@ -25,7 +25,13 @@ class ControldModel(unittest.TestCase):
         if built.returncode != 0:
             raise AssertionError(f"lake build failed:\n{built.stdout}{built.stderr}")
 
-    def test_guards(self) -> None:
-        result = lake("env", "lean", "tests/lean/ControldCheck.lean")
+    def guards(self, name: str) -> None:
+        result = lake("env", "lean", f"tests/lean/{name}.lean")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_one(self) -> None:
+        self.guards("ControldCheck")
+
+    def test_cluster(self) -> None:
+        self.guards("ControldClusterCheck")

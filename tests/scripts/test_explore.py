@@ -163,3 +163,37 @@ class Explore(unittest.TestCase):
             assert states is not None, out
             counts.append(int((states[1] or states[2]).replace(",", "")))
         self.assertGreater(counts[1], counts[0])
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_controld(self) -> None:
+        """The built model of the controllers: explorations that reach every state of two nodes."""
+        # Without a fault, a cluster that has settled stays as it is: one state for each DC and each
+        # order of the processor times.
+        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 5}')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("6 states, complete=True, exhausted=True, violations=0", out)
+        # A cold start, in which the controller that started later may have used more processor time.
+        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 600, "start": "cold", '
+                               '"joint_views": 1}')
+        self.assertEqual(rc, 1, out)
+        self.assertIn("complete=True, exhausted=True", out)
+        self.assertIn("longest-running: violated (36 steps)", out)
+        for name in ("one-dc", "dc-recorded", "expect-one-dc", "all-counted", "settles",
+                     "graph-present", "in-fuel"):
+            self.assertIn(f"{name}: holds", out)
+            self.assertNotIn(f"{name}: holds, applies to 0", out)
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_controld_bounds(self) -> None:
+        """What the bounds of the controllers' model refuse, and that each budget adds states."""
+        for bad in ('{"faults": {"hang": 1}}', '{"start": "warm"}', '{"joint_views": 2}',
+                    '{"client_ops": 1}', '{"faults": {"delay": 2}}', '{"faults": 1}', '[]'):
+            rc, _, err = self.main("controld", "--bounds", bad)
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("bounds: ", err)
+        for budget in ('"transitions": 1', '"cpu_ticks": 1', '"changes": 1',
+                       '"faults": {"partition": 1}', '"faults": {"crash-reboot": 1}',
+                       '"faults": {"daemon-crash": 1, "delay": 1}'):
+            rc, out, _ = self.main("controld", "--bounds", f'{{"nodes": 2, "depth": 1, {budget}}}')
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn(": 6 states", out)
