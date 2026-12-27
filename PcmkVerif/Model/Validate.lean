@@ -24,7 +24,8 @@ acceptance. A rejection (nothing found) or an inconclusive result (the limit was
 the configuration that consumed the most, for triage.
 
 A rejection relies on `Validator.guide` naming every kind of event that the monitor allows. When it
-does, there is no run that the monitor accepts (`PcmkVerif.Proofs.Validate.search_rejected`).
+does, there is no run that the monitor accepts (`PcmkVerif.Proofs.Validate.search_rejected`). For the
+attribute manager that is proved (`PcmkVerif.Proofs.Attrd.guide_complete`).
 `checkGuide` tests on a trace that it does, at every configuration the search can reach, and
 `Validator.guideGapsAlong` at some of those that a witness goes through.
 -/

@@ -15,7 +15,8 @@ that a run of the model makes, as the monitor (`Attrd.validator`) reads the trac
 for the CIB managers (`Cib.next`, `Cib.validator`).
 
 `search` rejects only when there is no such run (`search_rejected`), if the validator's guide names
-every kind of event that the monitor allows (`GuideComplete`). That is proved here for no model.
+every kind of event that the monitor allows (`GuideComplete`). For the attribute manager,
+`PcmkVerif.Proofs.AttrdTrace` proves that; for the CIB it is only tested.
 -/
 
 namespace PcmkVerif.Proofs.Validate

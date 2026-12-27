@@ -18,4 +18,5 @@ import PcmkVerif.Proofs.Cib
 import PcmkVerif.Proofs.CibDesign
 import PcmkVerif.Proofs.CibExpect
 import PcmkVerif.Proofs.Validate
+import PcmkVerif.Proofs.AttrdTrace
 import PcmkVerif.Proofs.Explore

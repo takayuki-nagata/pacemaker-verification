@@ -124,28 +124,35 @@ below, for the CIB managers. The test bed (below) records the daemons' logs and 
 `testbed/reduce_attrd.py` turns a run into the observations the model can make (what each
 node logged, in its order, with times, and the faults), and `pcmk-model validate` searches
 for a run of the model with those observations. A trace is **accepted** when there is one.
-A rejected trace is a bug of the model, of the reducer or of Pacemaker.
+A rejected trace is a bug of the model, of the reducer or of Pacemaker, or one of those that the
+monitor is known to refuse (below).
 
 - That an accepted trace is a behaviour of the model is proved up to the observations: the
   search gives a run as a witness, and a replay checks every step of it
   (`PcmkVerif.Proofs.Validate`). The trusted base adds the reducer (which log line means
   what, and from when to when a fault took effect), the model's reading of the observations
   (`PcmkVerif.Model.Attrd.Trace`), and compiled code, as for an exploration.
-- That the model has no run for a rejected trace is not proved. It relies, among other things, on
-  the search trying every kind of event that the monitor allows, though it leaves out those it
-  takes to be refused (`Validator.guide`). That a rejection follows when it does try them all is
-  proved (`PcmkVerif.Proofs.Validate.search_rejected`). That it does is tested, not proved: for small traces, most of them
-  made from runs of the models, which together have every kind of event that a trace can have,
-  `checkGuide` compares the kinds the search tries with all those of the model within the trace's
-  bounds, at every configuration the search can reach (`tests/lean/TraceCheck.lean`,
-  `tests/lean/CibTraceCheck.lean`). For a recorded run that is accepted, `pcmk-model validate
-  --check-guide N` compares them at every `N`-th configuration of the run it found, not at the
-  others the search can reach; for a rejected one it checks nothing. That the bounds taken from a
-  trace (`Trace.bounds`) lose no run is tested only in that traces made from runs of the models are
-  accepted; for one bound of the CIB model it is not known (below). A search that reaches its
-  limit of configurations is inconclusive. Such a run, and one the reducer does not take, has no
-  verdict: a campaign lists it apart (`no_verdict`, `coverage/README.md`), and it is evidence
-  neither for the model nor against it.
+- A rejection means that the model has no run within the trace's bounds that the monitor accepts, if
+  the search tries every kind of event that the monitor allows, though it leaves out those it takes to
+  be refused (`Validator.guide`). That is proved (`PcmkVerif.Proofs.Validate.search_rejected`), of the
+  definitions; the trusted base adds the same as for an accepted trace. That the search does try
+  every such kind is proved for the attribute manager (`guide_complete`, and with
+  it `search_rejected`, in `PcmkVerif.Proofs.Attrd`), and tested for both models: for small traces,
+  most of them made from runs of the models, which together have every kind of event that a trace can have, `checkGuide` compares the kinds the search tries with all those
+  of the model within the trace's bounds, at every configuration the search can reach
+  (`tests/lean/TraceCheck.lean`, `tests/lean/CibTraceCheck.lean`). For a recorded run that is accepted,
+  `pcmk-model validate --check-guide N` compares them at every `N`-th configuration of the run it
+  found, not at the others the search can reach; for a rejected one it checks nothing.
+  What is proved is about runs from every node down that the monitor accepts. The monitor refuses some
+  traces that a run of Pacemaker may well leave (the module documentation of
+  `PcmkVerif.Model.Attrd.Trace` lists those we know of). It also takes the observations of a step whole
+  if it can, and else, of a step that a crash cut off, the most that match (`validatorWith`,
+  `Config.consumeCut`); that taking fewer would never lead to acceptance is not proved.
+- That the bounds taken from a trace (`Trace.bounds`) lose no run is tested only in that traces made
+  from runs of the models are accepted; for one bound of the CIB model it is not known (below).
+- A search that reaches its limit of configurations is inconclusive. Such a run, and one the
+  reducer does not take, has no verdict: a campaign lists it apart (`no_verdict`,
+  `coverage/README.md`), and it is evidence neither for the model nor against it.
 - The reducers read only log calls that `testbed/logcat.py` lists. The other log calls of the
   source files that hold the modeled code are listed with a reason why they are not read
   (`testbed/unread.py`, which names the few kinds left out), and a test checks against the
