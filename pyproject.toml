@@ -97,7 +97,7 @@ source_paths = ["difftest/cib.py", "difftest/driver.py", "difftest/scores.py", "
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds
 # mutated files is harmless: mutmut regenerates them)
-also_copy = ["scripts/", "difftest/", "testbed/", "coverage/"]
+also_copy = ["scripts/", "difftest/", "testbed/", "coverage/", "findings/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
