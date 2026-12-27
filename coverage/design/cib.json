@@ -143,7 +143,7 @@
       },
       "limits": [
         "only for a result that the schema allows and a feature set not newer: other requests are refused as well, which the model does not have, and for a CIB with the digest it was sent with",
-        "not how a client's replacement counts after a refused one, when it may count moves that no request made, by the reading of the code behind F-0014; the model does not have that",
+        "not how a client's replacement counts after a refused one, when it may count moves that no request made (F-0014, seen with libcib alone); the model does not have that",
         "the logs show whether the version was kept only for the copies of a join; other copies and a client's replacement are judged only for being taken or refused rightly and not lowering the version, and a section's only for the latter",
         "shown for one request or copy that a node processes, not for the model's transitions as a whole"
       ]

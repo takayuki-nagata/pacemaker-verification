@@ -518,6 +518,7 @@ trace validation allow what explorations leave out:
 | The controller of a node that starts runs as soon as its CIB manager (with `Bounds.reoffers`, it may start later, and DCs finalize without the node until then) | fewer | more, and fewer (see the offer after a start, below) | `State.starting`, `Cib.Trace` |
 | The CIB manager of a DC that lost an election stays the primary until another node takes over (`Bounds.earlyDemotes`) | fewer | - | `Cib.Cluster` |
 | A transaction after a refused replacement counts no moves that no request made, `findings/F-0014.md` (`Bounds.moves` allows them, without knowing whether the order of the elements gives any) | fewer | more | `movedTransactions` |
+| Nor does a client's replacement of the whole CIB after a refused one, which in Pacemaker may raise `epoch` in the same way | fewer | - (the reducer refuses a client's replacement) | `applyClientReplace` |
 
 | Approximation | Exploration | Trace validation | Where |
 |---|---|---|---|
@@ -713,7 +714,7 @@ without changes. Not modeled: digests (the model of the copies below compares CI
 Pacemaker compares their digests), the body of a patchset, and replacing a section or by
 XPath.
 
-Modeled as well, and explored within bounds below, with no tested claim yet
+Modeled as well, explored within bounds and tested below
 (`PcmkVerif.Model.Cib.Types`, `Node` and `Cluster`): the copies of the CIB that the CIB
 managers of a cluster keep alike, as a transition system to be explored. Each node applies
 every client's change (`cibadmin --modify`, `--replace`, and a daemon's request or transaction
@@ -879,6 +880,36 @@ differ in one field, often by one. The harness puts the versions where Pacemaker
 them, so which element of a patchset Pacemaker reads them from is not compared, only what
 it reads; and since format 1 patchsets that pass the check are skipped, the comparison
 cannot tell format 1 from format 2 among the patchsets that pass.
+
+**Tested** as well (the same command and harness; campaign `C-0139`, commit `6277955`, image
+`c3b9afde49ea`, which makes the comparison above again, with other random requests): what
+sequences of one to four requests make of the content of a CIB, in two readings of it as a map
+(`cib_elements`: an element is a key and one attribute its value; `cib_attributes`: the element and
+its attribute are two keys, as trace validation reads a CIB). With `--seed 0 --count 100000`,
+94,237 and 94,976 sequences compared, all in agreement; 7,777 and 7,458 skipped.
+<!-- inv {"C-0139": {"params.seed": 0, "params.count": 100000,
+"result.by_target.cib/cib_elements.compared": 94237,
+"result.by_target.cib/cib_attributes.compared": 94976,
+"result.by_target.cib/cib_elements.skipped": 7777,
+"result.by_target.cib/cib_attributes.skipped": 7458, "result.disagree": 0}} -->
+After each request, its result (done, refused as older, or an element missing), the content, the
+version, and whether libcib takes the request for a change of the configuration (not for a
+replacement) are compared. The requests set, create and remove elements, alone, several at once
+or in a transaction, set attributes of `cib`, update an element that has to be there, remove one if
+its attribute has a value, and replace the whole CIB. What this does not show:
+
+- the commit of a transaction is not Pacemaker's code: the daemon's loop over the requests
+  (`based_commit_transaction`) is in no library, so the harness has its own; `cib_perform_op`,
+  which applies each request and the whole, is libcib's;
+- the order of the elements is not compared, and sequences in which it matters to the version are
+  skipped: a transaction or replacement that moves elements, and one that succeeds after a refused
+  replacement (`findings/F-0014.md`). The counting is tested up to `INT_MAX`; no request passes it;
+- replacements are those of a client, which count the version, not the copies of a join, which
+  keep theirs;
+- the CIBs are made up, with flat sections, small numbers of elements and no schema
+  (`validate-with="none"`). Access control, requests that fail within a transaction, a request that
+  both sets and removes, digests and the write to disk do not occur, nor do the attributes that
+  record who made the last change, and when (`cib_no_mtime`).
 
 **Tested** also, by trace validation (`testbed/validate.py --model cib`, commit `ba644c6`,
 image `c3b9afde49ea`): the model of the copies has the traces of these 25 runs among its
@@ -1571,8 +1602,8 @@ The failures were triaged, and every failure in these thirty campaigns is accoun
     parted from it, compares that node's CIB with the best answer of an earlier join, not with
     the CIBs of the present, and can ask it for a CIB older than its own.
   - `findings/F-0014.md`: a CIB manager that refuses an older copy leaves marks on its CIB, so
-    that its next transaction can take elements for moved and raise `epoch` without a change
-    of the configuration.
+    that its next transaction or replacement by a client can take elements for moved and raise
+    `epoch` without a change of the configuration.
   - `findings/F-0015.md`: a CIB transaction one of whose intermediate results fails schema
     validation makes `pacemaker-based` hit a failing assertion and abort; the commit is
     broadcast, so every node's CIB manager aborts at once.
