@@ -131,7 +131,8 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   (`PcmkVerif.Model.Attrd.Trace`), and compiled code, as for an exploration.
 - That the model has no run for a rejected trace is not proved. It relies, among other things, on
   the search trying every kind of event that the monitor allows, though it leaves out those it
-  takes to be refused (`Validator.guide`). That is tested, not proved: for small traces, most of them
+  takes to be refused (`Validator.guide`). That a rejection follows when it does try them all is
+  proved (`PcmkVerif.Proofs.Validate.search_rejected`). That it does is tested, not proved: for small traces, most of them
   made from runs of the models, which together have every kind of event that a trace can have,
   `checkGuide` compares the kinds the search tries with all those of the model within the trace's
   bounds, at every configuration the search can reach (`tests/lean/TraceCheck.lean`,

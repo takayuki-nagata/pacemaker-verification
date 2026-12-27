@@ -23,8 +23,9 @@ kind of event and the index of the transition among those `gen` gives, or the in
 acceptance. A rejection (nothing found) or an inconclusive result (the limit was reached) carries
 the configuration that consumed the most, for triage.
 
-A rejection relies on `Validator.guide` naming every kind of event that the monitor allows.
-`checkGuide` tests that on a trace, at every configuration the search can reach, and
+A rejection relies on `Validator.guide` naming every kind of event that the monitor allows. When it
+does, there is no run that the monitor accepts (`PcmkVerif.Proofs.Validate.search_rejected`).
+`checkGuide` tests on a trace that it does, at every configuration the search can reach, and
 `Validator.guideGapsAlong` at some of those that a witness goes through.
 -/
 
@@ -173,6 +174,62 @@ def insertByPair {X : Type} (key : X → Nat × Nat) (x : X) : List X → List X
     let (a', b') := key y
     if a < a' || (a == a' && b < b') then x :: y :: ys else y :: insertByPair key x ys
 
+/-- The configurations that a search has seen, each with the one it was reached from and the move
+(none for the start).
+
+upstream: none (the validator is ours) -/
+abbrev Parents (S K C : Type) [BEq S] [Hashable S] [BEq C] [Hashable C] :=
+  Std.HashMap (S × C) (Option ((S × C) × Move K))
+
+/-- Add the configurations that the moves from `x` lead to, in the order of the list, to those seen:
+`parent`, the one that consumed the most (`furthest`) and the new ones, the last first (`fresh`). Ends
+the search at one where the monitor is done, or when it would see more than `maxConfigs`.
+
+upstream: none (the validator is ours) -/
+def addMoves {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
+    (v : Validator S K E C) (maxConfigs : Nat) (x : S × C) :
+    List (Move K × (S × C) × Nat × Nat) → Parents S K C → S × C → List (S × C) →
+      Except (Outcome S K C) (Parents S K C × (S × C) × List (S × C))
+  | [], parent, furthest, fresh => .ok (parent, furthest, fresh)
+  | (m, y, _) :: ms, parent, furthest, fresh =>
+    if parent.contains y then addMoves v maxConfigs x ms parent furthest fresh
+    else if parent.size ≥ maxConfigs then .error (.inconclusive furthest parent.size)
+    else
+      let parent := parent.insert y (some (x, m))
+      if v.done y.2 y.1 then .error (.accepted (pathTo parent parent.size y []) parent.size)
+      else
+        let furthest := if v.progress y.2 > v.progress furthest.2 then y else furthest
+        addMoves v maxConfigs x ms parent furthest (y :: fresh)
+
+/-- The moves from a configuration in the order in which the search tries them, the best first: sorted
+by progress and rank, the moves `successors` lists first last among equals, and then by turn (a
+stable sort), and all that reversed. Of two moves to one configuration, the better one counts.
+
+upstream: none (the validator is ours) -/
+def orderedSuccessors {S K E C : Type} (v : Validator S K E C) (x : S × C) :
+    List (Move K × (S × C) × Nat × Nat) :=
+  let sorted := (rankedSuccessors v x).reverse.foldl
+    (fun acc m => insertByPair (fun m => (v.progress m.2.1.2, m.2.2.2)) m acc) []
+  (sorted.foldl (fun acc m => insertBy (·.2.2.1) m acc) []).reverse
+
+/-- Go on with a search from the configurations still to expand (`stack`, the next one last),
+expanding at most `fuel` of them.
+
+upstream: none (the validator is ours) -/
+def searchFrom {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
+    (v : Validator S K E C) (maxConfigs : Nat) :
+    Nat → Parents S K C → S × C → Array (S × C) → Outcome S K C
+  | 0, parent, furthest, _ => .inconclusive furthest parent.size
+  | fuel + 1, parent, furthest, stack =>
+    match stack.back? with
+    | none => .rejected furthest parent.size
+    | some x =>
+      -- The new ones are pushed so that the stack tries the best first.
+      match addMoves v maxConfigs x (orderedSuccessors v x) parent furthest [] with
+      | .error o => o
+      | .ok (parent, furthest, fresh) =>
+        searchFrom v maxConfigs fuel parent furthest (stack.pop ++ fresh.toArray)
+
 /-- Search for a run that consumes the whole trace from `s0` and `c0`, seeing at most
 `maxConfigs` configurations. Depth first: the moves of a configuration are pushed so that
 those with the highest turn (`Validator.turn`) are tried first, and among those the one
@@ -181,34 +238,10 @@ highest (`Validator.rank`), and among those ranked as high, the one `successors`
 
 upstream: none (the validator is ours) -/
 def search {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C]
-    (v : Validator S K E C) (s0 : S) (c0 : C) (maxConfigs : Nat) : Outcome S K C := Id.run do
-  if v.done c0 s0 then return .accepted [] 1
-  let mut parent : Std.HashMap (S × C) (Option ((S × C) × Move K)) := Std.HashMap.emptyWithCapacity
-  parent := parent.insert (s0, c0) none
-  let mut stack : Array (S × C) := #[(s0, c0)]
-  let mut furthest := (s0, c0)
-  for _ in [0:maxConfigs + 1] do
-    match stack.back? with
-    | none => return .rejected furthest parent.size
-    | some x =>
-      stack := stack.pop
-      -- Sorted by progress and rank, the moves `successors` lists first last among equals, and
-      -- then by turn (a stable sort). They are taken in the reverse order, the best first, so
-      -- that of two moves to one configuration the better one counts, and then pushed so that
-      -- the stack tries the best first.
-      let sorted := (rankedSuccessors v x).reverse.foldl
-        (fun acc m => insertByPair (fun m => (v.progress m.2.1.2, m.2.2.2)) m acc) []
-      let next := sorted.foldl (fun acc m => insertBy (·.2.2.1) m acc) []
-      let mut fresh : List (S × C) := []
-      for (m, y, _) in next.reverse do
-        if parent.contains y then continue
-        if parent.size ≥ maxConfigs then return .inconclusive furthest parent.size
-        parent := parent.insert y (some (x, m))
-        if v.progress y.2 > v.progress furthest.2 then furthest := y
-        if v.done y.2 y.1 then return .accepted (pathTo parent parent.size y []) parent.size
-        fresh := y :: fresh
-      stack := stack ++ fresh.toArray
-  return .inconclusive furthest parent.size
+    (v : Validator S K E C) (s0 : S) (c0 : C) (maxConfigs : Nat) : Outcome S K C :=
+  if v.done c0 s0 then .accepted [] 1
+  else searchFrom v maxConfigs (maxConfigs + 1)
+    (Std.HashMap.emptyWithCapacity.insert (s0, c0) none) (s0, c0) #[(s0, c0)]
 
 /-- What `Validator.guideAt` finds at one configuration: the kinds where the guide and the system
 disagree (`gaps`), the kinds with a transition that the monitor allows (`allowed`), and the

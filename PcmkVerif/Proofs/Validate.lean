@@ -5,7 +5,7 @@ import PcmkVerif.Model.Cib.Trace
 import PcmkVerif.Proofs.Cib
 
 /-!
-# The replay of a witness is sound
+# The replay of a witness is sound, and so is a rejection if the guide is complete
 
 `checkWitness` accepts a witness only if the system has a run from the start that the
 monitor accepts (`Accepted`): every transition is one of the system's (`Validator.next`),
@@ -13,6 +13,9 @@ the monitor allows it, and the monitor is done at the end. For the attribute man
 system is the cluster within the trace's bounds (`Attrd.next`), so an accepted trace is one
 that a run of the model makes, as the monitor (`Attrd.validator`) reads the trace; likewise
 for the CIB managers (`Cib.next`, `Cib.validator`).
+
+`search` rejects only when there is no such run (`search_rejected`), if the validator's guide names
+every kind of event that the monitor allows (`GuideComplete`). That is proved here for no model.
 -/
 
 namespace PcmkVerif.Proofs.Validate
@@ -67,6 +70,263 @@ theorem checkWitness_sound {S K E C : Type} (v : Validator S K E C)
     · rename_i c' hi
       exact .skip (List.mem_of_getElem? hi) (checkWitness_sound v he w s c' h)
     · exact absurd h (by simp)
+
+/-!
+## A rejection
+
+When the search rejects, no run of the system is one that the monitor accepts (`search_rejected`), if
+the guide names every kind of event that the monitor allows. That the search saw every configuration
+it can reach needs that the sets it keeps tell configurations apart as equality does, whatever the
+hash leaves out: the instances at the end of this file say so of the two models.
+-/
+
+/-- Inserting an element keeps the others. -/
+theorem mem_insertBy {X : Type} (key : X → Nat) (x z : X) :
+    ∀ l : List X, z ∈ insertBy key x l ↔ z = x ∨ z ∈ l
+  | [] => by simp [insertBy]
+  | y :: ys => by
+    simp only [insertBy]
+    split
+    · simp
+    · simp only [List.mem_cons, mem_insertBy key x z ys, or_left_comm]
+
+/-- Inserting an element keeps the others. -/
+theorem mem_insertByPair {X : Type} (key : X → Nat × Nat) (x z : X) :
+    ∀ l : List X, z ∈ insertByPair key x l ↔ z = x ∨ z ∈ l
+  | [] => by simp [insertByPair]
+  | y :: ys => by
+    simp only [insertByPair]
+    split
+    · simp
+    · simp only [List.mem_cons, mem_insertByPair key x z ys, or_left_comm]
+
+/-- Inserting one by one keeps the elements. -/
+theorem mem_foldl_insert {X : Type} (ins : X → List X → List X)
+    (h : ∀ x z l, z ∈ ins x l ↔ z = x ∨ z ∈ l) (z : X) :
+    ∀ ms acc : List X, z ∈ ms.foldl (fun acc m => ins m acc) acc ↔ z ∈ ms ∨ z ∈ acc
+  | [], acc => by simp
+  | m :: ms, acc => by
+    simp only [List.foldl_cons, mem_foldl_insert ins h z ms, h, List.mem_cons, or_assoc, or_left_comm]
+
+/-- The search tries every move, whatever the order. -/
+theorem mem_orderedSuccessors {S K E C : Type} (v : Validator S K E C) (x : S × C)
+    (z : Move K × (S × C) × Nat × Nat) : z ∈ orderedSuccessors v x ↔ z ∈ rankedSuccessors v x := by
+  simp only [orderedSuccessors, List.mem_reverse]
+  rw [mem_foldl_insert _ (fun x z l => mem_insertBy _ x z l),
+    mem_foldl_insert _ (fun x z l => mem_insertByPair _ x z l)]
+  simp
+
+/-- One configuration leads to another by a transition of a kind that the guide names, or a skip. -/
+def Leads {S K E C : Type} (v : Validator S K E C) (x y : S × C) : Prop :=
+  ∃ z ∈ rankedSuccessors v x, z.2.1 = y
+
+/-- A skip that the monitor offers is one that the search tries. -/
+theorem leads_skip {S K E C : Type} {v : Validator S K E C} {s : S} {c c' : C}
+    (h : c' ∈ v.skip c s) : Leads v (s, c) (s, c') := by
+  obtain ⟨i, hi, hget⟩ := List.getElem_of_mem h
+  refine ⟨(.skip i, (s, c'), 1, 0), ?_, rfl⟩
+  simp only [rankedSuccessors, List.mem_append, List.mem_map]
+  exact .inl ⟨(c', i), List.mem_zipIdx_iff_getElem?.mpr (by simp [hi, hget]), rfl⟩
+
+/-- A transition that the monitor allows, of a kind that the guide names, is one that the search tries. -/
+theorem leads_step {S K E C : Type} {v : Validator S K E C} {s t : S} {c c' : C} {k : K} {e : E}
+    (hk : k ∈ v.guide c s) (hg : (e, t) ∈ v.gen s k) (hc : v.step c s e t = some c') :
+    Leads v (s, c) (t, c') := by
+  obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hg
+  refine ⟨(.step k i, (t, c'), v.turn c s e t, v.rank c s e t), ?_, rfl⟩
+  simp only [rankedSuccessors, List.mem_append, List.mem_flatMap, List.mem_filterMap]
+  exact .inr ⟨k, hk, ((e, t), i), List.mem_zipIdx_iff_getElem?.mpr (by simp [hi, hget]), by simp [hc]⟩
+
+section
+variable {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C] [LawfulBEq S] [LawfulBEq C]
+
+omit [LawfulBEq S] [LawfulBEq C] in
+/-- The search does not reject while it adds what the moves of a configuration lead to. -/
+theorem addMoves_error (v : Validator S K E C) (max : Nat) (x : S × C) (f : S × C) (n : Nat) :
+    ∀ (ms : List (Move K × (S × C) × Nat × Nat)) (parent : Parents S K C) (furthest : S × C)
+      (fresh : List (S × C)), addMoves v max x ms parent furthest fresh ≠ .error (.rejected f n)
+  | [], _, _, _ => by simp [addMoves]
+  | (m, y, r) :: ms, parent, furthest, fresh => by
+    simp only [addMoves]
+    split
+    · exact addMoves_error v max x f n ms _ _ _
+    · split
+      · simp
+      · split
+        · simp
+        · exact addMoves_error v max x f n ms _ _ _
+
+/-- When the search goes on after the moves `ms`, it has seen what they lead to besides what it had
+seen before; the new ones are those it still has to expand, and the monitor is done at none. -/
+theorem addMoves_ok (v : Validator S K E C) (max : Nat) (x : S × C) :
+    ∀ (ms : List (Move K × (S × C) × Nat × Nat)) (parent : Parents S K C) (furthest : S × C)
+      (fresh : List (S × C)) {parent' furthest' fresh'},
+      addMoves v max x ms parent furthest fresh = .ok (parent', furthest', fresh') →
+      (∀ y, y ∈ parent' ↔ y ∈ parent ∨ ∃ z ∈ ms, z.2.1 = y) ∧
+      (∀ y, y ∈ fresh' ↔ y ∈ fresh ∨ (y ∉ parent ∧ ∃ z ∈ ms, z.2.1 = y)) ∧
+      (∀ y, y ∈ parent' → y ∉ parent → v.done y.2 y.1 = false) := by
+  have cons (z : Move K × (S × C) × Nat × Nat) (zs) (y : S × C) :
+      (∃ w ∈ z :: zs, w.2.1 = y) ↔ z.2.1 = y ∨ ∃ w ∈ zs, w.2.1 = y := by simp
+  intro ms
+  induction ms with
+  | nil =>
+    intro parent furthest fresh _ _ _ h
+    simp only [addMoves, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, _, rfl⟩ := h
+    refine ⟨by simp, by simp, fun _ h h' => absurd h h'⟩
+  | cons z ms ih =>
+    obtain ⟨m, y, r⟩ := z
+    intro parent furthest fresh _ _ _ h
+    simp only [addMoves] at h
+    split at h
+    · rename_i hy
+      have hy : y ∈ parent := hy
+      obtain ⟨h1, h2, h3⟩ := ih _ _ _ h
+      refine ⟨fun z => ?_, fun z => ?_, h3⟩ <;> simp only [h1, h2, cons] <;>
+        (by_cases e : y = z
+         · subst e; simp [hy]
+         · simp [e])
+    · rename_i hy
+      have hy : y ∉ parent := hy
+      split at h
+      · simp at h
+      · split at h
+        · simp at h
+        · obtain ⟨h1, h2, h3⟩ := ih _ _ _ h
+          simp only [Std.HashMap.mem_insert, beq_iff_eq] at h1 h2 h3
+          refine ⟨fun z => ?_, fun z => ?_, fun z => ?_⟩ <;> simp only [h1, h2, List.mem_cons] <;>
+            by_cases e : y = z
+          · simp [e]
+          · simp [e]
+          · subst e; simp [hy]
+          · simp [e, Ne.symm e]
+          · subst e; intro _ _; simpa using ‹¬v.done y.2 y.1 = true›
+          · intro hz hn; exact h3 z ((h1 z).mpr (by simpa [e] using hz)) (by simp [e, hn])
+
+/-- What a search has seen when it ends in a rejection: a set of configurations with what it had seen
+before, closed under the moves the search tries, where the monitor is nowhere done. -/
+theorem searchFrom_rejected (v : Validator S K E C) (max : Nat) :
+    ∀ (fuel : Nat) (parent : Parents S K C) (furthest : S × C) (stack : Array (S × C)) {f n},
+      (∀ x ∈ parent, v.done x.2 x.1 = false) → (∀ x ∈ stack, x ∈ parent) →
+      (∀ x ∈ parent, x ∈ stack ∨ ∀ y, Leads v x y → y ∈ parent) →
+      searchFrom v max fuel parent furthest stack = .rejected f n →
+      ∃ P : S × C → Prop, (∀ x ∈ parent, P x) ∧ (∀ x, P x → v.done x.2 x.1 = false) ∧
+        ∀ x y, P x → Leads v x y → P y := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ _ _ _ _ h; simp [searchFrom] at h
+  | succ fuel ih =>
+    intro parent furthest stack f n hdone hstack hclosed h
+    simp only [searchFrom] at h
+    split at h
+    · rename_i hb
+      have : stack = #[] := by simpa using hb
+      subst this
+      exact ⟨(· ∈ parent), fun _ h => h, hdone, fun x y hx hl => by
+        rcases hclosed x hx with h | h
+        · simp at h
+        · exact h y hl⟩
+    · rename_i x hb
+      obtain ⟨rest, rfl⟩ : ∃ rest : Array (S × C), stack = rest.push x := by
+        exact Array.back?_eq_some_iff.mp hb
+      split at h
+      · rename_i o ho
+        subst h
+        exact absurd ho (addMoves_error v max x f n _ _ _ _)
+      · rename_i parent' furthest' fresh ho
+        obtain ⟨h1, h2, h3⟩ := addMoves_ok v max x _ _ _ _ ho
+        have d : ∀ y ∈ parent', v.done y.2 y.1 = false := by
+          intro y hy
+          by_cases hp : y ∈ parent
+          · exact hdone y hp
+          · exact h3 y hy hp
+        have st : ∀ y ∈ (rest.push x).pop ++ fresh.toArray, y ∈ parent' := by
+          intro y hy
+          simp only [Array.pop_push, Array.mem_append, List.mem_toArray] at hy
+          rw [h1]
+          rcases hy with hy | hy
+          · exact .inl (hstack y (Array.mem_push_of_mem _ hy))
+          · have := (h2 y).mp hy
+            exact .inr (by simpa using (this.resolve_left (by simp)).2)
+        have cl : ∀ y ∈ parent', y ∈ (rest.push x).pop ++ fresh.toArray ∨
+            ∀ w, Leads v y w → w ∈ parent' := by
+          intro y hy
+          simp only [Array.pop_push, Array.mem_append, List.mem_toArray]
+          by_cases hp : y ∈ parent
+          · rcases hclosed y hp with hs | hs
+            · rcases Array.mem_push.mp hs with hs | rfl
+              · exact .inl (.inl hs)
+              · refine .inr fun w ⟨z, hz, e⟩ => (h1 w).mpr (.inr ?_)
+                exact ⟨z, (mem_orderedSuccessors v _ z).mpr hz, e⟩
+            · exact .inr fun w hw => (h1 w).mpr (.inl (hs w hw))
+          · exact .inl (.inr ((h2 y).mpr (.inr ⟨hp, ((h1 y).mp hy).resolve_left hp⟩)))
+        obtain ⟨P, hP, hd, hc⟩ := ih _ _ _ d st cl h
+        exact ⟨P, fun y hy => hP y ((h1 y).mpr (.inl hy)), hd, hc⟩
+end
+
+/-- The guide names every kind of event that the monitor allows, wherever `Inv` holds: a kind of the
+system with a transition that the monitor allows is one of those that the search tries. -/
+def GuideComplete {S K E C : Type} (v : Validator S K E C) (Inv : S → C → Prop) : Prop :=
+  ∀ {s c k e t c'}, Inv s c → k ∈ v.kinds s → (e, t) ∈ v.gen s k → v.step c s e t = some c' →
+    k ∈ v.guide c s
+
+/-- `Inv` holds after every transition that the monitor allows and every skip, if it held before. -/
+structure Kept {S K E C : Type} (v : Validator S K E C) (Inv : S → C → Prop) : Prop where
+  step : ∀ {s c e t c'}, Inv s c → (e, t) ∈ v.next s → v.step c s e t = some c' → Inv t c'
+  skip : ∀ {s c c'}, Inv s c → c' ∈ v.skip c s → Inv s c'
+
+/-- A run that the monitor accepts does not start in a set of configurations that is closed under the
+moves the search tries and where the monitor is nowhere done, if the guide names every kind that the
+monitor allows. -/
+theorem not_accepted_of_closed {S K E C : Type} {v : Validator S K E C} {Inv : S → C → Prop}
+    (hg : GuideComplete v Inv) (hk : Kept v Inv) {P : S × C → Prop}
+    (hdone : ∀ x, P x → v.done x.2 x.1 = false) (hclosed : ∀ x y, P x → Leads v x y → P y)
+    {s : S} {c : C} (h : Accepted v s c) : Inv s c → ¬P (s, c) := by
+  induction h with
+  | done h => intro _ hp; simp [hdone _ hp] at h
+  | step hn hc _ ih =>
+    intro hi hp
+    obtain ⟨k, hk', he⟩ := List.mem_flatMap.mp hn
+    exact ih (hk.step hi hn hc) (hclosed _ _ hp (leads_step (hg hi hk' he hc) he hc))
+  | skip hc _ ih => intro hi hp; exact ih (hk.skip hi hc) (hclosed _ _ hp (leads_skip hc))
+
+/-- When the search rejects, no run of the system from the start is one that the monitor accepts, if
+the guide names every kind of event that the monitor allows (`GuideComplete`; where `Inv` holds, which
+does at the start and stays so). It says nothing of runs that the system or the monitor leave out. -/
+theorem search_rejected {S K E C : Type} [BEq S] [Hashable S] [BEq C] [Hashable C] [LawfulBEq S]
+    [LawfulBEq C] (v : Validator S K E C) {Inv : S → C → Prop} (hg : GuideComplete v Inv)
+    (hk : Kept v Inv) {s : S} {c : C} (hi : Inv s c) {max : Nat} {f : S × C} {n : Nat}
+    (h : search v s c max = .rejected f n) : ¬Accepted v s c := by
+  intro ha
+  unfold search at h
+  split at h
+  · simp at h
+  · rename_i hd
+    obtain ⟨P, hP, hdone, hclosed⟩ := searchFrom_rejected v max _ _ _ _ (f := f) (n := n)
+      (by simpa using hd) (by simp) (by simp) h
+    exact not_accepted_of_closed hg hk hdone hclosed ha hi (hP _ (by simp))
+
+/-- A validator whose guide leaves out a kind that its monitor refuses, and that is nowhere done. -/
+def stuck : Validator Nat Nat Nat Nat where
+  kinds _ := [0, 1]
+  enabled _ k := k < 2
+  gen s k := [(k, s)]
+  guide _ _ := [0]
+  step c _ e _ := if e = 0 then some c else none
+  skip _ _ := []
+  done _ _ := false
+  progress c := c
+
+/-- The hypotheses of `search_rejected` can hold. -/
+example : ¬Accepted stuck 0 0 := by
+  have hg : GuideComplete stuck (fun _ _ => True) := by
+    intro s c k e t c' _ hk hg hs
+    simp [stuck] at *
+    rcases hk with rfl | rfl <;> simp_all
+  exact search_rejected stuck hg ⟨fun _ _ _ => trivial, fun _ _ => trivial⟩ trivial
+    (max := 1) (f := (0, 0)) (n := 1)
+    (by simp [search, searchFrom, orderedSuccessors, rankedSuccessors, addMoves, stuck, insertBy,
+      insertByPair, Std.HashMap.size_insert])
 
 end PcmkVerif.Proofs.Validate
 
@@ -228,4 +488,21 @@ theorem checkWitness_accepts (tr : Trace) (w : List (Move Kind))
     Accepted (validator tr) tr.start.1 tr.start.2 :=
   checkWitness_sound (validator tr) (fun s k => (enabled_iff tr.bounds s k).mp) w _ _ h
 
+end PcmkVerif.Proofs.Cib
+
+/-! ## Equality
+
+The comparisons (`==`) of the states and configurations of both models, which the searches use, are
+equality. -/
+
+namespace PcmkVerif.Proofs.Attrd
+open PcmkVerif.Model.Attrd
+deriving instance ReflBEq, LawfulBEq for Value, Entry, SyncPoint, Election, ValueXml, Body, Msg,
+  Delivery, Waiting, Expected, Status, Node, Request, Bounds, State, Config
+end PcmkVerif.Proofs.Attrd
+
+namespace PcmkVerif.Proofs.Cib
+open PcmkVerif.Model.Cib
+deriving instance ReflBEq, LawfulBEq for Key, Request, Msg, Delivery, Join, Status, Node, Bounds,
+  State, Config
 end PcmkVerif.Proofs.Cib
