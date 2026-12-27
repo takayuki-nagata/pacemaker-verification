@@ -30,6 +30,28 @@ A rejection relies on `Validator.guide` naming every kind of event that the moni
 
 namespace PcmkVerif.Model.Validate
 
+/-- What is left of a list from each position on, the whole list first and the empty one last. They
+share their ends, so together they take no more room than two lists.
+
+upstream: none (the validator is ours) -/
+def suffixes {O : Type} : List O → List (List O)
+  | [] => [[]]
+  | o :: os => (o :: os) :: suffixes os
+
+/-- What is left of each sequence of a trace from each position on (`suffixes`), so that a monitor
+need not walk a sequence of thousands of observations to where it is.
+
+upstream: none (the validator is ours) -/
+def allSuffixes {O : Type} (seqs : List (List O)) : Array (Array (List O)) :=
+  (seqs.map fun seq => (suffixes seq).toArray).toArray
+
+/-- What is left of sequence `j` from position `p` on, from `allSuffixes`: the sequence without its
+first `p` (`PcmkVerif.Proofs.Validate.rest_eq_drop`).
+
+upstream: none (the validator is ours) -/
+def rest {O : Type} (all : Array (Array (List O))) (j p : Nat) : List O :=
+  (all.getD j #[]).getD p []
+
 /-- A transition system (`kinds`, `gen`) with a monitor of a trace (`step`, `skip`, `done`).
 `guide` lists the kinds that the search tries. It must name every kind of `kinds` that has a
 transition the monitor allows: a rejection relies on that. (A kind it names outside `kinds`

@@ -384,17 +384,40 @@ def Config.unify (c : Config) : Obs (Option Val) → Obs (Option String) → Opt
   | .delivered p k, .delivered p' k' => if p == p' && k == k' then some c else none
   | _, _ => none
 
+/-- A trace with what the monitor looks up at every step: what is left of each sequence from each
+position on. `Trace.index` makes it, once for a search.
+
+upstream: none (the monitor of trace validation) -/
+structure Indexed extends Trace where
+  rests : Array (Array (List Timed))
+
+/-- The trace with its index.
+
+upstream: none (the monitor of trace validation) -/
+def Trace.index (tr : Trace) : Indexed :=
+  { tr with rests := allSuffixes tr.seqs }
+
+-- A trace used as an indexed one is indexed at each such place: what looks up often takes an
+-- `Indexed` or binds one.
+instance : Coe Trace Indexed := ⟨Trace.index⟩
+
+/-- What the monitor has not consumed yet of sequence `j`.
+
+upstream: none (the monitor of trace validation) -/
+def Config.rest (tr : Indexed) (c : Config) (j : Nat) : List Timed :=
+  Validate.rest tr.rests j (c.pos.getD j 0)
+
 /-- The next observation of sequence `j`.
 
 upstream: none (the monitor of trace validation) -/
-def Config.head (tr : Trace) (c : Config) (j : Nat) : Option Timed :=
-  (tr.seqs.getD j [])[c.pos.getD j 0]?
+def Config.head (tr : Indexed) (c : Config) (j : Nat) : Option Timed :=
+  (c.rest tr j).head?
 
 /-- Whether a step that began at `t`, or a query at `t`, may be consumed now: no sequence
 still has an observation that happened (`Timed.span`) more than a millisecond before.
 
 upstream: none (the monitor of trace validation) -/
-def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
+def Config.inOrder (tr : Indexed) (c : Config) (t : Nat) : Bool :=
   (List.range tr.seqs.length).all fun j => match c.head tr j with
     | some o => t ≤ o.t + o.span + 1
     | none => true
@@ -480,7 +503,7 @@ be of a node cut off (`consumeCut`); a crash of a node, or a kill of its attribu
 ends its cut.
 
 upstream: none (the monitor of trace validation) -/
-def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
+def Config.consume (tr : Indexed) (c : Config) (items : List (Nat × Obs (Option Val))) :
     Option Config := do
   if items.any fun (j, _) => c.cut.contains j then none
   let c := items.foldl (init := c) fun c (_, o) => match o with
@@ -489,7 +512,7 @@ def Config.consume (tr : Trace) (c : Config) (items : List (Nat × Obs (Option V
   let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
     fun (c, ts) j => do
       let mine := (items.filter (·.1 == j)).map (·.2)
-      let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
+      let window := (c.rest tr j).take mine.length
       if window.length != mine.length then none
       let c ← c.matchWindow mine window
       pure ({ c with pos := c.pos.modify j (· + mine.length) },
@@ -581,15 +604,15 @@ several sequences.
 
 upstream: none (the monitor of trace validation: an attribute manager killed while it
 handles an event, as by fencing) -/
-def Config.consumeCut (tr : Trace) (c : Config) (items : List (Nat × Obs (Option Val))) :
+def Config.consumeCut (tr : Indexed) (c : Config) (items : List (Nat × Obs (Option Val))) :
     Option Config :=
   match (items.map (·.1)).eraseDups with
   | [j] => do
     if j ≥ tr.nodes then none
-    let crash ← ((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)).find? fun o =>
+    let crash ← (c.rest tr tr.nodes).find? fun o =>
       o.obs == .crash j || o.obs == .daemonCrash j
     if crash.stopped then none
-    let rest := (tr.seqs.getD j []).drop (c.pos.getD j 0)
+    let rest := c.rest tr j
     ((List.range items.length).reverse.filter (0 < ·)).findSome? fun k => do
       let last ← rest[k - 1]?
       if last.t > crash.t + crash.span + 1 || crash.t > last.t + cutWindow ||
@@ -622,7 +645,7 @@ def sortReply {V : Type} (vs : List (NodeId × V)) : List (NodeId × V) :=
 its values answer.
 
 upstream: none (the monitor of trace validation) -/
-def Config.queries (tr : Trace) (c : Config) (s : State) : List Config :=
+def Config.queries (tr : Indexed) (c : Config) (s : State) : List Config :=
   (List.range tr.nodes).filterMap fun n => do
     if c.cut.contains n then none
     let o ← c.head tr n
@@ -641,7 +664,7 @@ managers are in one part (corosync's nodes merge, whether they run one or not). 
 kill ends the node's cut (`consumeCut`), as in `consume`.
 
 upstream: none (the monitor of trace validation) -/
-def Config.idleFaults (tr : Trace) (c : Config) (s : State) : List Config :=
+def Config.idleFaults (tr : Indexed) (c : Config) (s : State) : List Config :=
   match c.head tr tr.nodes with
   | some o =>
     let idle := match o.obs with
@@ -659,7 +682,7 @@ def Config.idleFaults (tr : Trace) (c : Config) (s : State) : List Config :=
 bounds allow.
 
 upstream: none (the monitor of trace validation) -/
-def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId) :
+def Config.client (b : Bounds) (tr : Indexed) (c : Config) (s : State) (n : NodeId) :
     Option Kind := do
   let o ← c.head tr n
   let .client _ a h v w op _ := o.obs | none
@@ -676,7 +699,7 @@ def Config.client (b : Bounds) (tr : Trace) (c : Config) (s : State) (n : NodeId
 bounds allow, in the order of `clientKinds`.
 
 upstream: none (the monitor of trace validation) -/
-def Config.clients (b : Bounds) (tr : Trace) (c : Config) (s : State) : List Kind :=
+def Config.clients (b : Bounds) (tr : Indexed) (c : Config) (s : State) : List Kind :=
   let clients := (List.range tr.nodes).filterMap (c.client b tr s)
   clients.filter (· matches .update ..) ++
     clients.filter (· matches .updateBoth ..) ++ clients.filter (· matches .updateDelay ..)
@@ -687,7 +710,7 @@ end of a write delay, which starts an election, only when the next observation f
 (`Obs.floats`), as all that it logs does, so that any of it may come first.
 
 upstream: none (the monitor of trace validation) -/
-def Config.worth (tr : Trace) (c : Config) : Kind → Bool
+def Config.worth (tr : Indexed) (c : Config) : Kind → Bool
   | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
   | .giveUp n _ => (c.head tr n).any fun o => (o.obs matches .gaveUp _)
   | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
@@ -719,8 +742,8 @@ def nthDelivery : Nat → List Timed → Option (Obs (Option String))
 (`nthDelivery`).
 
 upstream: none (the monitor of trace validation) -/
-def Config.delivery (tr : Trace) (c : Config) (j k : Nat) : Option (Obs (Option String)) :=
-  nthDelivery k ((tr.seqs.getD j []).drop (c.pos.getD j 0))
+def Config.delivery (tr : Indexed) (c : Config) (j k : Nat) : Option (Obs (Option String)) :=
+  nthDelivery k (c.rest tr j)
 
 /-- How much the search should prefer the transition `e` from `s` to `t` (`Validator.rank`):
 corosync ordering a message (`order`) that, for every node whose inbox it reaches, is the
@@ -734,7 +757,7 @@ delivery. This is a guess, as a message may also be lost at a change of membersh
 the node takes it: the rank only orders the search.
 
 upstream: none (the monitor of trace validation) -/
-def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
+def Config.rank (tr : Indexed) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
   match e.action with
   | .order _ =>
     let fits := (List.range tr.nodes).all fun j =>
@@ -750,7 +773,7 @@ def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : 
 /-- The cluster within bounds `b` (`next`), monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
-def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config where
+def validatorWith (b : Bounds) (tr : Indexed) : Validator State Kind Event Config where
   kinds := kinds b
   enabled := enabled b
   gen s k := (gen b s k).map fun (e, t) => (e, t.keepStable)
@@ -768,7 +791,7 @@ read the whole trace), monitored.
 
 upstream: none (the monitor of trace validation) -/
 def validator (tr : Trace) : Validator State Kind Event Config :=
-  validatorWith tr.bounds tr
+  validatorWith tr.bounds tr.index
 
 /-- Where a validation starts: every node down, nothing consumed, and the protocol
 version's string known.

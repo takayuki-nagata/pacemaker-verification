@@ -333,16 +333,40 @@ structure Config where
   digests : List (Nat × Cib) := []
   deriving BEq, Hashable, Repr
 
+/-- A trace with what the monitor looks up at every step: what is left of each sequence from each
+position on, and the requests by number. `Trace.index` makes it, once for a search.
+
+upstream: none (the monitor of trace validation) -/
+structure Indexed extends Trace where
+  rests : Array (Array (List Timed))
+  byNumber : Array Request
+
+/-- The trace with its index.
+
+upstream: none (the monitor of trace validation) -/
+def Trace.index (tr : Trace) : Indexed :=
+  { tr with rests := allSuffixes tr.seqs, byNumber := tr.requests.toArray }
+
+-- A trace used as an indexed one is indexed at each such place: what looks up often takes an
+-- `Indexed` or binds one.
+instance : Coe Trace Indexed := ⟨Trace.index⟩
+
+/-- What the monitor has not consumed yet of sequence `j`.
+
+upstream: none (the monitor of trace validation) -/
+def Config.rest (tr : Indexed) (c : Config) (j : Nat) : List Timed :=
+  Validate.rest tr.rests j (c.pos.getD j 0)
+
 /-- Whether an observation of the model is the trace's: equal, with the trace's request
 number standing for the request the trace lists under that number. Requests with the same
 content from the same node are interchangeable when they are applied (they have the same
 effect); which entry a node sent is still fixed (`usedRequest`).
 
 upstream: none (the monitor of trace validation) -/
-def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
+def Indexed.unify (tr : Indexed) : Obs Request → Obs Nat → Bool
   | .forwarded i, .forwarded j => i == j
-  | .applied s r v, .applied s' i v' => s == s' && v == v' && tr.requests[i]? == some r
-  | .failed s r v, .failed s' i v' => s == s' && v == v' && tr.requests[i]? == some r
+  | .applied s r v, .applied s' i v' => s == s' && v == v' && tr.byNumber[i]? == some r
+  | .failed s r v, .failed s' i v' => s == s' && v == v' && tr.byNumber[i]? == some r
   | .replaced s o n, .replaced s' o' n' => s == s' && o == o' && n == n'
   | .notApplied s n o, .notApplied s' n' o' => s == s' && n == n' && o == o'
   | .setDc d, .setDc d' => d == d'
@@ -363,14 +387,14 @@ def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
 /-- The next observation of sequence `j`.
 
 upstream: none (the monitor of trace validation) -/
-def Config.head (tr : Trace) (c : Config) (j : Nat) : Option Timed :=
-  (tr.seqs.getD j [])[c.pos.getD j 0]?
+def Config.head (tr : Indexed) (c : Config) (j : Nat) : Option Timed :=
+  (c.rest tr j).head?
 
 /-- Whether a step that began at `t` may be consumed now: no sequence still has an
 observation that happened (`Timed.span`) more than a millisecond before.
 
 upstream: none (the monitor of trace validation) -/
-def Config.inOrder (tr : Trace) (c : Config) (t : Nat) : Bool :=
+def Config.inOrder (tr : Indexed) (c : Config) (t : Nat) : Bool :=
   (List.range tr.seqs.length).all fun j => match c.head tr j with
     | some o => t ≤ o.t + o.span + 1
     | none => true
@@ -386,7 +410,7 @@ def Timed.contentFits (o : Timed) (j : NodeId) (s t : State) : Bool :=
 from `x` (`sameDigest`).
 
 upstream: none (the monitor of trace validation) -/
-def Config.learn (tr : Trace) (c : Config) (d : Nat) (x : Cib) : Option Config :=
+def Config.learn (tr : Indexed) (c : Config) (d : Nat) (x : Cib) : Option Config :=
   match c.digests.find? (·.1 == d) with
   | some (_, y) => if sameDigest tr.undigested x y then some c else none
   | none => some { c with
@@ -398,12 +422,12 @@ CIBs after it (`Config.learn`); then check the time
 of the first on each, when the step began.
 
 upstream: none (the monitor of trace validation) -/
-def Config.consume (tr : Trace) (c : Config) (s t : State) (items : List (Nat × Obs Request)) :
+def Config.consume (tr : Indexed) (c : Config) (s t : State) (items : List (Nat × Obs Request)) :
     Option Config := do
   let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
     fun (c, ts) j => do
       let mine := (items.filter (·.1 == j)).map (·.2)
-      let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
+      let window := (c.rest tr j).take mine.length
       if window.length != mine.length then none
       if !(mine.zip window).all fun (m, o) => tr.unify m o.obs && o.contentFits j s t then none
       let c ← (window.filterMap (·.digest)).foldlM (fun c d => c.learn tr d (t.node j).cib) c
@@ -449,8 +473,8 @@ def worth (heads : List (Option Timed)) (driver : Nat) (s : State) : Kind → Bo
 /-- The next observation of every sequence.
 
 upstream: none (the monitor of trace validation) -/
-def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
-  (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
+def Config.heads (tr : Indexed) (c : Config) : List (Option Timed) :=
+  (List.range tr.seqs.length).map (c.head tr)
 
 /-- The kinds of the daemons' requests that `worth` lets pass: for each node, at most the one that its
 next observation shows, if it is enabled.
@@ -507,8 +531,8 @@ def shown (inbox : List Delivery) : Nat :=
 after the first `k`: at most `horizon` observations of the sequence are read.
 
 upstream: none (the monitor of trace validation) -/
-def Config.ahead (tr : Trace) (c : Config) (j k : Nat) (horizon : Nat := 200) : List (Obs Nat) :=
-  (((tr.seqs.getD j []).drop (c.pos.getD j 0)).take horizon).filterMap (fun o =>
+def Config.ahead (tr : Indexed) (c : Config) (j k : Nat) (horizon : Nat := 200) : List (Obs Nat) :=
+  ((c.rest tr j).take horizon).filterMap (fun o =>
     if o.obs.processed.isSome then some o.obs else none) |>.drop k
 
 /-- Whether a copy that node `n` would take of its CIB at version `v`, once its CIB manager has
@@ -516,7 +540,7 @@ processed `k` more messages that show, is the next copy from `n` that the trace 
 processing after those.
 
 upstream: none (the monitor of trace validation) -/
-def Config.copyFits (tr : Trace) (c : Config) (n k : Nat) (v : Version) : Bool :=
+def Config.copyFits (tr : Indexed) (c : Config) (n k : Nat) (v : Version) : Bool :=
   match (c.ahead tr n k).findSome? (Obs.copyFrom n) with
   | some v' => v == v'
   | none => false
@@ -536,7 +560,7 @@ after the next copy of its own CIB, which is not on its way yet. A node's messag
 order, so the copy goes first.
 
 upstream: none (the monitor of trace validation) -/
-def Config.beforeCopy (tr : Trace) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
+def Config.beforeCopy (tr : Indexed) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
   let mine (o : Obs Nat) : Bool := o.request == some (n, i)
   let ahead := c.ahead tr n 0
   let before := ahead.takeWhile fun o => (o.copyFrom n).isNone
@@ -564,7 +588,7 @@ after its next answer to a request for digests of its own, which is not on its w
 `Config.beforeCopy`).
 
 upstream: none (the monitor of trace validation) -/
-def Config.beforePing (tr : Trace) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
+def Config.beforePing (tr : Indexed) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
   let ahead := c.ahead tr n 0
   let before := ahead.takeWhile fun o => !o.answersPing n
   !before.any (·.request == some (n, i)) &&
@@ -578,10 +602,10 @@ shows no further message, or shows another one only after some node answered, as
 or crashed before it could answer, does not count against it.
 
 upstream: none (the monitor of trace validation) -/
-def Config.pingDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+def Config.pingDue (tr : Indexed) (c : Config) (s : State) (n : NodeId) : Bool :=
   let node := s.node n
   let nexts := (s.partOf n).filterMap fun j =>
-    ((((tr.seqs.getD j []).drop (c.pos.getD j 0)).take 200).filter (·.obs.processed.isSome))[
+    (((c.rest tr j).take 200).filter (·.obs.processed.isSome))[
       shown (s.node j).inbox]?
   shown node.inbox = 0 && node.outbox.isEmpty &&
     match (nexts.filter (·.obs.answersPing n)).map (·.t) |>.min? with
@@ -595,7 +619,7 @@ the copy follows them, and goes before the requests it makes later); and no othe
 nodes from it is on its way.
 
 upstream: none (the monitor of trace validation) -/
-def Config.copyDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+def Config.copyDue (tr : Indexed) (c : Config) (s : State) (n : NodeId) : Bool :=
   let node := s.node n
   let before := (c.ahead tr n 0).takeWhile fun o => (o.copyFrom n).isNone
   !node.copySent n && c.copyFits tr n 0 node.cib.version && before.all fun o => o.request.all
@@ -607,7 +631,7 @@ every request of its own that the trace shows `host` processing until its CIB ha
 its next copy, as the request to sync goes after them.
 
 upstream: none (the monitor of trace validation) -/
-def Config.syncDue (tr : Trace) (c : Config) (s : State) (d host : NodeId) : Bool :=
+def Config.syncDue (tr : Indexed) (c : Config) (s : State) (d host : NodeId) : Bool :=
   if host == d then c.copyDue tr s d else
     let ahead := c.ahead tr host 0
     match ahead.findSome? (Obs.copyFrom host) with
@@ -631,9 +655,9 @@ differs before it processes a further one, which might keep it from comparing th
 (`Node.pingModified`), and no answer of that node is in its inbox.
 
 upstream: none (the monitor of trace validation) -/
-def Config.awaitsAnswer (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+def Config.awaitsAnswer (tr : Indexed) (c : Config) (s : State) (n : NodeId) : Bool :=
   let inbox := (s.node n).inbox
-  let coming := (((tr.seqs.getD n []).drop (c.pos.getD n 0)).take 200).map (·.obs)
+  let coming := ((c.rest tr n).take 200).map (·.obs)
   (afterProcessed (shown inbox) coming).any fun
     | .differs src .. => !inbox.any fun
       | .msg src' (.pong ..) _ => src' == src
@@ -650,14 +674,14 @@ copy. Nor does a message that every node shows fit before an answer with a diges
 to compare first (`Config.awaitsAnswer`).
 
 upstream: none (the monitor of trace validation) -/
-def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
+def Config.orderFits (tr : Indexed) (c : Config) (s t : State) : Bool :=
   (List.range tr.nodes).all fun j =>
     let inbox := (s.node j).inbox
     if (t.node j).inbox.length ≤ inbox.length then true
     else if shown (t.node j).inbox > shown inbox && c.awaitsAnswer tr s j then false
     else match (t.node j).inbox.getLast? with
       | some (.msg src (.request r) _) => match c.ahead tr j (shown inbox) with
-        | o :: _ => o.request.any fun (src', i) => src == src' && tr.requests[i]? == some r
+        | o :: _ => o.request.any fun (src', i) => src == src' && tr.byNumber[i]? == some r
         | [] => true
       | some (.msg src (.replace x) _) => match c.ahead tr j (shown inbox) with
         | o :: _ => o.copyFrom src == some x.version
@@ -677,8 +701,8 @@ def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
 over again.
 
 upstream: none (the monitor of trace validation) -/
-def Config.offersComing (tr : Trace) (c : Config) (d : NodeId) : List NodeId :=
-  ((tr.seqs.getD d []).drop (c.pos.getD d 0)).takeWhile (fun o => match o.obs with
+def Config.offersComing (tr : Indexed) (c : Config) (d : NodeId) : List NodeId :=
+  (c.rest tr d).takeWhile (fun o => match o.obs with
       | .finalized .. | .setDc _ => false
       | _ => true) |>.filterMap fun o => match o.obs with
     | .offered _ m => some m
@@ -688,7 +712,7 @@ def Config.offersComing (tr : Trace) (c : Config) (d : NodeId) : List NodeId :=
 `reoffer`, does not fit the offers that the trace shows it accepting next.
 
 upstream: none (the monitor of trace validation) -/
-def Config.offerMisfit (tr : Trace) (c : Config) (s : State) (part : List NodeId)
+def Config.offerMisfit (tr : Indexed) (c : Config) (s : State) (part : List NodeId)
     (reoffer : Bool) : Bool :=
   match s.dcOf part with
   | some d =>
@@ -701,9 +725,9 @@ its controller should start later just when the DC of the part, or the node of i
 shows taking over next when it has none, finalizes next without having accepted an offer of `n`.
 
 upstream: none (the monitor of trace validation) -/
-def Config.bootOfferMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part : List NodeId)
+def Config.bootOfferMisfit (tr : Indexed) (c : Config) (s : State) (n : NodeId) (part : List NodeId)
     (offers : Option Bool) : Bool :=
-  let coming (d : NodeId) := (tr.seqs.getD d []).drop (c.pos.getD d 0)
+  let coming (d : NodeId) := c.rest tr d
   -- Whether a join whose observations these are is finalized without an offer of `n`.
   let skips (os : List Timed) : Bool := (os.find? fun o => match o.obs with
       | .finalized .. | .setDc _ => true
@@ -731,7 +755,7 @@ or takes over again, and the join does not wait for an offer of `n`. An offer to
 makes the DC offer anew too, so the DC itself is offered to alone only when no other node is.
 
 upstream: none (the monitor of trace validation) -/
-def Config.reofferDue (tr : Trace) (c : Config) (s : State) (d n : NodeId) : Bool :=
+def Config.reofferDue (tr : Indexed) (c : Config) (s : State) (d n : NodeId) : Bool :=
   let coming := c.offersComing tr d
   let waits (m : NodeId) := (s.node d).join.any fun j =>
     !j.finalized && j.members.contains m && !j.offered.any (·.1 == m)
@@ -751,7 +775,7 @@ guess sends the search far down a path that the trace refutes only there. These 
 message may be lost at a change of membership: only the order of the search changes.
 
 upstream: none (the monitor of trace validation) -/
-def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
+def Config.rank (tr : Indexed) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
   let sync (d host : NodeId) : Nat := if c.syncDue tr s d host then 5 else 0
   match e.action with
   | .finalize d =>
@@ -771,11 +795,11 @@ fault of the driver that is not a split, the trace shows a node of one side proc
 other sent and that is not in its inbox yet, so corosync ordered it before the split.
 
 upstream: none (the monitor of trace validation) -/
-def Config.splitEarly (tr : Trace) (c : Config) (s : State) (part g : List NodeId) : Bool :=
-  let driver := (tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)
+def Config.splitEarly (tr : Indexed) (c : Config) (s : State) (part g : List NodeId) : Bool :=
+  let driver := c.rest tr tr.nodes
   let until_ := (driver.find? fun o => !(o.obs matches .partition _)).map (·.t)
   part.any fun m =>
-    let coming := (((tr.seqs.getD m []).drop (c.pos.getD m 0)).takeWhile fun o =>
+    let coming := ((c.rest tr m).takeWhile fun o =>
       until_.all (o.t < ·)).filterMap (·.obs.processed)
     (coming.drop (shown (s.node m).inbox)).any fun (src, _) =>
       part.contains src && g.contains src != g.contains m
@@ -798,13 +822,13 @@ comes too early, as a node of the part shows that it processes another message, 
 yet, before that one, so corosync ordered it before `n` was there.
 
 upstream: none (the monitor of trace validation) -/
-def Config.bootMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part : List NodeId) :
+def Config.bootMisfit (tr : Indexed) (c : Config) (s : State) (n : NodeId) (part : List NodeId) :
     Bool :=
-  let coming := ((tr.seqs.getD n []).drop (c.pos.getD n 0)).take 200
+  let coming := (c.rest tr n).take 200
   match coming.find? (·.obs.processed.isSome) with
   | none => false
   | some { t, obs := first, .. } =>
-    let merges (m : NodeId) := (((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0 + 1)).head?).any
+    let merges (m : NodeId) := ((c.rest tr tr.nodes)[1]?).any
       fun o => o.t ≤ t && match o.obs with
         | .merge p => p.contains n && p.contains m
         | _ => false
@@ -822,7 +846,7 @@ processes, after those in its inbox, is one that a node of the other does not sh
 ordered it before the merge.
 
 upstream: none (the monitor of trace validation) -/
-def Config.mergeEarly (tr : Trace) (c : Config) (s : State) (a b : List NodeId) : Bool :=
+def Config.mergeEarly (tr : Indexed) (c : Config) (s : State) (a b : List NodeId) : Bool :=
   let early (p q : List NodeId) := p.any fun m =>
     match (c.ahead tr m (shown (s.node m).inbox)).find? (·.request.isSome) with
     | some o => q.any fun n => !(c.ahead tr n 0).any fun o' => o'.request == o.request
@@ -834,9 +858,9 @@ the part accepts an offer or finalizes) before one of them takes over as DC, or 
 taking over.
 
 upstream: none (the monitor of trace validation) -/
-def Config.electMisfit (tr : Trace) (c : Config) (part : List NodeId) : Bool :=
+def Config.electMisfit (tr : Indexed) (c : Config) (part : List NodeId) : Bool :=
   let next (p : Obs Nat → Bool) : Option Nat := (part.filterMap fun n =>
-    (((tr.seqs.getD n []).drop (c.pos.getD n 0)).find? fun o => p o.obs).map (·.t)).min?
+    ((c.rest tr n).find? fun o => p o.obs).map (·.t)).min?
   match next (· matches .setDc _) with
   | none => true
   | some t => (next (· matches .offered .. | .finalized ..)).any (· < t)
@@ -845,11 +869,11 @@ def Config.electMisfit (tr : Trace) (c : Config) (part : List NodeId) : Bool :=
 last observation consumed of `n` and before the driver next crashes it.
 
 upstream: none (the monitor of trace validation) -/
-def Config.rewriteDue (tr : Trace) (c : Config) (n : NodeId) : Bool :=
+def Config.rewriteDue (tr : Indexed) (c : Config) (n : NodeId) : Bool :=
   let since := match c.pos.getD n 0 with
     | 0 => 0
-    | p + 1 => ((tr.seqs.getD n [])[p]?.map (·.t)).getD 0
-  let crash := (((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)).find? (·.obs == .crash n)).map (·.t)
+    | p + 1 => ((Validate.rest tr.rests n p).head?.map (·.t)).getD 0
+  let crash := ((c.rest tr tr.nodes).find? (·.obs == .crash n)).map (·.t)
   (tr.rewrites.getD n []).any fun w => since ≤ w && crash.all (w ≤ ·)
 
 /-- The turn of a transition in the search (`Validator.turn`). Before those that consume more (turn
@@ -877,7 +901,7 @@ would precede the copy in the total order, or before its request for digests tha
 (`Config.beforePing`). The trace refutes a wrong guess only later.
 
 upstream: none (the monitor of trace validation) -/
-def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
+def Config.turn (tr : Indexed) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
   match e.action with
   | .syncLate d => if (s.node d).lateSyncs.head?.any (c.syncDue tr s d) then 2 else 1
   | .reoffer d n => if c.reofferDue tr s d n then 2 else 0
@@ -943,7 +967,7 @@ def Trace.copiesCame (tr : Trace) (s : State) : Bool :=
 /-- The cluster within bounds `b`, monitored against a trace.
 
 upstream: none (the monitor of trace validation) -/
-def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config where
+def validatorWith (b : Bounds) (tr : Indexed) : Validator State Kind Event Config where
   kinds := kinds b
   enabled := enabled b
   gen := gen
@@ -961,7 +985,7 @@ def validatorWith (b : Bounds) (tr : Trace) : Validator State Kind Event Config 
 
 upstream: none (the monitor of trace validation) -/
 def validator (tr : Trace) : Validator State Kind Event Config :=
-  validatorWith tr.bounds tr
+  validatorWith tr.bounds tr.index
 
 /-- Where a validation starts: every node down, nothing consumed.
 

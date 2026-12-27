@@ -681,7 +681,7 @@ def two : Cib := { one with content := [(c0, 1), (s0, 2)] }
 #guard ((base.start.2.learn base 6 one).bind (·.learn base 5 two)) ==
   ((base.start.2.learn base 5 two).bind (·.learn base 6 one))
 #guard ((base.start.2.learn base 5 one).bind
-  (·.learn { base with undigested := [s0] } 5 two)).isSome
+  (·.learn ({ base with undigested := [s0] } : Trace) 5 two)).isSome
 
 -- The primary's CIB must not change between its request for digests and the answers, so the search
 -- orders an answer that the trace shows it comparing before the next request, though the second node

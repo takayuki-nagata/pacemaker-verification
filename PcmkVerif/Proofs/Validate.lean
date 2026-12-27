@@ -19,6 +19,20 @@ namespace PcmkVerif.Proofs.Validate
 
 open PcmkVerif.Model.Validate
 
+/-- What is left of a sequence at a position is the sequence without what comes before it. -/
+theorem suffixes_eq_drop {O : Type} : ∀ (l : List O) (p : Nat), (suffixes l)[p]?.getD [] = l.drop p
+  | [], 0 => rfl
+  | [], _ + 1 => by simp [suffixes]
+  | _ :: _, 0 => rfl
+  | _ :: os, p + 1 => by simpa [suffixes] using suffixes_eq_drop os p
+
+/-- What the monitors look up of a trace is what is left of its sequences. -/
+theorem rest_eq_drop {O : Type} (seqs : List (List O)) (j p : Nat) :
+    rest (allSuffixes seqs) j p = (seqs.getD j []).drop p := by
+  cases h : seqs[j]? with
+  | none => simp [rest, allSuffixes, h]
+  | some l => simp [rest, allSuffixes, h, suffixes_eq_drop]
+
 /-- The system has a run from state `s` with configuration `c` that the monitor accepts:
 each move is a transition of the system that the monitor allows, or a skip it offers, and
 the monitor is done at the end. -/
