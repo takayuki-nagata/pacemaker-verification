@@ -1183,9 +1183,21 @@ class InventoryTest(unittest.TestCase):
             (b"struct { int a; } v;\n", {"v": [(1, 1)]}),
             # a macro that the parser does not know
             (b"G_GNUC_INTERNAL\nfoo_t *f(void);\nint x;\n", {"x": [(3, 3)]}),
+            # syntax errors: in a declaration, and in a function whose bounds are lost
+            (b"int a b;\nint c;\n", {"c": [(2, 2)]}),
+            (b"f(void) {\n int c;\n#ifdef A\n if (x) {\n#endif\n c = 1;\n", {}),
+            # a block outside of functions (no error to the parser)
+            (b"{\n int c;\n}\nint d;\n", {"d": [(4, 4)]}),
         ):
             with self.subTest(source=source):
                 self.assertEqual(refs.c_definitions(source), expected)
+
+    def test_an_upstream_file_that_is_not_utf_8(self) -> None:
+        root = self.fx.write()
+        (root / refs.UPSTREAM / "lib/x.c").write_bytes(b"int a; /* \xff */\n")
+        r = refs.Refs(root, lambda: LEAN_NAMES)
+        e = {"path": "lib/x.c", "function": "a", "lines": [1, 1], "excerpt": "int a;"}
+        self.assertIsNone(r.upstream_lines_error(e))
 
     @unittest.skipUnless((ROOT / refs.UPSTREAM / "daemons").is_dir(), "the submodule is not checked out")
     def test_upstream_tables(self) -> None:
