@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What the records point at: Lean declarations, functions of the pinned upstream source,
+"""What the records point at: Lean declarations, definitions in the pinned upstream source,
 corpus lines, files and commits of the repository.
 
 The Lean declarations are those CheckEnv.lean lists from the compiled library. The C
-functions come from tree-sitter's syntax tree of the upstream file: a function counts as
-defined where the tree has a `function_definition` of that name, over its lines.
+definitions come from tree-sitter's syntax tree of the upstream file (`c_definitions`):
+functions, and outside of them variables, types and macros, each over its lines.
 """
 
 from __future__ import annotations
@@ -45,13 +45,21 @@ def _parser() -> Parser:
     return Parser(Language(tree_sitter_c.language()))
 
 
-def _declared_name(node: Node) -> str | None:
-    """The name a function definition defines: the identifier at the end of its chain of
-    declarators (pointer, function, parenthesized: `void (*f(int))(int)` defines f)."""
-    d = node.child_by_field_name("declarator")
-    while d is not None and d.type != "identifier":
+def _declared(d: Node | None) -> tuple[str | None, bool]:
+    """The name that a declarator declares, the identifier at the end of its chain of
+    declarators (pointer, function, parenthesized: `void (*f(int))(int)` declares f), and
+    whether it is a function's (not that of a pointer to one, as in `int (*p)(void)`)."""
+    function = False
+    while d is not None and d.type not in ("identifier", "type_identifier"):
+        if d.type != "parenthesized_declarator":
+            function = d.type == "function_declarator"
         d = d.child_by_field_name("declarator") or (d.named_children[0] if d.named_children else None)
-    return d.text.decode() if d is not None and d.text else None
+    return (d.text.decode() if d is not None and d.text else None), function
+
+
+def _declared_name(node: Node) -> str | None:
+    """The name a function definition defines."""
+    return _declared(node.child_by_field_name("declarator"))[0]
 
 
 def c_functions(source: bytes) -> dict[str, list[tuple[int, int]]]:
@@ -66,6 +74,47 @@ def c_functions(source: bytes) -> dict[str, list[tuple[int, int]]]:
                 out.setdefault(name, []).append((node.start_point[0] + 1, node.end_point[0] + 1))
         else:
             stack.extend(reversed(node.children))  # in source order
+    return out
+
+
+def _defined_names(node: Node) -> list[str | None]:
+    """The names that a node outside of functions defines, other than a function: a variable (also
+    without a value, but not if it is `extern`), a typedef, a macro, or the tag of a struct, union
+    or enum with its body. A prototype defines none."""
+    if node.type in ("preproc_def", "preproc_function_def"):
+        name = node.child_by_field_name("name")
+        return [name.text.decode() if name is not None and name.text else None]
+    if node.type in ("struct_specifier", "union_specifier", "enum_specifier"):
+        name = node.child_by_field_name("name")
+        has_body = node.child_by_field_name("body") is not None
+        return [name.text.decode()] if has_body and name is not None and name.text else []
+    declarators = node.children_by_field_name("declarator")
+    if node.type == "type_definition":
+        return [_declared(d)[0] for d in declarators]
+    if node.type == "declaration":
+        # after an unknown macro, the parser may take a type or a parameter for a variable
+        if any(c.is_missing or c.type == "ERROR" for c in node.children):
+            return []
+        extern = any(c.type == "storage_class_specifier" and c.text == b"extern" for c in node.children)
+        return [name for name, function in map(_declared, declarators) if not function and not extern]
+    return []
+
+
+def c_definitions(source: bytes) -> dict[str, list[tuple[int, int]]]:
+    """Name -> the line ranges (from 1, inclusive) of its definitions: the functions, and what
+    `_defined_names` names outside of them. Under a syntax error, where the parser may have lost
+    the bounds of a function, no variable counts."""
+    out = c_functions(source)
+    stack = [(_parser().parse(source).root_node, False)]
+    while stack:
+        node, lost = stack.pop()
+        for name in [] if lost and node.type == "declaration" else _defined_names(node):
+            if name:
+                # a macro's node ends at the start of the next line
+                last = node.end_point[0] + (1 if node.end_point[1] else 0)
+                out.setdefault(name, []).append((node.start_point[0] + 1, last))
+        if node.type not in ("function_definition", "compound_statement"):
+            stack.extend((c, lost or node.type == "ERROR") for c in reversed(node.children))
     return out
 
 
@@ -101,11 +150,11 @@ class Refs:
                 self._files[rel] = None
             else:
                 data = path.read_bytes()
-                self._files[rel] = (data.decode("utf-8", "replace").splitlines(), c_functions(data))
+                self._files[rel] = (data.decode("utf-8", "replace").splitlines(), c_definitions(data))
         return self._files[rel]
 
     def upstream_ref_error(self, ref: dict[str, Any]) -> str | None:
-        """{"path", "function"}: the function is defined in that file of upstream/pacemaker."""
+        """{"path", "function"}: that file of upstream/pacemaker defines the name (`c_definitions`)."""
         src = self._upstream(ref["path"])
         if src is None:
             return f"upstream file {ref['path']} not found in {UPSTREAM}"
@@ -114,18 +163,18 @@ class Refs:
         return None
 
     def upstream_lines_error(self, e: dict[str, Any]) -> str | None:
-        """{"path", "function", "lines": [first, last], "excerpt"}: lines of the function's
+        """{"path", "function", "lines": [first, last], "excerpt"}: lines of the
         definition that contain the excerpt."""
         error = self.upstream_ref_error(e)
         if error:
             return error
         src = self._upstream(e["path"])
         assert src is not None  # upstream_ref_error found it
-        lines, functions = src
+        lines, definitions = src
         first, last = e["lines"]
         if not first <= last <= len(lines):
             return f"lines {e['lines']} are not lines of the file (it has {len(lines)})"
-        if not any(start <= last and first <= end for start, end in functions[e["function"]]):
+        if not any(start <= last and first <= end for start, end in definitions[e["function"]]):
             return f"lines {e['lines']} are outside the definition of {e['function']}"
         if not any(e["excerpt"].strip() in line for line in lines[first - 1:last]):
             return f"the excerpt is not in lines {e['lines']}"

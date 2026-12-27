@@ -1164,6 +1164,44 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(refs.c_functions(source), {"name": [(1, 4)], "twice": [(6, 7), (9, 9)]})
         self.assertEqual(refs.c_functions(b"void (*handler(int sig))(int)\n{\n}\n"), {"handler": [(1, 3)]})
 
+    def test_c_definitions(self) -> None:
+        for source, expected in (
+            (b"int\nf(void)\n{\n    static int local = 1;\n    struct s { int a; } v;\n}\n", {"f": [(1, 6)]}),
+            (b"static const int table[2][2] = {\n    { 1, 2 },\n};\n", {"table": [(1, 3)]}),
+            (b"static char *a = NULL, *b;\n", {"a": [(1, 1)], "b": [(1, 1)]}),
+            (b"int (*callback)(void);\n", {"callback": [(1, 1)]}),
+            (b"\n#define LIMIT 5\n#define ADD(a, b) \\\n    ((a) + (b))\nint x;\n",
+             {"LIMIT": [(2, 2)], "ADD": [(3, 4)], "x": [(5, 5)]}),
+            (b"typedef struct vote_s {\n    int id;\n} vote_t;\n", {"vote_t": [(1, 3)], "vote_s": [(1, 3)]}),
+            (b"typedef void (*cb_t)(int);\n", {"cb_t": [(1, 1)]}),
+            (b"enum state {\n    S_IDLE\n};\nunion u { int a; };\n", {"state": [(1, 3)], "u": [(4, 4)]}),
+            (b"#ifdef X\nint n = 1;\n#else\nint n = 2;\n#endif\n", {"n": [(2, 2), (4, 4)]}),
+            # declared only
+            (b"int f(void);\nchar *g(int);\nvoid (*h(int))(int);\nint (k)(void);\n", {}),
+            (b"extern int x;\nstruct s;\nenum state now(struct s *p);\n", {}),
+            (b"enum state now;\n", {"now": [(1, 1)]}),
+            (b"struct { int a; } v;\n", {"v": [(1, 1)]}),
+            # a macro that the parser does not know
+            (b"G_GNUC_INTERNAL\nfoo_t *f(void);\nint x;\n", {"x": [(3, 3)]}),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(refs.c_definitions(source), expected)
+
+    @unittest.skipUnless((ROOT / refs.UPSTREAM / "daemons").is_dir(), "the submodule is not checked out")
+    def test_upstream_tables(self) -> None:
+        r = refs.Refs(ROOT, lambda: LEAN_NAMES)
+        matrix = "daemons/controld/controld_matrix.c"
+        for path, name in ((matrix, "fsa_next_states"), (matrix, "fsa_actions"),
+                           ("daemons/controld/controld_fsa.h", "crmd_fsa_state"),
+                           ("daemons/controld/controld_fsa.h", "I_MESSAGE"),
+                           ("daemons/controld/controld_join_dc.c", "max_generation_from")):
+            with self.subTest(name=name):
+                self.assertIsNone(r.upstream_ref_error({"path": path, "function": name}))
+        for path, name in ((matrix, "crmd_fsa_state"), ("lib/services/pcmk-dbus.h", "DBusConnection"),
+                           ("lib/common/remote.c", "size_u")):  # a local, under a syntax error
+            with self.subTest(name=name):
+                self.assertIsNotNone(r.upstream_ref_error({"path": path, "function": name}))
+
     # every record is checked, whatever is wrong with the one before it
 
     def test_one_bad_record_does_not_hide_the_next(self) -> None:
