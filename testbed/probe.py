@@ -15,7 +15,8 @@ is the test bed's side of their exchange, through files in a directory both see
     <id>.expired   the helper: the stop lasted longer than max_stop seconds, and the helper
                    let the daemon go on by itself
     <id>.error     the helper: the request was refused or the probe failed (the reason)
-    <id>.cancel    the test bed: the stop is no longer wanted (the helper detaches)
+    <id>.cancel    the test bed: the stop is no longer wanted (the helper detaches, and
+                   lets go on what it stopped)
     helper.version the helper, when it starts: bpftrace=<its version line>
 
 The request names only values the helper checks against fixed rules (a daemon of DAEMONS,

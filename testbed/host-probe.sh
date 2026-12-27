@@ -9,15 +9,16 @@
 #                              host sees it, an absolute path) until DIR/quit exists
 #   host-probe.sh --check FILE check a request and print the bpftrace program it makes
 #
-# Only values that pass the fixed rules below go into a fixed program: a daemon and an object
-# of the lists, a C identifier, nodes nodeN, entry or return, and a stop of at most
+# Only values that pass the fixed rules below go into a fixed program: a daemon and an
+# object of the lists, a C identifier, nodes nodeN, entry or return, and a stop of at most
 # MAX_STOP_LIMIT seconds. The file to probe is found in the container's tree, which the
 # container controls: its path must have plain characters and no link below the process's
 # root. The program stops one process (SIGSTOP from the probe), prints it and ends; this
 # script then lets the process go on by itself when the test bed has not done so within
-# max_stop seconds, or when it ends. bpftrace runs with --unsafe for signal() alone (no
-# system()). The helper works inside DIR (its working directory, so that a later change of
-# the path does not move it) and replaces files there, never writing through a link.
+# max_stop seconds, when it cancels the request, or when this script ends. bpftrace runs
+# with --unsafe for signal() alone (no system()). The helper works inside DIR (its working
+# directory, so that a later change of the path does not move it) and replaces files there,
+# never writing through a link.
 # BPFTRACE replaces "sudo bpftrace" and PROBE_PREFIX the build's directory as seen through
 # the daemon's /proc/<pid>/root (both for the tests).
 set -uo pipefail
@@ -152,9 +153,17 @@ end() {
   wait "$1" 2>/dev/null
 }
 
+# go_on FILE: let every process go on that bpftrace's output FILE names as stopped.
+go_on() {
+  local pid
+  while read -r _ _ pid; do
+    kill -CONT "$pid" 2>/dev/null || true
+  done < <(grep '^STOP ' "$1")
+}
+
 # handle ID: serve one request.
 handle() {
-  local id=$1 prog out=$work/$1.out bpid t line node pid
+  local id=$1 prog out=$work/$1.out bpid t node pid
   local -a stops
   # Take at most 4 KiB of a regular file (no link, no directory, no FIFO), then remove it.
   if [ -f "$id.request" ] && [ ! -L "$id.request" ]; then
@@ -173,11 +182,13 @@ handle() {
   t=0
   until grep -qx ARMED "$out"; do
     if ! kill -0 "$bpid" 2>/dev/null; then
+      grep -qx ARMED "$out" && break # written after the look above
       put "$id" error "bpftrace ended: $(tail -n 3 "$out")\n"
       return 0
     fi
     if cancelled "$id" || [ "$t" -ge $((ARM_WAIT * 20)) ]; then
       end "$bpid"
+      go_on "$out" # it may have stopped one meanwhile
       put "$id" error "not attached (cancelled or timed out)\n"
       return 0
     fi
@@ -188,15 +199,18 @@ handle() {
   t=0
   until grep -q '^STOP ' "$out"; do
     if ! kill -0 "$bpid" 2>/dev/null; then
+      grep -q '^STOP ' "$out" && break # written after the look above
       put "$id" error "bpftrace ended without a stop: $(tail -n 3 "$out")\n"
       return 0
     fi
     if cancelled "$id"; then
       end "$bpid"
+      go_on "$out" # it may have stopped one meanwhile
       return 0
     fi
     if [ "$t" -ge $((STOP_WAIT * 20)) ]; then
       end "$bpid"
+      go_on "$out"
       put "$id" error "no stop within $STOP_WAIT s\n"
       return 0
     fi
@@ -207,10 +221,7 @@ handle() {
   wait "$bpid" 2>/dev/null
   mapfile -t stops < <(grep '^STOP ' "$out")
   if [ "${#stops[@]}" -ne 1 ]; then # two processes passed the probe at once
-    for line in "${stops[@]}"; do
-      read -r _ _ pid <<<"$line"
-      kill -CONT "$pid" 2>/dev/null || true
-    done
+    go_on "$out"
     put "$id" error "${#stops[@]} processes stopped at once; all went on\n"
     return 0
   fi
@@ -224,7 +235,7 @@ handle() {
   done
   t=0
   while [ "$(state "$pid")" = T ]; do
-    if [ -e quit ]; then
+    if cancelled "$id"; then
       break
     fi
     if [ "$t" -ge $((max_stop * 20)) ]; then
@@ -235,7 +246,7 @@ handle() {
     sleep "$POLL"
     t=$((t + 1))
   done
-  kill -CONT "$pid" 2>/dev/null # goes on in any case (quit, or a stop not yet taken)
+  kill -CONT "$pid" 2>/dev/null # goes on in any case (cancelled, quit, or a stop not yet taken)
   held=""
 }
 

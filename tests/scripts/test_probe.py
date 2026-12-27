@@ -8,6 +8,7 @@ Run with the other tests (see AGENTS.md, "Checks").
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from testbed import probe
 from testbed.lab import LabError
@@ -26,14 +28,38 @@ HELPER = ROOT / "testbed" / "host-probe.sh"
 FAKE = r"""#!/usr/bin/env bash
 if [ "$1" = --version ]; then echo "bpftrace v0.26.0"; exit 0; fi
 while [ $# -gt 0 ]; do [ "$1" = -e ] && printf '%s\n' "$2" >"$FAKE_PROG"; shift; done
-stopped() { sleep 600 & kill -STOP $!; echo "STOP $1 $!"; }
+stopped() { sleep 600 & kill -STOP $!; echo "STOP $1 $!"; echo $! >>"$tmp/pids"; }
+tmp=${FAKE_PROG%/*}
+# after the helper's first look for a stop (see LATE_GREP); a later request gets no stop
+late() { [ -e "$tmp/pids" ] && exec sleep 600; until [ -e "$tmp/looked" ]; do sleep 0.05; done; stopped node2; }
 case $FAKE_MODE in
   stop) echo ARMED; sleep 0.2; stopped node2 ;;
+  late-ends) echo ARMED; late ;;
+  late-stays) echo ARMED; late; exec sleep 600 ;;
   two) echo ARMED; sleep 0.2; stopped node2; stopped node3 ;;
   never) echo ARMED; exec sleep 600 ;;
   quiet) echo ARMED; sleep 0.2 ;;
   fail) echo "ERROR: no BTF" ; exit 1 ;;
 esac
+"""
+
+# A grep whose first look for a stop returns what it saw only when a process was stopped meanwhile and
+# the stand-in has ended (0.3 s are taken to be enough for that) or the request (in the working
+# directory) is cancelled; it waits about 20 s at most.
+LATE_GREP = r"""#!/usr/bin/env bash
+@GREP@ "$@"; r=$?
+tmp=${FAKE_PROG%/*}
+if [[ $* == *STOP* ]] && [ ! -e "$tmp/looked" ]; then
+  touch "$tmp/looked"
+  for _ in {1..400}; do
+    if [ -s "$tmp/pids" ]; then
+      [ "$FAKE_MODE" = late-ends ] && { sleep 0.3; break; }
+      compgen -G "*.cancel" >/dev/null && break
+    fi
+    sleep 0.05
+  done
+fi
+exit $r
 """
 
 REQUEST = {"id": "delay", "daemon": "pacemaker-based", "point": {"function": "cib_process_sync"},
@@ -264,6 +290,36 @@ class ServeTest(Base):
         probes.arm("x", REQUEST)
         with self.assertRaisesRegex(LabError, "without a stop"):
             probes.wait_stopped("x", 30)
+
+    def serve_with_a_late_look(self, mode: str) -> probe.Probes:
+        """A daemon is stopped after the helper looked for that and before it acts on what it saw."""
+        grep = shutil.which("grep")
+        assert grep is not None
+        late = self.tmp / "late"
+        late.mkdir()
+        (late / "grep").write_text(LATE_GREP.replace("@GREP@", grep), encoding="utf-8")
+        (late / "grep").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{late}:{os.environ['PATH']}"}):
+            return self.serve(mode, max_stop=30)
+
+    def test_a_stop_seen_after_bpftrace_ended(self) -> None:
+        probes = self.serve_with_a_late_look("late-ends")
+        probes.arm("x", REQUEST)
+        self.assertEqual(probes.wait_stopped("x", 30)[0], "node2")
+        pid = self.stopped_pid(probes, "x")
+        self.assertEqual(state(pid), "T")
+        probes.cancel("x")  # not wanted any more: the daemon goes on
+        self.done(probes, "x")
+        self.assertNotEqual(state(pid), "T")
+
+    def test_a_stop_that_comes_as_it_is_cancelled(self) -> None:
+        probes = self.serve_with_a_late_look("late-stays")
+        probes.arm("x", REQUEST)
+        probes.cancel("x")
+        self.done(probes, "x")
+        self.assertFalse(probes.path("x", "stopped").exists())
+        pid = int((self.tmp / "pids").read_text(encoding="utf-8").split()[0])  # that of the first request
+        self.assertNotEqual(state(pid), "T")
 
     def test_two_stops_at_once_are_an_error(self) -> None:
         probes = self.serve("two")

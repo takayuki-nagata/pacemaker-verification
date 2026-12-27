@@ -221,11 +221,12 @@ UTS namespace named `nodeN`.
 If the driver has not healed a stop within 10 s (`MAX_STOP` in `testbed/probe.py`, under
 pacemakerd's limit), the helper lets the daemon go on by itself, and the run ends with an
 error (checked at the heal, or at the end of the steps when `heal-all` ends the stop). The
-helper also lets a stopped daemon go on when it quits. A probe that does not attach within
-a minute, or a stop that does not happen within the wait's `timeout` (at most 600 s), is an
-error of the run too; the helper counts its 600 s from the attach, so the steps between the
-fault and its wait take from that time. A probe acts on every process that maps the file, the test bed's
-containers on the same host included: run one test bed at a time on a host with the helper.
+helper also lets a stopped daemon go on when it quits or the driver cancels the request. A
+probe that does not attach within a minute, or a stop that does not happen within the wait's
+`timeout` (at most 600 s), is an error of the run too; the helper counts its 600 s from the
+attach, so the steps between the fault and its wait take from that time. A probe acts on
+every process that maps the file, the test bed's containers on the same host included: run
+one test bed at a time on a host with the helper.
 
 `cib-merge-sync-stop` (target `cluster/cib-merge-sync-stop`) uses such a stop to reproduce
 `findings/F-0010.md`, with fencing disabled.
