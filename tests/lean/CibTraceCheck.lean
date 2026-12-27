@@ -52,6 +52,8 @@ def conv : Obs Request → Obs Nat
   | .wrote v => .wrote v
   | .demoted => .demoted
   | .syncFailed h => .syncFailed h
+  | .digested s v => .digested s v
+  | .differs s o v => .differs s o v
   | .partition g => .partition g
   | .merge p => .merge p
   | .crash n => .crash n
@@ -330,6 +332,11 @@ def afterOwn : State :=
   (((gen trOwn.start.1 (.boot 1 [] true)).head?).map (·.2)).getD trOwn.start.1
 #guard trOwn.seqs.all (!·.isEmpty) && trOwn.start.2.bootMisfit trOwn afterOwn 0 [] &&
   !trOwn.start.2.bootMisfit trOwn afterOwn 0 [1]
+-- It fits when the driver merges the two next, before the node processes that request.
+def mergesNext (t : Nat) (part : List NodeId) : Bool :=
+  let tr := alter trOwn 2 fun _ => [{ t := 0, obs := .boot 0 }, { t, obs := .merge part }]
+  trOwn.start.2.bootMisfit tr afterOwn 0 []
+#guard !mergesNext 0 [0, 1] && mergesNext 9999 [0, 1] && mergesNext 0 [1, 2] && mergesNext 0 [0, 2]
 
 -- A trace that goes on for more than `copyGrace` after the finalization without the copy is
 -- rejected, though the model could leave the copy untaken (`Trace.copiesCame`), and so is one
@@ -611,6 +618,121 @@ def lastOffered₁₁ : Nat :=
 -- `tr₁₁` shows the first DC accepting an offer of the second node after it took over.
 #guard [none, some true].map (first₁₃.2.bootOfferMisfit tr₁₁ first₁₃.1 1 [0]) == [true, false]
 
+/-! ## Digests -/
+
+-- After the script, the first node asks for digests, both answer, and it compares that of the second:
+-- the CIBs are the same in the model, but the order of their elements may differ (`copy`, the second
+-- transition of the delivery), and then it finds a difference and sends the second node a copy.
+def scriptDigest (copy : Bool) : List (Kind × Nat) :=
+  script.map (·, 0) ++ [(.ping 0, 0), (.order 0, 0), (.deliver 1, 0), (.order 1, 0), (.deliver 0, 0),
+    (.deliver 0, if copy then 1 else 0)] ++ if copy then
+      [(.order 0, 0), (.order 0, 0), (.deliver 1, 0), (.deliver 0, 0)] else []
+def bDigest : Bounds := { base.bounds with pings := 1, reorders := 1 }
+/-- The trace of the script, where the digest of node `n` has the number `digest n`. -/
+def trDigest (copy : Bool) (digest : Nat → Nat) : Trace :=
+  let tr := traceOf ((runAt bDigest (initialDown bDigest) (scriptDigest copy) 0).getD [])
+  { tr with pings := 1, seqs := tr.seqs.zipIdx.map fun (seq, n) => seq.map fun o =>
+      if o.obs matches .digested .. then { o with digest := some (digest n) } else o }
+#guard (runAt bDigest (initialDown bDigest) (scriptDigest true) 0).isSome
+#guard ((trDigest true id).seqs.getD 0 []).any (·.obs == .differs 1 ⟨0, 1, 0⟩ ⟨0, 1, 0⟩)
+#guard ((trDigest true id).seqs.getD 1 []).getLast?.map (·.obs) == some (.replaced 0 ⟨0, 1, 0⟩ ⟨0, 1, 0⟩)
+#guard (trDigest true id).bounds.reorders == 1 && (trDigest false id).bounds.reorders == 0
+#guard result (trDigest true id) == "accepted"
+#guard (match search (validator (trDigest true id)) (trDigest true id).start.1 (trDigest true id).start.2 100000 with
+  | .accepted w _ => PcmkVerif.Cli.CibTrace.reordered (trDigest true id) (trDigest true id).start.1 w == 1
+  | _ => false)
+-- Digests that differ need no comparison, as the primary may ignore an answer; equal ones fit too.
+#guard result (trDigest false id) == "accepted"
+#guard result (trDigest false fun _ => 0) == "accepted"
+-- The copy without the line of the primary that sends it, the line without a request for digests,
+-- from another node, and of versions that the nodes have not.
+#guard result (alter (trDigest true id) 0 (·.filter fun o => !(o.obs matches .differs ..))) == "rejected"
+#guard result { trDigest true id with pings := 0 } == "rejected"
+#guard result (alter (trDigest true id) 0 (·.map fun o =>
+  if o.obs matches .differs .. then { o with obs := .differs 0 ⟨0, 1, 0⟩ ⟨0, 1, 0⟩ } else o)) == "rejected"
+#guard result (alter (trDigest true id) 0 (·.map fun o =>
+  if o.obs matches .differs .. then { o with obs := .differs 1 ⟨0, 1, 0⟩ ⟨0, 1, 1⟩ } else o)) == "rejected"
+
+-- Two answers with one digest are of CIBs that are alike: a request of the second node between two
+-- rounds of digests changes the CIB, so the digest of the first round cannot be that of the second,
+-- unless what changed is left out of digests. (The version changes too, so the test compares CIBs
+-- of one version directly.)
+def scriptTwice : List (Kind × Nat) :=
+  (script.take 21).map (·, 0) ++ [(.ping 0, 0), (.order 0, 0), (.deliver 1, 0), (.deliver 0, 0),
+    (.daemon 0 1, 0), (.order 0, 0), (.order 0, 0), (.order 1, 0), (.deliver 1, 0),
+    (.ping 0, 0), (.order 0, 0), (.deliver 1, 0)]
+def trTwice (second : Nat) : Trace :=
+  let b := { bDigest with pings := 2 }
+  let tr := traceOf ((runAt b (initialDown b) scriptTwice 0).getD [])
+  let first := ((tr.seqs.getD 1 []).findIdx? (·.obs matches .digested ..)).getD 0
+  { tr with pings := 2, seqs := tr.seqs.modify 1 fun seq => seq.zipIdx.map fun (o, i) =>
+      if o.obs matches .digested .. then { o with digest := some (if i == first then 0 else second) } else o }
+#guard ((trTwice 1).seqs.getD 1 []).countP (·.obs matches .digested ..) == 2
+#guard result (trTwice 1) == "accepted"
+#guard result (trTwice 0) == "rejected"
+
+def one : Cib := { version := ⟨0, 1, 0⟩, content := [(c0, 1), (s0, 1)] }
+def two : Cib := { one with content := [(c0, 1), (s0, 2)] }
+#guard sameDigest [] one one && !sameDigest [] one two && sameDigest [s0] one two
+#guard !sameDigest [c0] one two && !sameDigest [s0] one { two with version := ⟨0, 1, 1⟩ }
+#guard ((base.start.2.learn base 5 one).bind (·.learn base 5 two)).isNone
+#guard ((base.start.2.learn base 5 one).bind (·.learn base 5 one)).isSome
+#guard ((base.start.2.learn base 5 one).bind (·.learn base 6 two)).map (·.digests.map (·.1)) == some [5, 6]
+#guard ((base.start.2.learn base 6 one).bind (·.learn base 5 two)) ==
+  ((base.start.2.learn base 5 two).bind (·.learn base 6 one))
+#guard ((base.start.2.learn base 5 one).bind
+  (·.learn { base with undigested := [s0] } 5 two)).isSome
+
+-- The primary's CIB must not change between its request for digests and the answers, so the search
+-- orders an answer that the trace shows it comparing before the next request, though the second node
+-- processes that request next.
+#guard afterProcessed 1 [.digested 0 ⟨0, 0, 0⟩, .demoted, .applied 0 0 ⟨0, 0, 0⟩] == [.demoted]
+#guard afterProcessed 0 [.demoted, .digested 0 ⟨0, 0, 0⟩, .demoted] == [.demoted]
+def beforeAnswer : State × Config :=
+  ((scriptDigest true).take (script.length + 3)).foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator (trDigest true id)).step c s e t).map (t, ·)).getD (s, c))
+    (trDigest true id).start
+#guard beforeAnswer.2.awaitsAnswer (trDigest true id) beforeAnswer.1 0
+#guard !beforeAnswer.2.awaitsAnswer (trDigest true id) beforeAnswer.1 1
+#guard !beforeAnswer.2.awaitsAnswer (trDigest false id) beforeAnswer.1 0
+
+-- When a primary asks for digests: at once when the nodes show that next, else after all other steps,
+-- but as other steps when the next request that it makes waits for the answers.
+def pingTurn (n : Nat) (f : List Timed → List Timed := id) (g : State → State := id) : Option Nat :=
+  let tr := alter (trDigest true id) 0 f
+  let (s, c) := (scriptDigest true).take n |>.foldl (fun (s, c) (k, x) =>
+    (((gen s k)[x]?).bind fun (e, t) => ((validator tr).step c s e t).map (t, ·)).getD (s, c)) tr.start
+  (gen (g s) (.ping 0)).head?.map fun (e, t) => c.turn tr (g s) e t
+#guard pingTurn script.length == some 2 && pingTurn (script.length - 2) == some 0
+#guard pingTurn (script.length + 1) == some 0
+#guard pingTurn script.length id (·.modifyNode 0 fun n => { n with outbox := [(none, .ping 1)] }) == some 0
+-- The first node forwards a request that it processes after its next answer to its own request.
+def forwardsNext (seq : List Timed) : List Timed :=
+  let i := (seq.findIdx? (·.obs matches .digested ..)).getD 0
+  let t := (seq[i]?.map (·.t)).getD 0
+  seq.take i ++ { t, obs := .forwarded 1 } :: (seq.drop i).take 1 ++ [{ t, obs := .applied 0 1 ⟨0, 1, 0⟩ }] ++
+    seq.drop (i + 1)
+#guard pingTurn script.length forwardsNext (·.modifyNode 0 fun n => { n with outbox := [(none, .replace n.cib)] })
+  == some 1
+#guard Obs.answersPing 0 (.digested 0 ⟨0, 1, 0⟩ : Obs Nat) && !Obs.answersPing 1 (.digested 0 ⟨0, 1, 0⟩ : Obs Nat) &&
+  !Obs.answersPing 0 (.differs 0 ⟨0, 1, 0⟩ ⟨0, 1, 0⟩ : Obs Nat)
+
+/-! ## A write to disk that leaves the version -/
+
+-- A CIB manager that changes an attribute of the CIB itself after a write, and writes again before it
+-- crashes, starts from what it wrote: the search tries that write at once when it changes the disk and
+-- the trace has the time of one between the node's last observation and its next crash.
+def q0 : Key := ⟨true, 9, true⟩
+def written (k : Key) (rewrites : List Nat := [20]) : Option Nat :=
+  let tr := { base with rewrites := [rewrites], seqs := [[{ t := 10, obs := .demoted }], [],
+    [{ t := 15, obs := .crash 1 }, { t := 30, obs := .crash 0 }, { t := 50, obs := .crash 0 }]] }
+  let c := { tr.start.2 with pos := [1, 0, 0] }
+  let s := (initial { nodes := 2 }).modifyNode 0 fun n =>
+    { n with dirty := true, cib := { n.cib with content := [(k, 1)] } }
+  (gen s (.write 0)).head?.map fun (e, t) => c.turn tr s e t
+#guard written q0 == some 2 && written s0 == some 1
+#guard written q0 [] == some 1 && written q0 [9, 31] == some 1 && written q0 [10] == some 2
+
 /-! ## The search's guide -/
 
 /-- `checkGuide` on a trace. -/
@@ -623,7 +745,7 @@ def trPing : Trace :=
 
 /-- The checks of the guide, one thread for each trace. -/
 def guideChecks : List (Task (GuideCheck State Kind Config)) :=
-  [tr₆, tr₃, tr₁₁, trLate, tr, tr₂, tr₄, slow tr₄, tr₅, tr₈, tr₉, tr₁₀, tr₁₂, tr₁₃, tr₁₄, tr₁₆,
+  [tr₆, trDigest true id, tr₃, tr₁₁, trLate, tr, tr₂, tr₄, slow tr₄, tr₅, tr₈, tr₉, tr₁₀, tr₁₂, tr₁₃, tr₁₄, tr₁₆,
     trPing, stepsDown true, stepsDown false, trFailed].map fun tr => Task.spawn fun _ => guideOf tr
 -- At every configuration that the search can reach, whether it leads to an acceptance or not, the
 -- guide names every kind of event that the monitor allows, and none that the replay refuses. And

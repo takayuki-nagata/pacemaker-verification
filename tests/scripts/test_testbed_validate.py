@@ -184,6 +184,15 @@ class Validate(unittest.TestCase):
             "wait-local": {"runs": 0, "checked": 0, "violated": []}})
         self.assertEqual(validate.properties([({"seed": 8}, {"result": "rejected"})]), {})
 
+    def test_digests_that_differ_without_a_reason_in_the_model(self) -> None:
+        for n, shown in ((2, True), (0, False)):
+            run = self.run_dir(f"r{n}")
+            rc, out, _ = self.main(str(run), "--pcmk-model",
+                                   str(self.fake({**self.answer("accepted"), "reordered": n})))
+            self.assertEqual((rc, "another order of the elements: 2\n" in out), (0, shown))
+            verdict = json.loads(next(run.glob("*validation.json")).read_text())
+            self.assertEqual(verdict.get("reordered"), 2 if shown else None)
+
     def test_a_violated_property_is_a_candidate_only(self) -> None:
         answer = {**self.answer("accepted"), "properties": {
             "agreement": {"checked": 2, "violated": 1, "first": {"move": 9, "at": [1, 0]}},

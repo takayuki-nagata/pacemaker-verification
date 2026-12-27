@@ -337,12 +337,32 @@ class Requests(unittest.TestCase):
         self.assertEqual([o["t"] for o in tr["sequences"][0] if o["kind"] == "forwarded"], [100, 100])
         self.assertEqual(len(tr["requests"]), 2)
 
-    def test_digests_bound_the_pings(self) -> None:
+    def test_digests(self) -> None:
         ev = self.two()
-        for h in ("node1", "node2", "node2"):
-            ev.log(h, "Reporting our current digest to node1: abc for 0.1.0", 100)
-        ev.log("node1", "Reporting our current digest to node2: abc for 0.1.0", 100)
-        self.assertEqual(ev.trace()["pings"], 3)
+        for h, digest in (("node1", "abc"), ("node2", "def"), ("node2", "abc")):
+            ev.log(h, f"Reporting our current digest to node1: {digest} for 0.1.0", 100)
+        ev.log("node1", "Local CIB 0.1.0.abc differs from node2: 0.1.0.def 0x5a", 101)
+        ev.patch("node1", 102, "++ /cib/status:  <node_state id=\"1\" crm-debug-origin=\"f\" a=\"b\"/>")
+        ev.done("node1", "cib_modify", "node1/c/1", "0.1.1", 102)
+        ev.forward("node1", "cib_modify", "c/1", 101)
+        tr = ev.trace()
+        digested = [[(o["from"], o["version"], o["digest"]) for o in seq if o["kind"] == "digested"]
+                    for seq in tr["sequences"]]
+        self.assertEqual(digested, [[(0, "0.1.0", 0)], [(0, "0.1.0", 1), (0, "0.1.0", 0)], []])
+        self.assertEqual([o for seq in tr["sequences"] for o in seq if o["kind"] == "differs"],
+                         [{"t": 101, "kind": "differs", "from": 1, "own": "0.1.0", "other": "0.1.0"}])
+        self.assertEqual(tr["pings"], 3)
+        # the element, its id, the attribute that a digest leaves out, and the other
+        changes = tr["requests"][0]["changes"]
+        self.assertEqual(len(changes), 4)
+        self.assertEqual(len(tr["undigested"]), 1)
+        self.assertIn(tr["undigested"][0], [c["key"] for c in changes])
+
+    def test_a_digest_compared_without_a_version(self) -> None:
+        ev = self.two()
+        ev.log("node1", "Local CIB 0.1.0.abc differs from node2: _._._.def (nil)", 101)
+        with self.assertRaisesRegex(UnsupportedError, "without a version"):
+            ev.trace()
 
 
     def test_removed_elements_and_attributes(self) -> None:
@@ -1552,6 +1572,7 @@ class Writes(unittest.TestCase):
         # again, as the start's of the empty CIB, shows nothing.
         ev = (self.base().wrote("node1", "0.1.0", 210).wrote("node1", "0.2.0", 220)
               .wrote("node1", "0.2.0", 230))
+        self.assertEqual(ev.trace()["rewrites"], [[60, 230], []])
         self.assertEqual(self.node1(ev), [
             (101, "applied", "0.1.0"), (101, "wrote", "0.1.0"),
             (201, "applied", "0.2.0"), (201, "wrote", "0.2.0")])

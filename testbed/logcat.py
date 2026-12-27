@@ -15,7 +15,7 @@ The format strings are written as the compiler sees them, with these macros expa
 MACROS (CRM_XS is libqb's QB_XS where libqb has it: the log file shows `|` either way, and
 CRM_CORE_DIR, a directory chosen when Pacemaker is built, is read as a field). A conversion
 `%s` (`%.Ns` too) matches any text, `%d`, `%i` any integer and `%u`, `%lu`, `%llu` any
-natural number, with the lengths `l`, `ll` and `z`. Where text and conversions do not
+natural number, with the lengths `l`, `ll` and `z`; `%p` matches an address. Where text and conversions do not
 determine how a message splits, the fields take the shortest text that lets the rest of the
 message match, from the first field on; `values` names the strings a field can be where
 that would split wrongly (two conversions next to each other, a field before an optional
@@ -49,8 +49,9 @@ from typing import Any, NamedTuple
 
 MACROS = {"CRM_XS": "|", "PRIu32": "u", "CRM_CORE_DIR": "%s"}
 # A printf conversion of the forms above, or `%%`
-CONVERSION = re.compile(r"%(?:%|(\.\d+)?(l|ll|z)?([sdiu]))")
-FIELD = {"s": ".*?", "d": "-?[0-9]+", "i": "-?[0-9]+", "u": "[0-9]+"}
+CONVERSION = re.compile(r"%(?:%|(\.\d+)?(l|ll|z)?([sdiup]))")
+FIELD = {"s": ".*?", "d": "-?[0-9]+", "i": "-?[0-9]+", "u": "[0-9]+",
+         "p": r"0x[0-9a-f]+|\(nil\)"}
 # what pcmk_exec_status_str returns (include/crm/common/results.h)
 EXEC_STATUSES = ("pending", "complete", "Cancelled", "Timed Out", "NOT SUPPORTED", "Error",
                  "Hard error", "Fatal error", "Not installed", "Internal communication failure",
@@ -237,6 +238,12 @@ def _sites() -> list[Site]:
         Site("cib-digest", "daemons/based/based_messages.c", "cib_process_ping", 174,
              "Reporting our current digest to %s: %s for %s.%s.%s",
              ("host", "digest", "admin_epoch", "epoch", "num_updates")),
+        # as the primary, that an answer to its last request has another digest (the peer's
+        # version is "_" in a part that the answer lacks)
+        Site("cib-differs", "daemons/based/based_callbacks.c", "process_ping_reply", 486,
+             "Local CIB %s.%s.%s.%s differs from %s: %s.%s.%s.%s %p",
+             ("admin_epoch", "epoch", "num_updates", "digest", "peer", "peer_admin_epoch",
+              "peer_epoch", "peer_num_updates", "peer_digest", "address")),
         # its controller lost an election: it is no longer the primary
         Site("cib-demoted", "daemons/based/based_messages.c", "cib_process_readwrite", 104,
              "We are now in R/O mode"),

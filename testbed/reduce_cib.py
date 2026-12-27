@@ -26,6 +26,8 @@ it).
                                         join-round of the node, else nothing
     join-finalized                      finalized, with the node it syncs from (the node
                                         itself for "from local CIB")
+    cib-digest                          digested, with the version and the digest
+    cib-differs                         differs, with the versions of the primary and the peer
     cib-demoted                         demoted, if the node was the primary (below)
     sync-failed                         sync-failed, if a copy was refused as older (below)
 
@@ -125,16 +127,18 @@ with them. The changes of a request are read from the same patchsets, those of a
 started (`num_updates` 0, without the status section) while the CIB manager goes on, and a CIB
 manager writes the same version many times (after every transaction of the attribute manager, and
 when it starts). So only a write of another version than the one before on the node is an
-observation, and it goes right after the last observation before the line, since the node
-started, that shows the node's CIB with that `admin_epoch` and `epoch`, with the time of that
-one. The line comes before the file is put in place, so a node that crashed in between starts
-from the version before; its CIB manager writes that one again when it starts, which no
-observation since explains, and the run is not supported (when it holds another by the time it
-writes, the trace goes on with the wrong disk). Neither is a run with a write that failed, or
-with a CIB on disk that a CIB manager could not use though it had written one. Nor is one in
-which a node crashed when its log leaves open what the last write wrote: a copy with the same
-`admin_epoch` and `epoch` but another configuration replaced its CIB between the last two
-lines, or while the last one was logged, and the write may have started before it.
+observation, and it goes right after the last observation before the line, since the node started,
+that shows the node's CIB with that `admin_epoch` and `epoch`, with the time of that one. The times
+of the others are in `rewrites`, a list for each node: such a write may still put another CIB on
+the disk, as after a change of `have-quorum`, and the times tell the search where to try one;
+nothing compares them. The line comes before the file is put in place, so a node that crashed in
+between starts from the version before; its CIB manager writes that one again when it starts, which
+no observation since explains, and the run is not supported (when it holds another by the time it
+writes, the trace goes on with the wrong disk). Neither is a run with a write that failed, or with
+a CIB on disk that a CIB manager could not use though it had written one. Nor is one in which a
+node crashed when its log leaves open what the last write wrote: a copy with the same `admin_epoch`
+and `epoch` but another configuration replaced its CIB between the last two lines, or while the
+last one was logged, and the write may have started before it.
 
 **The join.** The offers a DC accepts in a round that it starts again (`join-round`) before it
 finalizes, or that the trace ends in, are left out: the next round forgets the best offer they
@@ -184,8 +188,12 @@ node ID i, as in the test bed, and the nodes are numbered in that order. The dri
 in the order they took effect (a boot when the node's CIB manager joined the group), and one
 that begins before the observation above it begins with that one instead.
 
-**Digests.** The bound on the rounds of digests (`pings`) is, for every node, the most
-answers (`cib-digest`) any node logged to it, summed over the nodes.
+**Digests.** A node's answer to a primary's request for digests makes a `digested`, with the digest
+numbered in order of appearance. The primary logs the answers that it compares and finds to differ, and
+each makes a `differs`; it logs nothing of those that agree, or that it ignores. The trace lists the
+keys of the attributes that Pacemaker leaves out of a digest (FILTERED) as `undigested`. The bound on the
+rounds of digests (`pings`) is the number of answers in the trace: a round that no node answered
+shows nowhere, and several nodes may have answered different rounds.
 
     python3 -I testbed/reduce_cib.py RUN_DIR
 
@@ -218,6 +226,8 @@ CHANGING = {"cib_erase", "cib_bump", "cib_apply_diff", "cib_upgrade"}
 # attributes of /cib that record versions and who made the last change
 VOLATILE = {"admin_epoch", "epoch", "num_updates", "cib-last-written", "update-origin",
             "update-client", "update-user"}
+# attributes of any element that a digest leaves out (pcmk__xa_filterable in lib/common/digest.c)
+FILTERED = {"crm-debug-origin", "cib-last-written", "update-origin", "update-client", "update-user"}
 # the attribute of /cib that a CIB manager drops when it starts, as it does the status section
 DC_UUID = "dc-uuid"
 # the daemons whose kill the model does not cover
@@ -564,6 +574,7 @@ class Node:
         # after the observation at a position
         self.shown: dict[str, int] = {}
         self.writes: dict[int, list[dict[str, Any]]] = {}
+        self.rewrites: list[int] = []  # when (ms) it logged a write that left the version on disk
         self.primary = False  # its controller took over as DC, and it is the primary since
         self.refused: dict[str, int] = {}  # by the peer, the last copy that it refused, since it started
         self.now = 0  # and its time (ms), which that of its observation may be after
@@ -594,6 +605,7 @@ class Node:
         self.unsure, self.replaced = self.replaced, False
         self.overtaken = self.replacing
         if ver == self.disk:
+            self.rewrites.append(self.now)
             return
         at = self.shown.get(ver)
         if at is None:
@@ -647,6 +659,14 @@ class Node:
             self.refused[f["peer"]] = len(self.seq) - 1
         elif kind == "sync-failed" and f["error"] == OLDER:
             self.sync_failed(f)
+        elif kind == "cib-digest":
+            self.add(t, version(f), kind="digested", **{"from": self.node(f["host"])},
+                     version=version(f), digest=f["digest"])
+        elif kind == "cib-differs":
+            if "_" in (f["peer_admin_epoch"], f["peer_epoch"], f["peer_num_updates"]):
+                raise UnsupportedError(f"{self.name} compared a digest without a version")
+            self.add(t, version(f), kind="differs", **{"from": self.node(f["peer"])},
+                     own=version(f), other=version(f, "peer_"))
         elif kind == "cib-demoted":
             if self.primary:
                 self.add(t, kind="demoted")
@@ -1220,7 +1240,6 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                 forwards[base].append(rid)
                 requests[rid] = Request(f["op"])
                 at[rid] = ev["t"] // 1_000_000
-    digests: dict[str, Counter[str]] = {}
     readers: dict[str, Node] = {}
     for n in nodes:
         r = readers[n] = Node(n, index, requests, forwards)
@@ -1235,11 +1254,8 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             if line is None:
                 continue
             t = last = max(last, ev["t"] // 1_000_000)
-            if line.kind == "cib-digest":
-                digests.setdefault(n, Counter())[line.fields["host"]] += 1
-            else:
-                r.at, r.now = ev["seq"], ev["t"] // 1_000_000
-                r.line(t, line)
+            r.at, r.now = ev["seq"], ev["t"] // 1_000_000
+            r.line(t, line)
     # Which forwarding each processing was. The origin processes its own forwardings in the
     # order it made them (none after its next boot); another node, those it received, which
     # did what the origin's did, while it saw the origin in the group.
@@ -1284,16 +1300,21 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             if req.failed:
                 out["strict"] = True
             out_requests.append(out)
+    digests: dict[str, int] = {}
     for seq in seqs:
         for o in seq:
             if "rid" in o:
                 o["request"] = number[o.pop("rid")]
             if "changes" in o:
                 o["changes"] = keys.json(o["changes"])
-    pings = sum(max((digests[x][n] for x in digests), default=0) for n in nodes)
+            if "digest" in o:
+                o["digest"] = digests.setdefault(o["digest"], len(digests))
+    pings = sum(o["kind"] == "digested" for seq in seqs for o in seq)
+    undigested = [key for (_, attr), key in keys.ids.items() if attr in FILTERED]
     seqs.append(driver_seq)
-    return {"nodes": len(nodes), "pings": pings, "requests": out_requests, "sequences": seqs,
-            "node_names": nodes}
+    return {"nodes": len(nodes), "pings": pings, "undigested": undigested,
+            "rewrites": [readers[n].rewrites for n in nodes], "requests": out_requests,
+            "sequences": seqs, "node_names": nodes}
 
 
 def main(argv: list[str] | None = None) -> int:

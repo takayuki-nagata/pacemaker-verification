@@ -170,7 +170,7 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "cib_common_callback_worker": {FAILURE: (252,), PLUMBING: (285,)},
         "cib_common_callback": {FAILURE: (337,), PLUMBING: (343, 349)},
         "cib_digester_cb": {GAP: (408,)},
-        "process_ping_reply": {FAILURE: (436, 444), GAP: (452, 455, 458, 468, 486), REPEATS: (464,
+        "process_ping_reply": {FAILURE: (436, 444), GAP: (452, 455, 458, 468), REPEATS: (464,
             499, 500)},
         "parse_local_options_v1": {OUTSIDE: (573, 578, 583, 593)},
         "parse_local_options_v2": {REPEATS: (621, 644, 651, 655), FAILURE: (627,)},
@@ -295,6 +295,13 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "cib_file_process_transaction_requests": {OUTSIDE: (1090, 1093, 1097, 1100)},
         "cib_file_commit_transaction": {OUTSIDE: (1141, 1150)},
         "cib_file_process_commit_transaction": {OUTSIDE: (1187,)},
+    },
+    "lib/common/digest.c": {
+        "calculate_xml_digest_v1": {OUTSIDE: (63, 65, 75)},
+        "calculate_xml_digest_v2": {REPEATS: (96, 106, 116)},
+        "calculate_xml_versioned_digest": {OUTSIDE: (181,), REPEATS: (185,)},
+        "pcmk__verify_digest": {FAILURE: (208, 216), REPEATS: (214,)},
+        "crm_md5sum": {REPEATS: (262, 270), FAILURE: (273,)},
     },
     "lib/common/patchset.c": {
         "add_xml_changes_to_patchset": {OUTSIDE: (131,)},

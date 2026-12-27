@@ -179,9 +179,7 @@ def step (element : Key → Bool) (r : Replica) (q : Request) : Handler (Json ×
     | .replace _ => Json.null
   let rc := if refused then "old_data"
     else if out.notes.any (· matches .failed ..) then "enxio" else "ok"
-  -- The same condition as in `PcmkVerif.Model.Cib.gen` (`.deliver`): change both together.
-  let marked := refused || (r.node.refused && new == c &&
-    !out.notes.any (· matches .replaced ..) && !q matches .transaction _)
+  let marked := marksStay r.node out (q matches .transaction _)
   pure (Json.mkObj [("rc", Json.str rc), ("config", config),
       ("version", CibExplore.versionJson new.version),
       ("content", Json.arr (new.content.map fun (k, v) =>

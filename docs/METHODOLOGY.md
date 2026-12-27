@@ -151,7 +151,7 @@ A rejected trace is a bug of the model, of the reducer or of Pacemaker.
   the models have and no line that is read shows, so trace validation could be stricter there.
   Among them are, of the attribute manager, the end of a write delay, the values removed with a
   node, and how many confirmations a request still waits for and how many clients wait; of the
-  CIB managers, what the primary makes of the answers to its request for digests, the start of a
+  CIB managers, the answers to a primary's request for digests that it ignores or finds equal, the start of a
   primary, a CIB being sent, the requests within a transaction, and the elements that a request
   named or did not find; and of the DC, the offers it sends, to whom, why, and how many
   answers it still waits for, the answers to an earlier round it ignores, the end of a sync that
@@ -516,6 +516,7 @@ trace validation allow what explorations leave out:
 | In a part that has a DC, no election starts but at a merge or when a sync fails (`Bounds.reelections` lets the DC start one at any time) | fewer | more | `Cib.Cluster` |
 | A DC does not offer a join again on its own (`Bounds.reoffers` allows it at any time, up to a number that is not shown to be enough) | fewer | more, and fewer where the number is too low | `Cib.Cluster` |
 | The controller of a node that starts runs as soon as its CIB manager (with `Bounds.reoffers`, it may start later, and DCs finalize without the node until then) | fewer | more, and fewer (see the offer after a start, below) | `State.starting`, `Cib.Trace` |
+| A primary whose controller takes over as DC again still compares the answers to a request for digests that it made before, which Pacemaker ignores once its CIB manager has processed that it is the primary; in trace validation it may do either from the step on in which the controller logs the takeover, but not for an answer or a request that comes between the two (`Bounds.takeoverMarks`) | more, and fewer | more, and fewer | `Cib.Cluster` |
 | The CIB manager of a DC that lost an election stays the primary until another node takes over (`Bounds.earlyDemotes`) | fewer | - | `Cib.Cluster` |
 | A transaction after a refused replacement counts no moves that no request made, `findings/F-0014.md` (`Bounds.moves` allows them, without knowing whether the order of the elements gives any) | fewer | more | `movedTransactions` |
 | Nor does a client's replacement of the whole CIB after a refused one, which in Pacemaker may raise `epoch` in the same way | fewer | - (the reducer refuses a client's replacement) | `applyClientReplace` |
@@ -532,7 +533,8 @@ trace validation allow what explorations leave out:
 | No node or DC stops in an orderly way while the others run | fewer | - (the reducer refuses a CIB manager that leaves its group while its node runs, other than by a change of corosync's membership) | `Cib.Cluster` |
 | The only updates are those of clients that set one element, creating it if it is missing, or replace the CIB: no removal, no update of several elements, no transaction, and none of the updates that the daemons make, such as the DC's of the nodes' states after a join (`Bounds.daemon`) | fewer | - (the trace lists its updates) | `Cib.Cluster` |
 | Of the failures of a sync, only a copy refused as older and a best offer from a node that has left start the join again; the DC refuses no offer | fewer | fewer | `Cib.Cluster`, `Cib.Trace` |
-| The order of the elements is left out. Copies that differ only in it are equal in the model, so the primary sends no copy after comparing digests, which Pacemaker does; and a transaction or replacement that only moves elements counts no version | fewer | fewer | `Cib.Types`, `applyTransaction` |
+| The order of the elements is left out: a transaction or replacement that only moves elements counts no version | fewer | fewer | `Cib.Types`, `applyTransaction` |
+| Copies that differ only in the order of the elements, or of the attributes of one, are equal in the model, so the primary sends no copy after comparing digests, which Pacemaker does. In trace validation it may send one, where the trace shows that it found the digests to differ, and nothing checks that the orders do, so a difference of contents that the model has lost passes too (`Bounds.reorders`) | fewer | more | `Cib.Types`, `sameDigest`, `Cib.Cluster` |
 | A write to disk is one step and never fails, where upstream a child process writes the CIB as it was when it started | fewer | fewer (the reducer refuses a write that failed) | `Cib.Node` |
 | A client's `--replace` is the CIB of the node it asks, with one element changed | fewer | - (the reducer refuses it) | `replacement` |
 | A client's request and a transaction never fail (but for an older replacement and, in trace validation, a missing element, `needs`): no refusal by the schema or the ACLs, no `cib_create` of an element that exists (`findings/F-0017.md`), no transaction that a request in it makes fail, or that aborts the CIB manager (`findings/F-0015.md`) | fewer | - (the reducer refuses them) | `Cib.Node` |
@@ -982,8 +984,8 @@ The two without a verdict:
 - seed 5926 ended without one at 200,000 configurations. Where the search got furthest, one node had
   just restarted, and another had not taken the copy that the DC had sent to it alone after a
   ping. The probable reason is that the two CIBs then differed only in the order of their elements:
-  Pacemaker's digest covers that order, but the model leaves it out, so its two CIBs are equal there
-  and its DC sends no copy;
+  Pacemaker's digest covers that order, but the model leaves it out, so its two CIBs were equal there
+  and its DC sent no copy (trace validation allows that copy since);
 - seed 5927 is unsupported: an update failed on a node that had just restarted, and on the others
   it succeeded without changing their CIBs, so their logs do not show which element it needs.
 

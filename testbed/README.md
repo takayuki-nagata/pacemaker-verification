@@ -549,7 +549,10 @@ file, with the number of lines; the verdict itself does not change.
 For an accepted run, the verdict's file has the model's properties too (`properties`), as judged on
 the run of the model that was found, and `validate.py` prints those that it violates, with where it
 does first. These are candidates to look at: the run found explains the trace, but another may
-explain it as well. They change neither the verdict nor the exit status.
+explain it as well. They change neither the verdict nor the exit status. With `--model cib`, the
+verdict has also how often that run needs two digests to differ where the model's CIBs do not
+(`reordered`, when it does), which `validate.py` prints: the model takes this for another order of
+the elements, and cannot tell it from a difference that it or the reducer has lost.
 
 With `--model cib` the run is validated against the model of the CIB managers and the
 controllers' join (`PcmkVerif.Model.Cib`) instead: `reduce_cib.py`, whose module documentation

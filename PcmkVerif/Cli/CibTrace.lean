@@ -15,7 +15,9 @@ The trace that `pcmk-model validate --model cib` reads (`PcmkVerif.Model.Cib.Tra
      "sequences": [[OBS, ...], ..., [FAULT, ...]]}
 
 where a patch may have `"needs"`, elements `{"key": K, "value": 7}` without which it changes nothing,
-and `"strict": true` if it then fails;
+and `"strict": true` if it then fails; the trace may also have `"undigested": [K, ...]`, the keys
+that stand for attributes that a digest leaves out, and `"rewrites": [[ms, ...], ...]`, for each node
+the times of its writes to disk that left the version there, which only guide the search;
 
 with keys `{"section": "status" | "configuration" | "cib", "id": n}` ("cib" for an attribute of the
 element `cib` itself, but for `dc-uuid`, which is of "status"), a value `null` for a removed
@@ -30,6 +32,8 @@ for a fault) and `"kind"`:
         (applied and replaced also with "changes", as those of a request: what the node logged that
         it changed in its CIB)
     wrote {"version": V}    demoted {}    sync-failed {"host": n}
+    digested {"from": n, "version": V, "digest": d}    differs {"from": n, "own": V, "other": V}
+        (the digests as numbers, the same number for equal ones)
     set-dc {"dc": n}    answered {"dc": n}    offered {"dc": n, "member": n}    finalized {"dc": n, "host": n}
     partition {"groups": [[n, ...], ...]}    merge {"part": [n, ...]}
     crash {"node": n}   boot {"node": n}
@@ -119,6 +123,8 @@ def parseObs (j : Json) : Except String Timed := do
     | "wrote" => .wrote <$> versionField j "version"
     | "demoted" => pure .demoted
     | "sync-failed" => .syncFailed <$> field j "host"
+    | "digested" => pure (.digested (← field j "from") (← versionField j "version"))
+    | "differs" => pure (.differs (← field j "from") (← versionField j "own") (← versionField j "other"))
     | "partition" => .partition <$> field j "groups"
     | "merge" => .merge <$> field j "part"
     | "crash" => .crash <$> field j "node"
@@ -129,12 +135,14 @@ def parseObs (j : Json) : Except String Timed := do
       unless kind == "applied" || kind == "replaced" do throw s!"changes of a {kind}"
       some <$> (parseChanges =<< field j "changes")
     | .error _ => pure none
-  pure { t, span, obs, changes }
+  let digest ← if kind == "digested" then some <$> field j "digest" else pure none
+  pure { t, span, obs, changes, digest }
 
 /-- The nodes an observation names. -/
 def obsNodes {R : Type} : Obs R → List NodeId
   | .applied n _ _ | .failed n _ _ | .replaced n _ _ | .notApplied n _ _ => [n]
   | .setDc n | .answered n | .syncFailed n | .crash n | .boot n => [n]
+  | .digested n _ | .differs n _ _ => [n]
   | .offered d n | .finalized d n => [d, n]
   | .partition g => g.flatten
   | .merge p => p
@@ -159,7 +167,13 @@ def parseTrace (j : Json) : Except String Trace := do
     | .forwarded i | .applied _ i _ | .failed _ i _ =>
       unless i < requests.length do throw s!"request {i} is not in the trace's requests"
     | _ => pure ()
-  pure { nodes, requests, pings, seqs }
+  let undigested ← match j.getObjVal? "undigested" with
+    | .ok _ => (← field (α := List Json) j "undigested").mapM parseKey
+    | .error _ => pure []
+  let rewrites ← match j.getObjVal? "rewrites" with
+    | .ok _ => field j "rewrites"
+    | .error _ => pure []
+  pure { nodes, requests, pings, seqs, undigested, rewrites }
 
 /-- An observation as JSON. -/
 def obsJson {R : Type} (req : R → Json) : Obs R → Json
@@ -179,6 +193,10 @@ def obsJson {R : Type} (req : R → Json) : Obs R → Json
   | .wrote v => Json.mkObj [("kind", "wrote"), ("version", versionJson v)]
   | .demoted => Json.mkObj [("kind", "demoted")]
   | .syncFailed h => Json.mkObj [("kind", "sync-failed"), ("host", toJson h)]
+  | .digested s v => Json.mkObj [("kind", "digested"), ("from", toJson s),
+      ("version", versionJson v)]
+  | .differs s o v => Json.mkObj [("kind", "differs"), ("from", toJson s),
+      ("own", versionJson o), ("other", versionJson v)]
   | .partition g => Json.mkObj [("kind", "partition"), ("groups", toJson g)]
   | .merge p => Json.mkObj [("kind", "merge"), ("part", toJson p)]
   | .crash n => Json.mkObj [("kind", "crash"), ("node", toJson n)]
@@ -247,7 +265,8 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
   [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
    ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head tr j with
       | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj ([("t", toJson o.t)] ++
-          (o.changes.map fun cs => ("changes", changesJson cs)).toList))
+          (o.changes.map fun cs => ("changes", changesJson cs)).toList ++
+          (o.digest.map fun d => ("digest", toJson d)).toList))
       | none => Json.null).toArray),
    ("state", toJson s),
    ("enabled", toJson ((kinds tr.bounds s).map kindJson))]
@@ -271,6 +290,14 @@ def judged (tr : Trace) : List (Model.Explore.Property State Event) :=
       state := fun s => !noJoinAhead s || p.state (still s),
       applies := fun s => noJoinAhead s && p.applies (still s) }
 
+/-- How many digests the run of a witness found to differ though the CIBs are alike in the model
+(`Bounds.reorders`). -/
+def reordered (tr : Trace) (s0 : State) (w : List (Move Kind)) : Nat :=
+  let last := w.foldl (fun s m => match m with
+    | .step k i => (((validator tr).gen s k)[i]?.map (·.2)).getD s
+    | .skip _ => s) s0
+  s0.budget.reorders - last.budget.reorders
+
 /-- The CIB model for `pcmk-model validate`. -/
 def model : Validate.Model where
   run j maxConfigs checkGuide := do
@@ -284,6 +311,7 @@ def model : Validate.Model where
       let result := if ok then "accepted" else "replay-refused"
       pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
         ("consumed", toJson total), ("replayed", toJson ok),
+        ("reordered", toJson (reordered tr s0 w)),
         ("transitions", Validate.transitionsJson kindJson everyKind w),
         ("properties", Validate.judgedJson (·.pos) ((validator tr).judge (judged tr) s0 c0 w)),
         ("witness", Json.arr (w.map moveJson).toArray),

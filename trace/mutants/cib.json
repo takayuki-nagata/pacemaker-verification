@@ -93,9 +93,31 @@
   {
     "id": "ping-ignores-changes",
     "file": "PcmkVerif/Model/Cib/Node.lean",
-    "old": "if seq == n.pingSeq && !n.pingModified && c != n.cib then",
-    "new": "if seq == n.pingSeq && c != n.cib then",
+    "old": "if seq == n.pingSeq && !n.pingModified && (reordered || !sameDigest skip c n.cib) then",
+    "new": "if seq == n.pingSeq && (reordered || !sameDigest skip c n.cib) then",
     "misreading": "the primary sends its CIB to a node with another digest also when its own CIB changed since it asked",
+    "upstream": {
+      "path": "daemons/based/based_callbacks.c",
+      "function": "process_ping_reply"
+    }
+  },
+  {
+    "id": "ping-compares-versions",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "if seq == n.pingSeq && !n.pingModified && (reordered || !sameDigest skip c n.cib) then",
+    "new": "if seq == n.pingSeq && !n.pingModified && (reordered || c.version != n.cib.version) then",
+    "misreading": "the primary compares the versions, not the contents, so it sends no copy to a node with other contents at the same version",
+    "upstream": {
+      "path": "daemons/based/based_callbacks.c",
+      "function": "process_ping_reply"
+    }
+  },
+  {
+    "id": "ping-always-copies",
+    "file": "PcmkVerif/Model/Cib/Node.lean",
+    "old": "if seq == n.pingSeq && !n.pingModified && (reordered || !sameDigest skip c n.cib) then",
+    "new": "if seq == n.pingSeq && !n.pingModified then",
+    "misreading": "the primary sends its CIB to every node that answers its last request, also one with the same digest",
     "upstream": {
       "path": "daemons/based/based_callbacks.c",
       "function": "process_ping_reply"

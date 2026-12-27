@@ -64,6 +64,8 @@ def seenCopy (n : Node) (src : NodeId) (c : Cib) : Processed :=
 
 /-! ## Contents -/
 
+deriving instance DecidableEq for Request, Msg, Note
+
 instance : LawfulBEq Key where
   eq_of_beq {a b} h := by
     cases a; cases b
@@ -456,7 +458,8 @@ theorem node_of_modifyNode (t s : State) (n : NodeId) (f : Node → Node)
 theorem design_bestOffer_round (s : State) (n : NodeId) (e : Event) (t : State)
     (h : (e, t) ∈ gen s (.elect n)) (hn : n < t.nodes.length) :
     ∃ j, (t.node n).join = some j ∧ designBestOffer .round none j.best := by
-  have ht := (Prod.mk.inj (List.mem_singleton.mp h)).2
+  obtain ⟨_, _, h⟩ := List.mem_map.mp h
+  have ht := (Prod.mk.inj h).2.symm
   have hnodes := congrArg State.nodes ht
   dsimp only at hnodes
   have hnode := node_of_modifyNode t _ n _ hnodes hn
@@ -548,6 +551,31 @@ theorem design_finalized (s : State) (d : NodeId) (j : Join) (hj : (s.node d).jo
         rw [node_of_modifyNode _ _ d _ rfl (by simpa [State.modifyNode, State.setNode] using hn)]
         rfl
       · simp at h
+
+/-- What processing the answer `c` of `src` to the round `seq` shows, where the digests differ when
+the CIBs do or their elements are in different orders (`reordered`). -/
+def seenAnswer (n : Node) (src : NodeId) (seq : Nat) (c : Cib) (skip : List Key)
+    (reordered : Bool) : DigestAnswer :=
+  { latest := seq == n.pingSeq, modified := n.pingModified,
+    digestsDiffer := reordered || !sameDigest skip c n.cib, alike := sameDigest skip c n.cib,
+    copied := decide ((processPong n src seq c skip reordered).sends = [(some src, .replace n.cib)]) }
+
+/-- The primary sends its CIB to a peer exactly when the peer answers its last request, its CIB was not
+marked as modified since (`Node.pingModified`: by an update, also one that changed nothing), and the
+digests differ. That they do when the CIBs do holds by the definition of `seenAnswer`, and says
+nothing about `processPong`. -/
+theorem design_digestCopy (n : Node) (src : NodeId) (seq : Nat) (c : Cib) (skip : List Key)
+    (reordered : Bool) : designDigestCopy (seenAnswer n src seq c skip reordered) := by
+  refine ⟨?_, fun h => by simp only [seenAnswer] at h ⊢; simp [h]⟩
+  simp only [seenAnswer, processPong]
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨fun _ => ⟨h.1.1, h.1.2, h.2⟩, fun _ => decide_eq_true rfl⟩
+  · rename_i h
+    constructor
+    · intro h; simp at h
+    · rintro ⟨h₁, h₂, h₃⟩; exact absurd (by simp only [h₁, h₂, h₃]; rfl) h
 
 /-! ## What the properties say can happen, the model does -/
 
@@ -674,6 +702,39 @@ theorem takes_of {a : FsaState} {input : Input} {isInput : State → NodeId → 
   obtain ⟨⟨e, t⟩, hm, h⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨bounds, s, n, m, e, t, hm, h⟩
+
+/-- Node 0, the primary, is to process the answer of node 1 to its request for digests: when both
+have the same CIB, or (`ahead`) when node 1 changed its own while apart. -/
+def answered (ahead : Bool) : State :=
+  follow (initial { nodes := 2, partition := 1, modifies := 1, pings := 1, reorders := 1 })
+    ((if ahead then [.partition [0, 1] [1], .modify 1 ⟨false, 0, false⟩ 1, .order 1, .deliver 1,
+        .merge [0] [1] (some false)] else []) ++
+      [.ping 0, .order 0] ++
+      (if ahead then [.deliver 1, .deliver 1, .deliver 0, .deliver 0] else []) ++
+      [.deliver 1, .order 1, .deliver 0])
+
+/-- A primary that compares the digest of a peer sends it a copy when their CIBs differ, and may when
+they do not in the model, as the order of the elements may. -/
+theorem can_digestCopy (ahead : Bool) :
+    ∃ (s : State) (seq : Nat) (c : Cib) (e : Event) (t : State),
+      (e, t) ∈ next s.budget s ∧ e.action = .deliver 0 (.msg 1 (.pong seq c) true) ∧
+      sameDigest [] c (s.node 0).cib = !ahead ∧ e.notes = [.differs 1 (s.node 0).cib.version c.version] ∧
+      (t.node 0).outbox = (s.node 0).outbox ++ [(some 1, .replace (s.node 0).cib)] := by
+  have key : ((next (answered ahead).budget (answered ahead)).any fun (e, t) =>
+      match e.action with
+      | .deliver 0 (.msg 1 (.pong _ c) true) =>
+        decide (sameDigest [] c ((answered ahead).node 0).cib = !ahead) &&
+        decide (e.notes = [.differs 1 ((answered ahead).node 0).cib.version c.version]) &&
+        decide ((t.node 0).outbox = ((answered ahead).node 0).outbox ++
+          [(some 1, .replace ((answered ahead).node 0).cib)])
+      | _ => false) = true := by cases ahead <;> decide +kernel
+  obtain ⟨⟨e, t⟩, hm, h⟩ := List.any_eq_true.mp key
+  dsimp only at h
+  split at h
+  · rename_i seq c ha
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨answered ahead, seq, c, e, t, hm, ha, h.1.1, h.1.2, h.2⟩
+  · cases h
 
 /-- Bounds with room for the steps of the examples below. -/
 def exampleBounds : Bounds :=

@@ -67,6 +67,33 @@ def s1 : Key := ⟨true, 1, false⟩
 -- Only the version attributes differ: the document changed, but not the configuration.
 #guard applyClientReplace { version := v 0 9 0 } { version := v 1 0 0 } == some { version := v 1 0 1 }
 
+-- A primary sends a copy to the node whose digest differs, if its own CIB has not changed since it
+-- asked and the answer is to its last request; CIBs that are alike may have different digests only
+-- where the bounds allow it, once for each.
+def asked : Node :=
+  { cib := { version := v 0 1 4, content := [(s0, 1)] }, disk := { version := v 0 1 4 }, pingSeq := 2,
+    pingModified := false }
+def otherCib : Cib := { asked.cib with content := [(s0, 2)] }
+def sendsCopy (o : Out) : Bool :=
+  o.sends == [(some 1, .replace asked.cib)] && o.notes == [.differs 1 (v 0 1 4) (v 0 1 4)]
+#guard sendsCopy (processPong asked 1 2 otherCib) && sendsCopy (processPong asked 1 2 asked.cib [] true)
+#guard (processPong asked 1 2 asked.cib).sends.isEmpty && (processPong asked 1 2 otherCib [s0]).sends.isEmpty
+#guard (processPong asked 1 1 otherCib).sends.isEmpty && (processPong asked 1 1 otherCib).notes.isEmpty
+#guard (processPong { asked with pingModified := true } 1 2 otherCib [] true).sends.isEmpty
+def digestCompared (reorders : Nat) (c : Cib) (n : Node := asked) : List (Nat × Bool) :=
+  let b : Bounds := { nodes := 2, reorders }
+  (gen ((initial b).setNode 0 { n with inbox := [.msg 1 (.pong 2 c) true] }) (.deliver 0)).map
+    fun (_, t) => (t.budget.reorders, !(t.node 0).outbox.isEmpty)
+#guard digestCompared 0 asked.cib == [(0, false)] && digestCompared 1 asked.cib == [(1, false), (0, true)]
+#guard digestCompared 0 otherCib == [(0, true)] && digestCompared 1 otherCib == [(1, true)]
+#guard digestCompared 1 asked.cib { asked with pingModified := true } == [(1, false)]
+-- A takeover as DC may mark the CIB as modified where the bounds say so, or not yet.
+def marks (takeoverMarks : Bool) (n : Node) : List Bool :=
+  let b : Bounds := { nodes := 2, takeoverMarks }
+  (gen ((initial b).setNode 0 n) (.elect 0)).map fun (_, t) => (t.node 0).pingModified
+#guard marks false asked == [false] && marks true asked == [false, true]
+#guard marks true { asked with pingModified := true } == [true] && marks true { asked with pingSeq := 0 } == [false]
+
 -- The best offer: the first, replaced by a higher one, or an equal one of the DC itself.
 #guard bestOffer 2 [(0, v 0 2 0), (1, v 0 2 0)] == some 0
 #guard bestOffer 1 [(0, v 0 2 0), (1, v 0 2 0)] == some 1

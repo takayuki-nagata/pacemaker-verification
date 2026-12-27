@@ -11,16 +11,18 @@ copy each of the CIB and keep them alike, and of the part of the controller
 **The content of a CIB** is abstracted to a map from keys to values: a key stands for an
 element of the configuration section or of the status section, or for an attribute of the element
 `cib` itself, a value for its contents.
-In the model, two CIBs with the same version and the same map have the same digest, and two that
-differ in either have different digests (`calculate_xml_versioned_digest` covers the version
-attributes and the whole tree, and the model ignores the attributes it filters out, which
-record who made the last change). The digest also depends on the order of the elements in the
+Two CIBs that differ in the version or the map have different digests
+(`calculate_xml_versioned_digest` covers the version attributes and the whole tree, but for the
+attributes it filters out, which record who made the last change: trace validation names those that
+are in the map, `Bounds.undigested`). The digest also depends on the order of the elements in the
 tree, which the map does not hold: two nodes with the same version that created the same elements
 of one parent in different orders have different digests, and a primary whose CIB has not changed
-since it asked for the digests then sends its copy to the other, which it does not do in the
-model. Requests that each set a value of their own do not rule this out: two elements that the
-nodes created in different orders, as on the two sides of a partition, are enough, until a copy
-replaces one of the two CIBs. The model does not represent the XML itself, the
+since it asked for the digests then sends its copy to the other. Requests that each set a value of
+their own do not rule this out: two elements that the nodes created in different orders, as on the
+two sides of a partition, are enough, until a copy replaces one of the two CIBs. In explorations two
+CIBs with the same version and map have the same digest, so the model does not do that there; in trace
+validation their digests may differ (`Bounds.reorders`), without the model knowing whether the
+orders do. The model does not represent the XML itself, the
 schema, access control or the other sections.
 
 **Modes.** The model follows the CIB managers in the mode in which every node applies every
@@ -161,7 +163,7 @@ inductive Request where
   every node at a join or to one node after a ping;
 * `ping seq`: the primary's request for digests (`cib_digester_cb`), round `seq`;
 * `pong seq c`: a node's answer to the ping of round `seq`, with its digest and its CIB `c`
-  (`cib_process_ping`); the model compares the CIBs for the digests.
+  (`cib_process_ping`); the model compares the CIBs for the digests (`sameDigest`).
 
 upstream: daemons/based/based_messages.c:sync_our_cib @ Pacemaker-2.1.11 (and
 `cib_digester_cb`, `cib_process_ping`, `forward_request`, which build them) -/
@@ -289,10 +291,15 @@ structure Node where
   version on disk);
 * `failed src ver`: the CIB manager refused a daemon's or client's request that `src` broadcast,
   as an element it changes is missing, leaving its CIB at version `ver` (`cib_process_request`,
-  the line of `applied` with rc=-6, "No such device or address").
+  the line of `applied` with rc=-6, "No such device or address");
+* `differs src own other`: the primary found that the digest in the answer of `src` to its last
+  request is not its own, where its CIB has version `own` and that of `src` had `other`
+  (`process_ping_reply`, "Local CIB %s.%s.%s.%s differs from %s: %s.%s.%s.%s %p", logged at notice),
+  and sends `src` a copy.
 
 upstream: lib/cib/cib_ops.c:cib_process_replace @ Pacemaker-2.1.11 (and
 daemons/controld/controld_utils.c:update_dc, daemons/based/based_callbacks.c:cib_process_request,
+daemons/based/based_callbacks.c:process_ping_reply,
 daemons/controld/controld_join_client.c:join_query_callback,
 daemons/controld/controld_join_dc.c:do_dc_join_filter_offer,
 daemons/controld/controld_join_dc.c:do_dc_join_finalize,
@@ -307,6 +314,7 @@ inductive Note where
   | finalized (dc host : NodeId)
   | wrote (ver : Version)
   | failed (src : NodeId) (ver : Version)
+  | differs (src : NodeId) (own other : Version)
   deriving BEq, Repr
 
 end PcmkVerif.Model.Cib

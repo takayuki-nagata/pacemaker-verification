@@ -35,6 +35,12 @@ controller's from that line too. The checks see less than the properties say:
     started           the first write of a process has the version that the node wrote last, or,
                       when that was within WRITE ms (counted alike) of the process's end, the one
                       before (the line comes before the file is put in place)
+    digest-copy       a digest that a primary finds to differ: from its own, which is the one that it
+                      logged last as it answered its own request (its CIB did not change since),
+                      with the version it holds, and the peer's is one that the peer logged with that
+                      version as it answered; open when its own is not in the log. Not that a
+                      primary finds each digest that differs, as an answer that it ignores is not
+                      logged, nor that it sends the copy
     best-offer        whether an accepted request is logged as the first, a better one (and than
                       whose) or another; that a request logged as neither should have been the
                       best is not seen, as the line has no version
@@ -69,8 +75,8 @@ from testbed import logcat  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 PROPERTIES = ("version-kept", "counted", "commit-counted", "failure-keeps", "missing", "replaced",
-              "write-pending", "written", "started", "best-offer", "offer-version", "finalized",
-              "table")
+              "write-pending", "written", "started", "digest-copy", "best-offer", "offer-version",
+              "finalized", "table")
 MODIFY, DELETE, COMMIT, UPGRADE = "cib_modify", "cib_delete", "cib_commit_transact", "cib_upgrade"
 MISSING = "-6"  # -ENXIO, "No such device or address"
 CONFIGURATION = "/cib/configuration"
@@ -111,6 +117,7 @@ def _table() -> dict[tuple[str, str], tuple[str, str]]:
 TABLE = _table()
 
 Version = tuple[int, int, int]
+Digest = tuple[str, Version]
 
 
 def version(f: dict[str, str], prefix: str = "") -> Version:
@@ -150,12 +157,16 @@ class Manager:
         self.usable = True  # whether the node's disk is known to hold them
         # what it held from when (ms, `seq`) on, over the processes
         self.history: list[tuple[int, int, Version | None]] = []
+        # the digests it logged, when (ms) and for whom, and those of peers that it found to differ
+        self.answers: list[tuple[int, str, Digest]] = []
+        self.compared: list[tuple[int, str, Digest, str]] = []
         self.start(0)
         self.waiting.clear()  # what comes before the first start is not known
 
     def start(self, t: int) -> None:
         """A new process: it holds what it read from disk, and is to write it again."""
         self.version: Version | None = None
+        self.mine: Digest | None = None  # its last answer to its own request for digests
         self.held: set[tuple[int, int]] = set()  # since the last write
         self.patch: bool | None = None  # whether the last patchset names the configuration
         self.refused = self.taken = False  # the last replacement, until its request completes
@@ -194,6 +205,13 @@ class Manager:
         elif kind == "cib-write-failed":
             # a writer that a signal ended does not stop the writes
             self.failed = self.failed or "signal" not in f
+        elif kind == "cib-digest":
+            digest = (f["digest"], version(f))
+            self.answers.append((self.last, f["host"], digest))
+            if f["host"] == self.node:
+                self.mine = digest
+        elif kind == "cib-differs":
+            self.differs(f, where)
         elif kind == "cib-wrote":
             self.wrote((int(f["admin_epoch"]), int(f["epoch"])), where)
         elif kind in ("cib-replaced", "cib-replace-rejected"):
@@ -223,6 +241,18 @@ class Manager:
         self.causes = max(self.causes - 1, 0)
         self.waiting = []
         self.wrote_at = self.awake
+
+    def differs(self, f: dict[str, str], where: str) -> None:
+        own, judge = (f["digest"], version(f)), self.report.judge
+        judge("digest-copy", f["digest"] != f["peer_digest"], where, f"{f['digest']} is no other digest")
+        if self.version is not None:
+            judge("digest-copy", own[1] == self.version, where, f"compared {own[1]}, held {self.version}")
+        if self.mine is None:
+            self.report.open["digest-copy"] += 1
+        else:
+            judge("digest-copy", own == self.mine, where, f"compared {own}, but answered {self.mine}")
+        if "_" not in (f["peer_admin_epoch"], f["peer_epoch"], f["peer_num_updates"]):
+            self.compared.append((self.last, f["peer"], (f["peer_digest"], version(f, "peer_")), where))
 
     def replacement(self, taken: bool, f: dict[str, str], where: str) -> None:
         new = version(f)
@@ -380,6 +410,15 @@ def offer_versions(managers: dict[str, Manager], controllers: dict[str, Controll
                              f"{offer.node} offered {v}, but held {helds[-1][0]} when it answered")
 
 
+def peer_digests(managers: dict[str, Manager], report: Report) -> None:
+    """Judge the digests of peers that a primary found to differ against those that they logged."""
+    for node, manager in sorted(managers.items()):
+        for t, peer, digest, where in manager.compared:
+            sent = managers[peer].answers if peer in managers else []
+            report.judge("digest-copy", any(at <= t and host == node and d == digest for at, host, d in sent),
+                         where, f"{peer} did not answer {digest}")
+
+
 def _kind(line: logcat.Line, msg: str) -> str:
     """The kind of the line, with the three forms of an accepted request to join apart."""
     if line.kind != "join-accepted":
@@ -425,6 +464,7 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
                     reader.answers[f["dc"], f["join"]].append((t, int(ev["seq"])))
         reader.end()
     offer_versions(managers, controllers, report)
+    peer_digests(managers, report)
     return report
 
 

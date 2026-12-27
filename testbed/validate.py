@@ -106,6 +106,8 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
         if out["result"] == "accepted":
             verdict["transitions"] = out["transitions"]
             verdict["properties"] = out["properties"]
+            if out.get("reordered"):  # only the CIB's
+                verdict["reordered"] = out["reordered"]
     if unlisted := unread.unlisted(events):
         verdict["unlisted"] = unlisted
     verdict_file.write_text(json.dumps(verdict, indent=1) + "\n", encoding="utf-8")
@@ -247,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
         if "unlisted" in verdict:
             print(f"  log calls that testbed/unread.py does not account for: "
                   f"{', '.join(f'{call} ({n})' for call, n in verdict['unlisted'].items())}")
+        if "reordered" in verdict:
+            print(f"  digests that differ where the model's CIBs do not, taken for another order of the "
+                  f"elements: {verdict['reordered']}")
         for name, p in verdict.get("properties", {}).items():
             if p["violated"]:
                 print(f"  candidate: the run found violates {name} {p['violated']} times, "

@@ -261,6 +261,38 @@ daemons/controld/controld_fsa.c:do_state_transition on entering `S_PENDING`, whi
 daemons/based/based_messages.c:cib_process_readwrite) -/
 def designStepDown (electing dc : Bool) : Prop := electing = true ∨ dc = false
 
+/-- The answer of a peer to a primary's request for digests, when the primary processes it.
+
+* `latest`: it answers the last request that the primary made;
+* `modified`: the primary processed an update since that request, whatever came of it, or was told
+  to be the primary, as at every takeover of its controller as DC, also when it was already
+  (`cib_primary` counts as a request that modifies);
+* `digestsDiffer`: the digest in the answer is not that of the primary's CIB;
+* `alike`: the CIB that the peer had when it answered and the primary's have the same version and
+  the same elements and attributes with the same values, but for the attributes that a digest leaves
+  out (`crm-debug-origin` and those that record who made the last change), whatever their order;
+* `copied`: the primary sends the peer a copy of its CIB.
+
+upstream: daemons/based/based_callbacks.c:process_ping_reply @ Pacemaker-2.1.11 (with
+`cib_process_command`, lib/cib/cib_ops.c and lib/common/digest.c:pcmk__xa_filterable) -/
+structure DigestAnswer where
+  latest : Bool
+  modified : Bool
+  digestsDiffer : Bool
+  alike : Bool
+  copied : Bool
+
+/-- **When a primary repairs a peer after comparing digests**: exactly when the answer is to its last
+request, it was not marked as modified since (`DigestAnswer.modified`), and the digests differ. They do when the versions or
+contents differ (collisions aside), and may when only the order of the elements or attributes does: the
+digest is that of the text of the CIB, unsorted.
+
+upstream: daemons/based/based_callbacks.c:process_ping_reply @ Pacemaker-2.1.11 (and
+lib/common/digest.c:calculate_xml_digest_v2) -/
+def designDigestCopy (a : DigestAnswer) : Prop :=
+  (a.copied = true ↔ a.latest = true ∧ a.modified = false ∧ a.digestsDiffer = true) ∧
+  (a.alike = false → a.digestsDiffer = true)
+
 /-- Ten of the states of the controller: those that the join and the election use, and
 `S_RECOVERY`, where the end of a phase without a join leads. Those of starting, stopping and
 halting are left out.

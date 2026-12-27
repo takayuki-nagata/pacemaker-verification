@@ -224,6 +224,32 @@
       ]
     },
     {
+      "id": "cib/digest-copy",
+      "lean": "PcmkVerif.Model.Cib.Design.designDigestCopy",
+      "statement": "a primary sends a peer its CIB after comparing digests exactly when the peer answers its last request, its CIB was not marked as modified since (by an update, or by being made the primary, also again), and the digests differ, which the order of the elements or attributes alone can make them",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.design_digestCopy"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.can_digestCopy"
+        ]
+      },
+      "logs": {
+        "checks": [
+          "digest-copy"
+        ]
+      },
+      "limits": [
+        "the model has no order of elements: that two digests differ though the contents do not is a choice in trace validation, and never happens in explorations",
+        "shown for one answer that a node processes, not for the model's transitions as a whole; that digests differ when the CIBs do holds by definition there",
+        "that a takeover as DC marks the CIB as modified is in the model in trace validation only (Bounds.takeoverMarks)",
+        "the logs show the digests that a primary found to differ, not those it should have"
+      ]
+    },
+    {
       "id": "cib/best-offer",
       "lean": "PcmkVerif.Model.Cib.Design.designBestOffer",
       "statement": "only a new round of the whole join forgets the best offer that a DC holds",

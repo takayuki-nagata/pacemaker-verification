@@ -82,6 +82,8 @@ def noteJson : Note → Json
   | .failed src ver => Json.mkObj [("note", "failed"), ("from", toJson src),
       ("version", versionJson ver)]
   | .wrote ver => Json.mkObj [("note", "wrote"), ("version", versionJson ver)]
+  | .differs s o v => Json.mkObj [("note", "differs"), ("from", toJson s),
+      ("own", versionJson o), ("other", versionJson v)]
 
 def actionJson : Action → Json
   | .deliver n d => Json.mkObj [("event", "deliver"), ("node", toJson n),

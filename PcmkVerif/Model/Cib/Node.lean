@@ -189,26 +189,52 @@ upstream: daemons/based/based_messages.c:cib_process_ping @ Pacemaker-2.1.11 -/
 def processPing (n : Node) (src : NodeId) (seq : Nat) : Out :=
   { node := n, sends := [(some src, .pong seq n.cib)] }
 
+/-- Whether two CIBs have the same digest, as far as the model tells: the same version and the same
+elements, but for those of `skip`, which stand for attributes that a digest leaves out
+(`Bounds.undigested`). The digests of such CIBs may still differ, by the order of the elements or of
+the attributes of one.
+
+upstream: lib/common/digest.c:calculate_xml_versioned_digest @ Pacemaker-2.1.11 (with
+`pcmk__xa_filterable`) -/
+def sameDigest (skip : List Key) (a b : Cib) : Bool :=
+  if skip.isEmpty then a == b
+  else a.version == b.version &&
+    a.content.filter (!skip.contains ·.1) == b.content.filter (!skip.contains ·.1)
+
 /-- Process `src`'s answer to the ping of round `seq`: if it answers the latest round, the
 CIB has not changed since that round began and the digests differ, send `src` a copy of the
-node's CIB.
+node's CIB. The digests differ when the CIBs do (`sameDigest`), and if `reordered`, which says that
+their elements are in different orders.
 
 upstream: daemons/based/based_callbacks.c:process_ping_reply @ Pacemaker-2.1.11 -/
-def processPong (n : Node) (src : NodeId) (seq : Nat) (c : Cib) : Out :=
-  if seq == n.pingSeq && !n.pingModified && c != n.cib then
-    { node := n, sends := [(some src, .replace n.cib)] }
+def processPong (n : Node) (src : NodeId) (seq : Nat) (c : Cib) (skip : List Key := [])
+    (reordered : Bool := false) : Out :=
+  if seq == n.pingSeq && !n.pingModified && (reordered || !sameDigest skip c n.cib) then
+    { node := n, sends := [(some src, .replace n.cib)], notes := [.differs src n.cib.version c.version] }
   else { node := n }
 
-/-- Process one delivery.
+/-- Whether a node's CIB may still have the marks of a comparison with a replacement that it refused
+as older (`Node.refused`), after a step from `n` with the outcome `out`: it refused one in the
+step, or it had them before and neither changed its CIB, nor took a copy, nor processed a
+transaction.
+
+upstream: lib/cib/cib_utils.c:cib_perform_op @ Pacemaker-2.1.11 (which compares a replacement with
+the CIB it keeps) -/
+def marksStay (n : Node) (out : Out) (transaction : Bool) : Bool :=
+  out.notes.any (· matches .notApplied ..) || (n.refused && out.node.cib == n.cib &&
+    !out.notes.any (· matches .replaced ..) && !transaction)
+
+/-- Process one delivery (`skip` as for `sameDigest`).
 
 upstream: daemons/based/based_callbacks.c:cib_peer_callback @ Pacemaker-2.1.11 (with
 `parse_peer_options_v2`, which picks the handler) -/
-def deliver (self : NodeId) (n : Node) : Delivery → Out
+def deliver (self : NodeId) (n : Node) (d : Delivery) (skip : List Key := []) : Out :=
+  match d with
   | .msg src (.request r) _ => processRequest n src r
   | .msg _ (.syncToAll host _) _ => processSyncToAll self n host
   | .msg src (.replace c) _ => processCopy n src c
   | .msg src (.ping seq) _ => processPing n src seq
-  | .msg src (.pong seq c) _ => processPong n src seq c
+  | .msg src (.pong seq c) _ => processPong n src seq c skip
   | .change => { node := n }
 
 /-- The primary's timer for digests fires: it starts a new round and asks every node for its

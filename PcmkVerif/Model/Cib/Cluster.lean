@@ -95,6 +95,9 @@ trace validation allows it (`Bounds.moves`). It also allows them after a request
 nothing, where upstream a request outside the status section works on a copy, which has no marks
 any more; the model does not know the section of such a request.
 
+**Digests.** The primary compares CIBs, not digests, so it finds no difference between two that have
+their elements in different orders. Only trace validation allows it to (`Bounds.reorders`).
+
 **Faults** (`coverage/faults.json`), each within its budget: a node crashes and later starts
 again (`crash`, `boot`: it loses everything but its disk, joins one of the parts or none,
 and reads its CIB from disk, which may be older than the CIB it held), a part splits
@@ -159,6 +162,19 @@ structure Bounds where
   /-- Whether the CIB manager of a DC may stop being the primary while the nodes of its part are
   unjoined, before one of them takes over (`Kind.demote`): not in explorations. -/
   earlyDemotes : Bool := false
+  /-- Whether a takeover as DC may mark its CIB manager's CIB as modified, so that it ignores the
+  answers to a request for digests that it made before (`do_dc_takeover` makes it the primary by a
+  request that counts as one that modifies, also when it is the primary already). It may also leave
+  it unmarked, as the CIB manager may process an answer before that request: not in explorations. -/
+  takeoverMarks : Bool := false
+  /-- How many times a primary may find that the digest of a peer differs from its own though their
+  CIBs have the same version and elements, as these, or the attributes of one, are in different
+  orders: none in explorations. The model does not know whether the orders differ. -/
+  reorders : Nat := 0
+  /-- The keys that stand for attributes that a digest leaves out (`crm-debug-origin`), which CIBs
+  with the same digest may have different values of: none in explorations, where a key stands for a
+  whole element. -/
+  undigested : List Key := []
   deriving BEq, Hashable, Repr
 
 /-- The global state: every node (by index), the parts of the membership (each sorted, and
@@ -609,16 +625,21 @@ def gen (s : State) : Kind → List (Event × State)
   | .deliver n =>
     match (s.node n).inbox with
     | d :: rest =>
-      let out := deliver n { s.node n with inbox := rest } d
+      let node := { s.node n with inbox := rest }
+      let out := deliver n node d s.budget.undigested
       let to (out : Out) := ({ action := .deliver n d, notes := out.notes },
         afterSync n d out (s.apply n out))
-      if s.budget.moves = 0 then [to out] else
-        -- Whether the node may keep the CIB that it compared with one it refused, neither changed
-        -- nor replaced since.
-        let refused := out.notes.any (· matches .notApplied ..) ||
-          ((s.node n).refused && out.node.cib == (s.node n).cib &&
-            !out.notes.any (· matches .replaced ..) &&
-            !d matches .msg _ (.request (.transaction _)) _)
+      -- The digests of two CIBs that the model has no difference between may differ by the order.
+      let reordered := match d with
+        | .msg src (.pong seq c) _ =>
+          if s.budget.reorders = 0 || !sameDigest s.budget.undigested c node.cib then [] else
+          let out := processPong node src seq c s.budget.undigested true
+          if out.sends.isEmpty then [] else
+          let (e, t) := to out
+          [(e, { t with budget := { t.budget with reorders := t.budget.reorders - 1 } })]
+        | _ => []
+      if s.budget.moves = 0 then to out :: reordered else
+        let refused := marksStay (s.node n) out (d matches .msg _ (.request (.transaction _)) _)
         let set (out : Out) (r : Bool) : Out := { out with node := { out.node with refused := r } }
         let moved := match d with
           | .msg src (.request (.transaction subs)) _ =>
@@ -629,7 +650,7 @@ def gen (s : State) : Kind → List (Event × State)
               (e, { t with budget := { t.budget with moves := t.budget.moves - 1 } })
             else []
           | _ => []
-        to (set out refused) :: moved
+        to (set out refused) :: (moved ++ reordered)
     | [] => []
   | .order n => [({ action := .order n }, s.order n)]
   | .modify n k v =>
@@ -671,11 +692,14 @@ def gen (s : State) : Kind → List (Event × State)
     let s := { s with starting := s.starting.erase n }
     let s := part.foldl (fun s m => s.modifyNode m fun node =>
       { node with dc := m == n, join := none }) s
-    let s := s.modifyNode n fun node =>
-      { node with primary := true,
-                  join := some { members := part.filter (!s.starting.contains ·) } }
-    [({ action := .elect n, notes := [.setDc n] },
-      { s with unjoined := s.unjoined.filter (!part.contains ·) })]
+    let marks := if s.budget.takeoverMarks && (s.node n).pingSeq != 0 && !(s.node n).pingModified then
+      [false, true] else [false]
+    marks.map fun mark =>
+      let s := s.modifyNode n fun node =>
+        { node with primary := true, pingModified := node.pingModified || mark,
+                    join := some { members := part.filter (!s.starting.contains ·) } }
+      ({ action := .elect n, notes := [.setDc n] },
+        { s with unjoined := s.unjoined.filter (!part.contains ·) })
   | .demote n => [({ action := .demote n }, s.modifyNode n fun node => { node with primary := false })]
   | .answer n d =>
     [({ action := .answer n d, notes := [.answered d] }, s.modifyNode n fun node =>

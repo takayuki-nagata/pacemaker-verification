@@ -112,6 +112,9 @@ class Changes(unittest.TestCase):
         self.assertEqual(perturb.next_update("0.12.9", trace, obs), "0.12.10")
         self.assertEqual(perturb.next_epoch("0.12.0", trace, obs), "0.13.0")
         self.assertEqual(perturb.one_more(0, trace, obs), 1)
+        digests: dict[str, Any] = {"sequences": [[{"digest": 0}, {"digest": 3}], [{"digest": 1}, {}]]}
+        self.assertEqual([perturb.other_digest(d, digests, obs) for d in (0, 1, 3)], [1, 3, 0])
+        self.assertEqual(perturb.other_digest(0, {"sequences": [[{"digest": 0}]]}, obs), 1)
         self.assertEqual([perturb.other_message(m, trace, obs) for m in ("vote", "confirm")],
                          ["confirm", "update"])
         # a value that clients set for the attribute, other than ignoring case

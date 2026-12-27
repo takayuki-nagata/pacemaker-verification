@@ -22,9 +22,11 @@ node that won an election taking over as DC (`setDc`), a node answering an offer
 DC (`answered`), the DC accepting a node's offer in its join
 (`offered`) and finalizing the join with the CIB of a node (`finalized`), a node's write of its
 CIB to disk that changes the version there (`wrote`), its CIB manager ceasing to be the primary
-(`demoted`), a DC giving up a join whose copy its CIB manager refused (`syncFailed`), and the faults.
+(`demoted`), a DC giving up a join whose copy its CIB manager refused (`syncFailed`), a node answering
+a primary's request for digests (`digested`, "Reporting our current digest to"), a primary finding
+that the digest of a peer differs from its own (`differs`, "Local CIB ... differs from"), and the faults.
 Other transitions make none (corosync ordering a message, a DC starting an election again for
-another reason, the primary's digests, writes to disk that leave the version there, a DC offering a join
+another reason, a primary asking for digests or getting one that does not differ, writes to disk that leave the version there, a DC offering a join
 again, a DC's CIB manager acting on a request to sync late that a join asked for): the trace does
 not constrain them, but what they lead to shows in the copies the nodes receive and in the
 versions they reach.
@@ -34,7 +36,10 @@ sequences they belong to. An observation that a node processed a request or took
 changes that the node logged for it (`Timed.changes`, the patchset of its CIB): these must take the
 content that the node's CIB has in the model before the step to the one it has after
 (`Timed.contentFits`). So the contents are compared at each step that has them, and not only the
-versions.
+versions. An answer to a request for digests has the digest (`Timed.digest`, a number): the CIBs of
+all answers of the trace with one digest, of any node at any time, must be alike in the model (`Config.learn`,
+`sameDigest`). And a primary finds a difference exactly where the trace shows it: where it compares the
+digest of a peer whose CIB differs from its own in the model, the trace must have a `differs`.
 Across sequences it keeps the order of the times at which the steps
 began, that is, of the first observation of each: a step may be taken only when no sequence
 still has an observation logged more than a millisecond before that (`Config.inOrder`), or a
@@ -75,6 +80,9 @@ than accepted wrongly:
   DC finalize); the bound on offering a join again may be too low (`Bounds.reoffers`); and where
   upstream offers the join to a node alone when its controller starts, the model offers it to
   the DC too (`State.starting`);
+* two CIBs of the model that differ have different digests, but for the attributes that the
+  trace names (`Trace.undigested`): where the model's contents have something that Pacemaker's digest
+  leaves out and the trace does not name, answers with one digest make the trace rejected;
 * a trace that ends with a copy of a CIB that a join asked for still to come is rejected when
   the join asked more than `copyGrace` before (`Trace.copiesCame`), also when the node was
   stopped or cut off for that long;
@@ -88,6 +96,12 @@ than accepted wrongly:
   before the file is put in place: a node that crashes in between starts from the version before,
   and the run is not supported, or the trace goes on with the wrong disk, which may make it
   rejected;
+* the CIB manager of a DC that takes over learns that it is the primary a little before the controller
+  logs that it took over, or after it when it is slow or paused, and ignores from then on the
+  answers to a request for digests made before; the model has both in one step, after which the
+  answers may be ignored or not. So a trace may be rejected when an answer comes between the two and
+  the CIB manager, which knows already, ignores it, or when it makes a request for digests between
+  the two and learns only then, and so ignores the answers to that one;
 * a sync that failed is an observation only when the DC's own CIB manager refused the copy as older;
   the reducer puts it right after the last copy from that node that the DC refused before the line (a
   guess, when it refused several), as one step of the model makes both. Pacemaker has one callback
@@ -100,7 +114,7 @@ than accepted wrongly:
 * the line of the DC taking over is kept on the DC only: the other nodes' lines that set the DC
   come from messages of the controller, which the model does not have.
 
-Besides `copyGrace`, which excuses a copy that never came, six things make the monitor accept
+Besides `copyGrace`, which excuses a copy that never came, seven things make the monitor accept
 traces that no run of Pacemaker gives:
 
 * a request is what the nodes that processed it logged that they changed: the log does not show the
@@ -116,6 +130,13 @@ traces that no run of Pacemaker gives:
   real one shows only when the changes of a step touch the elements that differ, or should. The
   order of elements and the attributes of `cib` that record versions and the last change are not
   compared at all, nor is a copy that the trace has no changes for, as its node logged no end of it;
+* digests that differ are taken for a different order of elements or attributes where the model finds
+  no other difference: a primary may find a difference (`differs`) between CIBs that are alike in the
+  model, as many times as the trace shows one (`Bounds.reorders`), and nothing checks that the orders
+  differ. So a difference of contents at one version that the model or the reducer has lost, of which
+  such a line is the sign, passes too: `pcmk-model validate` tells how many a run found needed
+  (`reordered`), each to be looked at. Nor does anything check answers with different digests at one
+  version that no primary compared;
 * what the trace lacks of the end of a primary and of a failed sync does not count against it: a node
   that lost an election may be the primary for ever, and before a refused copy that has no
   `syncFailed` the DC may have started an election again (`Kind.reelect`);
@@ -154,6 +175,8 @@ trace's requests (`R` is `Nat`) where it is applied:
 * `demoted`: the node's CIB manager is no longer the primary;
 * `syncFailed host`: the node, a DC, starts over as the sync from `host` that its join asked for
   failed: its CIB manager refused the copy as older (`afterSync`);
+* `digested src ver`: the node answered the request for digests of `src`, with its CIB at `ver`;
+* `differs src own other`: `Note.differs`, on the sequence of the primary;
 * `partition groups`, `merge part`, `crash node`, `boot node`: the faults, on the driver's
   sequence (`groups` as the model orders parts, `part` the sorted nodes of the merged part).
 
@@ -171,6 +194,8 @@ inductive Obs (R : Type) where
   | wrote (ver : Version)
   | demoted
   | syncFailed (host : NodeId)
+  | digested (src : NodeId) (ver : Version)
+  | differs (src : NodeId) (own other : Version)
   | partition (groups : List (List NodeId))
   | merge (part : List NodeId)
   | crash (node : NodeId)
@@ -179,7 +204,8 @@ inductive Obs (R : Type) where
 
 /-- An observation of the trace, logged at `t` milliseconds; a fault took effect between `t`
 and `t + span`. `changes` are those the node logged for its CIB in processing a request or taking a
-copy (`none`: the trace does not say).
+copy (`none`: the trace does not say). `digest` is the digest that it answered a request with,
+numbered so that equal digests have the same number.
 
 upstream: none (the observations trace validation compares) -/
 structure Timed where
@@ -187,10 +213,13 @@ structure Timed where
   span : Nat := 0
   obs : Obs Nat
   changes : Option (List (Key × Option Val)) := none
+  digest : Option Nat := none
   deriving BEq, Hashable, Repr
 
 /-- A trace: the number of nodes, the requests by number, how many rounds of digests the
-primaries may start, and the sequences: one per node, then the driver's.
+primaries may start, the keys that stand for attributes that a digest leaves out, for each node the
+times of its writes to disk that left the version there (`Config.rewriteDue`: they only guide the
+search), and the sequences: one per node, then the driver's.
 
 upstream: none (the observations trace validation compares) -/
 structure Trace where
@@ -198,6 +227,8 @@ structure Trace where
   requests : List Request
   pings : Nat
   seqs : List (List Timed)
+  undigested : List Key := []
+  rewrites : List (List Nat) := []
   deriving Repr
 
 /-- The bounds of the model for a trace: its nodes, its requests (each made at most once), the
@@ -208,7 +239,8 @@ are acceptances of offers by DCs (`Bounds.reoffers`, which may be too few), and 
 to sync that a DC's CIB manager acts on after the step that finalizes (`Bounds.lateSyncs`) as
 there are finalizations (each needs one, so this loses no run), and as many transactions that
 count moves (`Bounds.moves`) as there are refused replacements (each needs one before it, so
-this loses no run either). A node's answer to an offer of a join is a step of its own
+this loses no run either), and as many digests that differ though the CIBs do not in the model
+(`Bounds.reorders`) as the trace shows digests that differ. A node's answer to an offer of a join is a step of its own
 (`Bounds.answers`), which it makes only where the trace shows it, and so is a CIB manager's ceasing
 to be the primary, which may come before another node takes over (`Bounds.earlyDemotes`). Clients make no other
 modification or replacement.
@@ -226,7 +258,9 @@ def Trace.bounds (tr : Trace) : Bounds :=
     reoffers := count fun | .offered .. => true | _ => false,
     moves := count fun | .notApplied .. => true | _ => false,
     lateSyncs := count fun | .finalized .. => true | _ => false,
-    answers := true, earlyDemotes := true }
+    reorders := count fun | .differs .. => true | _ => false,
+    undigested := tr.undigested,
+    answers := true, earlyDemotes := true, takeoverMarks := true }
 
 /-- The CIB a CIB manager creates when it finds none on disk: version 0.0.0, no elements.
 
@@ -262,6 +296,7 @@ def noteObs (r : Option Request) : Note → Option (Obs Request)
   | .offered dc m => some (.offered dc m)
   | .finalized dc h => some (.finalized dc h)
   | .wrote v => some (.wrote v)
+  | .differs src o v => some (.differs src o v)
 
 /-- The observations of a step from `s` to `t`, each with its sequence: the node's, or the
 driver's (number `nodes`).
@@ -274,6 +309,7 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .deliver n (.msg src (.replace _) _) => notes n none ++
       -- Only a failed sync leaves a node unjoined in this step (`afterSync`).
       if t.unjoined.contains n && !s.unjoined.contains n then [(n, .syncFailed src)] else []
+  | .deliver n (.msg src (.ping _) _) => [(n, .digested src (s.node n).cib.version)]
   | .deliver n _ => notes n none
   | .daemon n _ => (usedRequest s t).toList.map fun i => (n, .forwarded i)
   | .elect n => notes n none
@@ -288,11 +324,13 @@ def project (nodes : Nat) (s : State) (e : Event) (t : State) : List (Nat × Obs
   | .merge a b _ => [(nodes, .merge (sortNodes (a ++ b)))]
   | _ => []
 
-/-- How far the monitor has consumed each sequence.
+/-- How far the monitor has consumed each sequence, and what the CIB was that had each digest
+(`Timed.digest`), as far as it has seen one, sorted by the digest.
 
 upstream: none (the monitor of trace validation) -/
 structure Config where
   pos : List Nat
+  digests : List (Nat × Cib) := []
   deriving BEq, Hashable, Repr
 
 /-- Whether an observation of the model is the trace's: equal, with the trace's request
@@ -314,6 +352,8 @@ def Trace.unify (tr : Trace) : Obs Request → Obs Nat → Bool
   | .wrote v, .wrote v' => v == v'
   | .demoted, .demoted => true
   | .syncFailed h, .syncFailed h' => h == h'
+  | .digested s v, .digested s' v' => s == s' && v == v'
+  | .differs s o v, .differs s' o' v' => s == s' && o == o' && v == v'
   | .partition g, .partition g' => g == g'
   | .merge p, .merge p' => p == p'
   | .crash n, .crash n' => n == n'
@@ -342,8 +382,19 @@ upstream: none (the monitor of trace validation) -/
 def Timed.contentFits (o : Timed) (j : NodeId) (s t : State) : Bool :=
   o.changes.all fun cs => applyChanges (s.node j).cib.content cs == (t.node j).cib.content
 
+/-- Record that the CIB `x` had digest number `d`; none if the monitor saw it with a CIB that differs
+from `x` (`sameDigest`).
+
+upstream: none (the monitor of trace validation) -/
+def Config.learn (tr : Trace) (c : Config) (d : Nat) (x : Cib) : Option Config :=
+  match c.digests.find? (·.1 == d) with
+  | some (_, y) => if sameDigest tr.undigested x y then some c else none
+  | none => some { c with
+      digests := c.digests.filter (·.1 < d) ++ (d, x) :: c.digests.filter (d < ·.1) }
+
 /-- Consume the observations of a transition from `s` to `t`: on each sequence, as many as it makes,
-in order, with the changes of the contents that they show (`Timed.contentFits`); then check the time
+in order, with the changes of the contents that they show (`Timed.contentFits`) and the digests of the
+CIBs after it (`Config.learn`); then check the time
 of the first on each, when the step began.
 
 upstream: none (the monitor of trace validation) -/
@@ -355,6 +406,7 @@ def Config.consume (tr : Trace) (c : Config) (s t : State) (items : List (Nat ×
       let window := ((tr.seqs.getD j []).drop (c.pos.getD j 0)).take mine.length
       if window.length != mine.length then none
       if !(mine.zip window).all fun (m, o) => tr.unify m o.obs && o.contentFits j s t then none
+      let c ← (window.filterMap (·.digest)).foldlM (fun c d => c.learn tr d (t.node j).cib) c
       pure ({ c with pos := c.pos.modify j (· + mine.length) },
         ts ++ (window.head?.map (·.t)).toList)
   if ts.all (c.inOrder tr) then some c else none
@@ -406,13 +458,14 @@ def Config.heads (tr : Trace) (c : Config) : List (Option Timed) :=
   (tr.seqs.zip c.pos).map fun (seq, p) => seq[p]?
 
 /-- An observation of what a node did with a message that every node shows (`applied`, `failed`,
-`replaced`, `notApplied`): the node that sent it, and the version of the node's CIB after.
+`replaced`, `notApplied`, `digested`): the node that sent it, and the version of the node's CIB after.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.processed {R : Type} : Obs R → Option (NodeId × Version)
   | .applied src _ v | .failed src _ v => some (src, v)
   | .replaced src _ new => some (src, new)
   | .notApplied src _ old => some (src, old)
+  | .digested src v => some (src, v)
   | _ => none
 
 /-- The request that an observation shows a node processing, with the node that sent it.
@@ -430,11 +483,12 @@ def Obs.copyFrom {R : Type} (src : NodeId) : Obs R → Option Version
   | .notApplied s new _ => if s == src then some new else none
   | _ => none
 
-/-- Whether processing a message leaves an observation (a request or a copy of a CIB).
+/-- Whether processing a message always leaves an observation (a request, a copy of a CIB or a
+request for digests; an answer with a digest leaves one only when it differs).
 
 upstream: none (the monitor of trace validation) -/
 def Msg.shows : Msg → Bool
-  | .request _ | .replace _ => true
+  | .request _ | .replace _ | .ping _ => true
   | _ => false
 
 /-- How many of the deliveries in an inbox leave an observation when they are processed.
@@ -484,6 +538,52 @@ def Config.beforeCopy (tr : Trace) (c : Config) (s : State) (n : NodeId) (i : Na
   let before := ahead.takeWhile fun o => (o.copyFrom n).isNone
   !before.any mine && (ahead.drop before.length).any mine && !(s.node n).copySent n
 
+/-- Whether an observation shows a node answering a request for digests of `n`.
+
+upstream: none (the monitor of trace validation) -/
+def Obs.answersPing {R : Type} (n : NodeId) : Obs R → Bool
+  | .digested src _ => src == n
+  | _ => false
+
+/-- Whether a request for digests of node `n` is on its way that `n` has not processed yet.
+
+upstream: none (the monitor of trace validation) -/
+def Node.pingSent (node : Node) (n : NodeId) : Bool :=
+  node.inbox.any (fun
+      | .msg src (.ping _) _ => src == n
+      | _ => false) || node.outbox.any fun
+      | (_, .ping _) => true
+      | _ => false
+
+/-- Whether node `n` making request `i` now comes too early: the trace shows `n` processing it only
+after its next answer to a request for digests of its own, which is not on its way yet (as for
+`Config.beforeCopy`).
+
+upstream: none (the monitor of trace validation) -/
+def Config.beforePing (tr : Trace) (c : Config) (s : State) (n : NodeId) (i : Nat) : Bool :=
+  let ahead := c.ahead tr n 0
+  let before := ahead.takeWhile fun o => !o.answersPing n
+  !before.any (·.request == some (n, i)) &&
+    (ahead.drop before.length).any (·.request == some (n, i)) && !(s.node n).pingSent n
+
+/-- Whether node `n`, a primary, should ask for digests now: it has processed all messages that
+corosync delivered to it and sent all of its own (an update that it processes after asking
+would keep it from comparing the digests), and the next message that the nodes of its part show, after
+those in their inboxes, is such a request of `n`. One node must show the request; a node whose trace
+shows no further message, or shows another one only after some node answered, as when it was starting
+or crashed before it could answer, does not count against it.
+
+upstream: none (the monitor of trace validation) -/
+def Config.pingDue (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+  let node := s.node n
+  let nexts := (s.partOf n).filterMap fun j =>
+    ((((tr.seqs.getD j []).drop (c.pos.getD j 0)).take 200).filter (·.obs.processed.isSome))[
+      shown (s.node j).inbox]?
+  shown node.inbox = 0 && node.outbox.isEmpty &&
+    match (nexts.filter (·.obs.answersPing n)).map (·.t) |>.min? with
+    | some t => nexts.all fun o => o.obs.answersPing n || t < o.t
+    | none => false
+
 /-- Whether the CIB manager of node `n` should take the copy of its CIB now that the trace shows
 next from it: the CIB has the version of that copy, and the node has made every request of its
 own that the trace shows it processing before the copy (a node's messages keep their order, so
@@ -513,25 +613,53 @@ def Config.syncDue (tr : Trace) (c : Config) (s : State) (d host : NodeId) : Boo
       (ahead.take (before.length + 1)).all fun o => o.request.all fun (src, i) =>
         src != d || (s.budget.daemon[i]?.bind id).isNone
 
+/-- Those of `os` that come after the first `k` of processed messages and before the next one.
+
+upstream: none (the monitor of trace validation) -/
+def afterProcessed : Nat → List (Obs Nat) → List (Obs Nat)
+  | _, [] => []
+  | 0, os => os.takeWhile (·.processed.isNone)
+  | k + 1, o :: os => afterProcessed (if o.processed.isSome then k else k + 1) os
+
+/-- Whether node `n` is still to get an answer with a digest before the next message that every node
+shows: once it has processed those in its inbox, the trace shows it finding that the digest of a node
+differs before it processes a further one, which might keep it from comparing the digest
+(`Node.pingModified`), and no answer of that node is in its inbox.
+
+upstream: none (the monitor of trace validation) -/
+def Config.awaitsAnswer (tr : Trace) (c : Config) (s : State) (n : NodeId) : Bool :=
+  let inbox := (s.node n).inbox
+  let coming := (((tr.seqs.getD n []).drop (c.pos.getD n 0)).take 200).map (·.obs)
+  (afterProcessed (shown inbox) coming).any fun
+    | .differs src .. => !inbox.any fun
+      | .msg src' (.pong ..) _ => src' == src
+      | _ => false
+    | _ => false
+
 /-- Whether corosync ordering a message now, which takes the cluster from `s` to `t`, fits what
 the trace shows next: every node whose inbox the message reaches shows it as the next message
 it processes after those in its inbox (a message that no observation shows, except a request to
 sync, fits anywhere); a request to sync fits when the copy that the node asked takes when it
 gets there has the version of the next copy the trace shows from it. A node whose trace shows
 no further message (within the horizon of `Config.ahead`) does not count against a request or a
-copy.
+copy. Nor does a message that every node shows fit before an answer with a digest that a primary is
+to compare first (`Config.awaitsAnswer`).
 
 upstream: none (the monitor of trace validation) -/
 def Config.orderFits (tr : Trace) (c : Config) (s t : State) : Bool :=
   (List.range tr.nodes).all fun j =>
     let inbox := (s.node j).inbox
     if (t.node j).inbox.length ≤ inbox.length then true
+    else if shown (t.node j).inbox > shown inbox && c.awaitsAnswer tr s j then false
     else match (t.node j).inbox.getLast? with
       | some (.msg src (.request r) _) => match c.ahead tr j (shown inbox) with
         | o :: _ => o.request.any fun (src', i) => src == src' && tr.requests[i]? == some r
         | [] => true
       | some (.msg src (.replace x) _) => match c.ahead tr j (shown inbox) with
         | o :: _ => o.copyFrom src == some x.version
+        | [] => true
+      | some (.msg src (.ping _) _) => match c.ahead tr j (shown inbox) with
+        | o :: _ => o.answersPing src
         | [] => true
       | some (.msg _ (.syncToAll host _) _) =>
         if host != j then true else
@@ -610,14 +738,13 @@ def Config.reofferDue (tr : Trace) (c : Config) (s : State) (d n : NodeId) : Boo
 First a DC's CIB manager acting on a request to sync, in the step that finalizes or later, when
 that is due (`Config.syncDue`), then corosync ordering a message that fits what the trace shows
 (`Config.orderFits`), then the other steps, then a DC starting an election again, then the steps
-that no observation shows and that a run rarely needs to explain the trace (a digest round, a
-write to disk that leaves the version there), and last acting on a
-request to sync that is not due, an ordering that does not fit and an offer of a join made again
-that is not due (`Config.reofferDue`; a due one goes before all others, `Config.turn`). The trace
-shows neither when a message was ordered nor when a copy was taken, only what came of it, often
-many observations later: a wrong guess sends the search far down a path that the trace refutes
-only there. These are guesses, as a message may be lost at a change of membership: only the order
-of the search changes.
+that no observation shows and that a run rarely needs to explain the trace (a digest round, a write
+to disk that leaves the version there), and last acting on a request to sync that is not due, an
+ordering that does not fit and an offer of a join made again that is not due (`Config.reofferDue`;
+a due one goes before all others, `Config.turn`). The trace shows neither when a message was
+ordered nor when a copy was taken, only what came of it, often many observations later: a wrong
+guess sends the search far down a path that the trace refutes only there. These are guesses, as a
+message may be lost at a change of membership: only the order of the search changes.
 
 upstream: none (the monitor of trace validation) -/
 def Config.rank (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
@@ -650,29 +777,37 @@ def Config.splitEarly (tr : Trace) (c : Config) (s : State) (part g : List NodeI
       part.contains src && g.contains src != g.contains m
 
 /-- Whether two observations may be of one message that several nodes processed: the same request,
-or a copy of the same version from the same node.
+a copy of the same version from the same node, or a request for digests of the same node.
 
 upstream: none (the monitor of trace validation) -/
 def Obs.sameMessage (o o' : Obs Nat) : Bool :=
   if o.request.isSome || o'.request.isSome then o.request == o'.request
   else o.processed.any fun (src, _) =>
-    (o.copyFrom src).isSome && o.copyFrom src == o'.copyFrom src
+    ((o.copyFrom src).isSome && o.copyFrom src == o'.copyFrom src) ||
+      (o.answersPing src && o'.answersPing src)
 
 /-- Whether a start of node `n` in `part` does not fit the first message that the trace shows `n`
 processing after it: its sender is not in the part; or it is a request, which every node of the
-part gets, and a node of the part does not show it, or a running node of another part does (a
-guess: that node may join the part before the request is ordered); or the start
+part gets, and a node of the part does not show it, or a running node of another part does, unless
+the driver's next fault after the start is a merge of the two before `n` processes it; or the start
 comes too early, as a node of the part shows that it processes another message, not in its inbox
 yet, before that one, so corosync ordered it before `n` was there.
 
 upstream: none (the monitor of trace validation) -/
 def Config.bootMisfit (tr : Trace) (c : Config) (s : State) (n : NodeId) (part : List NodeId) :
     Bool :=
-  match c.ahead tr n 0 with
-  | [] => false
-  | first :: _ => first.processed.any (fun (src, _) => src != n && !part.contains src) ||
+  let coming := ((tr.seqs.getD n []).drop (c.pos.getD n 0)).take 200
+  match coming.find? (·.obs.processed.isSome) with
+  | none => false
+  | some { t, obs := first, .. } =>
+    let merges (m : NodeId) := (((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0 + 1)).head?).any
+      fun o => o.t ≤ t && match o.obs with
+        | .merge p => p.contains n && p.contains m
+        | _ => false
+    first.processed.any (fun (src, _) => src != n && !part.contains src) ||
       (first.request.isSome && (List.range tr.nodes).any fun m =>
-        m != n && s.running m && !part.contains m && (c.ahead tr m 0).any first.sameMessage) ||
+        m != n && s.running m && !part.contains m && !merges m &&
+          (c.ahead tr m 0).any first.sameMessage) ||
       part.any fun m =>
     match (c.ahead tr m (shown (s.node m).inbox)).findIdx? first.sameMessage with
     | some i => i != 0
@@ -702,22 +837,40 @@ def Config.electMisfit (tr : Trace) (c : Config) (part : List NodeId) : Bool :=
   | none => true
   | some t => (next (· matches .offered .. | .finalized ..)).any (· < t)
 
-/-- The turn of a transition in the search (`Validator.turn`). Before those that consume more
-(turn 2) go a DC's CIB manager acting on a request to sync that is due (`Config.syncDue`), as a
-request the node makes before that would go before the copy in the total order; and a DC offering
-a join again when it is due (`Config.reofferDue`), as an offer accepted before that would have to
-be made again; and a write to disk that the trace shows next, which changes nothing but what the
-node starts from after a crash. After all others (turn 0) goes a split of the membership that
-comes too early (`Config.splitEarly`), or a start of a node that does or that joins another part
-than the trace shows (`Config.bootMisfit`), or a merge that comes too early (`Config.mergeEarly`);
-a DC starting an election again that the trace does not show, or a merge with an election where it
-shows none or the reverse (`Config.electMisfit`); an offer to the DC itself at a start or a merge
-that does not fit the offers it accepts next (`Config.offerMisfit`), or an offer to a node that
-starts whose controller the join does not wait for (`Config.bootOfferMisfit`); and a join offered
-again that is not due: a fault takes effect at some time in seconds, and the search would else
-take it as soon as the times allow. So does a request that a node makes before the copy of its CIB
-that goes first (`Config.beforeCopy`), as it would precede the copy in the total order. The trace
-refutes a wrong guess only later.
+/-- Whether the trace tells of a write of node `n` to its disk that left the version there, after the
+last observation consumed of `n` and before the driver next crashes it.
+
+upstream: none (the monitor of trace validation) -/
+def Config.rewriteDue (tr : Trace) (c : Config) (n : NodeId) : Bool :=
+  let since := match c.pos.getD n 0 with
+    | 0 => 0
+    | p + 1 => ((tr.seqs.getD n [])[p]?.map (·.t)).getD 0
+  let crash := (((tr.seqs.getD tr.nodes []).drop (c.pos.getD tr.nodes 0)).find? (·.obs == .crash n)).map (·.t)
+  (tr.rewrites.getD n []).any fun w => since ≤ w && crash.all (w ≤ ·)
+
+/-- The turn of a transition in the search (`Validator.turn`). Before those that consume more (turn
+2) go a DC's CIB manager acting on a request to sync that is due (`Config.syncDue`), as a request
+the node makes before that would go before the copy in the total order; and a DC offering a join
+again when it is due (`Config.reofferDue`), as an offer accepted before that would have to be made
+again; and a primary asking for digests when that is due (`Config.pingDue`), as a request that it
+makes before would go before that too; and a write to disk that the trace shows next, or that
+changes the disk though not the version there, as after a change of the CIB's own attributes
+(`have-quorum`), when the node logged such a write from then on and before it next crashes
+(`Config.rewriteDue`): it changes nothing but what the node starts from after a crash, and a wrong
+guess shows only there. After all others (turn 0) goes a
+split of the membership that comes too early (`Config.splitEarly`), or a start of a node that does
+or that joins another part than the trace shows (`Config.bootMisfit`), or a merge that comes too
+early (`Config.mergeEarly`); a DC starting an election again that the trace does not show, or a
+merge with an election where it shows none or the reverse (`Config.electMisfit`); a primary asking
+for digests when that is not due and the next request that the trace shows it making need not wait
+for it, as its request stays in the way of the messages that the trace shows first; an offer to the
+DC itself at a start or a merge that does not fit the offers it accepts next
+(`Config.offerMisfit`), or an offer to a node that starts whose controller the join does not wait
+for (`Config.bootOfferMisfit`); and a join offered again that is not due: a fault takes effect at
+some time in seconds, and the search would else take it as soon as the times allow. So does a
+request that a node makes before the copy of its CIB that goes first (`Config.beforeCopy`), as it
+would precede the copy in the total order, or before its request for digests that goes first
+(`Config.beforePing`). The trace refutes a wrong guess only later.
 
 upstream: none (the monitor of trace validation) -/
 def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : Nat :=
@@ -731,8 +884,15 @@ def Config.turn (tr : Trace) (c : Config) (s : State) (e : Event) (t : State) : 
   | .merge a b offers =>
     if c.mergeEarly tr s a b || c.electMisfit tr (a ++ b) == offers.isNone ||
         offers.any (c.offerMisfit tr s (a ++ b)) then 0 else 1
-  | .write _ => if e.notes.isEmpty then 1 else 2
-  | .daemon n _ => if (usedRequest s t).any (c.beforeCopy tr s n) then 0 else 1
+  | .write n =>
+    if !e.notes.isEmpty || ((t.node n).disk != (s.node n).disk && c.rewriteDue tr n) then 2 else 1
+  | .ping n => if c.pingDue tr s n then 2 else
+      if (c.head tr n).any fun o => match o.obs with
+        | .forwarded i => c.beforePing tr s n i
+        | _ => false
+      then 1 else 0
+  | .daemon n _ =>
+    if (usedRequest s t).any fun i => c.beforeCopy tr s n i || c.beforePing tr s n i then 0 else 1
   | _ => 1
 
 /-- How long after a finalization a trace may end without the copy that it asked for, in

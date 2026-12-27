@@ -356,6 +356,47 @@ def upstream_table() -> dict[tuple[str, str], tuple[str, str]]:
     return out
 
 
+class DigestTest(unittest.TestCase):
+    """The digests that a primary, node1, compares."""
+
+    def report(self, own: str = "0.2.1.aa", peer: str = "0.2.1.bb", mine: str | None = "aa for 0.2.1",
+               answer: str = "bb for 0.2.1", to: str = "node1") -> Report:
+        log = Log().start().done("cib_modify", "0.2.1", STATUS)
+        if mine is not None:
+            log.add(f"Reporting our current digest to node1: {mine}")
+        log.add(f"Reporting our current digest to {to}: {answer}")
+        log.events[-1]["src"] = f"node2/{BASED}"
+        log.add("Reporting our current digest to node2: cc for 0.2.1")  # of another primary's round
+        return design_cib.check(log.add(f"Local CIB {own} differs from node2: {peer} 0x1f").events)
+
+    def test_a_digest_that_differs(self) -> None:
+        r = self.report()
+        self.assertEqual((r.judged["digest-copy"], r.open["digest-copy"], r.violations["digest-copy"]),
+                         (4, 0, []))
+
+    def test_its_own_is_not_logged(self) -> None:
+        r = self.report(mine=None)
+        self.assertEqual((r.judged["digest-copy"], r.open["digest-copy"], r.violations["digest-copy"]),
+                         (3, 1, []))
+
+    def test_a_peer_without_a_version(self) -> None:
+        r = self.report(peer="_._._.bb")
+        self.assertEqual((r.judged["digest-copy"], r.violations["digest-copy"]), (3, []))
+
+    def test_violations(self) -> None:
+        for args, what in (({"peer": "0.2.1.aa", "answer": "aa for 0.2.1"}, "is no other digest"),
+                           ({"own": "0.2.2.aa", "mine": "aa for 0.2.2"}, "held"),
+                           ({"mine": "ab for 0.2.1"}, "but answered"),
+                           ({"mine": "aa for 0.2.0"}, "but answered"),
+                           ({"answer": "bb for 0.2.0"}, "did not answer"),
+                           ({"answer": "bc for 0.2.1"}, "did not answer"),
+                           ({"to": "node3"}, "did not answer")):
+            with self.subTest(args=args):
+                violations = self.report(**args).violations["digest-copy"]
+                self.assertEqual(len(violations), 1, violations)
+                self.assertIn(what, violations[0])
+
+
 class TableTest(unittest.TestCase):
     @unittest.skipUnless(MATRIX.is_file(), "the submodule is not checked out")
     def test_upstream(self) -> None:

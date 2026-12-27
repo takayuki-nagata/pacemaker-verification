@@ -9,12 +9,12 @@ observation removed or altered.
 For each run (a directory testbed/run.py wrote), reduces it as testbed/validate.py does and
 validates the trace intact, then changed in one place: for every kind of observation, up to
 `--places` of them removed, and, for the kinds of `ALTER`, up to as many altered (another node,
-value, delay, version, request, kind of message or change of the CIB; the values and delays are
-others that clients of the trace set for the same attribute, as one that nobody set would be
-refuted at once; for a message sent that shows it, another state of the sender's election). The
-kinds of the driver's faults are named `drv:KIND`. The places depend only on the run's name, the
-change and the kind; more places include those of fewer. FILE gets one JSON object a line for each
-validation:
+value, delay, version, digest, request, kind of message or change of the CIB; the values and delays
+are others that clients of the trace set for the same attribute, as one that nobody set would be
+refuted at once; a digest is another of the trace; for a message sent that shows it, another state
+of the sender's election). The kinds of the driver's faults are named `drv:KIND`. The places depend
+only on the run's name, the change and the kind; more places include those of fewer. FILE gets one
+JSON object a line for each validation:
 
     {"run": NAME, "model": MODEL, "op": "intact" | "drop" | "alter", "kind": KIND,
      "seq": i, "index": i, "obs": {...}, "altered": {...},
@@ -104,6 +104,12 @@ def other_change(changes: list[dict[str, Any]], trace: Trace, _: Obs) -> list[di
     return [*changes[:i], {"key": key, "value": min(others, default=value + 1)}, *changes[i + 1:]]
 
 
+def other_digest(digest: int, trace: Trace, _: Obs) -> int:
+    """The next digest of the trace, or if it has one only, a new one."""
+    others = {o["digest"] for seq in trace["sequences"] for o in seq if "digest" in o} - {digest}
+    return min((d for d in others if d > digest), default=min(others, default=digest + 1))
+
+
 def requested(field: str, trace: Trace, obs: Obs) -> list[Any]:
     """What the clients of the trace asked for the attribute of `obs`. (None did for attribute 0, the
     protocol version, whose value is always the same.)"""
@@ -171,6 +177,8 @@ ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
         "wrote": [("version", next_epoch)],
         "answered": [("dc", next_node)],
         "sync-failed": [("host", next_node)],
+        "digested": [("version", next_update), ("from", next_node), ("digest", other_digest)],
+        "differs": [("own", next_update), ("other", next_update), ("from", next_node)],
         "offered": [("member", next_node)],
         "finalized": [("host", next_node)],
         "drv:boot": [("node", next_node)],
