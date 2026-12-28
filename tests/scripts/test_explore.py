@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Tests of explore/run.py, with a stand-in for pcmk-model that prints a fixed result, and
-one exploration by the built pcmk-model."""
+explorations by the built pcmk-model."""
 
 from __future__ import annotations
 
 import contextlib
 import io
 import json
-import re
 import shutil
 import stat
 import tempfile
@@ -34,6 +33,11 @@ RESULT: dict[str, Any] = {
 }
 
 
+def violated(result: dict[str, Any]) -> dict[str, int]:
+    """The properties with a counterexample, and its number of steps."""
+    return {c["property"]: len(c["events"]) for c in result["counterexamples"]}
+
+
 class Explore(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp())
@@ -58,6 +62,19 @@ class Explore(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = run.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
+
+    def explored(self, model: str, bounds: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """An exploration by the built pcmk-model: the exit status and the result."""
+        rc, _, err = self.main(model, "--bounds", json.dumps(bounds), "--out", str(self.dir / "o"))
+        self.assertIn(rc, (0, 1), err)  # else there is no result, or that of the exploration before
+        result: dict[str, Any] = json.loads((self.dir / "o" / "result.json").read_text())
+        return rc, result
+
+    def assertHolds(self, result: dict[str, Any], *names: str) -> None:
+        """Each property holds, and applies to something."""
+        for name in names:
+            self.assertNotIn(name, violated(result))
+            self.assertGreater(result["applicable"][name], 0, name)
 
     def test_summary_out_and_status(self) -> None:
         exe = self.fake(RESULT)
@@ -120,68 +137,49 @@ class Explore(unittest.TestCase):
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_cib(self) -> None:
         """The built model of the CIB: a small exploration that is complete."""
-        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 1, "depth": 6, '
-                               '"faults": {"partition": 1}}')
-        self.assertEqual(rc, 0, out)
-        self.assertIn("complete=True", out)
-        self.assertIn("violations=0", out)
-        self.assertIn("agreement: holds", out)
-        self.assertNotIn("agreement: holds, applies to 0", out)
+        rc, result = self.explored("cib", {"nodes": 2, "modifies": 1, "depth": 6, "faults": {"partition": 1}})
+        self.assertEqual((rc, result["complete"], result["violations"]), (0, True, 0))
+        self.assertHolds(result, "agreement")
         # A node that restarts from an older disk is asked for its CIB (the type of faults-303).
         # The DC's best offer, kept from the join before, is older than the CIB the DC holds,
         # and a node that applied a change after restarting outbids it.
-        rc, out, _ = self.main("cib", "--bounds", '{"nodes": 2, "modifies": 2, "pings": 0, '
-                               '"depth": 12, "faults": {"crash-reboot": 1}}')
-        self.assertEqual(rc, 1, out)
-        self.assertIn("join-highest: violated (12 steps)", out)
+        rc, result = self.explored("cib", {"nodes": 2, "modifies": 2, "pings": 0, "depth": 12,
+                                           "faults": {"crash-reboot": 1}})
+        self.assertEqual(rc, 1)
+        self.assertEqual(violated(result).get("join-highest"), 12)
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_attrd(self) -> None:
         """The built model: a small exploration that is complete and exhausted."""
-        rc, out, _ = self.main("attrd", "--bounds", '{"nodes": 2, "client_ops": 1, "depth": 8}')
-        self.assertEqual(rc, 0, out)
-        self.assertIn("complete=True, exhausted=True, violations=0", out)
-        self.assertIn("agreement: holds", out)
+        rc, result = self.explored("attrd", {"nodes": 2, "client_ops": 1, "depth": 8})
+        self.assertEqual((rc, result["complete"], result["exhausted"], result["violations"]), (0, True, True, 0))
+        self.assertHolds(result, "agreement")
+
+        def states(**bounds: int) -> int:
+            rc, result = self.explored("attrd", {"nodes": 1, **bounds})
+            self.assertEqual(rc, 0)
+            return int(result["states"])
+
         # `delay_ops` adds requests that change the write delay (and their delays).
-        counts = []
-        for ops in (0, 1):
-            rc, out, _ = self.main("attrd", "--bounds", json.dumps(
-                {"nodes": 1, "client_ops": 0, "delay_ops": ops, "depth": 2}))
-            self.assertEqual(rc, 0, out)
-            states = re.search(r"([\d,]+) states|states=([\d,]+)", out)
-            assert states is not None, out
-            counts.append(int((states[1] or states[2]).replace(",", "")))
-        self.assertEqual(counts[0], 1)
-        self.assertGreater(counts[1], 1)
+        self.assertEqual(states(client_ops=0, delay_ops=0, depth=2), 1)
+        self.assertGreater(states(client_ops=0, delay_ops=1, depth=2), 1)
         # `give_ups` adds waiting clients that close their connections.
-        counts = []
-        for n in (0, 1):
-            rc, out, _ = self.main("attrd", "--bounds", json.dumps(
-                {"nodes": 1, "client_ops": 1, "give_ups": n, "depth": 3}))
-            self.assertEqual(rc, 0, out)
-            states = re.search(r"([\d,]+) states|states=([\d,]+)", out)
-            assert states is not None, out
-            counts.append(int((states[1] or states[2]).replace(",", "")))
-        self.assertGreater(counts[1], counts[0])
+        self.assertGreater(states(client_ops=1, give_ups=1, depth=3), states(client_ops=1, give_ups=0, depth=3))
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_controld(self) -> None:
         """The built model of the controllers: explorations that reach every state of two nodes."""
         # Without a fault, a cluster that has settled stays as it is: one state for each DC and each
         # order of the processor times.
-        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 5}')
-        self.assertEqual(rc, 0, out)
-        self.assertIn("6 states, complete=True, exhausted=True, violations=0", out)
+        rc, result = self.explored("controld", {"nodes": 2, "depth": 5})
+        self.assertEqual((rc, result["states"], result["complete"], result["exhausted"], result["violations"]),
+                         (0, 6, True, True, 0))
         # A cold start, in which the controller that started later may have used more processor time.
-        rc, out, _ = self.main("controld", "--bounds", '{"nodes": 2, "depth": 600, "cold": 1, '
-                               '"joint_views": 1}')
-        self.assertEqual(rc, 1, out)
-        self.assertIn("complete=True, exhausted=True", out)
-        self.assertIn("longest-running: violated (36 steps)", out)
-        for name in ("one-dc", "dc-recorded", "expect-one-dc", "all-counted", "settles",
-                     "graph-present", "in-fuel"):
-            self.assertIn(f"{name}: holds", out)
-            self.assertNotIn(f"{name}: holds, applies to 0", out)
+        rc, result = self.explored("controld", {"nodes": 2, "depth": 600, "cold": 1, "joint_views": 1})
+        self.assertEqual((rc, result["complete"], result["exhausted"]), (1, True, True))
+        self.assertEqual(violated(result), {"longest-running": 36})
+        self.assertHolds(result, "one-dc", "dc-recorded", "expect-one-dc", "all-counted", "settles",
+                         "graph-present", "in-fuel")
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_controld_bounds(self) -> None:
@@ -191,9 +189,9 @@ class Explore(unittest.TestCase):
             rc, _, err = self.main("controld", "--bounds", bad)
             self.assertEqual(rc, 2, bad)
             self.assertIn("bounds: ", err)
-        for budget in ('"transitions": 1', '"cpu_ticks": 1', '"changes": 1',
-                       '"faults": {"partition": 1}', '"faults": {"crash-reboot": 1}',
-                       '"faults": {"daemon-crash": 1, "delay": 1}'):
-            rc, out, _ = self.main("controld", "--bounds", f'{{"nodes": 2, "depth": 1, {budget}}}')
-            self.assertEqual(rc, 0, out)
-            self.assertNotIn(": 6 states", out)
+        for budget in ({"transitions": 1}, {"cpu_ticks": 1}, {"changes": 1},
+                       {"faults": {"partition": 1}}, {"faults": {"crash-reboot": 1}},
+                       {"faults": {"daemon-crash": 1, "delay": 1}}):
+            rc, result = self.explored("controld", {"nodes": 2, "depth": 1, **budget})
+            self.assertEqual(rc, 0, budget)
+            self.assertGreater(result["states"], 6, budget)
