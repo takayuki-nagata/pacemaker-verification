@@ -26,7 +26,7 @@ sequences they belong to (except that a run of values, which Pacemaker logs in t
 a hash table, matches in any order within the run: `Config.matchWindow`). Across sequences
 it keeps the order of the times at which the steps began, that is, of the first observation of
 each: a step may be taken only when no sequence still has an observation logged more than a
-millisecond before that (`Config.inOrder`), as times are cut to milliseconds, or a fault that
+millisecond before that (`Positions.inOrder`), as times are cut to milliseconds, or a fault that
 had taken effect by then. The later
 observations of a step are not compared: a handler may take several milliseconds, while other
 nodes take steps of their own. The steps of a run, ordered by when they began, are a run, as
@@ -189,6 +189,11 @@ structure Timed where
   stopped : Bool := false
   deriving BEq, Hashable, Repr
 
+/-- When an observation happened at the latest.
+
+upstream: none (the observations trace validation compares) -/
+def Timed.latest (o : Timed) : Nat := o.t + o.span
+
 /-- A trace: the number of nodes and of attributes besides `#attrd-protocol` (attribute 0),
 the string of the protocol version, and the sequences: one per node, then the driver's.
 
@@ -313,8 +318,7 @@ request of the model, which string (in lower case) each value of the model stand
 (`Trace.labels`, fixed for a trace), and which nodes are cut off (`consumeCut`).
 
 upstream: none (the monitor of trace validation) -/
-structure Config where
-  pos : List Nat
+structure Config extends Positions where
   reqs : List (Nat × Nat) := []
   labels : List (Val × String) := []
   /-- The nodes whose last step was cut off by a crash still to come (`consumeCut`). -/
@@ -400,27 +404,6 @@ def Trace.index (tr : Trace) : Indexed :=
 -- A trace used as an indexed one is indexed at each such place: what looks up often takes an
 -- `Indexed` or binds one.
 instance : Coe Trace Indexed := ⟨Trace.index⟩
-
-/-- What the monitor has not consumed yet of sequence `j`.
-
-upstream: none (the monitor of trace validation) -/
-def Config.rest (tr : Indexed) (c : Config) (j : Nat) : List Timed :=
-  Validate.rest tr.rests j (c.pos.getD j 0)
-
-/-- The next observation of sequence `j`.
-
-upstream: none (the monitor of trace validation) -/
-def Config.head (tr : Indexed) (c : Config) (j : Nat) : Option Timed :=
-  (c.rest tr j).head?
-
-/-- Whether a step that began at `t`, or a query at `t`, may be consumed now: no sequence
-still has an observation that happened (`Timed.span`) more than a millisecond before.
-
-upstream: none (the monitor of trace validation) -/
-def Config.inOrder (tr : Indexed) (c : Config) (t : Nat) : Bool :=
-  (List.range tr.seqs.length).all fun j => match c.head tr j with
-    | some o => t ≤ o.t + o.span + 1
-    | none => true
 
 /-- Whether an observation may be logged out of the model's order within a run of values
 (`set`, `same`, `kept`, `delay`, `electionStarted`, `voteStarted` and `sent`): a transition that
@@ -512,12 +495,12 @@ def Config.consume (tr : Indexed) (c : Config) (items : List (Nat × Obs (Option
   let (c, ts) ← (items.map (·.1)).eraseDups.foldlM (init := (c, ([] : List Nat)))
     fun (c, ts) j => do
       let mine := (items.filter (·.1 == j)).map (·.2)
-      let window := (c.rest tr j).take mine.length
+      let window := (c.rest tr.rests j).take mine.length
       if window.length != mine.length then none
       let c ← c.matchWindow mine window
       pure ({ c with pos := c.pos.modify j (· + mine.length) },
         ts ++ (window.head?.map (·.t)).toList)
-  if ts.all (c.inOrder tr) then some c else none
+  if ts.all (c.inOrder tr.rests Timed.latest) then some c else none
 
 /-- How long after the last line of a step that it shows, in milliseconds, a crash or kill
 may have cut the step off (`Config.consumeCut`): the handlers of the attribute manager do not
@@ -598,7 +581,7 @@ leaving the node cut off. The driver's next crash of the node or stop of its att
 manager must be a crash or a kill (not `Timed.stopped`); it must not have ended
 (`Timed.span`) more than a millisecond before the last of the `k`, must have begun within
 `cutWindow` after it, and before the node's next observation, if any. (The order of the
-steps, `Config.inOrder`, also requires part of this.) A step whose observations `consume` can
+steps, `Positions.inOrder`, also requires part of this.) A step whose observations `consume` can
 take whole is not cut (`validatorWith`), nor a fault, nor a transition with observations of
 several sequences.
 
@@ -609,10 +592,10 @@ def Config.consumeCut (tr : Indexed) (c : Config) (items : List (Nat × Obs (Opt
   match (items.map (·.1)).eraseDups with
   | [j] => do
     if j ≥ tr.nodes then none
-    let crash ← (c.rest tr tr.nodes).find? fun o =>
+    let crash ← (c.rest tr.rests tr.nodes).find? fun o =>
       o.obs == .crash j || o.obs == .daemonCrash j
     if crash.stopped then none
-    let rest := c.rest tr j
+    let rest := c.rest tr.rests j
     ((List.range items.length).reverse.filter (0 < ·)).findSome? fun k => do
       let last ← rest[k - 1]?
       if last.t > crash.t + crash.span + 1 || crash.t > last.t + cutWindow ||
@@ -648,13 +631,13 @@ upstream: none (the monitor of trace validation) -/
 def Config.queries (tr : Indexed) (c : Config) (s : State) : List Config :=
   (List.range tr.nodes).filterMap fun n => do
     if c.cut.contains n then none
-    let o ← c.head tr n
+    let o ← c.head tr.rests n
     let .query a h vs := o.obs | none
     let mine := s.reply n a h
     let vs := sortReply vs
     if mine.length == vs.length &&
         (mine.zip vs).all (fun ((h₁, v₁), (h₂, v₂)) => h₁ == h₂ && c.val v₁ v₂) &&
-        c.inOrder tr o.t
+        c.inOrder tr.rests Timed.latest o.t
     then some { c with pos := c.pos.modify n (· + 1) } else none
 
 /-- The driver's next observation, consumed without a transition, if it is a fault that changes
@@ -665,7 +648,7 @@ kill ends the node's cut (`consumeCut`), as in `consume`.
 
 upstream: none (the monitor of trace validation) -/
 def Config.idleFaults (tr : Indexed) (c : Config) (s : State) : List Config :=
-  match c.head tr tr.nodes with
+  match c.head tr.rests tr.nodes with
   | some o =>
     let idle := match o.obs with
       | .crash n | .daemonCrash n | .hang n | .resume n => (s.node n).status = .down
@@ -674,7 +657,8 @@ def Config.idleFaults (tr : Indexed) (c : Config) (s : State) : List Config :=
     let cut := match o.obs with
       | .crash n | .daemonCrash n => c.cut.erase n
       | _ => c.cut
-    if idle && c.inOrder tr o.t then [{ c with pos := c.pos.modify tr.nodes (· + 1), cut }]
+    if idle && c.inOrder tr.rests Timed.latest o.t then
+      [{ c with pos := c.pos.modify tr.nodes (· + 1), cut }]
     else []
   | none => []
 
@@ -684,7 +668,7 @@ bounds allow.
 upstream: none (the monitor of trace validation) -/
 def Config.client (b : Bounds) (tr : Indexed) (c : Config) (s : State) (n : NodeId) :
     Option Kind := do
-  let o ← c.head tr n
+  let o ← c.head tr.rests n
   let .client _ a h v w op _ := o.obs | none
   if !s.running n || a == 0 || a > b.attrs || h ≥ b.nodes then none
   let value : Option (Option Val) := match v with
@@ -711,18 +695,18 @@ end of a write delay, which starts an election, only when the next observation f
 
 upstream: none (the monitor of trace validation) -/
 def Config.worth (tr : Indexed) (c : Config) : Kind → Bool
-  | .timeout n _ => (c.head tr n).any fun o => (o.obs matches .timedOut _)
-  | .giveUp n _ => (c.head tr n).any fun o => (o.obs matches .gaveUp _)
-  | .electionTimeout n => (c.head tr n).any fun o => (o.obs matches .electionTimedOut)
-  | .dampen n _ => (c.head tr n).any (·.obs.floats)
-  | .connect n => (c.head tr n).any fun o => o.obs == .protocolTo (some n)
-  | .start n => (c.head tr n).any fun o => o.obs == .protocolTo none
-  | .crash n => (c.head tr tr.nodes).any fun o => o.obs == .crash n
-  | .daemonCrash n => (c.head tr tr.nodes).any fun o => o.obs == .daemonCrash n
-  | .hang n => (c.head tr tr.nodes).any fun o => o.obs == .hang n
-  | .resume n => (c.head tr tr.nodes).any fun o => o.obs == .resume n
-  | .partition .. => (c.head tr tr.nodes).any fun o => (o.obs matches .partition _)
-  | .merge .. => (c.head tr tr.nodes).any fun o => (o.obs matches .merge)
+  | .timeout n _ => (c.head tr.rests n).any fun o => (o.obs matches .timedOut _)
+  | .giveUp n _ => (c.head tr.rests n).any fun o => (o.obs matches .gaveUp _)
+  | .electionTimeout n => (c.head tr.rests n).any fun o => (o.obs matches .electionTimedOut)
+  | .dampen n _ => (c.head tr.rests n).any (·.obs.floats)
+  | .connect n => (c.head tr.rests n).any fun o => o.obs == .protocolTo (some n)
+  | .start n => (c.head tr.rests n).any fun o => o.obs == .protocolTo none
+  | .crash n => (c.head tr.rests tr.nodes).any fun o => o.obs == .crash n
+  | .daemonCrash n => (c.head tr.rests tr.nodes).any fun o => o.obs == .daemonCrash n
+  | .hang n => (c.head tr.rests tr.nodes).any fun o => o.obs == .hang n
+  | .resume n => (c.head tr.rests tr.nodes).any fun o => o.obs == .resume n
+  | .partition .. => (c.head tr.rests tr.nodes).any fun o => (o.obs matches .partition _)
+  | .merge .. => (c.head tr.rests tr.nodes).any fun o => (o.obs matches .merge)
   | .deliver _ | .order _ | .boot .. | .exit _ | .update .. | .updateBoth .. | .updateDelay .. => true
 
 /-- The `k`-th (from 0) delivery among `os`: an observation of a message's arrival
@@ -743,7 +727,7 @@ def nthDelivery : Nat → List Timed → Option (Obs (Option String))
 
 upstream: none (the monitor of trace validation) -/
 def Config.delivery (tr : Indexed) (c : Config) (j k : Nat) : Option (Obs (Option String)) :=
-  nthDelivery k (c.rest tr j)
+  nthDelivery k (c.rest tr.rests j)
 
 /-- How much the search should prefer the transition `e` from `s` to `t` (`Validator.rank`):
 corosync ordering a message (`order`) that, for every node whose inbox it reaches, is the
@@ -782,8 +766,8 @@ def validatorWith (b : Bounds) (tr : Indexed) : Validator State Kind Event Confi
     let items := project tr.nodes s e
     (c.consume tr items).orElse fun _ => c.consumeCut tr items
   skip c s := c.queries tr s ++ c.idleFaults tr s
-  done c _ := c.cut.isEmpty && (List.range tr.seqs.length).all fun j => (c.head tr j).isNone
-  progress c := c.pos.foldl (· + ·) 0
+  done c _ := c.cut.isEmpty && c.finished tr.rests
+  progress c := c.consumed
   rank c s e t := c.rank tr s e t
 
 /-- The validator of a trace: the cluster within the trace's bounds (computed once, as they

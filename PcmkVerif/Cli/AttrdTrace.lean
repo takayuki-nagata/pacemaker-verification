@@ -331,7 +331,7 @@ def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
   let (s, c) := x
   let ix := tr.index
   [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
-   ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head ix j with
+   ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head ix.rests j with
       | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj [("t", toJson o.t)])
       | none => Json.null).toArray),
    ("state", toJson s),

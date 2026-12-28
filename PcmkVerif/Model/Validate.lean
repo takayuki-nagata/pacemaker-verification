@@ -13,6 +13,10 @@ has learned (for example which request of the trace is which request of the mode
 transition must consume, in order, the observations it makes; a *skip* consumes observations
 without a transition (for example a query, which changes nothing).
 
+A model's monitor defines its observations and their times, a configuration that extends
+`Positions`, and the rest of its `Validator`: what a transition consumes, and which kinds the search
+tries, in which order.
+
 `search` looks for a sequence of transitions and skips that consumes the whole trace, depth first
 and preferring the transitions whose `turn` the validator puts earlier, then configurations that
 consumed more (and, among those, transitions that the validator `rank`s higher), within a limit
@@ -53,6 +57,53 @@ first `p` (`PcmkVerif.Proofs.Validate.rest_eq_drop`).
 upstream: none (the validator is ours) -/
 def rest {O : Type} (all : Array (Array (List O))) (j p : Nat) : List O :=
   (all.getD j #[]).getD p []
+
+/-- How far a monitor has consumed each sequence of a trace. The configuration of a model's monitor
+extends it, and looks up the trace with the functions below, which take what is left of the
+sequences from each position on (`allSuffixes`).
+
+upstream: none (the validator is ours) -/
+structure Positions where
+  pos : List Nat
+  deriving BEq, Hashable, Repr
+
+namespace Positions
+
+/-- What the monitor has not consumed yet of sequence `j`.
+
+upstream: none (the validator is ours) -/
+def rest {O : Type} (rests : Array (Array (List O))) (c : Positions) (j : Nat) : List O :=
+  Validate.rest rests j (c.pos.getD j 0)
+
+/-- The next observation of sequence `j`.
+
+upstream: none (the validator is ours) -/
+def head {O : Type} (rests : Array (Array (List O))) (c : Positions) (j : Nat) : Option O :=
+  (c.rest rests j).head?
+
+/-- Whether a step that began at `t`, or an observation at `t` that is consumed without one (a skip),
+may be consumed now: no sequence still has an observation that happened, at the latest (`latest`),
+more than a millisecond before.
+
+upstream: none (the validator is ours) -/
+def inOrder {O : Type} (rests : Array (Array (List O))) (latest : O → Nat) (c : Positions)
+    (t : Nat) : Bool :=
+  (List.range rests.size).all fun j => match c.head rests j with
+    | some o => t ≤ latest o + 1
+    | none => true
+
+/-- Whether every sequence is consumed.
+
+upstream: none (the validator is ours) -/
+def finished {O : Type} (rests : Array (Array (List O))) (c : Positions) : Bool :=
+  (List.range rests.size).all fun j => (c.head rests j).isNone
+
+/-- How many observations the monitor has consumed.
+
+upstream: none (the validator is ours) -/
+def consumed (c : Positions) : Nat := c.pos.foldl (· + ·) 0
+
+end Positions
 
 /-- A transition system (`kinds`, `gen`) with a monitor of a trace (`step`, `skip`, `done`).
 `guide` lists the kinds that the search tries. It must name every kind of `kinds` that has a

@@ -140,7 +140,7 @@ theorem eraseDups_same {j : Nat} : ∀ {l : List Nat}, l ≠ [] → (∀ x ∈ l
 `j`: it has consumed some there, the first of which `m` matches (if it does not float). -/
 def Took (tr : Indexed) (c c' : Config) (j : Nat) (m : Obs (Option Val)) : Prop :=
   c'.labels = c.labels ∧ (∃ k, 0 < k ∧ c'.pos = c.pos.modify j (· + k)) ∧
-    ∃ o, c.head tr j = some o ∧ (m.floats = true → o.obs.floats = true) ∧
+    ∃ o, c.head tr.rests j = some o ∧ (m.floats = true → o.obs.floats = true) ∧
       (m.floats = false → ∃ c₁ c₂ : Config, c₁.labels = c.labels ∧ c₁.unify m o.obs = some c₂)
 
 /-- Taking the nodes that crash from those cut off changes neither the positions nor the strings. -/
@@ -193,13 +193,13 @@ theorem consume_took {tr : Indexed} {c c' : Config} {j : Nat} {m} {ms : List (Ob
         obtain ⟨o, os, ho, h₁, h₂⟩ := hh m ms rfl
         refine ⟨hs.2.1.trans hl, ⟨(m :: ms).length, by simp, ?_⟩, ?_⟩
         · simp only [hs.1, hp]
-        · have hr : c₀.rest tr j = c.rest tr j := by simp [Config.rest, hp]
+        · have hr : c₀.rest tr.rests j = c.rest tr.rests j := by simp [Positions.rest, hp]
           rw [hr] at ho
-          cases hc : c.rest tr j with
+          cases hc : c.rest tr.rests j with
           | nil => simp [hc] at ho
           | cons t rest =>
             simp only [hc, List.length_cons, List.take_succ_cons, List.map_cons, List.cons.injEq] at ho
-            refine ⟨t, by simp [Config.head, hc], by simpa [ho.1] using h₁, fun hm => ?_⟩
+            refine ⟨t, by simp [Positions.head, hc], by simpa [ho.1] using h₁, fun hm => ?_⟩
             obtain ⟨a, b, hs', hu⟩ := h₂ hm
             exact ⟨a, b, hs'.2.1.trans hl, by rw [ho.1]; exact hu⟩
       · simp at h'
@@ -448,7 +448,7 @@ theorem notes_on (n : NodeId) (l : List Note) :
 
 /-- The first observation, when it does not float: what the trace shows next there. -/
 theorem Took.head {tr : Indexed} {c c' : Config} {j : Nat} {m} (h : Took tr c c' j m)
-    (hf : m.floats = false) : ∃ o, c.head tr j = some o ∧
+    (hf : m.floats = false) : ∃ o, c.head tr.rests j = some o ∧
       ∃ c₁ c₂ : Config, c₁.labels = c.labels ∧ c₁.unify m o.obs = some c₂ := by
   obtain ⟨_, _, o, h₁, _, h₂⟩ := h
   exact ⟨o, h₁, h₂ hf⟩

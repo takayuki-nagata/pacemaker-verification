@@ -37,6 +37,34 @@ theorem rest_eq_drop {O : Type} (seqs : List (List O)) (j p : Nat) :
   | none => simp [rest, allSuffixes, h]
   | some l => simp [rest, allSuffixes, h, suffixes_eq_drop]
 
+/-- What is left of sequence `j`, without the index. -/
+theorem positions_rest {O : Type} (seqs : List (List O)) (c : Positions) (j : Nat) :
+    c.rest (allSuffixes seqs) j = (seqs.getD j []).drop (c.pos.getD j 0) := rest_eq_drop _ _ _
+
+/-- A move of the monitor on sequence `j` leaves less there and as much elsewhere. -/
+theorem rest_modify {O : Type} {seqs : List (List O)} {c c' : Positions} {j k : Nat}
+    (h : c'.pos = c.pos.modify j (· + k)) (i : Nat) :
+    ∃ d, c'.rest (allSuffixes seqs) i = (c.rest (allSuffixes seqs) i).drop d ∧
+      (i = j → j < c.pos.length → d = k) := by
+  simp only [positions_rest, List.drop_drop, h, List.getD_eq_getElem?_getD, List.getElem?_modify]
+  by_cases hi : j = i
+  · subst hi
+    by_cases hl : j < c.pos.length
+    · exact ⟨k, by simp [hl], fun _ _ => rfl⟩
+    · exact ⟨0, by simp [hl], fun _ h => absurd h hl⟩
+  · exact ⟨0, by simp [hi], fun h => absurd h.symm hi⟩
+
+/-- What the monitor sees next is in the trace. -/
+theorem head_mem {O : Type} {seqs : List (List O)} {c : Positions} {j : Nat} {o : O}
+    (h : c.head (allSuffixes seqs) j = some o) : o ∈ seqs.flatten := by
+  have h := List.mem_of_head? h
+  rw [positions_rest] at h
+  have h := List.mem_of_mem_drop h
+  simp only [List.getD_eq_getElem?_getD] at h
+  cases hs : seqs[j]? with
+  | none => simp [hs] at h
+  | some l => exact List.mem_flatten.mpr ⟨l, List.mem_of_getElem? hs, by simpa [hs] using h⟩
+
 /-- The system has a run from state `s` with configuration `c` that the monitor accepts:
 each move is a transition of the system that the monitor allows, or a skip it offers, and
 the monitor is done at the end. -/
@@ -495,6 +523,11 @@ end PcmkVerif.Proofs.Cib
 
 The comparisons (`==`) of the states and configurations of both models, which the searches use, are
 equality. -/
+
+namespace PcmkVerif.Proofs.Validate
+open PcmkVerif.Model.Validate
+deriving instance ReflBEq, LawfulBEq for Positions
+end PcmkVerif.Proofs.Validate
 
 namespace PcmkVerif.Proofs.Attrd
 open PcmkVerif.Model.Attrd

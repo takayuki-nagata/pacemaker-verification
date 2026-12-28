@@ -498,7 +498,7 @@ Of both models:
 
 | Approximation | Exploration | Trace validation | Where |
 |---|---|---|---|
-| Delivered messages and timers may wait any time, without regard to the configured timeouts and intervals (two exceptions: the election's timeout, listed below, and in trace validation the order of the logged times, `Config.inOrder`) | more | more | `Attrd.Cluster`, `Cib.Cluster` |
+| Delivered messages and timers may wait any time, without regard to the configured timeouts and intervals (two exceptions: the election's timeout, listed below, and in trace validation the order of the logged times, `Positions.inOrder`) | more | more | `Attrd.Cluster`, `Cib.Cluster` |
 | A node (or attribute manager) that starts may join any part of the membership, or none, whatever separated the parts | more | attribute manager: - (its peers' lines show whom it joined); CIB: more (the trace shows that the node started, not which part it joined) | `Attrd.Cluster`, `Cib.Cluster` |
 | The initial state is one settled cluster with node 0 the writer or the DC (trace validation starts with every node down) | fewer | - | `initial`, `initialDown` |
 | Each client request that sets a value (not one that deletes) sets one that no other sets | fewer | - (the values are those of the trace) | `Bounds.values` |

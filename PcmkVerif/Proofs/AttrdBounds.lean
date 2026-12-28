@@ -255,13 +255,12 @@ theorem gen_blind {b b' B : Bounds} {s t : State} {k : Kind} {e : Event} (h : (e
 
 /-! ## The budgets that what is left of a trace needs -/
 
-/-- What is left of sequence `j`, without the index. -/
-theorem rest_index (tr : Trace) (c : Config) (j : Nat) :
-    c.rest tr.index j = (tr.seqs.getD j []).drop (c.pos.getD j 0) := rest_eq_drop _ _ _
+/-- The index of a trace is what is left of its sequences. -/
+theorem rests_index (tr : Trace) : tr.index.rests = allSuffixes tr.seqs := rfl
 
 /-- How many observations with `p` the monitor has not consumed yet. -/
 def left (tr : Trace) (c : Config) (p : Obs (Option String) → Bool) : Nat :=
-  ((List.range tr.seqs.length).map fun j => (c.rest tr.index j).countP (p ·.obs)).sum
+  ((List.range tr.seqs.length).map fun j => (c.rest tr.index.rests j).countP (p ·.obs)).sum
 
 /-- A sum of terms that are not larger is not larger. -/
 theorem sum_le {f g : Nat → Nat} : ∀ {l : List Nat}, (∀ x ∈ l, f x ≤ g x) →
@@ -284,40 +283,30 @@ theorem sum_lt {f g : Nat → Nat} {j : Nat} (hj : f j < g j) : ∀ {l : List Na
     · have := sum_le h₂; omega
     · have := sum_lt hj hm h₂; omega
 
-/-- A move of the monitor on sequence `j` leaves less there and as much elsewhere. -/
-theorem rest_modify {tr : Trace} {c c' : Config} {j k : Nat} (h : c'.pos = c.pos.modify j (· + k)) (i : Nat) :
-    ∃ d, c'.rest tr.index i = (c.rest tr.index i).drop d ∧
-      (i = j → j < c.pos.length → d = k) := by
-  simp only [rest_index, List.drop_drop, h, List.getD_eq_getElem?_getD, List.getElem?_modify]
-  by_cases hi : j = i
-  · subst hi
-    by_cases hl : j < c.pos.length
-    · exact ⟨k, by simp [hl], fun _ _ => rfl⟩
-    · exact ⟨0, by simp [hl], fun _ h => absurd h hl⟩
-  · exact ⟨0, by simp [hi], fun h => absurd h.symm hi⟩
-
 /-- A move of the monitor leaves no more observations with `p`. -/
 theorem left_le {tr : Trace} {c c' : Config} {j k : Nat} (h : c'.pos = c.pos.modify j (· + k)) (p) :
     left tr c' p ≤ left tr c p := by
   refine sum_le fun i _ => ?_
-  obtain ⟨d, hd, _⟩ := rest_modify (tr := tr) h i
-  rw [hd]
+  obtain ⟨d, hd, _⟩ := rest_modify (seqs := tr.seqs) h i
+  rw [rests_index, hd]
   exact (List.drop_sublist _ _).countP_le
 
 /-- A move of the monitor leaves fewer observations with `p` if the first it consumes has `p`. -/
 theorem left_lt {tr : Trace} {c c' : Config} {j k : Nat} (h : c'.pos = c.pos.modify j (· + k))
     (hk : 0 < k) (hl : c.pos.length = tr.seqs.length) {p} {o : Timed}
-    (ho : c.head tr.index j = some o) (hp : p o.obs = true) : left tr c' p < left tr c p := by
+    (ho : c.head tr.index.rests j = some o) (hp : p o.obs = true) : left tr c' p < left tr c p := by
+  rw [rests_index] at ho
   have hj : j < tr.seqs.length := by
     rcases Nat.lt_or_ge j tr.seqs.length with h | h
     · exact h
-    · simp only [Config.head, rest_index, List.getD_eq_getElem?_getD, List.getElem?_eq_none h] at ho
+    · simp only [Positions.head, positions_rest, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_none h] at ho
       simp at ho
   refine sum_lt (j := j) ?_ (List.mem_range.mpr hj) fun i _ => ?_
-  · obtain ⟨d, hd, he⟩ := rest_modify (tr := tr) h j
-    rw [hd, he rfl (hl ▸ hj)]
-    unfold Config.head at ho
-    cases hr : c.rest tr.index j with
+  · obtain ⟨d, hd, he⟩ := rest_modify (seqs := tr.seqs) h j
+    rw [rests_index, hd, he rfl (hl ▸ hj)]
+    unfold Positions.head at ho
+    cases hr : c.rest (allSuffixes tr.seqs) j with
     | nil => simp [hr] at ho
     | cons a l =>
       obtain rfl : a = o := by simpa [hr] using ho
@@ -325,20 +314,9 @@ theorem left_lt {tr : Trace} {c c' : Config} {j k : Nat} (h : c'.pos = c.pos.mod
       have := (List.drop_sublist k l).countP_le (p := fun o => p o.obs)
       simp only [List.drop_succ_cons, List.countP_cons, hp, ite_true]
       omega
-  · obtain ⟨d, hd, _⟩ := rest_modify (tr := tr) h i
-    rw [hd]
+  · obtain ⟨d, hd, _⟩ := rest_modify (seqs := tr.seqs) h i
+    rw [rests_index, hd]
     exact (List.drop_sublist _ _).countP_le
-
-/-- What the monitor sees next is in the trace. -/
-theorem head_mem {tr : Trace} {c : Config} {j : Nat} {o : Timed} (h : c.head tr.index j = some o) :
-    o.obs ∈ tr.seqs.flatten.map (·.obs) := by
-  have h := List.mem_of_head? h
-  rw [rest_index] at h
-  have h := List.mem_of_mem_drop h
-  simp only [List.getD_eq_getElem?_getD] at h
-  cases hs : tr.seqs[j]? with
-  | none => simp [hs] at h
-  | some l => exact List.mem_map_of_mem (List.mem_flatten.mpr ⟨l, List.mem_of_getElem? hs, by simpa [hs] using h⟩)
 
 /-- A client's request that sets a value. -/
 def isRequest : Obs (Option String) → Bool
@@ -370,9 +348,9 @@ structure Covers (tr : Trace) (c : Config) (B : Bounds) : Prop where
 /-- At the start everything is left. -/
 theorem left_start (tr : Trace) (p) :
     left tr tr.start.2 p = ((tr.seqs.flatten.map (·.obs)).filter p).length := by
-  have : ∀ j, tr.start.2.rest tr.index j = tr.seqs.getD j [] := by
+  have : ∀ j, tr.start.2.rest tr.index.rests j = tr.seqs.getD j [] := by
     intro j
-    rw [rest_index]
+    rw [rests_index, positions_rest]
     have : tr.start.2.pos.getD j 0 = 0 := by
       simp only [Trace.start, List.getD_eq_getElem?_getD, List.getElem?_map]
       cases tr.seqs[j]? <;> rfl
@@ -405,11 +383,12 @@ def shown : Kind → Option (Obs (Option String) → Bool)
 theorem shown_of_step {b : Bounds} {tr : Trace} {c c' : Config} {s t : State} {e : Event} {k : Kind}
     (hg : (e, t) ∈ gen b s k) {t'} (h : (validatorWith b tr.index).step c s e t' = some c') {p}
     (hp : shown k = some p) : ∃ j o m, 0 < m ∧ c'.pos = c.pos.modify j (· + m) ∧
-      c.head tr.index j = some o ∧ p o.obs = true := by
+      c.head tr.index.rests j = some o ∧ p o.obs = true := by
   have h := (step_took h).2
   have key {j : Nat} {m : Obs (Option Val)} (h : Took tr.index c c' j m) (hf : m.floats = false)
       (hm : ∀ (c₁ c₂ : Config) (o : Obs (Option String)), c₁.unify m o = some c₂ → p o = true) :
-      ∃ j o m, 0 < m ∧ c'.pos = c.pos.modify j (· + m) ∧ c.head tr.index j = some o ∧ p o.obs = true := by
+      ∃ j o m, 0 < m ∧ c'.pos = c.pos.modify j (· + m) ∧ c.head tr.index.rests j = some o ∧
+        p o.obs = true := by
     obtain ⟨_, ⟨i, hi, hc⟩, _⟩ := id h
     obtain ⟨o, ho, c₁, c₂, _, hu⟩ := h.head hf
     exact ⟨j, o, i, hi, hc, ho, hm _ _ _ hu⟩
@@ -503,12 +482,12 @@ theorem clientKinds_bounds {b B : Bounds} {tr : Trace} (hb : b.nodes = tr.nodes)
   have h := (step_took h).2
   have hr : (withBudget B s).running = s.running := rfl
   have hv (n a h r v v' w op wr) {o : Timed} {c₁ : Config} (hl₁ : c₁.labels = c.labels)
-      (ho : c.head tr.index n = some o) (hx : o.obs = .client r a h v' w op wr)
+      (ho : c.head tr.index.rests n = some o) (hx : o.obs = .client r a h v' w op wr)
       (hval : c₁.val v v' = true) : v ∈ clientValues tr.bounds (withBudget B s) := by
     unfold clientValues
     rcases client_value (hl₁.trans hl) hval with ⟨rfl, rfl⟩ | ⟨y, x, rfl, rfl, _⟩
     · simp
-    · have hx' := head_mem ho
+    · have hx' := List.mem_map_of_mem (f := (·.obs)) (head_mem ho)
       have : x ∈ tr.bounds.values := by
         simp only [Trace.bounds, List.mem_map, List.mem_filter]
         refine ⟨(x, y.toLower), ⟨(label_of_val (hl₁.trans hl) hval).1, ?_⟩, rfl⟩
@@ -518,9 +497,9 @@ theorem clientKinds_bounds {b B : Bounds} {tr : Trace} (hb : b.nodes = tr.nodes)
         cases h : tr.bounds.values <;> simp_all
       simp [hne, this]
   have hd (n a h r v' w op wr d) {o : Timed}
-      (ho : c.head tr.index n = some o) (hx : o.obs = .client r a h v' w op wr)
+      (ho : c.head tr.index.rests n = some o) (hx : o.obs = .client r a h v' w op wr)
       (hop : op = .delay d ∨ op = .both d) : d ∈ tr.bounds.delays := by
-    have hx' := head_mem ho
+    have hx' := List.mem_map_of_mem (f := (·.obs)) (head_mem ho)
     simp only [Trace.bounds, List.mem_eraseDups, List.mem_filterMap]
     exact ⟨o.obs, by simpa using hx', by rw [hx]; rcases hop with rfl | rfl <;> rfl⟩
   simp only [clientKinds, List.mem_append, mem_ite_nil, List.mem_flatMap, List.mem_filter,
