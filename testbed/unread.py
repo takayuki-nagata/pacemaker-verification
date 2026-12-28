@@ -8,7 +8,7 @@ file that a docstring of the models names, and those next to them), every call o
 macro that is not in logcat.SITES, and tests/scripts/test_logcat.py checks against the pinned
 upstream source that the two together are exactly the calls of those files. A call added
 upstream, or one forgotten here, fails the test. OTHER_FILES names the further files whose
-lines the daemons logged in recorded runs, which are not read at all, again with a reason, and
+lines the daemons logged in recorded runs, which no reducer reads, again with a reason, and
 CATALOG_ONLY the kinds of the catalog's lines that no reducer reads, only other checks.
 `unlisted` counts the lines of a run that neither accounts for; testbed/validate.py reports
 them.
@@ -138,12 +138,11 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "election_reset": {REPEATS: (145, 148)},
         "election_fini": {PLUMBING: (168,)},
         "election_timeout_set_period": {FAILURE: (209,)},
-        "get_uptime": {FAILURE: (232,), REPEATS: (237,)},
-        "compare_age": {OUTSIDE: (256, 259, 262, 266)},
+        "get_uptime": {FAILURE: (232,)},
         "election_vote": {PLUMBING: (296, 303)},
-        "election_check": {PLUMBING: (352,), REPEATS: (356, 390), FAILURE: (375, 379, 385)},
+        "election_check": {PLUMBING: (352,), REPEATS: (356,), FAILURE: (375, 379, 385)},
         "parse_election_message": {FAILURE: (444, 460, 466, 474, 483)},
-        "election_count_vote": {FAILURE: (582,), OUTSIDE: (637, 700)},
+        "election_count_vote": {FAILURE: (582,), OUTSIDE: (637,)},
     },
     "lib/cluster/cpg.c": {
         "pcmk__cpg_local_nodeid": {PLUMBING: (119, 120, 156, 157, 167, 170), FAILURE: (125, 132,
@@ -356,9 +355,8 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
     },
     "daemons/controld/controld_matrix.c": {},
     "daemons/controld/controld_callbacks.c": {
-        "crmd_ha_msg_filter": {GAP: (49,)},
         "peer_update_callback": {OUTSIDE: (129, 268, 281, 294, 297, 304, 314, 317, 330, 362),
-            REPEATS: (142, 154, 193), GAP: (183, 226), PLUMBING: (207, 211, 219)},
+            REPEATS: (142, 193), PLUMBING: (207, 211, 219)},
         "crm_fsa_trigger": {PLUMBING: (375, 378)},
     },
     "lib/cluster/membership.c": {
@@ -384,7 +382,6 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "reap_crm_member": {PLUMBING: (1540, 1549, 1556)},
     },
     "daemons/controld/controld_join_client.c": {
-        "do_cl_join_query": {OUTSIDE: (57,)},
         "do_cl_join_announce": {OUTSIDE: (75, 85, 92)},
         "do_cl_join_offer_respond": {REPEATS: (117,), OUTSIDE: (122, 128, 139)},
         "join_query_callback": {OUTSIDE: (154, 165), FAILURE: (160,)},
@@ -405,20 +402,16 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "do_dc_join_ack": {OUTSIDE: (738, 742, 747, 753, 760, 768, 810, 816, 822, 845)},
         "finalize_join_for": {OUTSIDE: (870, 879, 887, 909)},
         "check_join_state": {OUTSIDE: (956, 970, 980, 997, 1006, 1013), GAP: (988,)},
-        "do_dc_join_final": {OUTSIDE: (1029,)},
         "crmd_join_phase_log": {OUTSIDE: (1055,)},
     },
     "daemons/controld/controld_election.c": {
-        "do_election_vote": {FAILURE: (94, 102)},
-        "do_election_check": {OUTSIDE: (135,)},
+        "do_election_vote": {FAILURE: (102,)},
         "do_election_count_vote": {FAILURE: (151,), OUTSIDE: (178,)},
         "feature_update_callback": {OUTSIDE: (188,)},
-        "do_dc_takeover": {REPEATS: (220,)},
-        "do_dc_release": {REPEATS: (264, 269, 289), FAILURE: (286,)},
+        "do_dc_release": {REPEATS: (289,), FAILURE: (286,)},
     },
     "daemons/controld/controld_cib.c": {
-        "handle_cib_disconnect": {FAILURE: (40,), PLUMBING: (45,)},
-        "do_cib_updated": {REPEATS: (55,), GAP: (88,)},
+        "handle_cib_disconnect": {PLUMBING: (45,)},
         "controld_disconnect_cib_manager": {PLUMBING: (104,)},
         "do_cib_control": {PLUMBING: (141, 170), FAILURE: (154, 174, 179, 190, 196)},
         "cib_op_timeout": {OUTSIDE: (224, 232)},
@@ -443,14 +436,13 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "fsa_action2string": {FAILURE: (440,)},
         "fsa_dump_inputs": {OUTSIDE: tuple(range(458, 525, 3))},
         "fsa_dump_actions": {OUTSIDE: tuple(range(532, 683, 3))},
-        "update_dc": {FAILURE: (715, 718)},
     },
     "daemons/controld/controld_fsa.c": {
         "init_dotfile": {OUTSIDE: tuple(range(44, 83))},
         "do_fsa_action": {OUTSIDE: (93,)},
         "do_log": {OUTSIDE: (118, 125, 130, 135)},
         "controld_trigger_fsa_as": {OUTSIDE: (176,)},
-        "s_crmd_fsa": {REPEATS: (190, 230), OUTSIDE: (210, 266, 282, 288)},
+        "s_crmd_fsa": {REPEATS: (190,), OUTSIDE: (210, 266, 288)},
         "s_crmd_fsa_actions": {FAILURE: (508,)},
         "log_fsa_input": {OUTSIDE: (521, 523, 526, 532, 533)},
         "check_join_counts": {OUTSIDE: (545, 555, 557, 561, 566, 571)},
@@ -458,7 +450,8 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
     },
 }
 
-# files not read at all, by reason: those of Pacemaker, by path, and those of libqb, by name
+# files that no reducer reads (the catalog may have some of their lines), by reason: those of
+# Pacemaker, by path, and those of libqb, by name
 OTHER_FILES: dict[str, tuple[str, ...]] = {
     PLUMBING: (
         "include/crm/common/internal.h", "lib/cib/cib_client.c", "lib/cib/cib_native.c",
@@ -484,14 +477,20 @@ OTHER_FILES: dict[str, tuple[str, ...]] = {
 }
 LIBQB = ("ipc_setup.c", "ipc_shm.c", "ipcc.c", "ipcs.c", "ringbuffer.c", "ringbuffer_helper.c",
          "unix.c")
-# the kinds of lines of the catalog that no reducer reads (testbed/design_cib.py or
-# testbed/checks.py may), by reason
+# the kinds of lines of the catalog that no reducer reads (testbed/design_cib.py,
+# testbed/design_controld.py or testbed/checks.py may), by reason
 CATALOG_ONLY: dict[str, tuple[str, ...]] = {
-    # why and when a DC leaves a state, and how many clients wait
-    GAP: ("fsa-transition", "waitlist-size"),
-    # which DC a node knows is not in the model
-    OUTSIDE: ("dc-unset",),
-    REPEATS: ("node-state",),
+    # why and when a DC leaves a state, what a controller learns of its peers and of another DC,
+    # a client's change that has the DC call for an election, and how many clients wait
+    GAP: ("fsa-transition", "other-dc", "controller-peer", "dc-died", "dc-left", "cib-edited",
+          "waitlist-size"),
+    # which DC a node knows, the queue and the timers of a controller, and what an election compares
+    OUTSIDE: ("dc-unset", "dc-conflict", "dc-queried", "dc-recorded", "offer-raised", "verdict-raised",
+              "not-voting", "not-electing", "fsa-stall", "fsa-exit", "fsa-reset", "timer-started", "timer-runs",
+              "timer-popped", "timer-phases", "controller-started", "recovers", "vote-damped",
+              "cpu-more", "cpu-less"),
+    REPEATS: ("node-state", "controller-node", "cib-changed", "cib-lost", "fsa-input", "dc-takeover",
+              "dc-release", "dc-released", "vote-won", "cpu-read"),
 }
 # pragma: no mutate end
 

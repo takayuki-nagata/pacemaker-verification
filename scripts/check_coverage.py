@@ -40,6 +40,7 @@ FLOORS = {
     "scripts/spacetime.py": 97,
     "testbed/checks.py": 99,
     "testbed/design_cib.py": 98,
+    "testbed/design_controld.py": 97,
     "testbed/expect_cib.py": 97,
     "testbed/logcat.py": 100,
     "testbed/mutate.py": 97,

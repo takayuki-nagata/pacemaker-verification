@@ -342,6 +342,14 @@ class Catalog(unittest.TestCase):
                                    {"bytes": "754", "compressed": "", "id": "12",
                                     "sender_type": "attrd", "pid": "31", "sender": "node2",
                                     "host_type": "attrd", "host": "<all>"}),
+            ("controller-node", 154): ("Cluster node node1 is now member (was in unknown state)",
+                                       {"type": "Cluster", "node": "node1", "state": "member",
+                                        "was": "in unknown state"}),
+            ("controller-peer", 183): ("Node node1 is now a peer | DC=<none> old=0000000 new=0x4000000",
+                                       {"node": "node1", "change": "now", "dc": "<none>",
+                                        "old": "0000000", "new": "0x4000000"}),
+            ("fsa-exit", 282): ("Exiting the FSA: queue=0, fsa_actions=0x2, stalled=true",
+                                {"queue": "0", "actions": "0x2", "stalled": "true"}),
         }
         for (kind, n), (msg, want) in lines.items():
             line = logcat.parse(ev(site(kind, n), msg))

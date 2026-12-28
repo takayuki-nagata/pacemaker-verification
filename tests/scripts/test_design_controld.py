@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The table of the controllers' design properties (PcmkVerif.Model.Controld.Design.designTable)
-against upstream's, read from the syntax tree of the C code, and against that of the CIB."""
+against upstream's, read from the syntax tree of the C code, against that of the CIB, and against
+that of the check of the logs (testbed/design_controld.py)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from pathlib import Path
 import tree_sitter_c
 from tree_sitter import Language, Node, Parser
 
-from testbed import design_cib
+from testbed import design_cib, design_controld
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTROLD = ROOT / "upstream/pacemaker/daemons/controld"
@@ -153,6 +154,9 @@ class TableTest(unittest.TestCase):
             to, done = self.table[key]
             self.assertEqual((to, [names[a] for a in done if a in names] or ["none"]),
                              (expected[0], [expected[1]]), key)
+
+    def test_the_table_of_the_log_check(self) -> None:
+        self.assertEqual({k: (to, frozenset(done)) for k, (to, done) in self.table.items()}, design_controld.TABLE)
 
     def test_the_inputs_left_out(self) -> None:
         """Nothing raises those that the module calls never raised: outside of the table and of the

@@ -15,7 +15,8 @@ The format strings are written as the compiler sees them, with these macros expa
 MACROS (CRM_XS is libqb's QB_XS where libqb has it: the log file shows `|` either way, and
 CRM_CORE_DIR, a directory chosen when Pacemaker is built, is read as a field). A conversion
 `%s` (`%.Ns` too) matches any text, `%d`, `%i` any integer and `%u`, `%lu`, `%llu` any
-natural number, with the lengths `l`, `ll` and `z`; `%p` matches an address. Where text and conversions do not
+natural number, `%x` one in hexadecimal, with the lengths `l`, `ll` and `z`, a width and `#`;
+`%p` matches an address. Where text and conversions do not
 determine how a message splits, the fields take the shortest text that lets the rest of the
 message match, from the first field on; `values` names the strings a field can be where
 that would split wrongly (two conversions next to each other, a field before an optional
@@ -49,8 +50,8 @@ from typing import Any, NamedTuple
 
 MACROS = {"CRM_XS": "|", "PRIu32": "u", "CRM_CORE_DIR": "%s"}
 # A printf conversion of the forms above, or `%%`
-CONVERSION = re.compile(r"%(?:%|(\.\d+)?(l|ll|z)?([sdiup]))")
-FIELD = {"s": ".*?", "d": "-?[0-9]+", "i": "-?[0-9]+", "u": "[0-9]+",
+CONVERSION = re.compile(r"%(?:%|#?\d*(\.\d+)?(l|ll|z)?([sdiupx]))")
+FIELD = {"s": ".*?", "d": "-?[0-9]+", "i": "-?[0-9]+", "u": "[0-9]+", "x": "(?:0x)?[0-9a-f]+",
          "p": r"0x[0-9a-f]+|\(nil\)"}
 # what pcmk_exec_status_str returns (include/crm/common/results.h)
 EXEC_STATUSES = ("pending", "complete", "Cancelled", "Timed Out", "NOT SUPPORTED", "Error",
@@ -312,10 +313,108 @@ def _sites() -> list[Site]:
         Site("exit", "lib/common/results.c", "crm_exit", 947, "Exiting %s | with status %d (%s: %s)",
              ("name", "status", "text", "desc")),
     ]
+
+
+def _design_sites() -> list[Site]:
+    """The calls that only testbed/design_controld.py reads."""
+    election = "lib/cluster/election.c"
+    fsa = "daemons/controld/controld_fsa.c"
+    fsa_queue = "daemons/controld/controld_messages.c"
+    timers = "daemons/controld/controld_timers.c"
+    dc_election = "daemons/controld/controld_election.c"
+    dc_peers = "daemons/controld/controld_callbacks.c"
+    join_dc = "daemons/controld/controld_join_dc.c"
+    return [
+        # the end of the connection to the CIB manager, from which on the controller minds no node
+        Site("cib-lost", "daemons/controld/controld_cib.c", "handle_cib_disconnect", 40,
+             "Lost connection to the CIB manager, shutting down"),
+        # an election: a vote that a recent loss outweighs, and a win by the number of the answers
+        Site("vote-damped", election, "election_count_vote", 700,
+             "Ignoring %s round %d (owner node ID %s) pass vs %s because we lost less than %ds ago at %s",
+             ("name", "round", "owner", "peer", "seconds", "time")),
+        Site("vote-won", election, "election_check", 390, "%s won by local node", ("name",)),
+        # the processor time that a daemon compares: read anew, and its own against a vote's
+        Site("cpu-read", election, "get_uptime", 237, "Current CPU usage is: %lds, %ldus", ("sec", "usec")),
+        Site("cpu-more", election, "compare_age", 256, "Win: %ld vs %ld (seconds)", ("sec", "peer_sec")),
+        Site("cpu-less", election, "compare_age", 259, "Lose: %ld vs %ld (seconds)", ("sec", "peer_sec")),
+        Site("cpu-more", election, "compare_age", 262, "Win: %ld.%06ld vs %ld.%06ld (usec)",
+             ("sec", "usec", "peer_sec", "peer_usec")),
+        Site("cpu-less", election, "compare_age", 266, "Lose: %ld.%06ld vs %ld.%06ld (usec)",
+             ("sec", "usec", "peer_sec", "peer_usec")),
+        # a message of another DC, which a controller that has or is one drops
+        Site("dc-conflict", "daemons/controld/controld_utils.c", "update_dc", 715,
+             "Not updating DC to %s (%s): we are also a DC", ("dc", "version")),
+        Site("dc-conflict", "daemons/controld/controld_utils.c", "update_dc", 718,
+             "New DC %s is not %s", ("dc", "known")),
+        # the state machine of the controller: an input it takes from its queue, an action that
+        # stops it, the end of a pass that leaves something to do, and an error, which puts off the
+        # actions that are left
+        Site("fsa-input", fsa, "s_crmd_fsa", 230, "Processing %s: [ state=%s cause=%s origin=%s ]",
+             ("input", "state", "cause", "origin")),
+        Site("fsa-stall", fsa_queue, "register_fsa_input_adv", 76,
+             "Stalling the FSA pending further input: source=%s cause=%s data=%p queue=%d",
+             ("source", "cause", "data", "queue")),
+        Site("fsa-exit", fsa, "s_crmd_fsa", 282,
+             "Exiting the FSA: queue=%d, fsa_actions=%#llx, stalled=%s", ("queue", "actions", "stalled"),
+             {"stalled": ("true", "false")}),
+        Site("fsa-reset", fsa_queue, "register_fsa_error_adv", 48, "Resetting the current action list"),
+        # its timers: one that it starts, one that runs already or has no time set, and one that
+        # runs out, with the phases of the join when that is the timer of the first
+        Site("timer-started", timers, "controld_start_timer", 123,
+             "Started %s (inject %s if pops after %ums, source=%d)", ("timer", "input", "ms", "source")),
+        Site("timer-runs", timers, "controld_start_timer", 127,
+             "%s already running (inject %s if pops after %ums, source=%d)",
+             ("timer", "input", "ms", "source")),
+        Site("timer-popped", timers, "crm_timer_popped", 177,
+             "%s just popped in state %s! | input=%s time=%ums", ("timer", "state", "input", "ms")),
+        Site("timer-popped", timers, "crm_timer_popped", 182, "%s just popped | input=%s time=%ums",
+             ("timer", "input", "ms")),
+        Site("timer-phases", timers, "crm_timer_popped", 197, "Welcomed: %d, Integrated: %d",
+             ("welcomed", "integrated")),
+        # its start, its giving up, its votes, its role as the DC, and what has it raise inputs: a
+        # message of another DC, the loss of its DC (from its process group, or from the
+        # membership), a client's change of the CIB, and a message of its DC
+        Site("controller-started", "daemons/controld/controld_control.c", "do_started", 499,
+             "Pacemaker controller successfully started and accepting connections"),
+        Site("recovers", "daemons/controld/controld_control.c", "do_recover", 515,
+             "Fast-tracking shutdown in response to errors"),
+        Site("not-voting", dc_election, "do_election_vote", 94, "Not voting in election, we're in state %s",
+             ("state",)),
+        Site("not-electing", dc_election, "do_election_check", 135,
+             "Ignoring election check because we are not in an election"),
+        Site("dc-takeover", dc_election, "do_dc_takeover", 220, "Taking over DC status for this partition"),
+        Site("dc-release", dc_election, "do_dc_release", 264, "Releasing the role of DC"),
+        Site("dc-released", dc_election, "do_dc_release", 269, "DC role released"),
+        Site("other-dc", dc_peers, "crmd_ha_msg_filter", 49, "Another DC detected: %s (op=%s)",
+             ("peer", "op")),
+        Site("controller-node", dc_peers, "peer_update_callback", 154, "%s node %s is now %s (was %s)",
+             ("type", "node", "state", "was"), {"type": ("Cluster", "Remote")}),
+        Site("controller-peer", dc_peers, "peer_update_callback", 183,
+             "Node %s is %s a peer | DC=%s old=%#07x new=%#07x", ("node", "change", "dc", "old", "new"),
+             {"change": ("now", "no longer")}),
+        Site("dc-died", dc_peers, "peer_update_callback", 226, "Our peer on the DC (%s) is dead", ("dc",)),
+        Site("dc-left", "daemons/controld/controld_membership.c", "reap_dead_nodes", 43,
+             "Our DC node (%s) left the cluster", ("dc",)),
+        Site("cib-changed", "daemons/controld/controld_cib.c", "do_cib_updated", 55,
+             "Received CIB diff notification: DC=%s", ("is_dc",)),
+        Site("cib-edited", "daemons/controld/controld_cib.c", "do_cib_updated", 88,
+             "Populating nodes and starting an election after %s event triggered by %s",
+             ("event", "client")),
+        Site("offer-raised", fsa_queue, "handle_request", 1145, "Raising I_JOIN_OFFER: join-%s", ("join",)),
+        Site("verdict-raised", fsa_queue, "handle_request", 1150, "Raising I_JOIN_RESULT: join-%s", ("join",)),
+        Site("dc-queried", "daemons/controld/controld_join_client.c", "do_cl_join_query", 57,
+             "Querying for a DC"),
+        # the DC records itself in the CIB as a join ends
+        Site("dc-recorded", join_dc, "do_dc_join_final", 1029,
+             "Ensuring DC, quorum and node attributes are up-to-date"),
+    ]
 # pragma: no mutate end
 
 
-SITES = _sites()
+SITES = _sites() + _design_sites()
+# the kinds of lines that the reducers have to pass over: they take the time of an observation from
+# the lines before it too, so that a trace would change with what the check of the design reads
+DESIGN_KINDS = frozenset(s.kind for s in _design_sites())
 REASONS = _reasons()
 
 

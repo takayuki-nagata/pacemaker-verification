@@ -658,6 +658,7 @@ estimates nothing about errors that nobody thought of.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
+- `design_controld.py`: the same for the design properties of the election of the DC.
 - `expect_cib.py`: the same for two of the expected properties of the CIB ("Expected properties"
   there).
 - `agents/`: `fence_testbed` and `ocf/Probe`.

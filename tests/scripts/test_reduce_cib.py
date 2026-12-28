@@ -50,7 +50,8 @@ class Events:
             self.driver("power", 0, node=n, state="on", reason="start")
             self.events.append({"type": "log", "src": f"{n}/{CONTROLD}", "host": n,
                                 "func": "s_crmd_fsa", "loc": "controld_fsa.c:230",
-                                "msg": "Processing I_STARTUP", "t": MS, "seq": -1, "sev": "debug"})
+                                "msg": "Processing I_STARTUP: [ state=S_STARTING cause=C_STARTUP "
+                                       "origin=crmd_init ]", "t": MS, "seq": -1, "sev": "debug"})
         return self
 
     def group(self, host: str, t: int, members: list[str], joined: dict[str, str] | None = None,
@@ -322,6 +323,16 @@ class Requests(unittest.TestCase):
                 with self.assertRaises(UnsupportedError) as e:
                     ev.trace()
                 self.assertIn(message, str(e.exception))
+
+    def test_lines_for_the_design_check_change_nothing(self) -> None:
+        """Such a line, which has a later time than the one after it, does not move that one."""
+        def trace(extra: bool) -> Any:
+            ev = self.two()
+            if extra:
+                ev.ctl("node1", "Received CIB diff notification: DC=false", 150)
+            return ev.ctl("node1", "Set DC to node1 (3.19.6)", 100).trace()
+
+        self.assertEqual(trace(True), trace(False))
 
     def test_controller_without_debug(self) -> None:
         ev = Events().nodes("node1").ctl("node1", "Set DC to node1 (3.19.6)", 5, "info")

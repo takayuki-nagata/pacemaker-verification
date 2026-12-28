@@ -1251,7 +1251,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                 boots.pop(0)
                 r.crashed()
             line = parsed(ev)
-            if line is None:
+            if line is None or line.kind in logcat.DESIGN_KINDS:
                 continue
             t = last = max(last, ev["t"] // 1_000_000)
             r.at, r.now = ev["seq"], ev["t"] // 1_000_000
