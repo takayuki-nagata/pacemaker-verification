@@ -8,8 +8,8 @@ import PcmkVerif.Model.Validate
     pcmk-model validate --model M [--max-configs N] [--check-guide N]  < trace.json
 
 checks whether the trace on standard input (a JSON object, whose form the model defines: for
-attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`) is made by a run of the model `M`, and prints one JSON
-object:
+attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`) is made by a run of the model
+`M`, and prints one JSON object:
 
     {"model": M, "max_configs": N,
      "result": "accepted" | "rejected" | "inconclusive" | "replay-refused",
@@ -39,12 +39,51 @@ of clients that no next observation shows). The exit status is 0 when the valida
 whatever it found, 1 when the replay refused a witness the search found
 (`"replay-refused"`, a bug of the validator), and 2 for a usage error or a trace that
 cannot be read.
+
+A model gives how its trace is read, with `field`, `fieldD` and `sequences`, runs `search`, and has
+`report` write the result, with what `Output` asks for.
 -/
 
 namespace PcmkVerif.Cli.Validate
 
-open Lean (Json toJson)
-open PcmkVerif.Model.Validate (Move Judged)
+open Lean (Json FromJson ToJson toJson fromJson?)
+open PcmkVerif.Model.Validate (Move Judged Validator Outcome checkWitness)
+
+/-! ## Reading a trace -/
+
+/-- A field of an object. (Where `PcmkVerif.Cli.Request` is imported, its `field` goes before this
+one, even if opened: write `Validate.field` there.) -/
+def field {α : Type} [FromJson α] (j : Json) (k : String) : Except String α :=
+  match j.getObjVal? k with
+  | .ok v => match fromJson? v with
+    | .ok x => pure x
+    | .error e => throw s!"{k}: {e}"
+  | .error _ => throw s!"missing {k}"
+
+/-- A field of an object that may be missing, and then is `default`. -/
+def fieldD {α : Type} [FromJson α] (j : Json) (k : String) (default : α) : Except String α :=
+  match j.getObjVal? k with
+  | .ok _ => field j k
+  | .error _ => pure default
+
+/-- Read the sequences of a trace, one for each of its `nodes` and the driver's, and check them: the
+times (`time`) do not decrease within a sequence, and every observation names only nodes of the
+trace (`named`) and passes `check`. -/
+def sequences {O : Type} (j : Json) (nodes : Nat) (parse : Json → Except String O) (time : O → Nat)
+    (named : O → List Nat) (check : O → Except String Unit) : Except String (List (List O)) := do
+  let seqs : List (List Json) ← field j "sequences"
+  unless seqs.length == nodes + 1 do throw "sequences: one per node and the driver's"
+  let seqs ← seqs.mapM (·.mapM parse)
+  for s in seqs do
+    unless (s.zip s.tail).all (fun (a, b) => time a ≤ time b) do
+      throw "sequences: times must not decrease within a sequence"
+  for o in seqs.flatten do
+    for n in named o do
+      unless n < nodes do throw s!"node {n} is not one of the trace's {nodes} nodes"
+    check o
+  pure seqs
+
+/-! ## Writing the result -/
 
 /-- The name of a kind of event: the `"event"` of its JSON (`"?"` without one). -/
 def kindName (kind : Json) : String := (kind.getObjValAs? String "event").toOption.getD "?"
@@ -66,6 +105,77 @@ def judgedJson {C : Type} (pos : C → List Nat) (js : List (Judged C)) : Json :
     ("first", match j.first with
       | some (i, c) => Json.mkObj [("move", toJson i), ("at", toJson (pos c))]
       | none => Json.null)]))
+
+/-- A move of a witness as JSON. -/
+def moveJson {K : Type} (kindJson : K → Json) : Move K → Json
+  | .step k i => Json.mkObj [("kind", kindJson k), ("index", toJson i)]
+  | .skip i => Json.mkObj [("skip", toJson i)]
+
+/-- What `report` needs of a model to write the result of a search, besides the validator: the
+positions of a configuration (`pos`), an observation as JSON (`obs`), a kind of event as JSON
+(`kind`) and one kind for each constructor (`everyKind`), the name of a skip from one configuration
+to another (`skipName`), the transitions to list where a search stopped (`enabled`), the properties
+to judge on the run of a witness, and what else to say of a witness (`more`). -/
+structure Output (S K E C O : Type) where
+  pos : C → List Nat
+  obs : O → Json
+  kind : K → Json
+  everyKind : List K
+  skipName : C → C → String := fun _ _ => "skip"
+  enabled : S → C → Json
+  properties : List (Model.Explore.Property S E)
+  more : List (Move K) → List (String × Json) := fun _ => []
+
+/-- The events of the run a witness replays with the validator `v` (without checking it). -/
+def Output.events {S K E C O : Type} [ToJson E] (out : Output S K E C O) (v : Validator S K E C) :
+    S → C → List (Move K) → List Json
+  | _, _, [] => []
+  | s, c, .skip i :: w => match (v.skip c s)[i]? with
+    | some c' =>
+      Json.mkObj [("event", out.skipName c c'), ("at", toJson (out.pos c'))] :: out.events v s c' w
+    | none => []
+  | s, c, .step k i :: w => match (v.gen s k)[i]? with
+    | some (e, t) => match v.step c s e t with
+      | some c' =>
+        (toJson e).mergeObj (Json.mkObj [("at", toJson (out.pos c'))]) :: out.events v t c' w
+      | none => []
+    | none => []
+
+/-- Where a search of a trace with the sequences `seqs` stopped, for triage. -/
+def Output.furthest {S K E C O : Type} [ToJson S] (out : Output S K E C O) (v : Validator S K E C)
+    (seqs : List (List O)) (s : S) (c : C) : List (String × Json) :=
+  let pos := out.pos c
+  [("consumed", toJson (v.progress c)), ("positions", toJson pos),
+   ("next", Json.arr (seqs.zipIdx.map fun (seq, j) => match seq[pos.getD j 0]? with
+      | some o => out.obs o
+      | none => Json.null).toArray),
+   ("state", toJson s), ("enabled", out.enabled s c)]
+
+/-- The result of the search `outcome` with the validator `v`, from `s0` and `c0`, of a trace with
+the sequences `seqs`, as `Model.run` gives it. -/
+def report {S K E C O : Type} [ToJson S] [ToJson E] [BEq K] (out : Output S K E C O)
+    (v : Validator S K E C) (seqs : List (List O)) (s0 : S) (c0 : C) (checkGuide : Option Nat)
+    (outcome : Outcome S K C) : Json × Bool :=
+  let total := (seqs.map List.length).foldl (· + ·) 0
+  let result (name : String) (configs : Nat) (more : List (String × Json)) : Json :=
+    Json.mkObj ([("observations", toJson total), ("result", Json.str name),
+      ("configs", toJson configs)] ++ more)
+  match outcome with
+  | .accepted w n =>
+    let ok := checkWitness v s0 c0 w
+    (result (if ok then "accepted" else "replay-refused") n ([
+      ("consumed", toJson total), ("replayed", toJson ok),
+      ("transitions", transitionsJson out.kind out.everyKind w),
+      ("properties", judgedJson out.pos (v.judge out.properties s0 c0 w)),
+      ("witness", Json.arr (w.map (moveJson out.kind)).toArray),
+      ("events", Json.arr (out.events v s0 c0 w).toArray)] ++ out.more w ++
+      match checkGuide with
+      | some every => [("guide_gaps", toJson ((v.guideGapsAlong every 0 s0 c0 w).map out.kind))]
+      | none => []), ok)
+  | .rejected (s, c) n => (result "rejected" n (out.furthest v seqs s c), true)
+  | .inconclusive (s, c) n => (result "inconclusive" n (out.furthest v seqs s c), true)
+
+/-! ## The command line -/
 
 /-- What a model needs to validate traces from the command line: from the trace and the
 limit on configurations, and `N` to check the guide at every `N`-th configuration of a witness (none:

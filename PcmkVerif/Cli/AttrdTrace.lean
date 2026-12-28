@@ -45,8 +45,9 @@ or `null` when nothing was broadcast; `result` is one of `recorded`, `foreign`, 
 
 namespace PcmkVerif.Cli.AttrdTrace
 
-open Lean (Json FromJson ToJson toJson fromJson?)
+open Lean (Json toJson fromJson?)
 open PcmkVerif.Model.Attrd PcmkVerif.Model.Validate
+open PcmkVerif.Cli.Validate (field fieldD)
 
 def taskName : Task → String
   | .update => "update" | .updateDelay => "update-delay" | .updateBoth => "update-both"
@@ -148,14 +149,6 @@ def obsJson {V : Type} (val : V → Json) : Obs V → Json
   | .delivered p k => Json.mkObj [("kind", "delivered"), ("peer", toJson p),
       ("msg", Json.str (msgKindName k))]
 
-/-- A field of an object. -/
-def field {α : Type} [FromJson α] (j : Json) (k : String) : Except String α :=
-  match j.getObjVal? k with
-  | .ok v => match fromJson? v with
-    | .ok x => pure x
-    | .error e => throw s!"{k}: {e}"
-  | .error _ => throw s!"missing {k}"
-
 /-- Read the observation of an object of kind `kind`. -/
 def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) := do
   let v (k : String) : Except String (Option String) := field j k
@@ -218,12 +211,8 @@ def parseKind (j : Json) (kind : String) : Except String (Obs (Option String)) :
 def parseObs (j : Json) : Except String Timed := do
   let t ← field j "t"
   let kind : String ← field j "kind"
-  let span : Nat ← match j.getObjVal? "span" with
-    | .ok _ => field j "span"
-    | .error _ => pure 0
-  let stopped : Bool ← match j.getObjVal? "stopped" with
-    | .ok _ => field j "stopped"
-    | .error _ => pure false
+  let span ← fieldD j "span" 0
+  let stopped ← fieldD j "stopped" false
   pure { t, span, obs := ← parseKind j kind, stopped }
 
 /-- The nodes an observation names. -/
@@ -254,15 +243,7 @@ def parseTrace (j : Json) : Except String Trace := do
   let nodes ← field j "nodes"
   let attrs ← field j "attrs"
   let protocol ← field j "protocol"
-  let seqs : List (List Json) ← field j "sequences"
-  unless seqs.length == nodes + 1 do throw "sequences: one per node and the driver's"
-  let seqs ← seqs.mapM (·.mapM parseObs)
-  for s in seqs do
-    unless (s.zip s.tail).all (fun (a, b) => a.t ≤ b.t) do
-      throw "sequences: times must not decrease within a sequence"
-  for o in seqs.flatten do
-    for n in obsNodes o.obs do
-      unless n < nodes do throw s!"node {n} is not one of the trace's {nodes} nodes"
+  let seqs ← Validate.sequences j nodes parseObs (·.t) (obsNodes ·.obs) fun o => do
     for a in obsAttr o.obs do
       unless a ≤ attrs do throw s!"attribute {a} is not one of the trace's (0 to {attrs})"
   pure { nodes, attrs, protocol, seqs }
@@ -305,66 +286,27 @@ example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> r
   let names := everyKind.map (Validate.kindName <| kindJson ·)
   names.eraseDups.length == names.length && !names.contains "?"
 
-/-- The events of the run a witness replays with the validator `v` (without checking it). -/
-def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json
-  | _, _, [] => []
-  | s, c, .skip i :: w => match (v.skip c s)[i]? with
-    | some c' =>
-      let what := if c'.pos.getLast? == c.pos.getLast? then "query" else "idle-fault"
-      Json.mkObj [("event", what), ("at", toJson c'.pos)] :: events v s c' w
-    | none => []
-  | s, c, .step k i :: w => match (v.gen s k)[i]? with
-    | some (e, t) => match v.step c s e t with
-      | some c' => (toJson e).mergeObj (Json.mkObj [("at", toJson c'.pos)]) :: events v t c' w
-      | none => []
-    | none => []
-
-def moveJson : Move Kind → Json
-  | .step k i => Json.mkObj [("kind", kindJson k), ("index", toJson i)]
-  | .skip i => Json.mkObj [("skip", toJson i)]
-
-/-- Where a search stopped, for triage. Of the requests of clients, the transitions enabled
-there list only those that the next observations show (`Config.clients`): the bounds of a
-trace allow one for every value its clients set, with every attribute, host and delay, and
-listing them all, each with its next state, takes gigabytes. -/
-def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
-  let (s, c) := x
-  let ix := tr.index
-  [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
-   ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head ix.rests j with
-      | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj [("t", toJson o.t)])
-      | none => Json.null).toArray),
-   ("state", toJson s),
-   ("enabled", toJson ((kindsWith (c.clients tr.bounds tr s) tr.bounds s).flatMap
-      ((validator tr).gen s) |>.map (·.1)))]
+/-- What `Validate.report` writes of a trace and the validator `v` for it. Of the requests of
+clients, the transitions enabled where a search stopped list only those that the next observations
+show (`Config.clients`): the bounds of a trace allow one for every value its clients set, with every
+attribute, host and delay, and listing them all, each with its next state, takes gigabytes. -/
+def output (tr : Trace) (v : Validator State Kind Event Config) :
+    Validate.Output State Kind Event Config Timed where
+  pos := (·.pos)
+  obs o := (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj [("t", toJson o.t)])
+  kind := kindJson
+  everyKind := everyKind
+  skipName c c' := if c'.pos.getLast? == c.pos.getLast? then "query" else "idle-fault"
+  enabled s c :=
+    toJson ((kindsWith (c.clients tr.bounds tr s) tr.bounds s).flatMap (v.gen s) |>.map (·.1))
+  properties := properties
 
 /-- The attrd model for `pcmk-model validate`. -/
 def model : Validate.Model where
   run j maxConfigs checkGuide := do
     let tr ← parseTrace j
+    let v := validator tr  -- once: it reads the whole trace
     let (s0, c0) := tr.start
-    let total := (tr.seqs.map List.length).foldl (· + ·) 0
-    let head : List (String × Json) := [("observations", toJson total)]
-    match search (validator tr) s0 c0 maxConfigs with
-    | .accepted w n =>
-      let ok := checkWitness (validator tr) s0 c0 w
-      let result := if ok then "accepted" else "replay-refused"
-      pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
-        ("consumed", toJson total), ("replayed", toJson ok),
-        ("transitions", Validate.transitionsJson kindJson everyKind w),
-        ("properties", Validate.judgedJson (·.pos) ((validator tr).judge properties s0 c0 w)),
-        ("witness", Json.arr (w.map moveJson).toArray),
-        ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
-        match checkGuide with
-        | some every =>
-          let gaps := (validator tr).guideGapsAlong every 0 s0 c0 w
-          [("guide_gaps", toJson (gaps.map kindJson))]
-        | none => []), ok)
-    | .rejected x n =>
-      pure (Json.mkObj (head ++ [("result", Json.str "rejected"), ("configs", toJson n)] ++
-        furthestJson tr x), true)
-    | .inconclusive x n =>
-      pure (Json.mkObj (head ++ [("result", Json.str "inconclusive"), ("configs", toJson n)] ++
-        furthestJson tr x), true)
+    pure (Validate.report (output tr v) v tr.seqs s0 c0 checkGuide (search v s0 c0 maxConfigs))
 
 end PcmkVerif.Cli.AttrdTrace

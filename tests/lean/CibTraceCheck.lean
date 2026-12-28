@@ -639,7 +639,7 @@ def trDigest (copy : Bool) (digest : Nat → Nat) : Trace :=
 #guard (trDigest true id).bounds.reorders == 1 && (trDigest false id).bounds.reorders == 0
 #guard result (trDigest true id) == "accepted"
 #guard (match search (validator (trDigest true id)) (trDigest true id).start.1 (trDigest true id).start.2 100000 with
-  | .accepted w _ => PcmkVerif.Cli.CibTrace.reordered (trDigest true id) (trDigest true id).start.1 w == 1
+  | .accepted w _ => PcmkVerif.Cli.CibTrace.reordered (validator (trDigest true id)) (trDigest true id).start.1 w == 1
   | _ => false)
 -- Digests that differ need no comparison, as the primary may ignore an answer; equal ones fit too.
 #guard result (trDigest false id) == "accepted"

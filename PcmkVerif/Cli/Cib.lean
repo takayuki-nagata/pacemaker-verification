@@ -89,7 +89,7 @@ def patchRcName : PatchRc → String
 
 /-- The content of a CIB, which must be given as the model holds it: sorted by key, each once. -/
 def contentArg (j : Json) (k : String) : Except String (List (Key × Val)) := do
-  let content ← (← CibTrace.parseChanges (← CibTrace.field j k)).mapM fun
+  let content ← (← CibTrace.parseChanges (← Validate.field j k)).mapM fun
     | (key, some v) => pure (key, v)
     | (_, none) => throw s!"{k}: an element without a value"
   unless content.foldl (fun c (key, v) => setKey key v c) [] == content do
@@ -103,9 +103,9 @@ def cibArg (j : Json) (k : String) : Except String Cib := do
 
 /-- A request: `modify` and `replace` of a client, or one that `CibTrace.parseRequest` reads. -/
 def requestArg (j : Json) : Except String Request := do
-  match ← CibTrace.field (α := String) j "op" with
+  match ← Validate.field (α := String) j "op" with
   | "modify" =>
-    pure (.modify (← CibTrace.parseKey (← j.getObjVal? "key")) (← CibTrace.field j "value"))
+    pure (.modify (← CibTrace.parseKey (← j.getObjVal? "key")) (← Validate.field j "value"))
   | "replace" => .replace <$> cibArg j "cib"
   | _ => CibTrace.parseRequest j
 
@@ -192,7 +192,7 @@ def cibRequests (op : String) (input : Json) : Handler Json := do
   let element (k : Key) : Bool := op != "cib_attributes" || k.root || k.id % 2 == 0
   let read {α : Type} (x : Except String α) : Handler α := x.mapError .error
   let c ← read (cibArg input "cib")
-  let qs ← read do (← CibTrace.field (α := List Json) input "requests").mapM requestArg
+  let qs ← read do (← Validate.field (α := List Json) input "requests").mapM requestArg
   unless versionFits c.version do
     throw (.unsupported "a version beyond a C int from 0 up")
   let mut r : Replica := { node := { cib := c, disk := c }, order := c.content.map (·.1) }

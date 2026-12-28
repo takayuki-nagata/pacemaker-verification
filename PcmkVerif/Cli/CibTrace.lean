@@ -41,16 +41,9 @@ for a fault) and `"kind"`:
 
 namespace PcmkVerif.Cli.CibTrace
 
-open Lean (Json FromJson ToJson toJson fromJson?)
+open Lean (Json toJson)
 open PcmkVerif.Model.Cib PcmkVerif.Model.Validate PcmkVerif.Cli.CibExplore
-
-/-- A field of an object. -/
-def field {α : Type} [FromJson α] (j : Json) (k : String) : Except String α :=
-  match j.getObjVal? k with
-  | .ok v => match fromJson? v with
-    | .ok x => pure x
-    | .error e => throw s!"{k}: {e}"
-  | .error _ => throw s!"missing {k}"
+open PcmkVerif.Cli.Validate (field fieldD)
 
 /-- Read a version `"a.e.n"`. -/
 def parseVersion (s : String) : Except String Version :=
@@ -87,15 +80,10 @@ def parseRequest (j : Json) : Except String Request := do
   let op : String ← field j "op"
   match op with
   | "patch" =>
-    let needs : List Json ← match j.getObjVal? "needs" with
-      | .ok _ => field j "needs"
-      | .error _ => pure []
-    let needs ← (← parseChanges needs).mapM fun
+    let needs ← (← parseChanges (← fieldD j "needs" [])).mapM fun
       | (k, some v) => pure (k, v)
       | (_, none) => throw "needs: an element without a value"
-    let strict : Bool ← match j.getObjVal? "strict" with
-      | .ok _ => field j "strict"
-      | .error _ => pure false
+    let strict ← fieldD j "strict" false
     pure (.patch (← parseChanges (← field j "changes")) needs strict)
   | "transaction" =>
     let subs : List (List Json) ← field j "requests"
@@ -105,9 +93,7 @@ def parseRequest (j : Json) : Except String Request := do
 /-- Read an observation. -/
 def parseObs (j : Json) : Except String Timed := do
   let t ← field j "t"
-  let span : Nat ← match j.getObjVal? "span" with
-    | .ok _ => field j "span"
-    | .error _ => pure 0
+  let span ← fieldD j "span" 0
   let kind : String ← field j "kind"
   let obs : Obs Nat ← match kind with
     | "forwarded" => .forwarded <$> field j "request"
@@ -154,25 +140,12 @@ def parseTrace (j : Json) : Except String Trace := do
   let pings ← field j "pings"
   let reqs : List Json ← field j "requests"
   let requests ← reqs.mapM parseRequest
-  let seqs : List (List Json) ← field j "sequences"
-  unless seqs.length == nodes + 1 do throw "sequences: one per node and the driver's"
-  let seqs ← seqs.mapM (·.mapM parseObs)
-  for s in seqs do
-    unless (s.zip s.tail).all (fun (a, b) => a.t ≤ b.t) do
-      throw "sequences: times must not decrease within a sequence"
-  for o in seqs.flatten do
-    for n in obsNodes o.obs do
-      unless n < nodes do throw s!"node {n} is not one of the trace's {nodes} nodes"
-    match o.obs with
+  let seqs ← Validate.sequences j nodes parseObs (·.t) (obsNodes ·.obs) fun o => match o.obs with
     | .forwarded i | .applied _ i _ | .failed _ i _ =>
       unless i < requests.length do throw s!"request {i} is not in the trace's requests"
     | _ => pure ()
-  let undigested ← match j.getObjVal? "undigested" with
-    | .ok _ => (← field (α := List Json) j "undigested").mapM parseKey
-    | .error _ => pure []
-  let rewrites ← match j.getObjVal? "rewrites" with
-    | .ok _ => field j "rewrites"
-    | .error _ => pure []
+  let undigested ← (← fieldD j "undigested" []).mapM parseKey
+  let rewrites ← fieldD j "rewrites" []
   pure { nodes, requests, pings, seqs, undigested, rewrites }
 
 /-- An observation as JSON. -/
@@ -233,10 +206,6 @@ def kindJson : Kind → Json
       | some r => [("reoffer", toJson r)]
       | none => [])
 
-def moveJson : Move Kind → Json
-  | .step k i => Json.mkObj [("kind", kindJson k), ("index", toJson i)]
-  | .skip i => Json.mkObj [("skip", toJson i)]
-
 /-- One kind of event for each constructor, to name them all in the count of a witness's
 transitions. -/
 def everyKind : List Kind :=
@@ -248,29 +217,6 @@ example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> r
 #guard
   let names := everyKind.map (Validate.kindName <| kindJson ·)
   names.eraseDups.length == names.length && !names.contains "?"
-
-/-- The events of the run a witness replays with the validator `v` (without checking it). -/
-def events (v : Validator State Kind Event Config) : State → Config → List (Move Kind) → List Json
-  | _, _, [] => []
-  | _, _, .skip _ :: _ => []  -- the validator of the CIB managers offers no skips
-  | s, c, .step k i :: w => match (v.gen s k)[i]? with
-    | some (e, t) => match v.step c s e t with
-      | some c' => (toJson e).mergeObj (Json.mkObj [("at", toJson c'.pos)]) :: events v t c' w
-      | none => []
-    | none => []
-
-/-- Where a search stopped, for triage. -/
-def furthestJson (tr : Trace) (x : State × Config) : List (String × Json) :=
-  let (s, c) := x
-  let ix := tr.index
-  [("consumed", toJson ((validator tr).progress c)), ("positions", toJson c.pos),
-   ("next", Json.arr ((List.range tr.seqs.length).map fun j => match c.head ix.rests j with
-      | some o => (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj ([("t", toJson o.t)] ++
-          (o.changes.map fun cs => ("changes", changesJson cs)).toList ++
-          (o.digest.map fun d => ("digest", toJson d)).toList))
-      | none => Json.null).toArray),
-   ("state", toJson s),
-   ("enabled", toJson ((kinds tr.bounds s).map kindJson))]
 
 /-- Whether no join is under way that only a trace's run has: no node whose controller is still to
 start (`State.starting`), and none that answered a DC which has not taken the answer yet
@@ -288,41 +234,32 @@ def judged (tr : Trace) : List (Model.Explore.Property State Event) :=
 
 /-- How many digests the run of a witness found to differ though the CIBs are alike in the model
 (`Bounds.reorders`). -/
-def reordered (tr : Trace) (s0 : State) (w : List (Move Kind)) : Nat :=
-  let v := validator tr  -- once: it reads the whole trace
+def reordered (v : Validator State Kind Event Config) (s0 : State) (w : List (Move Kind)) : Nat :=
   let last := w.foldl (fun s m => match m with
     | .step k i => ((v.gen s k)[i]?.map (·.2)).getD s
     | .skip _ => s) s0
   s0.budget.reorders - last.budget.reorders
 
+/-- What `Validate.report` writes of a trace that the validator `v` for it takes from the state `s0`.
+(It offers no skips, so none needs a name.) -/
+def output (tr : Trace) (v : Validator State Kind Event Config) (s0 : State) :
+    Validate.Output State Kind Event Config Timed where
+  pos := (·.pos)
+  obs o := (obsJson (toJson ·) o.obs).mergeObj (Json.mkObj ([("t", toJson o.t)] ++
+    (o.changes.map fun cs => ("changes", changesJson cs)).toList ++
+    (o.digest.map fun d => ("digest", toJson d)).toList))
+  kind := kindJson
+  everyKind := everyKind
+  enabled s _ := toJson ((kinds tr.bounds s).map kindJson)
+  properties := judged tr
+  more w := [("reordered", toJson (reordered v s0 w))]
+
 /-- The CIB model for `pcmk-model validate`. -/
 def model : Validate.Model where
   run j maxConfigs checkGuide := do
     let tr ← parseTrace j
+    let v := validator tr  -- once: it reads the whole trace
     let (s0, c0) := tr.start
-    let total := (tr.seqs.map List.length).foldl (· + ·) 0
-    let head : List (String × Json) := [("observations", toJson total)]
-    match search (validator tr) s0 c0 maxConfigs with
-    | .accepted w n =>
-      let ok := checkWitness (validator tr) s0 c0 w
-      let result := if ok then "accepted" else "replay-refused"
-      pure (Json.mkObj (head ++ [("result", Json.str result), ("configs", toJson n),
-        ("consumed", toJson total), ("replayed", toJson ok),
-        ("reordered", toJson (reordered tr s0 w)),
-        ("transitions", Validate.transitionsJson kindJson everyKind w),
-        ("properties", Validate.judgedJson (·.pos) ((validator tr).judge (judged tr) s0 c0 w)),
-        ("witness", Json.arr (w.map moveJson).toArray),
-        ("events", Json.arr (events (validator tr) s0 c0 w).toArray)] ++
-        match checkGuide with
-        | some every =>
-          let gaps := (validator tr).guideGapsAlong every 0 s0 c0 w
-          [("guide_gaps", toJson (gaps.map kindJson))]
-        | none => []), ok)
-    | .rejected x n =>
-      pure (Json.mkObj (head ++ [("result", Json.str "rejected"), ("configs", toJson n)] ++
-        furthestJson tr x), true)
-    | .inconclusive x n =>
-      pure (Json.mkObj (head ++ [("result", Json.str "inconclusive"), ("configs", toJson n)] ++
-        furthestJson tr x), true)
+    pure (Validate.report (output tr v s0) v tr.seqs s0 c0 checkGuide (search v s0 c0 maxConfigs))
 
 end PcmkVerif.Cli.CibTrace

@@ -24,7 +24,8 @@ The command line of the model:
                                 `PcmkVerif.Cli.CibExplore`,
                                 `PcmkVerif.Cli.ControldExplore`)
     pcmk-model validate ...     validate a trace against a model (`PcmkVerif.Cli.Validate`;
-                                the attrd traces: `PcmkVerif.Cli.AttrdTrace`)
+                                the traces: `PcmkVerif.Cli.AttrdTrace`,
+                                `PcmkVerif.Cli.CibTrace`)
     pcmk-model --version
 -/
 
