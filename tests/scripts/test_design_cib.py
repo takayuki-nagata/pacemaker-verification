@@ -7,9 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,10 +15,8 @@ from typing import Any
 
 from testbed import design_cib
 from testbed.design_cib import PROPERTIES, STATES, TABLE, Report
-from tests.scripts import logsite
+from tests.scripts import fsa, logsite
 
-ROOT = Path(__file__).resolve().parents[2]
-MATRIX = ROOT / "upstream/pacemaker/daemons/controld/controld_matrix.c"
 BASED, CONTROLD = "pacemaker-based", "pacemaker-controld"
 CONFIG = "+  /cib/configuration/crm_config:  @a=1"
 STATUS = "+  /cib/status/node_state[@id='1']:  @a=1"
@@ -337,25 +333,6 @@ def copied(log: Log) -> Log:
     return new
 
 
-def upstream_table() -> dict[tuple[str, str], tuple[str, str]]:
-    """TABLE as controld_matrix.c has it: the next states, and of the actions, those of the join."""
-    states, actions = MATRIX.read_text(encoding="utf-8").split("fsa_actions[", 1)
-    names = {"A_DC_JOIN_OFFER_ALL": "offerAll", "A_DC_JOIN_OFFER_ONE": "offerOne",
-             "A_DC_JOIN_PROCESS_REQ": "processRequest", "A_DC_JOIN_FINALIZE": "finalize"}
-    out = {}
-    for i in {i for _, i in TABLE}:
-        rows = []
-        for text in (states, actions):
-            block = re.search(rf"Got an {i} \*/\s*\{{(.*?)\n     \}},", text, re.S)
-            assert block is not None
-            rows.append(dict(re.findall(r"/\* (S_\w+) +==> \*/\s*([^,]*),", block[1])))
-        for s in STATES:
-            done = [names[a] for a in re.findall(r"\w+", rows[1][s]) if a in names]
-            assert len(done) <= 1
-            out[s, i] = (rows[0][s].strip(), done[0] if done else "none")
-    return out
-
-
 class DigestTest(unittest.TestCase):
     """The digests that a primary, node1, compares."""
 
@@ -398,26 +375,19 @@ class DigestTest(unittest.TestCase):
 
 
 class TableTest(unittest.TestCase):
-    @unittest.skipUnless(MATRIX.is_file(), "the submodule is not checked out")
+    @unittest.skipUnless(fsa.CONTROLD.is_dir(), "the submodule is not checked out")
     def test_upstream(self) -> None:
-        self.assertEqual(TABLE, upstream_table())
+        """The next states, and of the actions, those of the join."""
+        names = {"A_DC_JOIN_OFFER_ALL": "offerAll", "A_DC_JOIN_OFFER_ONE": "offerOne",
+                 "A_DC_JOIN_PROCESS_REQ": "processRequest", "A_DC_JOIN_FINALIZE": "finalize"}
+        table = fsa.Upstream().table({i for _, i in TABLE}, names)
+        self.assertEqual(TABLE, {(s, i): (to, *(done or ["none"])) for (s, i), (to, done) in table.items()
+                                 if s in STATES})
 
     @unittest.skipUnless(shutil.which("lake"), "lake is not on PATH")
     def test_lean(self) -> None:
-        built = subprocess.run(["lake", "build", "PcmkVerif"], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-        run = subprocess.run(["lake", "env", "lean", "tests/lean/CibDesignTable.lean"], cwd=ROOT,
-                             capture_output=True, text=True)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-
-        def upper(prefix: str, name: str) -> str:
-            return prefix + re.sub(r"(?<!^)([A-Z])", r"_\1", name).upper()
-
-        table = {}
-        for line in run.stdout.splitlines():
-            s, i, to, action = line.split()
-            table[upper("S_", s), upper("I_", i)] = (upper("S_", to), action)
-        self.assertEqual(table, TABLE)
+        table = fsa.lean_table("CibDesignTable.lean")
+        self.assertEqual({key: (to, *done) for key, (to, done) in table.items()}, TABLE)
 
 
 if __name__ == "__main__":
