@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# What the hooks, the differential tests and the test bed run uses the standard library only
-# and runs with python3 -I; nothing here is installed to run it. This file pins the
-# development tools (the dev group, locked in uv.lock), among them the libraries the
-# inventory and scripts/fork_issue.py read structured input with, and configures them.
+# The hooks, the differential tests, the explorations and the test bed's runs use the standard
+# library only; nothing here is installed to run them. What reads the runs afterwards may use
+# the dev group (AGENTS.md, "Repository layout"). This file pins and configures that group
+# (locked in uv.lock): the development tools, among them the libraries the inventory and
+# scripts/fork_issue.py read structured input with.
 # Their caches and data go under .lake/, which git ignores.
 
 [project]

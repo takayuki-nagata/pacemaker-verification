@@ -103,16 +103,28 @@ pyproject.toml      the Python development tools (the dev group) and their setti
 
 Toolchain: Lean `v4.36.0` (pinned by `lean-toolchain`), no Lake dependencies (no Mathlib;
 adding one is a maintainer decision), Python 3, uv, git. Scripts take these from `PATH` and
-never change it. The project's Python (what the hooks, the difftest driver and the test bed
-run) uses the standard library only. The development tools (ruff, mypy, pytest, coverage,
-hypothesis, mutmut, ShellCheck, actionlint, zizmor) are the `dev` group of `pyproject.toml`,
-pinned in `uv.lock`; the checks run them with `uv run --locked --group dev` from the top
-level of the work tree, and their caches are under `.lake/`. The inventory
-(`scripts/inventory/`) and `scripts/fork_issue.py` are development tools too: they read
-structured input with libraries of that group (jsonschema, markdown-it-py, tree-sitter)
-rather than with regular expressions, and run as `uv run --locked --group dev python ...`.
-So is `scripts/spacetime.py`, which draws a run of the test bed as a space-time diagram for
-triage with Plotly; no code of the test bed, the difftest driver or the hooks imports it.
+never change it. Which libraries the project's Python may use depends on where it runs:
+
+- **The standard library only:** what the hooks run (`scripts/guard.py` included), which has to
+  work right after a clone, and what makes the runs: `difftest/`, `explore/run.py`,
+  `testbed/run.py` with the modules it imports, and `testbed/agents/`, so that no run depends on
+  fetching a package.
+- **The `dev` group too:** what reads the test bed's runs afterwards (in `testbed/`: `reduce_*`,
+  `design_*`, `expect_cib`, `validate`, `perturb`, `mutate`, `unread`), where a library makes the
+  code smaller. None uses one so far, so their commands run with `python3 -I`; a command that
+  comes to need one, itself or through a module it imports, is run as `uv run --locked --group
+  dev python ...`, and the documents that show it change with it. Nothing of the first kind
+  imports these modules.
+
+The development tools (ruff, mypy, pytest, coverage, hypothesis, mutmut, ShellCheck, actionlint,
+zizmor) are the `dev` group of `pyproject.toml`, pinned in `uv.lock`; the checks run them with
+`uv run --locked --group dev` from the top level of the work tree, and their caches are under
+`.lake/`. The inventory (`scripts/inventory/`) and `scripts/fork_issue.py` are development tools
+too: they read structured input with libraries of that group (jsonschema, markdown-it-py,
+tree-sitter) rather than with regular expressions, and run as `uv run --locked --group dev
+python ...`. So is `scripts/spacetime.py`, which draws a run of the test bed as a space-time
+diagram for triage with Plotly; no code of the test bed, the difftest driver or the hooks
+imports it.
 
 The Python of `scripts/`, `difftest/`, `explore/`, `testbed/` and `tests/` is one set of
 packages rooted at the top level of the repository: modules import each other as `from
