@@ -487,6 +487,16 @@ class Requests(unittest.TestCase):
             with self.subTest(a=a.content, b=b.content):
                 self.assertEqual(reduce_cib.compatible(a, b), want)
 
+    def test_shown_changes(self) -> None:
+        """Of the requests, of those of transactions, and of the observations; not removals."""
+        a, b, c, d = ((f"/cib/{x}", "k", "v") for x in "abcd")
+        gone = ("/cib/e", "*", None)
+        patch, commit = reduce_cib.Request("cib_modify"), reduce_cib.Request("cib_commit_transact")
+        patch.changes["node1"] = [a, gone]
+        commit.subs["node1"] = [[b], [c, gone]]
+        seqs: list[list[dict[str, Any]]] = [[{"kind": "demoted"}, {"changes": [d, gone]}]]
+        self.assertEqual(reduce_cib.shown_changes({"r": patch, "s": commit}, seqs), {a, b, c, d})
+
     def test_times_are_cut_to_milliseconds(self) -> None:
         """The same run at the time of day, a little before the next millisecond, has the same
         trace but for the times."""

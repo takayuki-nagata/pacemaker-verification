@@ -535,9 +535,8 @@ class Acceptance:
 class Node:
     """The reduction of one node's lines of pacemaker-based and pacemaker-controld."""
 
-    def __init__(self, name: str, index: dict[str, int], requests: dict[str, Request],
-                 forwards: dict[str, list[str]]) -> None:
-        self.name, self.index, self.requests, self.forwards = name, index, requests, forwards
+    def __init__(self, name: str, index: dict[str, int], forwards: dict[str, list[str]]) -> None:
+        self.name, self.index, self.forwards = name, index, forwards
         self.seq: list[dict[str, Any] | None] = []
         self.block: list[str] = []
         self.subs: list[list[Change]] = []
@@ -1176,15 +1175,14 @@ def match_answers(readers: dict[str, Node]) -> None:
                 r.seq[x.pos] = None
 
 
-def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """The trace of a run's events (events.jsonl)."""
-    driver = [ev for ev in events if ev.get("src") == "driver"]
-    nodes = sorted({ev["node"] for ev in driver if ev.get("type") == "power"}, key=node_order)
-    if not nodes:
-        raise UnsupportedError("no nodes")
-    cut = activity_end(driver)
-    logs: dict[str, list[dict[str, Any]]] = {}
-    kept: dict[str, list[dict[str, Any]]] = {}  # the lines before the cut
+Logs = dict[str, list[dict[str, Any]]]
+
+
+def node_logs(events: list[dict[str, Any]], nodes: list[str], driver: list[dict[str, Any]],
+              cut: int | None) -> tuple[Logs, Logs]:
+    """Every node's lines of the daemons, all of them and those before the `cut` (ns)."""
+    logs: Logs = {}
+    kept: Logs = {}
     for n in nodes:
         logs[n] = daemon_log(events, n, DAEMONS)
         stop = next((i for i, ev in enumerate(logs[n]) if cut is not None and ev["t"] >= cut),
@@ -1195,87 +1193,94 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             # the DC's acceptances of offers and finalizations from its own CIB would be missing
             raise UnsupportedError(f"the controller of {n} did not log at debug level")
         restarts(n, kept[n], driver)
-    changes = group_changes({n: [ev for ev in logs[n] if ev["src"].endswith("/pacemaker-based")]
-                             for n in nodes})
-    faults = Faults(nodes, driver, changes)
-    driver_seq = faults.make(cut)
-    index = {n: i for i, n in enumerate(nodes)}
-    # A node processes a request only after its origin forwarded it, which may come later in
-    # the order of the nodes: every forwarding is numbered first, in the order of its origin.
-    requests: dict[str, Request] = {}
-    forwards: dict[str, list[str]] = {}
-    at: dict[str, int] = {}  # when each request was forwarded (ms)
-    for n in nodes:
-        for ev in kept[n]:
-            line = parsed(ev)
-            if line is not None and line.kind == "cib-forwarded" and line.fields["host"] == "all" \
-                    and line.fields["op"] in UPDATES:
-                f = line.fields
-                base = f"{f['origin']}/{f['client']}/{f['call']}"
-                rid = f"{base}#{len(forwards.setdefault(base, []))}"
-                forwards[base].append(rid)
-                requests[rid] = Request(f["op"])
-                at[rid] = ev["t"] // 1_000_000
-    readers: dict[str, Node] = {}
-    for n in nodes:
-        r = readers[n] = Node(n, index, requests, forwards)
-        last = 0
-        # what the dead process had not finished by its last line is lost: cleared at the boot
-        boots = sorted(b for _, b in faults.reboots.get(n, []))
-        for ev in kept[n]:
-            while boots and ev["t"] // 1_000_000 >= boots[0]:
-                boots.pop(0)
-                r.crashed()
-            line = parsed(ev)
-            if line is None or line.kind in logcat.DESIGN_KINDS:
-                continue
-            t = last = max(last, ev["t"] // 1_000_000)
-            r.at, r.now = ev["seq"], ev["t"] // 1_000_000
-            r.line(t, line)
-    # Which forwarding each processing was. The origin processes its own forwardings in the
-    # order it made them (none after its next boot); another node, those it received, which
-    # did what the origin's did, while it saw the origin in the group.
-    seen = views(logs, changes, faults.down_at)
-    for base in sorted({b for r in readers.values() for b in r.procs}):
-        resolve(base, [readers[n] for n in nodes], forwards.get(base, []), requests, at, seen,
-                faults.reboots)
-    for r in readers.values():
-        r.drop_offers()  # of a round the trace ends in
-    match_answers(readers)
-    seqs = [readers[n].end() for n in nodes]
-    shown = {c for req in requests.values()
-             for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]
-             for c in ch if c[1] != "*"}
-    shown |= {c for seq in seqs for o in seq for c in o.get("changes", ()) if c[1] != "*"}
-    keys = Keys({(p, a) for p, a, _ in shown})
-    order = sorted(requests, key=lambda rid: at[rid])  # stable: a node's own order
-    number = {rid: i for i, rid in enumerate(order)}
-    out_requests: list[dict[str, Any]] = []
-    for rid in order:
-        req = requests[rid]
-        if req.op == "cib_commit_transact":
-            subs = list(req.subs.values())
-            if len({len(x) for x in subs}) > 1:
-                raise UnsupportedError(f"nodes made transaction {rid} of different requests")
-            count = len(subs[0]) if subs else 0
-            out_requests.append({"op": "transaction", "requests": [
-                keys.json(merged([s[i] for s in subs])) for i in range(count)]})
-        else:
-            changes_ = merged(list(req.changes.values()))
-            needs: list[Change] | None = None
-            origin, client, _ = rid.split("/")
-            if req.unshown() and client == "crm_attribute" and (
-                    asked := set_by(driver, origin, at[rid])) is not None and (
-                    path := nvpair(asked, index, shown)) is not None:
-                changes_, needs = [(path, "value", asked.value)], [(path, "", "")]
-            if needs is None:
-                needs = req.needs(changes_)
-            out: dict[str, Any] = {"op": "patch", "changes": keys.json(changes_)}
-            if needs:
-                out["needs"] = keys.json(needs)
-            if req.failed:
-                out["strict"] = True
-            out_requests.append(out)
+    return logs, kept
+
+
+class Forwardings:
+    """The updates that the nodes forwarded to all: the requests of the trace by their ID there,
+    those of each request ID of the log in order, and when each was forwarded (ms)."""
+
+    def __init__(self, kept: Logs) -> None:
+        self.requests: dict[str, Request] = {}
+        self.of: dict[str, list[str]] = {}
+        self.at: dict[str, int] = {}
+        for lines in kept.values():
+            for ev in lines:
+                line = parsed(ev)
+                if line is not None and line.kind == "cib-forwarded" and line.fields["host"] == "all" \
+                        and line.fields["op"] in UPDATES:
+                    f = line.fields
+                    base = f"{f['origin']}/{f['client']}/{f['call']}"
+                    rid = f"{base}#{len(self.of.setdefault(base, []))}"
+                    self.of[base].append(rid)
+                    self.requests[rid] = Request(f["op"])
+                    self.at[rid] = ev["t"] // 1_000_000
+
+
+def read_node(r: Node, lines: list[dict[str, Any]], reboots: list[tuple[int, int]]) -> None:
+    """Give a node's `lines` to its reader. What the process that died in one of the `reboots` had
+    not finished by its last line is lost: cleared at the boot."""
+    last = 0
+    boots = sorted(b for _, b in reboots)
+    for ev in lines:
+        while boots and ev["t"] // 1_000_000 >= boots[0]:
+            boots.pop(0)
+            r.crashed()
+        line = parsed(ev)
+        if line is None or line.kind in logcat.DESIGN_KINDS:
+            continue
+        t = last = max(last, ev["t"] // 1_000_000)
+        r.at, r.now = ev["seq"], ev["t"] // 1_000_000
+        r.line(t, line)
+
+
+def shown_changes(requests: dict[str, Request], seqs: list[list[dict[str, Any]]]) -> set[Change]:
+    """Every change that the run shows, but the removals of whole elements."""
+    of_requests = [ch for req in requests.values()
+                   for ch in [*req.changes.values(), *(c for subs in req.subs.values() for c in subs)]]
+    of_nodes = [o["changes"] for seq in seqs for o in seq if "changes" in o]
+    return {c for ch in of_requests + of_nodes for c in ch if c[1] != "*"}
+
+
+def request_json(rid: str, req: Request, keys: Keys, attribute: tuple[str, str] | None) -> dict[str, Any]:
+    """The request `rid` as the trace has it. `attribute` is the path and the value of the nvpair
+    that it is taken to set when the log does not show what it changes."""
+    if req.op == "cib_commit_transact":
+        subs = list(req.subs.values())
+        if len({len(x) for x in subs}) > 1:
+            raise UnsupportedError(f"nodes made transaction {rid} of different requests")
+        return {"op": "transaction", "requests": [
+            keys.json(merged(list(one))) for one in zip(*subs, strict=True)]}
+    changes = merged(list(req.changes.values()))
+    needs: list[Change]
+    if attribute is not None:
+        path, value = attribute
+        changes, needs = [(path, "value", value)], [(path, "", "")]
+    else:
+        needs = req.needs(changes)
+    out: dict[str, Any] = {"op": "patch", "changes": keys.json(changes)}
+    if needs:
+        out["needs"] = keys.json(needs)
+    if req.failed:
+        out["strict"] = True
+    return out
+
+
+def set_attribute(rid: str, req: Request, t: int, driver: list[dict[str, Any]], index: dict[str, int],
+                  shown: set[Change]) -> tuple[str, str] | None:
+    """The path and the value of the nvpair that a request forwarded at `t` (ms) whose change the
+    log does not show sets, if the driver's record tells (the module's documentation)."""
+    if not req.unshown():
+        return None
+    origin, client, _ = rid.split("/")
+    if client != "crm_attribute" or (asked := set_by(driver, origin, t)) is None:
+        return None
+    path = nvpair(asked, index, shown)
+    return None if path is None else (path, asked.value)
+
+
+def number_observations(seqs: list[list[dict[str, Any]]], number: dict[str, int], keys: Keys) -> None:
+    """Put numbers for the requests, the keys and values, and the digests in the observations."""
     digests: dict[str, int] = {}
     for seq in seqs:
         for o in seq:
@@ -1285,12 +1290,50 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
                 o["changes"] = keys.json(o["changes"])
             if "digest" in o:
                 o["digest"] = digests.setdefault(o["digest"], len(digests))
-    pings = sum(o["kind"] == "digested" for seq in seqs for o in seq)
-    undigested = [key for (_, attr), key in keys.ids.items() if attr in FILTERED]
-    seqs.append(driver_seq)
-    return {"nodes": len(nodes), "pings": pings, "undigested": undigested,
-            "rewrites": [readers[n].rewrites for n in nodes], "requests": out_requests,
-            "sequences": seqs, "node_names": nodes}
+
+
+def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """The trace of a run's events (events.jsonl)."""
+    driver = [ev for ev in events if ev.get("src") == "driver"]
+    nodes = sorted({ev["node"] for ev in driver if ev.get("type") == "power"}, key=node_order)
+    if not nodes:
+        raise UnsupportedError("no nodes")
+    index = {n: i for i, n in enumerate(nodes)}
+    cut = activity_end(driver)
+    logs, kept = node_logs(events, nodes, driver, cut)
+    changes = group_changes({n: [ev for ev in logs[n] if ev["src"].endswith("/pacemaker-based")]
+                             for n in nodes})
+    faults = Faults(nodes, driver, changes)
+    driver_seq = faults.make(cut)
+    # A node processes a request only after its origin forwarded it, which may come later in
+    # the order of the nodes: every forwarding is numbered first, in the order of its origin.
+    forwarded = Forwardings(kept)
+    requests, at = forwarded.requests, forwarded.at
+    readers = {n: Node(n, index, forwarded.of) for n in nodes}
+    for n, r in readers.items():
+        read_node(r, kept[n], faults.reboots.get(n, []))
+    # Which forwarding each processing was. The origin processes its own forwardings in the
+    # order it made them (none after its next boot); another node, those it received, which
+    # did what the origin's did, while it saw the origin in the group.
+    seen = views(logs, changes, faults.down_at)
+    for base in sorted({b for r in readers.values() for b in r.procs}):
+        resolve(base, list(readers.values()), forwarded.of.get(base, []), requests, at, seen, faults.reboots)
+    for r in readers.values():
+        r.drop_offers()  # of a round the trace ends in
+    match_answers(readers)
+    seqs = [r.end() for r in readers.values()]
+    shown = shown_changes(requests, seqs)
+    # Keys and values are numbered as they appear: in the requests, then in the observations.
+    keys = Keys({(p, a) for p, a, _ in shown})
+    order = sorted(requests, key=lambda rid: at[rid])  # stable: a node's own order
+    out_requests = [request_json(rid, requests[rid], keys,
+                                 set_attribute(rid, requests[rid], at[rid], driver, index, shown))
+                    for rid in order]
+    number_observations(seqs, {rid: i for i, rid in enumerate(order)}, keys)
+    return {"nodes": len(nodes), "pings": sum(o["kind"] == "digested" for seq in seqs for o in seq),
+            "undigested": [key for (_, attr), key in keys.ids.items() if attr in FILTERED],
+            "rewrites": [r.rewrites for r in readers.values()], "requests": out_requests,
+            "sequences": [*seqs, driver_seq], "node_names": nodes}
 
 
 def main(argv: list[str] | None = None) -> int:
