@@ -34,7 +34,8 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # on 2026-12-17 (99 of 108 killed; the 9 left give the same result: other defaults of `func` and
 # `loc`, other splits of a path that give the same last part, and `partition` for `rpartition`,
 # the same as long as no listed file name holds ":"); testbed/reduce_*.py and testbed/validate.py
-# measured on 2026-12-26 (all 15 files: 10,404 mutants, 86 minutes on 2 CPUs). Most mutants left
+# measured on 2026-12-26 (all 15 files: 10,404 mutants, 86 minutes on 2 CPUs), and
+# testbed/reduce_common.py on 2026-12-29 (98 of 102; the 4 left change a help text). Most mutants left
 # there change the text of a help or an error, the encoding or layout of a file, a default for a
 # field that every event has, or a first value that is replaced before it is read, or give the
 # same result (`strict=` of lists of one length, another number for "never"); a few differ only
@@ -54,6 +55,7 @@ FLOORS: dict[str, int] = {
     "testbed/logcat.py": 91,
     "testbed/reduce_attrd.py": 96,
     "testbed/reduce_cib.py": 94,
+    "testbed/reduce_common.py": 96,
     "testbed/validate.py": 85,
 }
 
