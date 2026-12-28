@@ -149,7 +149,8 @@ design module, the definitions whose names start with `design`.
 
 - `satisfied`: the theorems that steps of the model have the property;
 - `happens`: the theorems that the model has a step for what the property says can happen;
-- `logs`: the checks of the test bed's logs for it (`testbed/design_cib.py` for the area `cib`).
+- `logs`: the checks of the test bed's logs for it (`testbed/design_cib.py` for the area `cib`,
+  `testbed/design_controld.py` for `controld`).
 
 Each of the three is either such a list or `{"gap": <why there is none>}`. `limits` says what
 the theorems and checks named leave out. The place in the C code is in the docstring of the

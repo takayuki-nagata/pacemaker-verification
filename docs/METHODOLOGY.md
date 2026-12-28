@@ -651,7 +651,13 @@ that we chose, and most run a whole step. Neither says anything of the cluster
 - what the DC records of the resources of a node that joined (`designHistory`), which the model leaves
   out.
 
-No logs have been compared with the properties of the controllers yet.
+All but `designHistory` are also compared with Pacemaker, by checking the logs of runs of the test bed
+(`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the
+checks, and this document claims no result of them. The logs show less than the properties say. The
+docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
+the log does not tell is counted apart from the violations. Most inputs that the test bed does not
+bring about, such as a node with another feature set or a request without a version, are covered by
+tests of the checks on made-up logs only.
 
 ## Expected properties
 
@@ -1333,7 +1339,8 @@ process group apart.
 `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 
-Suspected bugs of Pacemaker, none reproduced on a real cluster:
+Suspected bugs of Pacemaker, of which only F-0021 was seen on a real cluster, for controllers that were
+started within about a second of each other:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);

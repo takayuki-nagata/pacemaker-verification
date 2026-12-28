@@ -25,7 +25,8 @@ the properties say:
                 within LATE ms of a process that is not stalled (else open). For a message to the
                 DC, which is not logged as it comes, only that the node is the DC; open when it was
                 a short while before. That a DC which leaves the process group is noticed; not that
-                one which leaves the membership is
+                one which leaves the membership is, that a node which is itself lost raises an
+                error, or that a node which appears raises an input
     preferred   the result of a comparison with a vote, by the processor times that are logged for it
                 or, when these are equal, by the names; open when the feature sets decide, which are
                 not logged
@@ -34,8 +35,9 @@ the properties say:
     counted     which votes are taken up, lost by, and recorded, from the votes and results before,
                 and from the state and the members; a lost vote, and no other message, is answered
                 with a no-vote. A message that is superseded is not logged
-    reaction    the input that the result raises, and that a node that lost forgets its DC; open for
-                an input that a message which is not logged may have raised
+    reaction    the input that the result raises, and that a node that lost forgets its DC, not
+                that its CIB manager becomes a secondary; open for an input that a message which is
+                not logged may have raised
     voting      a vote, or the input raised instead, in the step of each input that has the node vote
     won         the count of the answers that are missing, that a node wins with that count and not
                 before, or as its timer runs out while that runs

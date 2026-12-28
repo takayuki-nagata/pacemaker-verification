@@ -10,8 +10,9 @@ should do, and a disagreement with the documentation is no error here.
 
 They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. The
 model of one controller (`PcmkVerif.Model.Controld`) was compared with them afterwards
-(`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), and the table of the states
-with upstream's (`tests/scripts/test_design_controld.py`); logs were not.
+(`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), the table of the states with
+upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs of runs
+of the test bed (`testbed/design_controld.py`).
 `coverage/design/controld.json` lists them, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 

@@ -13,10 +13,13 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "table"
+        ]
       },
       "limits": [
-        "compared with upstream's table by tests/scripts/test_design_controld.py; the inputs of the start and stop of the controller, of the transitions and of the executor are left out"
+        "compared with upstream's table by tests/scripts/test_design_controld.py; the inputs of the start and stop of the controller, of the transitions and of the executor are left out",
+        "in the logs, only the actions that log a line of their own, and the state after each input"
       ]
     },
     {
@@ -32,12 +35,15 @@
         "gap": "the statement names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "entered"
+        ]
       },
       "limits": [
         "a timeout that is set to 0 has no timer",
         "shown of the inputs of the table, when no action was left over from before; the timers are read from the actions that the change leaves, which the state machine does first",
-        "not shown of the changes of the state around a transition (the scheduler is to run again, a transition starts or ends)"
+        "not shown of the changes of the state around a transition (the scheduler is to run again, a transition starts or ends)",
+        "in the logs, not that the CIB manager becomes a secondary, and only the timers of the join and of a node without a DC"
       ]
     },
     {
@@ -57,10 +63,13 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "role"
+        ]
       },
       "limits": [
-        "shown of each action and of each change of the state, not of what an event does before the state machine runs"
+        "shown of each action and of each change of the state, not of what an event does before the state machine runs",
+        "in the logs, the role shows only as the CIB changes"
       ]
     },
     {
@@ -85,13 +94,17 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "raised"
+        ]
       },
       "limits": [
         "the events are those of the election and the join only",
         "shown of a node with nothing in its queue and no actions left; the loss of the DC only in a node that is not the DC, and what the membership brings only outside the two phases of the join, where the check of the join raises inputs too; changes of the process group of a controller that is not stopping",
         "that a node is no longer in the process group itself, and that a node appears as Corosync's membership brings it last, are not shown",
-        "a client that edits the CIB is not in the model"
+        "a client that edits the CIB is not in the model",
+        "in the logs, a message to the DC is judged by the role of the node only; not that a DC which leaves the membership is noticed",
+        "in the logs, not that a node which is itself lost raises an error, nor that a node which appears raises an input"
       ]
     },
     {
@@ -107,10 +120,13 @@
         "gap": "the statement decides every pair of candidates and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "preferred"
+        ]
       },
       "limits": [
-        "versions and names are numbers in the order that the C functions give them"
+        "versions and names are numbers in the order that the C functions give them",
+        "in the logs, not a comparison that the feature sets decide, which are not logged"
       ]
     },
     {
@@ -130,7 +146,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "cpu-kept"
+        ]
       },
       "limits": []
     },
@@ -154,11 +172,14 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "counted"
+        ]
       },
       "limits": [
         "well-formed messages only",
-        "whether a message is recorded, and whether the timer goes on, are read from the step of a node that has no votes yet and whose timer runs; separate theorems say what becomes of the votes"
+        "whether a message is recorded, and whether the timer goes on, are read from the step of a node that has no votes yet and whose timer runs; separate theorems say what becomes of the votes",
+        "in the logs, a message that is superseded does not show"
       ]
     },
     {
@@ -177,10 +198,14 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "reaction"
+        ]
       },
       "limits": [
-        "shown of a node with an empty queue that takes some node for the DC and whose CIB manager is the primary, so that a change shows"
+        "shown of a node with an empty queue that takes some node for the DC and whose CIB manager is the primary, so that a change shows",
+        "in the logs, an input that a superseded message may have raised is left open",
+        "in the logs, not that the CIB manager becomes a secondary"
       ]
     },
     {
@@ -199,7 +224,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "voting"
+        ]
       },
       "limits": [
         "shown of a node with an empty queue"
@@ -222,7 +249,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "won"
+        ]
       },
       "limits": [
         "shown of the answers and the numbers when one node at least is active; upstream a table of votes that has become empty also wins when no node is, not even the one that counts",
@@ -248,12 +277,15 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "phase"
+        ]
       },
       "limits": [
         "a node that leaves while it is being fenced: its phase is reset later",
         "that a node leaves is shown only of the DC as it hears of the loss, not of the look at all nodes after a change of the membership, nor of a node that asks for an offer and is not active",
-        "an offer is shown only as one of those to all nodes, not to a node that appeared"
+        "an offer is shown only as one of those to all nodes, not to a node that appeared",
+        "in the logs, the phases are followed from what the DC does and compared where it lists or counts them; the two kinds of a rejection are taken as one"
       ]
     },
     {
@@ -269,10 +301,13 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "offered"
+        ]
       },
       "limits": [
-        "a node whose name is not known yet is not in the model"
+        "a node whose name is not known yet is not in the model",
+        "in the logs, which node asked for an offer does not show"
       ]
     },
     {
@@ -289,10 +324,13 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "judged"
+        ]
       },
       "limits": [
-        "shown of a node that has an offer and did not answer it yet; a request without the version of the CIB, or of a node that sends no feature set, is not in the model"
+        "shown of a node that has an offer and did not answer it yet; a request without the version of the CIB, or of a node that sends no feature set, is not in the model",
+        "in the logs, the feature set and the schema of an accepted request do not show"
       ]
     },
     {
@@ -308,10 +346,13 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "join-check"
+        ]
       },
       "limits": [
-        "shown of a DC with an empty queue; when the check is made is how the model defines its steps"
+        "shown of a DC with an empty queue; when the check is made is how the model defines its steps",
+        "in the logs, not that the check is made as a node leaves"
       ]
     },
     {
@@ -327,7 +368,9 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "join-count"
+        ]
       },
       "limits": [
         "shown of a DC with an empty queue"
@@ -350,7 +393,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "finalizing"
+        ]
       },
       "limits": [
         "shown of a node that has a transition graph; for the others see controld/waiting"
@@ -373,7 +418,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "waiting"
+        ]
       },
       "limits": [
         "shown of the two actions; which inputs bring the one that has a transition stop is read from the C code only (haltActs)"
@@ -396,10 +443,13 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "stopped"
+        ]
       },
       "limits": [
-        "which events wake the state machine again is how the model defines its steps"
+        "which events wake the state machine again is how the model defines its steps",
+        "in the logs, only that a stop ends the pass with something left to do, not when the state machine begins anew"
       ]
     },
     {
@@ -420,12 +470,15 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "synced"
+        ]
       },
       "limits": [
         "the synchronization is not tied to a round: the docstring says so, the definition does not",
         "shown of a node with nothing in its queue, no actions left, and no failure of that node's CIB before",
-        "verdicts is shown as the condition under which the model goes on to them, and what is sent in synced_verdicts: that may be nothing, when nobody waits for one"
+        "verdicts is shown as the condition under which the model goes on to them, and what is sent in synced_verdicts: that may be nothing, when nobody waits for one",
+        "in the logs, a synchronization that succeeds shows only by what follows it"
       ]
     },
     {
@@ -439,7 +492,7 @@
         "gap": "the model has no records of resources; it only says when one is replaced"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "gap": "the logs say that the DC takes the record of a node, not what is in it"
       },
       "limits": [
         "what the controller knows of the operations is not compared with what really runs"
@@ -458,7 +511,9 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "dc-written"
+        ]
       },
       "limits": [
         "that nothing else writes it is how the model defines its steps"
@@ -481,7 +536,9 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "from-dc"
+        ]
       },
       "limits": [
         "shown of a node with no actions left; that it forgets the DC and asks again is read from the actions left to it"
@@ -504,10 +561,13 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "offer-answered"
+        ]
       },
       "limits": [
-        "the model keeps only the last query, so that an earlier one is not answered is how it is made (query_forgotten)"
+        "the model keeps only the last query, so that an earlier one is not answered is how it is made (query_forgotten)",
+        "in the logs, an offer that a newer one supersedes does not show, and one whose answer takes long is left open"
       ]
     },
     {
@@ -525,11 +585,14 @@
         ]
       },
       "logs": {
-        "gap": "no check of the logs for the controllers is written yet"
+        "checks": [
+          "verdict"
+        ]
       },
       "limits": [
         "a controller that cannot tell what it knows of its resources",
-        "shown of a node with nothing in its queue and no actions left, and that is not to stay down already"
+        "shown of a node with nothing in its queue and no actions left, and that is not to stay down already",
+        "in the logs, not that a rejected controller stays down"
       ]
     }
   ]

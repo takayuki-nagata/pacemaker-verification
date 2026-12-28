@@ -18,7 +18,7 @@ from scripts.inventory import markdown
 from scripts.inventory.records import UNREAD, Finding, Inventory, load, read_text
 from scripts.inventory.refs import Commits, Refs
 from scripts.inventory.schema import problems
-from testbed import design_cib
+from testbed import design_cib, design_controld
 
 FAILURE_KEY = {"difftest": "disagree", "explore": "violations", "trace": "rejected", "testbed": "failed"}
 # kind -> (key of the runs that succeeded, key of the runs that failed), for kinds counted in runs
@@ -29,7 +29,7 @@ CORPUS_DIR = {"difftest": "difftest/corpus/", "explore": "explore/corpus/",
 DIFFTEST_COUNTS = ("compared", "agree", "disagree", "skipped")
 
 # area -> the checks of the logs that a design property of the area may name
-LOG_CHECKS = {"cib": design_cib.PROPERTIES}
+LOG_CHECKS = {"cib": design_cib.PROPERTIES, "controld": design_controld.PROPERTIES}
 
 Target = tuple[str, str, set[str]]  # area, kind, fault model of the area
 
