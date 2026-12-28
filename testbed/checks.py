@@ -81,14 +81,14 @@ DAEMONS = ("pacemakerd", "pacemaker-attrd", "pacemaker-based", "pacemaker-contro
 RESPAWN = re.compile(r"Respawning (\S+) subdaemon after unexpected exit")
 # The lines Pacemaker 2.1.11 logs for these conditions (and glibc's message of a failed
 # assert(), should a daemon's standard error reach a log)
-BAD_NEWS = [re.compile(p) for p in (
-    r"election storm detected",  # lib/cluster/election.c: "<name> election storm detected"
-    r"We appear to be in an election loop",  # daemons/controld/controld_timers.c
-    r"share the same cluster nodeid",  # lib/cluster/membership.c
-    r"Assertion .* failed",
-    r"Triggered fatal assertion",  # lib/common/results.c
-    r"I_ERROR",  # daemons/controld/controld_fsa.c: "Input I_ERROR received in state ..."
-)]
+BAD_NEWS = (
+    "election storm detected",  # lib/cluster/election.c: "<name> election storm detected"
+    "We appear to be in an election loop",  # daemons/controld/controld_timers.c
+    "share the same cluster nodeid",  # lib/cluster/membership.c
+    "Triggered fatal assertion",  # lib/common/results.c
+    "I_ERROR",  # daemons/controld/controld_fsa.c: "Input I_ERROR received in state ..."
+)
+FAILED_ASSERTION = re.compile(r"Assertion .* failed")
 # After an injected daemon-crash the other subdaemons of that node may lose their connection
 # to it, exit and be respawned (or the node be fenced): expected for this long, on that node.
 CASCADE_NS = 120 * 1_000_000_000
@@ -231,7 +231,7 @@ def crash(nodes: list[str], events: list[dict[str, Any]], snapshot: dict[str, An
 def bad_news(events: list[dict[str, Any]]) -> tuple[bool, list[str], int, int]:
     """Lines that mean an internal error. In the window of a kill on the line's node, the
     controller's I_ERROR on losing the killed daemon and crit lines about lost connections
-    are expected; every other match of BAD_NEWS (storms, loops, assertions) is not."""
+    are expected; every other line of BAD_NEWS or a failed assertion (storms, loops) is not."""
     found, errors, resyncs = [], 0, 0
     windows = cascades(events)
     for ev in events:
@@ -241,7 +241,7 @@ def bad_news(events: list[dict[str, Any]]) -> tuple[bool, list[str], int, int]:
             errors += 1
         msg = ev.get("msg", ev.get("raw", ""))
         here = _windows_at(windows, ev["src"].split("/")[0], ev.get("t", 0))
-        if any(p.search(msg) for p in BAD_NEWS):
+        if any(text in msg for text in BAD_NEWS) or FAILED_ASSERTION.search(msg):
             if not any(w.daemon in DISCONNECT_ERRORS and DISCONNECT_ERRORS[w.daemon].search(msg)
                        for w in here):
                 found.append(f"{ev['src']}: {ev.get('sev', '?')}: {msg[:200]}")

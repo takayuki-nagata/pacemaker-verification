@@ -138,18 +138,35 @@ ELECTION_STATE = re.compile(r'\sattr_writer="([^"]*)"')
 ELECTION_STATES = {"0": "none", "1": "in-progress", "2": "lost", "3": "won", "4": "none"}
 
 
+# the options of attrd_updater that take a value and that the reducer reads
+OPTIONS = {"--name": "-n", "--node": "-N", "--update-both": "-B", "--delay": "-d"}
+
+
+def updater_options(argv: list[str]) -> dict[str, str] | None:
+    """The values of the OPTIONS of an `attrd_updater` command by their short names, in the forms
+    `-n A`, `-nA`, `--name A` and `--name=A` (not short options in one word, as `-Qn A`), or None
+    for another command."""
+    if not argv or Path(argv[0]).name != "attrd_updater":
+        return None
+    opts: dict[str, str] = {}
+    for a, following in itertools.zip_longest(argv, argv[1:]):
+        name, _, attached = a.partition("=")
+        if a in OPTIONS or a in OPTIONS.values():
+            if following is not None:
+                opts[OPTIONS.get(a, a)] = following
+        elif name in OPTIONS:
+            opts[OPTIONS[name]] = attached
+        elif a[:2] in OPTIONS.values():  # a long option starts with "--"
+            opts[a[:2]] = a[2:]
+    return opts
+
+
 def query_args(argv: list[str]) -> tuple[str, str | None] | None:
     """The attribute and the host (None for all) an `attrd_updater -Q` command asks for, or
     None for another command. Raises UnsupportedError for a query it cannot read."""
-    if not argv or Path(argv[0]).name != "attrd_updater" or not {"-Q", "--query"} & set(argv):
+    opts = updater_options(argv)
+    if opts is None or not {"-Q", "--query"} & set(argv):
         return None
-    opts: dict[str, str] = {}
-    for i, a in enumerate(argv):
-        for short, long in (("-n", "--name"), ("-N", "--node")):
-            if a in (short, long) and i + 1 < len(argv):
-                opts[short] = argv[i + 1]
-            elif a.startswith(long + "="):
-                opts[short] = a.split("=", 1)[1]
     if "-n" not in opts or ("-N" in opts) == bool({"-A", "--all"} & set(argv)):
         raise UnsupportedError(f"a query the reducer cannot read: {' '.join(argv)}")
     return opts["-n"], opts.get("-N")
@@ -165,17 +182,9 @@ def delay_args(argv: list[str]) -> tuple[str, str | None, int] | None:
     """The attribute, the value (None for `-Y`) and the write delay in seconds that an
     `attrd_updater -B` or `-Y` command sets, or None for another command. Raises
     UnsupportedError for one it cannot read."""
-    if not argv or Path(argv[0]).name != "attrd_updater":
+    opts = updater_options(argv)
+    if opts is None:
         return None
-    opts: dict[str, str] = {}
-    for i, a in enumerate(argv):
-        for short, long in (("-n", "--name"), ("-B", "--update-both"), ("-d", "--delay")):
-            if a in (short, long) and i + 1 < len(argv):
-                opts[short] = argv[i + 1]
-            elif a.startswith(long + "="):
-                opts[short] = a.split("=", 1)[1]
-            elif a.startswith(short) and len(a) > 2:  # a long option starts with "--"
-                opts[short] = a[2:]
     only = bool({"-Y", "--update-delay"} & set(argv))
     if not only and "-B" not in opts and "-d" not in opts:
         return None

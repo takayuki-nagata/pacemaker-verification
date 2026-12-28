@@ -522,6 +522,8 @@ class Lines(unittest.TestCase):
 
         self.assertEqual(query("--query --all -n a"), ("a", None))
         self.assertEqual(query("-Q --name=a=b=c --node=n=1=2"), ("a=b=c", "n=1=2"))
+        self.assertEqual(query("-Q -na=b -Nn1"), ("a=b", "n1"))
+        self.assertEqual(query("-Q --name a --node n1 --output-as=xml"), ("a", "n1"))
         self.assertEqual(delay("--name=a=b=c --update-both=v=1=2 -d 3"), ("a=b=c", "v=1=2", 3))
         self.assertEqual(delay("-n a --update-delay -d 3"), ("a", None, 3))
         for read, args in ((query, "-Q -A -n"), (delay, "-n a -B v -d"), (delay, "-n a -d 3 -B"),

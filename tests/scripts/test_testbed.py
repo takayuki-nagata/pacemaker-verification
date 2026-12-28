@@ -909,6 +909,18 @@ class CheckDetailsTest(unittest.TestCase):
         again = dict(heal, type="fault")
         self.assertEqual(checks.cascades([self.KILL, again])[0].hi, again["t"] - checks.CASCADE_EARLY_NS)
 
+    def test_bad_news_of_every_kind(self) -> None:
+        """Within a longer line, whatever its severity."""
+        src = "node1/pacemaker-controld"
+        for text in ("DC election storm detected: 5 wins", "We appear to be in an election loop with 2 nodes",
+                     "Nodes 1 and 2 share the same cluster nodeid 1", "assert.c:1: Assertion `x' failed.",
+                     "f: Triggered fatal assertion at f.c:1", "Input I_ERROR received in state S_IDLE"):
+            with self.subTest(text=text):
+                self.assertEqual(checks.bad_news([{"src": src, "type": "log", "sev": "info", "msg": text}]),
+                                 (False, [f"{src}: info: {text}"], 0, 0))
+        self.assertEqual(checks.bad_news([{"src": src, "type": "log", "sev": "info", "msg": "Assertion of x"}]),
+                         (True, [], 0, 0))
+
     def test_bad_news_reports_the_line(self) -> None:
         src = "node1/pacemaker-controld"
         long = "I_ERROR " + "x" * 300
