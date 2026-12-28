@@ -92,7 +92,6 @@ if __package__ in (None, ""):
 
 from testbed import design_controld_join, logcat  # noqa: E402
 from testbed.design_cib import Report, run_checks  # noqa: E402
-from testbed.trace import read_jsonl  # noqa: E402
 
 PROPERTIES = ("table", "entered", "role", "raised", "preferred", "cpu-kept", "counted", "reaction",
               "voting", "won", "stopped", *design_controld_join.PROPERTIES)
@@ -824,12 +823,8 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
     return report
 
 
-def check_run(run_dir: Path) -> Report:
-    return check(read_jsonl(run_dir / "events.jsonl"), run_dir.name)
-
-
 def main(argv: list[str] | None = None) -> int:
-    return run_checks("Check runs against the design properties of the controllers.", check_run, PROPERTIES, argv)
+    return run_checks("Check runs against the design properties of the controllers.", check, PROPERTIES, argv)
 
 
 if __name__ == "__main__":

@@ -56,6 +56,7 @@ from typing import Any
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 from testbed.validate import MODEL, REDUCERS, STATUS  # noqa: E402
 
@@ -329,7 +330,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"perturb: {args.pcmk_model} not found (lake build)", file=sys.stderr)
         return 2
     exe = digest(args.pcmk_model.read_bytes())
-    reduce, unsupported = REDUCERS[args.model]
     names: set[str] = set()
     status = 0
     try:
@@ -338,8 +338,8 @@ def main(argv: list[str] | None = None) -> int:
             for run_dir in args.runs:
                 name = run_dir.resolve().name
                 try:
-                    trace = reduce(read_jsonl(run_dir / "events.jsonl"))
-                except unsupported as e:
+                    trace = REDUCERS[args.model](read_jsonl(run_dir / "events.jsonl"))
+                except UnsupportedError as e:
                     print(f"{name}: unsupported ({e})")
                     status = 2
                     continue

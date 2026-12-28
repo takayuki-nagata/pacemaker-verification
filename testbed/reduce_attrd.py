@@ -102,9 +102,7 @@ reason, when the run is not supported.
 
 from __future__ import annotations
 
-import argparse
 import itertools
-import json
 import re
 import sys
 from pathlib import Path
@@ -113,8 +111,8 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import logcat  # noqa: E402
-from testbed.trace import read_jsonl  # noqa: E402
+from testbed import logcat, reduce_common  # noqa: E402
+from testbed.reduce_common import UnsupportedError, activity_end, daemon_log, parsed, spanned  # noqa: E402
 
 PROTOCOL_ATTR = "#attrd-protocol"
 NO_VALUE = {"(unset)", "unset", "(null)"}
@@ -138,10 +136,6 @@ TASK = re.compile(r'\s(?:crm_)?task="([^"]*)"')
 # enum election_result): election_start, and election_error before the manager made its election
 ELECTION_STATE = re.compile(r'\sattr_writer="([^"]*)"')
 ELECTION_STATES = {"0": "none", "1": "in-progress", "2": "lost", "3": "won", "4": "none"}
-
-
-class UnsupportedError(Exception):
-    """The run has something the model does not cover."""
 
 
 def query_args(argv: list[str]) -> tuple[str, str | None] | None:
@@ -189,15 +183,6 @@ def delay_args(argv: list[str]) -> tuple[str, str | None, int] | None:
     if "-n" not in opts or delay is None or only == ("-B" in opts):
         raise UnsupportedError(f"a write delay the reducer cannot read: {' '.join(argv)}")
     return opts["-n"], opts.get("-B"), delay
-
-
-def parsed(ev: dict[str, Any]) -> logcat.Line | None:
-    """The line of the log event `ev` as testbed/logcat.py reads it, or None for a call it does
-    not list. Raises UnsupportedError for a line of a listed call that does not fit its format."""
-    try:
-        return logcat.parse(ev)
-    except logcat.LogFormatError as e:
-        raise UnsupportedError(str(e)) from e
 
 
 def value(text: str) -> str | None:
@@ -688,11 +673,6 @@ def exited(ev: dict[str, Any]) -> bool:
     return (line := parsed(ev)) is not None and line.kind == "exit" and line.fields["name"] == "pacemaker-attrd"
 
 
-def spanned(t: int, until: int, **obs: Any) -> dict[str, Any]:
-    """An observation of the driver's sequence that took effect between `t` and `until` (ms)."""
-    return {"t": t, **obs, **({"span": until - t} if until > t else {})}
-
-
 class Run:
     """What tells when the faults of a run took effect. It is read from the whole run: a fault near
     the end of the trace may be noticed, or healed, only after it."""
@@ -788,8 +768,7 @@ def reduce(events: list[dict[str, Any]],
     form PcmkVerif/Cli/AttrdTrace.lean reads.)"""
     driver = [ev for ev in events if ev.get("src") == "driver"]
     run = Run(events)
-    cut = next((ev["t"] for ev in driver if ev.get("type") == "activity-end"),
-               next((ev["t"] for ev in driver if ev.get("type") == "heal-all"), None))
+    cut = activity_end(driver)
     if cut is not None:
         events = [ev for ev in events if ev.get("t", 0) < cut]
         driver = [ev for ev in driver if ev["t"] < cut]
@@ -797,15 +776,7 @@ def reduce(events: list[dict[str, Any]],
                    | {ev["host"] for ev in events if ev.get("type") == "log" and "host" in ev})
     if not nodes:
         raise UnsupportedError("no nodes")
-    logs: dict[str, list[dict[str, Any]]] = {}
-    for n in nodes:
-        lines = [ev for ev in events
-                 if ev.get("type") == "log" and ev.get("src") == f"{n}/pacemaker-attrd"]
-        if (bad := next((ev for ev in lines if not logcat.names_call(ev)), None)) is not None:
-            text = bad.get("msg", bad.get("raw", ""))
-            raise UnsupportedError(f"a line of pacemaker-attrd on {n} names no call: {text[:200]!r}")
-        lines.sort(key=lambda ev: ev["seq"])
-        logs[n] = lines
+    logs = {n: daemon_log(events, n, ("pacemaker-attrd",)) for n in nodes}
     r = Reducer(nodes, Messages(logs))
     r.driver_commands(driver)
     seqs: list[list[dict[str, Any]]] = []
@@ -830,17 +801,7 @@ def reduce(events: list[dict[str, Any]],
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="testbed/reduce_attrd.py",
-                                 description=__doc__.split("\n\n")[0])
-    ap.add_argument("run", type=Path, help="a run directory of testbed/run.py")
-    args = ap.parse_args(argv)
-    try:
-        trace = reduce(read_jsonl(args.run / "events.jsonl"))
-    except UnsupportedError as e:
-        print(f"reduce_attrd: unsupported: {e}", file=sys.stderr)
-        return 2
-    print(json.dumps(trace))
-    return 0
+    return reduce_common.main("reduce_attrd", reduce, __doc__, argv)
 
 
 if __name__ == "__main__":

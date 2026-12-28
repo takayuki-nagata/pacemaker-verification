@@ -203,8 +203,6 @@ reason, when the run is not supported.
 
 from __future__ import annotations
 
-import argparse
-import json
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -216,8 +214,8 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import logcat  # noqa: E402
-from testbed.trace import read_jsonl  # noqa: E402
+from testbed import logcat, reduce_common  # noqa: E402
+from testbed.reduce_common import UnsupportedError, activity_end, daemon_log, parsed, spanned  # noqa: E402
 
 DAEMONS = ("pacemaker-based", "pacemaker-controld")
 UPDATES = {"cib_modify", "cib_delete", "cib_create", "cib_commit_transact"}
@@ -255,17 +253,6 @@ STALE = 30000
 # A change of a key: (path, attribute or "" for the element itself or "*" for the removal of the
 # element and everything under it, value or None for none).
 Change = tuple[str, str, str | None]
-
-
-class UnsupportedError(Exception):
-    """The run has something the model does not cover."""
-
-
-def parsed(ev: dict[str, Any]) -> logcat.Line | None:
-    try:
-        return logcat.parse(ev)
-    except logcat.LogFormatError as e:
-        raise UnsupportedError(str(e)) from e
 
 
 def element_changes(parent: str, xml: list[str]) -> list[Change]:
@@ -812,11 +799,6 @@ def finish(observer: str, c: dict[str, Any]) -> GroupChange:
     return GroupChange(c["t"], c["seq"], observer, c["left"], c["joined"], frozenset(c["members"]))
 
 
-def spanned(t: int, until: int, **obs: Any) -> dict[str, Any]:
-    """An observation of the driver's sequence that took effect between `t` and `until` (ms)."""
-    return {"t": t, **obs, **({"span": until - t} if until > t else {})}
-
-
 class Faults:
     """The faults of a run for the driver's sequence, and the parts of the CIB managers'
     process group that they leave, to tell the groups of a partition and the parts a merge
@@ -1200,17 +1182,11 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     nodes = sorted({ev["node"] for ev in driver if ev.get("type") == "power"}, key=node_order)
     if not nodes:
         raise UnsupportedError("no nodes")
-    cut = next((ev["t"] for ev in driver if ev.get("type") == "activity-end"),
-               next((ev["t"] for ev in driver if ev.get("type") == "heal-all"), None))
+    cut = activity_end(driver)
     logs: dict[str, list[dict[str, Any]]] = {}
     kept: dict[str, list[dict[str, Any]]] = {}  # the lines before the cut
     for n in nodes:
-        lines = [ev for ev in events if ev.get("type") == "log"
-                 and ev.get("src") in tuple(f"{n}/{d}" for d in DAEMONS)]
-        if (bad := next((ev for ev in lines if not logcat.names_call(ev)), None)) is not None:
-            text = bad.get("msg", bad.get("raw", ""))
-            raise UnsupportedError(f"a line on {n} names no call: {text[:200]!r}")
-        logs[n] = sorted(lines, key=lambda ev: ev["seq"])
+        logs[n] = daemon_log(events, n, DAEMONS)
         stop = next((i for i, ev in enumerate(logs[n]) if cut is not None and ev["t"] >= cut),
                     len(logs[n]))
         kept[n] = logs[n][:stop]
@@ -1318,17 +1294,7 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="testbed/reduce_cib.py",
-                                 description=__doc__.split("\n\n")[0])
-    ap.add_argument("run", type=Path, help="a run directory of testbed/run.py")
-    args = ap.parse_args(argv)
-    try:
-        trace = reduce(read_jsonl(args.run / "events.jsonl"))
-    except UnsupportedError as e:
-        print(f"reduce_cib: unsupported: {e}", file=sys.stderr)
-        return 2
-    print(json.dumps(trace))
-    return 0
+    return reduce_common.main("reduce_cib", reduce, __doc__, argv)
 
 
 if __name__ == "__main__":

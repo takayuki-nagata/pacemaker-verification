@@ -58,6 +58,7 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from testbed.perturb import ask, digest, limit_of, read_records, settled  # noqa: E402
+from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 from testbed.validate import REDUCERS  # noqa: E402
 
@@ -182,7 +183,6 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     ap.add_argument("--max-configs", type=int, default=200_000, help="limit on the configurations")
     ap.add_argument("--timeout", type=float, default=300, help="seconds for each validation")
     args = ap.parse_args(argv)
-    reduce, unsupported = REDUCERS[args.model]
     exe = args.work / ".lake" / "build" / "bin" / "pcmk-model"
     status = 0
     lock: IO[str] | None = None
@@ -201,8 +201,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         for run_dir in args.runs:
             name = run_dir.resolve().name
             try:
-                trace = reduce(read_jsonl(run_dir / "events.jsonl"))
-            except unsupported as e:
+                trace = REDUCERS[args.model](read_jsonl(run_dir / "events.jsonl"))
+            except UnsupportedError as e:
                 print(f"{name}: unsupported ({e})")
                 status = 2
                 continue

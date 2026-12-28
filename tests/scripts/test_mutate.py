@@ -18,6 +18,7 @@ from unittest import mock
 
 from scripts.inventory.refs import Refs
 from testbed import mutate, validate
+from testbed.reduce_common import UnsupportedError
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = "PcmkVerif/Model/Attrd/Node.lean"
@@ -96,10 +97,10 @@ class Mutate(unittest.TestCase):
     def main(self, *argv: str, runs: tuple[str, ...] = ("run-1", "run-2")) -> tuple[int, str, str]:
         def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             if "name" not in events[0]:
-                raise validate.REDUCERS["attrd"][1]("no name")
+                raise UnsupportedError("no name")
             return events[0]
         out, err = io.StringIO(), io.StringIO()
-        reducers = {**validate.REDUCERS, "attrd": (reduce, validate.REDUCERS["attrd"][1])}
+        reducers = {**validate.REDUCERS, "attrd": reduce}
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 mock.patch.object(mutate, "REDUCERS", reducers):
             rc = mutate.main([*(str(self.dir / r) for r in runs), "--work", str(self.work), "--out", str(self.out),

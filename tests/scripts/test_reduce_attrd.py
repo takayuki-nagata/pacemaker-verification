@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from testbed import reduce_attrd
-from testbed.reduce_attrd import UnsupportedError, reduce
+from testbed.reduce_attrd import reduce
+from testbed.reduce_common import UnsupportedError
 from tests.scripts import logsite
 
 ROOT = Path(__file__).resolve().parents[2]

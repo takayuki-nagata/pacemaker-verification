@@ -653,7 +653,8 @@ estimates nothing about errors that nobody thought of.
 - `workload.py`: scenarios and plans.
 - `trace.py`: the trace.
 - `checks.py`: the checks.
-- `reduce_attrd.py`, `reduce_cib.py` and `validate.py`: validation against the models.
+- `reduce_attrd.py`, `reduce_cib.py`, with what they share in `reduce_common.py`, and `validate.py`:
+  validation against the models.
 - `perturb.py`, `mutate.py`: how sensitive that validation is to a wrong trace and to a wrong model.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no

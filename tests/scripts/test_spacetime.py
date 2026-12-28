@@ -246,7 +246,7 @@ class Main(unittest.TestCase):
         trace = {"node_names": ["node1"], "sequences": [[{"t": 1, "kind": "forwarded", "request": 0}], []]}
         self.write("cib-trace.json", trace)
         self.write("cib-validate.out.json", {"result": "accepted", "events": [{"event": "daemon", "at": [2, 0]}]})
-        with mock.patch.dict(validate.REDUCERS, {"cib": (lambda _: trace, ValueError)}):
+        with mock.patch.dict(validate.REDUCERS, {"cib": lambda _: trace}):
             rc, out, err = self.main(str(self.run_dir), "--model", "cib")
         self.assertEqual((rc, out.strip()), (0, str(self.run_dir / "cib-spacetime.html")))
         self.assertIn("the run in cib-validate.out.json does not end where the trace does", err)

@@ -56,16 +56,17 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
 
 from difftest.run import campaign_commit  # noqa: E402
 from testbed import reduce_attrd, reduce_cib, unread, workload  # noqa: E402
+from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / ".lake" / "build" / "bin" / "pcmk-model"
 # pcmk-model's exit status for each result
 STATUS = {"accepted": 0, "rejected": 0, "inconclusive": 0, "replay-refused": 1}
-# the reducer of each model, with the error it raises for a run it does not take
-REDUCERS: dict[str, tuple[Callable[[list[dict[str, Any]]], dict[str, Any]], type[Exception]]] = {
-    "attrd": (reduce_attrd.reduce, reduce_attrd.UnsupportedError),
-    "cib": (reduce_cib.reduce, reduce_cib.UnsupportedError),
+# the reducer of each model, which raises UnsupportedError for a run it does not take
+REDUCERS: dict[str, Callable[[list[dict[str, Any]]], dict[str, Any]]] = {
+    "attrd": reduce_attrd.reduce,
+    "cib": reduce_cib.reduce,
 }
 
 
@@ -79,14 +80,13 @@ def validate_run(run_dir: Path, exe: Path, max_configs: int, model: str = "attrd
     """Reduce and validate one run against `model`, writing the trace, pcmk-model's answer and
     the verdict in its directory (`files`); returns the verdict. Raises ValueError when
     pcmk-model gives no answer (a usage error, or it was killed) or an unexpected one."""
-    reduce, unsupported = REDUCERS[model]
     trace_file, out_file, verdict_file = (run_dir / f for f in files(model))
     for f in (trace_file, out_file, verdict_file):
         f.unlink(missing_ok=True)
     events = read_jsonl(run_dir / "events.jsonl")
     try:
-        trace = reduce(events)
-    except unsupported as e:
+        trace = REDUCERS[model](events)
+    except UnsupportedError as e:
         verdict: dict[str, Any] = {"model": model, "result": "unsupported", "reason": str(e)}
     else:
         trace_file.write_text(json.dumps(trace) + "\n", encoding="utf-8")

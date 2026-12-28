@@ -59,7 +59,6 @@ if __package__ in (None, ""):
 
 from testbed import logcat  # noqa: E402
 from testbed.design_cib import COMMIT, CONFIGURATION, DELETE, MODIFY, Report, Version, run_checks, version  # noqa: E402
-from testbed.trace import read_jsonl  # noqa: E402
 
 PROPERTIES = ("epoch-asked", "not-rolled-back")
 CREATE = "cib_create"
@@ -229,12 +228,8 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
     return report
 
 
-def check_run(run_dir: Path) -> Report:
-    return check(read_jsonl(run_dir / "events.jsonl"), run_dir.name)
-
-
 def main(argv: list[str] | None = None) -> int:
-    return run_checks("Check runs against expected properties of the CIB.", check_run, PROPERTIES, argv)
+    return run_checks("Check runs against expected properties of the CIB.", check, PROPERTIES, argv)
 
 
 if __name__ == "__main__":

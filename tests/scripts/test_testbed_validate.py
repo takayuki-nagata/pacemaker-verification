@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
 
-from testbed import reduce_attrd, reduce_cib, validate
+from testbed import reduce_attrd, validate
+from testbed.reduce_common import UnsupportedError
 from testbed.trace import read_jsonl
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -279,7 +280,7 @@ class Validate(unittest.TestCase):
         exe.write_text(exe.read_text().replace("cat > /dev/null", f'echo "$@" > {args}; cat > /dev/null'))
         trace = {"nodes": 1, "pings": 0, "requests": [], "sequences": [[], []]}
         path = self.dir / "c.json"
-        with mock.patch.dict(validate.REDUCERS, {"cib": (lambda _: trace, reduce_cib.UnsupportedError)}), \
+        with mock.patch.dict(validate.REDUCERS, {"cib": lambda _: trace}), \
                 mock.patch.object(validate, "campaign_commit", return_value="a" * 40):
             rc, out, _ = self.main(str(d), "--model", "cib", "--pcmk-model", str(exe), "--campaign",
                                    str(path), "--area", "cluster", "--target", "cluster/t")
@@ -292,8 +293,8 @@ class Validate(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["params"]["model"], "cib")
         # a run the reducer does not take: no trace or answer is left from before
         def refuse(_: object) -> dict[str, Any]:
-            raise reduce_cib.UnsupportedError("a reason")
-        with mock.patch.dict(validate.REDUCERS, {"cib": (refuse, reduce_cib.UnsupportedError)}):
+            raise UnsupportedError("a reason")
+        with mock.patch.dict(validate.REDUCERS, {"cib": refuse}):
             rc, out, _ = self.main(str(d), "--model", "cib", "--pcmk-model", str(exe))
         self.assertEqual(rc, 2)
         self.assertIn("unsupported (a reason)", out)

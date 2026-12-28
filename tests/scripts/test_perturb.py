@@ -172,7 +172,7 @@ class Main(unittest.TestCase):
 
     def main(self, *argv: str, trace: dict[str, Any] | None = None, times: int = 1) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
-        reducers = {"attrd": (lambda _: trace or TRACE, validate.REDUCERS["attrd"][1]),
+        reducers = {"attrd": lambda _: trace or TRACE,
                     "cib": validate.REDUCERS["cib"]}
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 mock.patch.object(perturb, "REDUCERS", reducers):

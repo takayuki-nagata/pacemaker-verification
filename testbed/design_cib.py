@@ -65,6 +65,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -468,12 +469,14 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
     return report
 
 
-def check_run(run_dir: Path) -> Report:
+Check = Callable[[Iterable[dict[str, Any]], str], Report]
+
+
+def check_run(check: Check, run_dir: Path) -> Report:
     return check(read_jsonl(run_dir / "events.jsonl"), run_dir.name)
 
 
-def run_checks(description: str, check_run: Callable[[Path], Report], properties: tuple[str, ...],
-               argv: list[str] | None) -> int:
+def run_checks(description: str, check: Check, properties: tuple[str, ...], argv: list[str] | None) -> int:
     """The command line of a check of runs: prints the sum of their reports."""
     ap = argparse.ArgumentParser(description=description)
     ap.add_argument("runs", nargs="+", type=Path, metavar="RUN_DIR")
@@ -482,17 +485,17 @@ def run_checks(description: str, check_run: Callable[[Path], Report], properties
     total = Report(properties)
     if args.jobs > 1:
         with ProcessPoolExecutor(args.jobs) as pool:
-            for report in pool.map(check_run, args.runs):
+            for report in pool.map(partial(check_run, check), args.runs):
                 total.add(report)
     else:
         for run in args.runs:
-            total.add(check_run(run))
+            total.add(check_run(check, run))
     print(json.dumps(total.to_json(), indent=2))
     return 1 if any(total.violations.values()) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    return run_checks("Check runs against the design properties of the CIB.", check_run, PROPERTIES, argv)
+    return run_checks("Check runs against the design properties of the CIB.", check, PROPERTIES, argv)
 
 
 if __name__ == "__main__":

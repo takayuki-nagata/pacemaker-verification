@@ -61,6 +61,7 @@ if __package__ in (None, ""):  # run as a file (python path/to/this.py): import 
 import plotly.graph_objects as go  # noqa: E402
 
 from testbed import reduce_attrd, validate  # noqa: E402
+from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 Pos = tuple[int, int]  # (sequence, index in it)
@@ -363,14 +364,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     links: dict[Pos, Pos] = {}
     events = read_jsonl(events_file)
-    reduce, unsupported = validate.REDUCERS[args.model]
     try:
         if args.model == "attrd":
             trace = reduce_attrd.reduce(events, links)
         else:
-            trace = reduce(events)
+            trace = validate.REDUCERS[args.model](events)
             links = request_links(trace)
-    except unsupported as e:
+    except UnsupportedError as e:
         print(f"spacetime: unsupported: {e}", file=sys.stderr)
         return 2
     marks, warning = load_marks(args.run, trace, args.model)

@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from testbed import reduce_cib
-from testbed.reduce_cib import UnsupportedError, patchset_changes, reduce
+from testbed.reduce_cib import patchset_changes, reduce
+from testbed.reduce_common import UnsupportedError
 from tests.scripts import logsite
 
 MS = 1_000_000
@@ -309,11 +310,11 @@ class Requests(unittest.TestCase):
         ev = self.two()
         ev.events.append({"type": "log", "src": "node1/pacemaker-based", "host": "node1",
                           "raw": "x", "t": 100 * MS, "seq": 99})
-        cases.append((ev, "a line on node1 names no call: 'x'"))
+        cases.append((ev, "a line of pacemaker-based on node1 names no call: 'x'"))
         ev = self.two()
         ev.events.append({"type": "log", "src": "node1/pacemaker-controld", "host": "node1",
                           "msg": "y", "raw": "x", "t": 100 * MS, "seq": 99})
-        cases.append((ev, "a line on node1 names no call: 'y'"))
+        cases.append((ev, "a line of pacemaker-controld on node1 names no call: 'y'"))
         ev = self.two().log("node1", "Forwarding x", 100, func="forward_request")
         ev.events[-1]["loc"] = "based_callbacks.c:952"
         cases.append((ev, "does not fit"))
