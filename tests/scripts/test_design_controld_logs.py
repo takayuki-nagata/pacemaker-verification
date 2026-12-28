@@ -19,7 +19,7 @@ from tests.scripts import logsite
 
 COUNT, WIN = "do_election_count_vote", "election_win_cb"
 EDIT = "Populating nodes and starting an election after cib_diff_notify event triggered by x"
-STALL = ("Stalling the FSA pending further input: source=do_te_invoke cause=C data=(nil) queue=1",
+STALL = ("Stalling the FSA pending further input: source=do_started cause=C data=(nil) queue=1",
          "Exiting the FSA: queue=1, fsa_actions=0x2, stalled=true")
 
 
@@ -28,13 +28,19 @@ class Log:
 
     def __init__(self, node: str = "node1") -> None:
         self.node, self.t = node, 1_000_100
+        self.round, self.members = 0, ["node1", "node2"]
         self.events: list[dict[str, Any]] = []
 
     def add(self, *msgs: str) -> Log:
         for msg in msgs:
-            self.t += 10
-            self.events.append({"type": "log", "src": f"{self.node}/pacemaker-controld", "msg": msg,
-                                "seq": len(self.events), "t": self.t * 1_000_000, **logsite.stamp(msg)})
+            self.by(None, msg)
+        return self
+
+    def by(self, func: str | None, msg: str) -> Log:
+        """A line of the function `func`, where others log the same."""
+        self.t += 10
+        self.events.append({"type": "log", "src": f"{self.node}/pacemaker-controld", "msg": msg,
+                            "seq": len(self.events), "t": self.t * 1_000_000, **logsite.stamp(msg, func)})
         return self
 
     def wait(self, ms: int) -> Log:
@@ -55,7 +61,8 @@ class Log:
         for n in ("node1", "node2"):
             self.add(f"Cluster node {n} is now member (was in unknown state)",
                      f"Node {n} is now a peer | DC=<none> old=0000000 new=0x4000000")
-        self.add("Pacemaker controller successfully started and accepting connections")
+        self.add("Updated cache after membership event 5.",
+                 "Pacemaker controller successfully started and accepting connections")
         self.takes("I_PENDING", "S_STARTING", "do_started", "S_PENDING").add("Querying for a DC")
         return self.timer("Election Trigger", "I_DC_TIMEOUT")
 
@@ -101,21 +108,85 @@ class Log:
 
     def leads(self) -> Log:
         self.takes("I_ELECTION_DC", "S_ELECTION", WIN, "S_INTEGRATION")
-        self.timer("Integration Timer", "I_INTEGRATED").add("Taking over DC status for this partition")
-        return self.add("Starting new join round join-1", "Received CIB diff notification: DC=true")
+        self.timer("Integration Timer", "I_INTEGRATED").add(
+            "Transitioner is now active", "Taking over DC status for this partition")
+        return self.offers("Making join-1 offers based on membership event 5").add(
+            "Received CIB diff notification: DC=true")
+
+    def offers(self, *before: str) -> Log:
+        """The DC begins a round of the join."""
+        self.round += 1
+        self.add(f"Starting new join round join-{self.round}", *before)
+        self.add(*[f"Sending join-{self.round} offer to {n}" for n in self.members])
+        return self.by("do_dc_join_offer_all", self.waiting(len(self.members)))
+
+    def waiting(self, number: int) -> str:
+        return f"Waiting on join-{self.round} requests from {number} outstanding nodes"
+
+    def looks(self, what: str, by: str, state: str = "S_FINALIZE_JOIN") -> Log:
+        """The DC checks how far the join is."""
+        return self.add(f"join-{self.round}: {what} | state={state} for={by}")
+
+    def request(self, node: str, number: int, why: str = "") -> Log:
+        """The DC accepts a request, the `number`th."""
+        self.takes("I_JOIN_REQUEST", "S_INTEGRATION", "route_message")
+        return self.add(f"Accepting join-{self.round} request from {node} {why}| ref=r",
+                        f"{number} nodes currently integrated in join-{self.round}")
+
+    def requests(self) -> Log:
+        """All nodes ask to join."""
+        for i, n in enumerate(self.members):
+            self.request(n, i + 1, "(with first CIB generation) " if i == 0 else "")
+        return self.looks(f"Integration of {len(self.members)} peers complete", "do_dc_join_filter_offer",
+                          "S_INTEGRATION")
+
+    def finalizes(self, sync: str = "sync'ing from local CIB") -> Log:
+        self.takes("I_INTEGRATED", "S_INTEGRATION", "check_join_state", "S_FINALIZE_JOIN")
+        self.add(f"All cluster nodes ({len(self.members)}) responded to join offer")
+        self.timer("Finalization Timer", "I_ELECTION")
+        return self.add(f"Finalizing join-{self.round} for {len(self.members)} nodes ({sync})")
+
+    def verdicts(self) -> Log:
+        """The synchronization succeeds."""
+        number = len(self.members)
+        self.looks(f"Still waiting on {number} integrated nodes", "finalize_sync_callback")
+        self.add(f"Notifying {number} nodes of join-{self.round} results")
+        return self.add(*[f"Acknowledging join-{self.round} request from {n}" for n in self.members])
+
+    def confirmation(self, node: str) -> Log:
+        self.takes("I_JOIN_RESULT", "S_FINALIZE_JOIN", "route_message")
+        self.add(f"Updating local node history for join-{self.round} from query result" if node == self.node
+                 else f"Updating node history for {node} from join-{self.round} confirmation")
+        return self.add(f"join-{self.round} node history update (via CIB call 3) for node {node} complete")
+
+    def confirmations(self) -> Log:
+        by = "join_node_state_commit_callback"
+        for i, n in enumerate(self.members, 1):
+            self.confirmation(n)
+            left = len(self.members) - i
+            self.looks(f"Still waiting on {left} finalized nodes" if left else "Complete", by)
+        return self
+
+    def finishes(self) -> Log:
+        self.takes("I_FINALIZED", "S_FINALIZE_JOIN", "check_join_state", "S_POLICY_ENGINE")
+        return self.add(f"All {len(self.members)} active cluster nodes are fully joined",
+                        "Cancelling the transition: inactive",
+                        "Ensuring DC, quorum and node attributes are up-to-date", "Updating quorum status to true")
 
     def joins(self) -> Log:
         """The DC's join ends."""
-        self.takes("I_INTEGRATED", "S_INTEGRATION", "check_join_state", "S_FINALIZE_JOIN")
-        self.timer("Finalization Timer", "I_ELECTION")
-        self.takes("I_FINALIZED", "S_FINALIZE_JOIN", "check_join_state", "S_POLICY_ENGINE")
-        return self.add("Ensuring DC, quorum and node attributes are up-to-date")
+        return self.requests().finalizes().verdicts().confirmations().finishes()
+
+    def confirms(self, dc: str = "node2") -> Log:
+        """A node confirms the verdict that accepts it."""
+        return self.add(f"Confirming join-1: sending local operation history to {dc}")
 
     def releases(self, state: str) -> Log:
         self.takes("I_RELEASE_DC", state, COUNT, "S_RELEASE_DC").add("Releasing the role of DC", "DC role released")
         return self.takes("I_RELEASE_SUCCESS", "S_RELEASE_DC", "do_dc_release", "S_PENDING")
 
     def gone(self, what: str = "peer", node: str = "node2") -> Log:
+        self.members = [n for n in self.members if n != node]
         if what == "peer":
             return self.add(f"Node {node} is no longer a peer | DC={node} old=0x4000000 new=0000000")
         return self.add(f"Cluster node {node} is now lost (was member)")
@@ -137,8 +208,8 @@ def dc() -> Log:
 def member() -> Log:
     """A node that takes node2 for the DC."""
     log = Log().starts().add("Raising I_JOIN_OFFER: join-1").takes("I_JOIN_OFFER", "S_PENDING", "route_message")
-    log.add("Set DC to node2 (3.19.6)", "Raising I_JOIN_RESULT: join-1")
-    return log.takes("I_JOIN_RESULT", "S_PENDING", "route_message").takes(
+    log.add("Set DC to node2 (3.19.6)", "Respond to join offer join-1 from node2", "Raising I_JOIN_RESULT: join-1")
+    return log.takes("I_JOIN_RESULT", "S_PENDING", "route_message").confirms().takes(
         "I_NOT_DC", "S_PENDING", "do_cl_join_finalize_respond", "S_NOT_DC")
 
 
@@ -147,7 +218,7 @@ def end(log: Log, state: str) -> Log:
     return log.wait(1000).takes("I_NULL", state)
 
 
-class ControldTest(unittest.TestCase):
+class LogCase(unittest.TestCase):
     def fine(self, log: Log, *judged: str) -> Report:
         report = log.check()
         self.assertEqual({p: v for p, v in report.violations.items() if v}, {})
@@ -160,6 +231,8 @@ class ControldTest(unittest.TestCase):
         self.assertIn(prop, violations)
         self.assertTrue([v for v in violations[prop] if what in v], violations)
 
+
+class ControldTest(LogCase):
     def test_a_dc(self) -> None:
         self.fine(end(dc().joins(), "S_POLICY_ENGINE"), "table", "entered", "role", "raised", "cpu-kept",
                   "counted", "voting", "won")
@@ -172,7 +245,8 @@ class ControldTest(unittest.TestCase):
         self.broken(log, "table", "but processed I_NOT_DC in S_PENDING")
         for text in ("Taking over", "Starting new join"):
             self.broken(end(dc().without(text), "S_INTEGRATION"), "table", "I_ELECTION_DC in S_ELECTION: no")
-        self.broken(end(dc().joins().without("Ensuring"), "S_POLICY_ENGINE"), "table", "no dc-recorded")
+        unrecorded = dc().joins().without("Ensuring").without("Updating quorum")
+        self.broken(end(unrecorded, "S_POLICY_ENGINE"), "table", "no dc-recorded")
         self.broken(dc().add("Starting new join round join-2"), "table", "join-round on I_ELECTION_DC")
         self.broken(member().add("Releasing the role of DC"), "table", "dc-release on I_NOT_DC")
         self.broken(Log().add("Releasing the role of DC"), "table", "dc-release on no input")
@@ -181,8 +255,9 @@ class ControldTest(unittest.TestCase):
         self.fine(Log().add("State transition S_NOT_DC -> S_ELECTION | input=I_ELECTION cause=C origin=f"))
 
     def test_actions_put_off(self) -> None:
-        log = dc().joins().without("Ensuring").add("Resetting the current action list")
-        report = self.fine(end(log, "S_POLICY_ENGINE").add("Ensuring DC, quorum and node attributes are up-to-date"))
+        log = dc().joins().without("Ensuring").without("Updating quorum").add("Resetting the current action list")
+        report = self.fine(end(log, "S_POLICY_ENGINE").add("Ensuring DC, quorum and node attributes are up-to-date",
+                                                           "Updating quorum status to true"))
         self.assertEqual(report.open["table"], 1)
         # once only
         log.takes("I_JOIN_OFFER", "S_POLICY_ENGINE").add("Ensuring DC, quorum and node attributes are up-to-date")
@@ -238,20 +313,23 @@ class ControldTest(unittest.TestCase):
     def test_causes(self) -> None:
         """Each cause has its input, which has to come."""
         for state, cause, given, by in (
-                ("S_INTEGRATION", "Could not sync CIB from node1 in join-1: x", "I_ELECTION_DC",
+                ("S_FINALIZE_JOIN", "Could not sync CIB from node1 in join-1: x", "I_ELECTION_DC",
                  "finalize_sync_callback"),
                 ("S_INTEGRATION", "Another DC detected: node2 (op=join_offer)", "I_ELECTION", "crmd_ha_msg_filter"),
                 ("S_INTEGRATION", EDIT, "I_ELECTION", "do_cib_updated"),
                 ("S_INTEGRATION", "Welcomed: 1, Integrated: 0", "I_INTEGRATED", "crm_timer_popped"),
                 ("S_INTEGRATION", "Welcomed: 0, Integrated: 1", "I_ELECTION", "crm_timer_popped")):
             with self.subTest(cause=cause):
-                self.fine(dc().add(cause).takes(given, state, by), "raised")
-                late = dc().add(cause)
+                def caused(state: str = state, cause: str = cause) -> Log:
+                    return (dc() if state == "S_INTEGRATION" else dc().requests().finalizes()).add(cause)
+
+                self.fine(caused().takes(given, state, by), "raised")
+                late = caused()
                 for _ in range(8):
                     late.wait(3000).takes("I_NULL", state)
                 self.broken(late, "raised", f"{given} by {by} does not come")
                 # nothing is said of a process that ends, or whose state machine is stalled
-                self.assertEqual(self.fine(dc().add(cause)).open["raised"], 1)
+                self.assertEqual(self.fine(caused()).open["raised"], 1)
         late = dc().add(EDIT)
         for _ in range(8):
             late.wait(3000).add(*STALL).takes("I_NULL", "S_INTEGRATION")
@@ -301,21 +379,21 @@ class ControldTest(unittest.TestCase):
             found = {p: n for p, n in self.fine(log).open.items() if n and p != "cpu-kept"}
             self.assertEqual(found, left)
 
-        leaves(member())
+        leaves(member(), verdict=1)  # whether the DC, whose log is not there, sent it
         leaves(dc())
         lost = member().reads(300).against("Lose", 300, 500).loses()
-        leaves(lost, counted=1, reaction=1)
-        leaves(lost.denies(), reaction=2)  # the input, and to forget the DC
+        leaves(lost, counted=1, reaction=1, verdict=1)
+        leaves(lost.denies(), reaction=2, verdict=1)  # the input, and to forget the DC
         electing = Log().starts().calls()
         leaves(electing)
         leaves(electing.voice("node1", "vote"), won=1)
         leaves(electing.missing(1))
-        leaves(member().gone(), raised=1)
-        leaves(dc().without("Starting new join"), table=1)
+        leaves(member().gone(), raised=1, verdict=1)
+        leaves(dc().joins().without("Ensuring").without("Updating quorum"), table=1)
         leaves(dc().without("Started Integration"), entered=1)
 
     def test_a_stall_puts_actions_off(self) -> None:
-        log = dc().joins().without("Ensuring").add(*STALL)
+        log = dc().joins().without("Ensuring").without("Updating quorum").add(*STALL)
         self.assertEqual(self.fine(end(log, "S_POLICY_ENGINE")).open["table"], 1)
 
     def test_a_timer_that_was_stopped(self) -> None:
@@ -337,8 +415,9 @@ class ControldTest(unittest.TestCase):
         gone = Log().starts().calls().takes("I_ERROR", "S_ELECTION", "f", "S_RECOVERY")
         self.broken(gone.add(timeout), "won", "was stopped")
         self.fine(Log().starts().calls().takes("I_NULL", "S_ELECTION").add(timeout).leads(), "won")
-        log = dc().add("Could not sync CIB from node1 in join-1: x").against("Lose", 500, 600).loses().denies()
-        log.takes("I_RELEASE_DC", "S_INTEGRATION", COUNT, "S_RELEASE_DC").add("Releasing the role of DC",
+        log = dc().requests().finalizes().add("Could not sync CIB from node1 in join-1: x")
+        log.against("Lose", 500, 600).loses().denies()
+        log.takes("I_RELEASE_DC", "S_FINALIZE_JOIN", COUNT, "S_RELEASE_DC").add("Releasing the role of DC",
                                                                              "DC role released")
         log.takes("I_ELECTION_DC", "S_RELEASE_DC", "finalize_sync_callback").votes(2)
         self.fine(log.takes("I_RELEASE_SUCCESS", "S_RELEASE_DC", "do_dc_release", "S_PENDING").add(timeout), "won")
@@ -371,8 +450,7 @@ class ControldTest(unittest.TestCase):
             self.broken(log, "counted", due)
 
     def test_finalization_timer(self) -> None:
-        log = dc().takes("I_INTEGRATED", "S_INTEGRATION", "check_join_state", "S_FINALIZE_JOIN")
-        log.timer("Finalization Timer", "I_ELECTION").pops("Finalization Timer", "I_ELECTION")
+        log = dc().requests().finalizes().pops("Finalization Timer", "I_ELECTION")
         log.takes("I_ELECTION", "S_FINALIZE_JOIN", "crm_timer_popped", "S_ELECTION").votes(2)
         self.fine(end(log, "S_ELECTION"), "raised")
 
@@ -527,7 +605,7 @@ class ControldTest(unittest.TestCase):
         self.fine(electing().missing(1).voice("node2").add("election-DC won by local node").leads(), "won")
 
     def test_stopped(self) -> None:
-        stall = "Stalling the FSA pending further input: source=do_te_invoke cause=C data=(nil) queue=0"
+        stall = "Stalling the FSA pending further input: source=do_started cause=C data=(nil) queue=0"
         self.fine(member().add(stall, "Exiting the FSA: queue=0, fsa_actions=0x2, stalled=true"), "stopped")
         self.broken(end(member().add(stall), "S_NOT_DC"), "stopped", "goes on after a stall")
         nothing = "Exiting the FSA: queue=0, fsa_actions=0x0, stalled=true"

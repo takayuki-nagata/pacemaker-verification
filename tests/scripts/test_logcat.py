@@ -348,6 +348,11 @@ class Catalog(unittest.TestCase):
             ("controller-peer", 183): ("Node node1 is now a peer | DC=<none> old=0000000 new=0x4000000",
                                        {"node": "node1", "change": "now", "dc": "<none>",
                                         "old": "0000000", "new": "0x4000000"}),
+            ("verdict-sent", 909): ("Acknowledging join-1 request from node2",
+                                    {"verdict": "Acknowledg", "join": "1", "node": "node2"}),
+            ("fenced", 571): ("Peer node3 was terminated (reboot) by node1 on behalf of pacemaker-controld.29@node1: "
+                              "OK | event=ec8a7b44", {"target": "node3", "not": "", "origin": "node1"}),
+            ("te-cancels", 110): ("Cancelling the transition: inactive", {"in": "in"}),
             ("fsa-exit", 282): ("Exiting the FSA: queue=0, fsa_actions=0x2, stalled=true",
                                 {"queue": "0", "actions": "0x2", "stalled": "true"}),
         }

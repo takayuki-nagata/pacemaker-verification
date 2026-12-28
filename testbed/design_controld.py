@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check runs of the test bed against the design properties of the controllers' election
+"""Check runs of the test bed against the design properties of the controllers' election and join
 (PcmkVerif/Model/Controld/Design.lean), straight from the logs: no model takes part.
 
     python3 -I testbed/design_controld.py RUN_DIR...
@@ -42,6 +42,37 @@ the properties say:
     stopped     a stall ends the pass of the state machine, with something left to do. Not when
                 the state machine begins anew
 
+The phases of the join are not logged as they change, but the DC lists and counts them often. They
+are followed from its offers, acceptances, rejections, verdicts and the confirmations, and those of a
+node that left or was fenced are not certain until the next such line (design_controld_join.py checks these):
+
+    phase       the phases that are listed and counted, and those that a verdict or a confirmation
+                needs, against the phases followed. The two kinds of a rejection are one
+    offered     that a round's offers go to all active members, those because a node appeared to all
+                that have none, and those for a node that asked to it and the DC; which node asked is
+                not logged. That only a new round has a new number, in all lines that name it
+    judged      that a request is ignored for its round only, and rejected for a failed
+                synchronization, or as the node is no active member, when and only when that is so.
+                The feature set and the schema are not logged for a request that is accepted
+    join-check  the line of each check, its counts and what it raises, and that the check is made
+                after a request, offers to nodes that appeared, a finalization for nobody and a
+                record of a node. Not that it is made as a node leaves
+    join-count  the line of the check before the scheduler, its counts and what it raises
+    finalizing  what the DC does to finalize, the count, and whether a transition runs
+    waiting     that the state machine stops at an action that has a transition stop, and to
+                finalize, when and only when a transition runs
+    synced      what follows each end of a synchronization, and who is sent a verdict. One that
+                succeeds shows only by what follows it; that a node whose CIB could not be had is
+                barred is in `judged`
+    dc-written  the DC writes itself at the end of a join and as the quorum changes, and no node does
+                otherwise
+    from-dc     whom a node takes for the DC, whose messages it drops, and that it then asks again
+    offer-answered  that the last offer is answered, to the DC that is known, or dropped when none is
+                known. One that a newer offer supersedes is not logged, and one whose
+                answer takes long is open
+    verdict     that a node answers a verdict, with its round, and what that raises; that the DC sent
+                that verdict (open without its log). Not that a rejected controller stays down
+
 What a process that ends had still to do is open. An error that is raised outside a step puts off
 the actions of the step before too, so that one missing there is open and no violation.
 """
@@ -57,12 +88,12 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import logcat  # noqa: E402
+from testbed import design_controld_join, logcat  # noqa: E402
 from testbed.design_cib import Report, run_checks  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
 PROPERTIES = ("table", "entered", "role", "raised", "preferred", "cpu-kept", "counted", "reaction",
-              "voting", "won", "stopped")
+              "voting", "won", "stopped", *design_controld_join.PROPERTIES)
 DAEMON = "pacemaker-controld"
 
 STATES = ("S_IDLE", "S_ELECTION", "S_INTEGRATION", "S_FINALIZE_JOIN", "S_NOT_DC", "S_POLICY_ENGINE",
@@ -163,7 +194,8 @@ RAISED = {("I_DC_TIMEOUT", "crm_timer_popped"), ("I_ELECTION", "crm_timer_popped
           ("I_ELECTION", "peer_update_callback"), ("I_ELECTION", "reap_dead_nodes"),
           ("I_ELECTION", "crmd_ha_msg_filter"), ("I_ELECTION", "do_cib_updated"),
           ("I_ELECTION_DC", "election_win_cb"), ("I_ELECTION_DC", "finalize_sync_callback"),
-          ("I_JOIN_OFFER", "route_message"), ("I_JOIN_RESULT", "route_message")}
+          ("I_JOIN_OFFER", "route_message"), ("I_JOIN_RESULT", "route_message"),
+          *design_controld_join.RAISED}
 FOR_DC = {("I_NODE_JOIN", "route_message"), ("I_JOIN_REQUEST", "route_message"),
           ("I_NODE_JOIN", "peer_update_callback")}
 INELIGIBLE = ("Not eligible", "We are not part of the cluster", "Peer is not part of our cluster")
@@ -192,8 +224,9 @@ class Expected(NamedTuple):
 class Step:
     """What a controller does from one input to the next."""
 
-    def __init__(self, state: str, input: str, where: str) -> None:
+    def __init__(self, state: str, input: str, origin: str, where: str) -> None:
         self.state, self.input, self.to, self.where = state, input, state, where
+        self.origin = origin  # the function that raised the input
         row = TABLE.get((state, input))
         # the actions; None when the design properties do not say
         self.actions: set[str] | None = None if row is None else set(row[1])
@@ -226,6 +259,10 @@ class Controller:
         self.node, self.report = node, report
         self.votes: list[Vote] = []  # over the processes
         self.compared: list[tuple[int, str, str, Cpu, str]] = []  # when, whose vote, round, time, where
+        # the verdicts that it sent as the DC, and those that it met: when, to or from whom, the round,
+        # whether it accepts (and where)
+        self.verdicts: list[tuple[int, str, str, bool]] = []
+        self.confirmed: list[tuple[int, str, str, bool, str]] = []
         self.start(0)
 
     def start(self, t: int) -> None:
@@ -258,6 +295,7 @@ class Controller:
         self.comparison: tuple[bool, dict[str, str]] | None = None  # for the vote being counted
         self.damped = False
         self.answer: tuple[str, str] | None = None  # the node a no-vote is due to, and where
+        self.join = design_controld_join.Join(self)
         self.uncounted: str | None = None  # where it recorded an answer, before it counts them
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
@@ -276,7 +314,7 @@ class Controller:
         if self.step is not None:
             due += ["entered" for timer, state in JOIN_TIMERS.items()
                     if self.step.to == state != self.step.state and timer not in self.step.seen]
-        for prop in due:
+        for prop in due + self.join.end():
             self.report.open[prop] += 1
 
     def tick(self, t: int) -> None:
@@ -284,6 +322,7 @@ class Controller:
         self.now = t
 
     def line(self, kind: str, f: dict[str, str], where: str) -> None:
+        self.join.settles(kind, where)
         if (raises := self.reaction()) is not None:
             self.could[raises] = self.awake
         if kind.startswith("fsa-") or kind.startswith("vote-") and kind != "vote-won":
@@ -296,6 +335,7 @@ class Controller:
         handler = getattr(self, "on_" + kind.replace("-", "_"), None)
         if handler is not None:
             handler(f, where)
+        self.join.line(kind, f, where)
 
     # the state machine
 
@@ -311,7 +351,8 @@ class Controller:
             self.judge("table", state == self.state, where, f"in {state}, but was in {self.state}")
         self.raised(taken, f["origin"], where)
         self.stalled = self.held = False
-        self.state, self.step = state, Step(state, taken, where)
+        self.state, self.step = state, Step(state, taken, f["origin"], where)
+        self.join.begins(self.step, where)
         if "dcTimerStop" in (self.step.actions or ()):
             self.timers.discard(DC_TIMER)
 
@@ -373,6 +414,7 @@ class Controller:
         step, self.step = self.step, None
         if step is None:
             return
+        self.join.closes(step)
         if step.actions is not None:
             to = TABLE[step.state, step.input][0]
             self.judge("table", step.to == to, step.where, f"{step.state} on {step.input}: {step.to}")
@@ -740,6 +782,18 @@ def votes_sent(controllers: dict[str, Controller], report: Report) -> None:
                              f"{theirs} in vote {number} of {peer}, which had read {sent[-1]}")
 
 
+def verdicts_sent(controllers: dict[str, Controller], report: Report) -> None:
+    """Judge the verdicts that nodes met against those that the DCs sent."""
+    for c in controllers.values():
+        for t, dc, number, accepts, where in c.confirmed:
+            if dc not in controllers:
+                report.open["verdict"] += 1
+            else:
+                report.judge("verdict", any(v[0] <= t + LAG and v[1:] == (c.node, number, accepts)
+                                            for v in controllers[dc].verdicts), where,
+                             f"{dc} sent no such verdict for {number}")
+
+
 def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
     """Check the log of one run (its events.jsonl). Raises logcat.LogFormatError for a line of
     a listed call that does not fit its format."""
@@ -764,6 +818,7 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
                 c.line(line.kind, line.fields, f"{name} {node} seq {ev['seq']}".strip())
         c.end()
     votes_sent(controllers, report)
+    verdicts_sent(controllers, report)
     return report
 
 

@@ -49,7 +49,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["N802"]  # helpers named like unittest's assertions (assertProblem)
-"testbed/design_controld.py" = ["ARG002"]  # a method per kind of line, all of one shape
+"testbed/design_controld*.py" = ["ARG002"]  # a method per kind of line, all of one shape
 
 [tool.mypy]
 python_version = "3.12"
