@@ -1,0 +1,28 @@
+{
+  "name": "controld-finalize-vote",
+  "description": "The controller of node1 is made to use 15 s of processor time, so that it wins an election that a change of the status section starts, and that of node2 then 30 s, so that it wins the next one. p1, kept on node1, starts slowly; meanwhile node3's controller is killed and joins again, so that the end of the join waits for the transition; node1's controller is then asked for its state a few times, which makes it process a second request to join that may be left in its queue and would take it back to making offers; then another change of the status section starts an election, which node1 loses. Finding F-0019 expects node1's controller to read the transition graph it has freed and to crash (fencing disabled): the run then fails the checks sanitizer and crash",
+  "target": "cluster/controld-finalize-vote",
+  "nodes": 3,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node1\" rsc=\"p1\"><rule id=\"tb-p1-node1-rule\" score=\"-INFINITY\"><expression id=\"tb-p1-node1-expr\" attribute=\"#uname\" operation=\"ne\" value=\"node1\"/></rule></rsc_location>"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "30"], "node": "node2"},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node1"], "rules": {"start": "delay 15"}}},
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Started"], "node": "node1"},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "Initiating start operation p1_start_0", "timeout": 20},
+    {"fault": {"id": "daemon-crash", "node": "node3", "daemon": "pacemaker-controld"}},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "finalization while transition in progress", "timeout": 8},
+    {"command": ["sh", "-c", "for i in 1 2 3 4 5 6; do crmadmin -S node1 || exit 1; sleep 0.5; done"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"2\" uname=\"node2\"><transient_attributes id=\"2\"><instance_attributes id=\"status-2\"><nvpair id=\"status-2-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node2"},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 180}
+  ],
+  "quiesce_timeout": 180
+}

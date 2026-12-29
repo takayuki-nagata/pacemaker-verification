@@ -86,9 +86,14 @@ shares:
 
 The driver also copies the client helpers in `testbed/clients/` into `/testbed-ctl/clients`,
 so that a scenario step can build and run one on a node, against the same Pacemaker prefix
-the daemons use. `cib-txn-invalid.c` is the only one: it uses libcib's transaction API to
-reproduce finding F-0015 (CIB transactions have no `cibadmin` interface), built and run by
-`cib-txn-invalid.sh`.
+the daemons use. Each is built and run by the script of the same name:
+
+- `cib-txn-invalid.c` uses libcib's transaction API to reproduce finding F-0015 (CIB
+  transactions have no `cibadmin` interface).
+- `controld-busy.c` asks the node's controller for the list of nodes over and over until the
+  controller has used a given number of seconds of processor time (user time), which is what
+  controllers with the same feature set compare in an election (used for findings F-0019 and
+  F-0020).
 
 Pacemaker is configured with:
 
@@ -254,6 +259,47 @@ The run is expected to fail `cib-replace-split`. It can also fail `cib-agree`, n
 when node1 is the DC after the merge (F-0010: the DC's ping does not repair a DC that is
 behind its peers) and no later sync repairs it; which node wins the election, the steps
 cannot set. A node1 that is not the DC is repaired by the DC's next ping.
+
+`controld-sync-timeout` (target `cluster/controld-sync-timeout`, two nodes) and
+`controld-sync-timeout-alone` (one node) use a longer stop, for `findings/F-0020.md`, with
+fencing disabled.
+1. With two nodes, node1's controller is first kept busy (`controld-busy`) so that it wins the
+   next election. A stop is armed on node1's CIB manager at `cib_process_sync`, and a change
+   of the `status` section with `cibadmin` makes the DC start an election and a join.
+2. At the end of the join the DC asks the CIB manager of the node with the best CIB, its own
+   when no other is better, to copy it to all nodes; node1's CIB manager stops as it begins
+   processing that. Should node2 have the better CIB, nothing stops, and the run ends with an
+   error: the rejection of another node is not what the finding is about.
+3. It goes on as soon as the controller's log says that it gave up on the request, which it
+   does after 30 s (10 s for each active node and 10 s more, but at least 30 s, so three nodes
+   would make it 40 s). `pacemakerd` checks one of six daemons every second and waits 2 s for
+   one that does not answer, so the fifth failed check comes 30 s to 37 s after the stop, by our
+   reading. In the runs where it comes first, `pacemakerd` kills the CIB manager, and the run
+   shows nothing about the finding.
+
+The finding expects the DC to reject itself in the next round. With another node, Pacemaker then
+stops on the DC's node, and the run fails `crash`, `quiesce` and others. Alone, the DC stays and
+does not count itself as a member, `crm_mon` shows it offline, and the run fails `quiesce` and
+`single-dc`. A run that passes did not reproduce the finding.
+
+`controld-finalize-vote` (target `cluster/controld-finalize-vote`) is for `findings/F-0019.md`:
+three nodes, fencing disabled, and no stop at a point.
+1. `p1` is stopped and tied to node1. node1's controller is kept busy until it has used 15 s
+   of processor time (`controld-busy`), and a change of the `status` section with `cibadmin`
+   makes the DC start an election, which node1 wins; a step checks that it is the DC.
+2. node2's controller is kept busy until it has used 30 s. That changes nothing yet, since
+   nothing starts an election.
+3. `p1` is started with a delay of 15 s in its agent, and node3's controller is killed. The
+   respawned one joins, and the end of the join waits for the transition. A second request
+   to join may be left in the queue of node1's controller, whose state machine is stalled
+   until something triggers it. It would take the DC back to making offers just when the
+   election comes, and the vote would not meet the wait. So `crmadmin -S node1`, six times
+   in about 3 s, first makes the controller process its queue (one trigger may only move the
+   put-off end of the join behind the request).
+4. Another change of the `status` section starts an election, which node1 loses.
+
+The finding expects node1's controller to crash as it gives up the role of DC, so that the run
+fails `sanitizer` and `crash`. A run that passes did not reproduce the finding.
 
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists
@@ -668,7 +714,7 @@ estimates nothing about errors that nobody thought of.
   there).
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `clients/`: client helpers a scenario step builds and runs on a node (see "How a node is
-  built"); `cib-txn-invalid.c` and its build script reproduce finding F-0015.
+  built"): `cib-txn-invalid` for finding F-0015, `controld-busy` for F-0019 and F-0020.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself
   (the scenario, the seed, the commit and why), named by campaign triage. Each record has a

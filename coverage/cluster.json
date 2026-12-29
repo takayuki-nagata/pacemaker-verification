@@ -91,6 +91,48 @@
       }
     },
     {
+      "id": "cluster/controld-finalize-vote",
+      "kind": "testbed",
+      "description": "A DC that loses an election while the end of a join waits for a transition gives up its role without a crash (testbed/scenarios/controld-finalize-vote.json: a slow start of a resource, a controller that is respawned and joins meanwhile, and an election won by a node whose controller has used more processor time, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_transition.c", "function": "do_te_control"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"},
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-sync-timeout",
+      "kind": "testbed",
+      "description": "A cluster of two nodes recovers from one synchronization of the CIB at the end of a join that runs into its timeout (testbed/scenarios/controld-sync-timeout.json: the DC's CIB manager stopped where it begins processing the request, until the controller has given up on it, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_join_dc.c", "function": "finalize_sync_callback"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "check_join_state"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_finalize_respond"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-sync-timeout-alone",
+      "kind": "testbed",
+      "description": "A cluster of one node recovers from one synchronization of the CIB at the end of a join that runs into its timeout (testbed/scenarios/controld-sync-timeout-alone.json: the CIB manager stopped where it begins processing the request, until the controller has given up on it, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_join_dc.c", "function": "finalize_sync_callback"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "check_join_state"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_finalize_respond"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

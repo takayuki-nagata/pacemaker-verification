@@ -1,0 +1,18 @@
+{
+  "name": "controld-sync-timeout",
+  "description": "Two nodes. The controller of node1 is made to use 5 s of processor time, so that it wins the election that a change of the status section starts, and a join follows. Node1's CIB manager is stopped where it begins to process the DC's request to copy its CIB to all nodes (cib_process_sync; when node2 has the best CIB, the DC asks node2 instead and the run ends with an error), and goes on as soon as the controller has given up on the request, after 30 s: normally before pacemakerd kills a CIB manager that does not answer. Finding F-0020 expects the DC to reject its own request in the next round, and to accept the other node's, so that its controller exits for good and pacemakerd stops Pacemaker on that node (fencing disabled)",
+  "target": "cluster/controld-sync-timeout",
+  "nodes": 2,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "5"], "node": "node1"},
+    {"fault": {"id": "delay", "name": "sync", "daemon": "pacemaker-based", "point": {"function": "cib_process_sync", "max_stop": 45}, "nodes": ["node1"]}},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"wait": "stopped", "stop": "sync", "timeout": 60},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "Could not sync CIB from node1 ", "timeout": 40},
+    {"heal": "sync"},
+    {"command": ["sleep", "20"], "node": "node1"}
+  ],
+  "quiesce_timeout": 60
+}

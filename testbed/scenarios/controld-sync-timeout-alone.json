@@ -1,0 +1,17 @@
+{
+  "name": "controld-sync-timeout-alone",
+  "description": "One node. A change of the status section starts an election and a join. The CIB manager of the DC is stopped where it begins to process the DC's request to copy its CIB to all nodes (cib_process_sync), and goes on as soon as the controller has given up on the request, after 30 s: normally before pacemakerd kills a CIB manager that does not answer. Finding F-0020 expects the DC to reject its own request in the next round, but never to be told so, there being no other node: it stays the DC and does not count itself as a member (fencing disabled)",
+  "target": "cluster/controld-sync-timeout-alone",
+  "nodes": 1,
+  "properties": {"stonith-enabled": "false"},
+  "attributes": ["a1"],
+  "steps": [
+    {"fault": {"id": "delay", "name": "sync", "daemon": "pacemaker-based", "point": {"function": "cib_process_sync", "max_stop": 45}, "nodes": ["node1"]}},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"wait": "stopped", "stop": "sync", "timeout": 60},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "Could not sync CIB from node1 ", "timeout": 40},
+    {"heal": "sync"},
+    {"command": ["sleep", "20"], "node": "node1"}
+  ],
+  "quiesce_timeout": 60
+}
