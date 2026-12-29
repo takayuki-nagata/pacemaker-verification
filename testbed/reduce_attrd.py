@@ -17,7 +17,7 @@ shutdown) is not modelled.
         characters, but the task is on its first element), with the state of the sender's
         election if the payload reaches it (ELECTION_STATES; a vote has none)
     cpg-deliver                         delivered: from the sender's node, and the kind of the
-        message, from the sender's line `cpg-send` of it (Messages)
+        message, from the sender's line `cpg-send` of it (reduce_group.Messages)
     request, from a peer                processed (the tasks of TASKS), after the line
         `cpg-deliver` of a message from that peer
     peer                                peer
@@ -113,6 +113,7 @@ if __package__ in (None, ""):
 
 from testbed import logcat, reduce_common  # noqa: E402
 from testbed.reduce_common import UnsupportedError, activity_end, daemon_log, parsed, spanned  # noqa: E402
+from testbed.reduce_group import Messages, beginnings  # noqa: E402
 
 PROTOCOL_ATTR = "#attrd-protocol"
 NO_VALUE = {"(unset)", "unset", "(null)"}
@@ -229,78 +230,12 @@ def election_state(me: str, payload: str) -> str | None:
     return ELECTION_STATES[m[1]]
 
 
-class Messages:
-    """The messages the attribute managers queued for their process group, by the sender's node
-    and process and its number for them, and when each manager began: to tell what kind of
-    message a manager received, and from whom.
-
-    A process numbers its messages from 1; after a reboot, its node's manager may have the same
-    process ID (each node has its own PID namespace), so the same number may name messages of
-    several processes. CPG delivers a process's messages to a member only after the member has
-    seen it join, so a message a manager received from a peer is one queued, for the receiver or
-    for all, by the latest of the peer's managers to begin by when the receiver had last logged,
-    earlier in its log, that the peer's manager joined (`Node ... is now a peer`), before the
-    peer's next manager began. This relies on a receiver seeing an earlier manager of the peer
-    leave before a later one joins: the library logs a join only when the peer's process group
-    flag was clear. A manager logs the join of every member as it connects, so only an
-    incomplete log lacks the line; then every process of the peer counts. When no line fits, or
-    more than one, the reducer cannot read the run. A manager receives its own messages only in
-    the process that sent them."""
-
-    def __init__(self, lines: dict[str, list[dict[str, Any]]]) -> None:
-        # (node, pid, number) -> [(ns, kind, target)], by time
-        self.sent: dict[tuple[str, int, int], list[tuple[int, str, str]]] = {}
-        # node -> [ns of the first line of each manager of it], by time
-        self.began: dict[str, list[int]] = {}
-        for me, evs in lines.items():
-            self.began[me] = [evs[i]["t"] for i in beginnings(evs)]
-            for ev in evs:
-                line = parsed(ev)
-                if line is not None and line.kind == "cpg-send":
-                    f = line.fields
-                    key = (me, int(ev.get("pid", 0)), int(f["id"]))
-                    self.sent.setdefault(key, []).append(
-                        (ev["t"], message_kind(me, f["payload"]), f["target"]))
-        for v in self.sent.values():
-            v.sort()
-        for w in self.began.values():
-            w.sort()
-
-    def process(self, sender: str, join: int | None) -> tuple[int, int | None]:
-        """When the manager of `sender` began that was the latest to begin at or before `join`
-        (ns), and when the next one did (None: none yet); (0, None) without a join."""
-        if join is None:
-            return 0, None
-        began = self.began.get(sender, [])
-        begin = max((b for b in began if b <= join), default=0)
-        return begin, next((b for b in began if b > begin), None)
-
-    def received(self, me: str, t: int, since: int, joined: dict[str, int],
-                 f: dict[str, str]) -> tuple[str, str, tuple[str, int, int, int]]:
-        """The sender and the kind of the message of the line `cpg-deliver` with fields `f` that
-        node `me` logged at `t` (ns), in a process that began at `since` and had logged by then
-        that the managers of the peers in `joined` joined, last at those times (ns); and the
-        line that queued it, as (node, pid, number, ns)."""
-        sender, key = f["sender"], (f["sender"], int(f["pid"]), int(f["id"]))
-        begin, end = (since, None) if sender == me else self.process(sender, joined.get(sender))
-        found = [(x, k) for x, k, to in self.sent.get(key, [])
-                 if begin <= x <= t and (end is None or x < end) and to in ("all", me)]
-        if not found:
-            raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which no "
-                                   "line of its sender queued")
-        if len(found) > 1:
-            raise UnsupportedError(f"{me}: message {f['id']} from {sender}[{f['pid']}], which "
-                                   "processes of the same ID queued")
-        x, kind = found[0]
-        return sender, kind, (*key, x)
-
-
 class Reducer:
     """Collects the observations of every node, then numbers the attributes."""
 
     def __init__(self, nodes: list[str], messages: Messages | None = None) -> None:
         self.nodes = nodes
-        self.messages = messages if messages is not None else Messages({})
+        self.messages = messages if messages is not None else Messages({}, message_kind)
         self.index = {n: i for i, n in enumerate(nodes)}
         self.attrs: set[str] = set()
         self.protocol: str | None = None
@@ -661,22 +596,6 @@ class Reducer:
         return out
 
 
-def beginnings(lines: list[dict[str, Any]]) -> set[int]:
-    """The positions in a node's `lines`, in the order of its log, at which an attribute manager
-    begins: its line `dir-changed`, or its line `start` when that one is missing. The two of one
-    process are one beginning, though a peer's line may fall between their times; a later process
-    of the same process ID is another: its `dir-changed`, or a `start` after the `start` before it."""
-    out: set[int] = set()
-    opened: int | None = None  # the process ID of the last `dir-changed`, if no `start` came after it
-    for i, ev in enumerate(lines):
-        kind = None if (line := parsed(ev)) is None else line.kind
-        if kind == "dir-changed" or (kind == "start" and opened != ev["pid"]):
-            out.add(i)
-        if kind in ("dir-changed", "start"):
-            opened = ev["pid"] if kind == "dir-changed" else None
-    return out
-
-
 def exited(ev: dict[str, Any]) -> bool:
     """Whether `ev` is the line of an attribute manager's exit."""
     return (line := parsed(ev)) is not None and line.kind == "exit" and line.fields["name"] == "pacemaker-attrd"
@@ -786,7 +705,7 @@ def reduce(events: list[dict[str, Any]],
     if not nodes:
         raise UnsupportedError("no nodes")
     logs = {n: daemon_log(events, n, ("pacemaker-attrd",)) for n in nodes}
-    r = Reducer(nodes, Messages(logs))
+    r = Reducer(nodes, Messages(logs, message_kind))
     r.driver_commands(driver)
     seqs: list[list[dict[str, Any]]] = []
     faults: list[dict[str, Any]] = []

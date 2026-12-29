@@ -174,7 +174,8 @@ From the CIB managers' process group (`cpg-left`, `cpg-joined` and `cpg-member` 
 that joined it " via cluster join" a `merge`, each from the first line about the change to the
 last within CHANGE ms of it (a partition from the begin of a driver's `partition`, `hang` or
 `delay` before it, if one is not longer ago than STALE ms, as the members went on alone from
-then; a delay only when no partition or hang began then). A `crash` takes effect by the last
+then; a delay only when no partition or hang began then; both constants are in
+testbed/reduce_group.py). A `crash` takes effect by the last
 line of a member about the node leaving, and a
 `boot` by the last line about the node's CIB manager joining " via cpg_join". The groups of a
 partition are the members' views after it (the members that logged nothing, as a frozen node,
@@ -215,7 +216,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from testbed import logcat, reduce_common  # noqa: E402
-from testbed.reduce_common import UnsupportedError, activity_end, daemon_log, parsed, spanned  # noqa: E402
+from testbed.reduce_common import UnsupportedError, activity_end, daemon_log, parsed  # noqa: E402
+from testbed.reduce_group import Faults, GroupChange, group_changes, node_order  # noqa: E402
 
 DAEMONS = ("pacemaker-based", "pacemaker-controld")
 UPDATES = {"cib_modify", "cib_delete", "cib_create", "cib_commit_transact"}
@@ -237,9 +239,6 @@ OLDER = "Update was older than existing configuration"
 # a condition on an element in the XPath of a cib_delete
 CONDITION = re.compile(r"//([\w-]+)\[@([\w-]+)='([^']*)'\]")
 GROUP = "cib"
-NODE_DOWN, NODE_UP, PROC_JOIN = " via cluster exit", " via cluster join", " via cpg_join"
-# How long (ms) after its first line a line of the process group belongs to the same change.
-CHANGE = 1000
 # How long (ms) a change of the group may take to reach every member, for which members saw
 # one another when a request was forwarded.
 VIEW = 300
@@ -247,8 +246,6 @@ VIEW = 300
 CLOCK = 100
 # the reference of a request to join, with the second it was made in
 REFERENCE = re.compile(r"join_request-crmd-([0-9]+)-[0-9]+")
-# How long (ms) before a partition the begin of a driver's fault may be its cause.
-STALE = 30000
 
 # A change of a key: (path, attribute or "" for the element itself or "*" for the removal of the
 # element and everything under it, value or None for none).
@@ -750,254 +747,6 @@ def version(f: dict[str, str], prefix: str = "") -> str:
     return ".".join(f[prefix + k] for k in ("admin_epoch", "epoch", "num_updates"))
 
 
-class GroupChange(NamedTuple):
-    """One member's line about a change of the process group: when (ms), the member, the
-    nodes that left and joined (with the reasons), the members after it, and the `seq` of its
-    last line."""
-
-    t: int
-    seq: int
-    observer: str
-    left: dict[str, str]
-    joined: dict[str, str]
-    members: frozenset[str]
-
-
-def group_changes(logs: dict[str, list[dict[str, Any]]]) -> list[GroupChange]:
-    """The changes of the CIB managers' process group, as each member logged them, by time."""
-    out = []
-    for observer, lines in logs.items():
-        current: dict[str, Any] | None = None
-        for ev in lines:
-            line = parsed(ev)
-            if line is None or not line.kind.startswith("cpg-") or line.fields.get("group") != GROUP:
-                continue
-            f = line.fields
-            # The counter starts again in a new process, whose pid may be the old one's (a
-            # container's), but a change's lines that leave and join come before its members.
-            event = (ev.get("pid"), f["event"])
-            if current is None or current["event"] != event or (
-                    line.kind != "cpg-member" and current["members"]):
-                if current is not None:
-                    out.append(finish(observer, current))
-                current = {"event": event, "t": 0, "left": {}, "joined": {}, "members": set()}
-            current["t"], current["seq"] = ev["t"] // 1_000_000, ev["seq"]
-            name = f"node{f['node']}"  # the test bed's node<i> has the node ID i
-            if line.kind == "cpg-left":
-                current["left"][name] = f["reason"]
-            elif line.kind == "cpg-joined":
-                current["joined"][name] = f["reason"]
-            else:
-                current["members"].add(name)
-        if current is not None:
-            out.append(finish(observer, current))
-    return sorted(out, key=lambda c: c.t)
-
-
-def finish(observer: str, c: dict[str, Any]) -> GroupChange:
-    return GroupChange(c["t"], c["seq"], observer, c["left"], c["joined"], frozenset(c["members"]))
-
-
-class Faults:
-    """The faults of a run for the driver's sequence, and the parts of the CIB managers'
-    process group that they leave, to tell the groups of a partition and the parts a merge
-    covers."""
-
-    def __init__(self, nodes: list[str], driver: list[dict[str, Any]], changes: list[GroupChange]) -> None:
-        self.index = {n: i for i, n in enumerate(nodes)}
-        self.driver, self.changes = driver, changes
-        self.parts: list[set[str]] = []
-        self.out: list[dict[str, Any]] = []
-        self.down_at: dict[str, list[tuple[int, int]]] = {}
-        self.reboots: dict[str, list[tuple[int, int]]] = {}  # (crash, next boot), ms
-
-    def events(self, cut: int | None) -> list[tuple[int, str, Any]]:
-        """The faults to make, by the time they began: (t, kind, what)."""
-        out: list[tuple[int, str, Any]] = []
-        up: set[str] = set()
-        fenced: set[str] = set()
-        anchors: list[tuple[int, int]] = []  # (rank, begin): a delay ranks after the others
-        for ev in self.driver:
-            t, typ, node = ev["t"] // 1_000_000, ev["type"], str(ev.get("node"))
-            begun = ev.get("begun", ev["t"]) // 1_000_000
-            if cut is not None and ev["t"] >= cut:
-                break
-            if typ == "power" and ev.get("state") == "on" and node not in up:
-                up.add(node)
-                fenced.discard(node)
-                out.append((t, "boot", node))
-            elif typ == "power" and ev.get("state") == "off":
-                fenced.add(node)
-                if node in up:
-                    up.discard(node)
-                    out.append((t, "crash", node))
-            elif typ in ("fault", "heal") and ev.get("id") == "crash-reboot":
-                if typ == "fault":
-                    if ev.get("disk", "keep") != "keep":
-                        raise UnsupportedError(f"a crash-reboot with the disk {ev.get('disk')}")
-                    if node in up:
-                        up.discard(node)
-                        out.append((begun, "crash", node))
-                elif node not in up and node not in fenced:
-                    up.add(node)
-                    out.append((begun, "boot", node))
-            elif typ == "fault" and ev.get("id") == "daemon-crash" and ev.get("daemon") in KILLED:
-                raise UnsupportedError(f"a kill of {ev.get('daemon')}")
-            elif typ == "fault" and ev.get("id") in ("partition", "hang", "delay"):
-                if ev.get("asymmetric"):
-                    raise UnsupportedError("an asymmetric partition")
-                anchors.append((ev.get("id") == "delay", begun))
-        # A node's CIB manager is gone from its crash until it joined the group again, or
-        # until the node's next crash if it did not before that: the others may see the old
-        # one leave only after the node is powered on again. The node itself is down until it
-        # boots.
-        down_at: dict[str, list[tuple[int, int]]] = {}
-        for t, kind, node in out:
-            if kind == "crash":
-                boot = next((b for b, k, n in out if n == node and k == "boot" and b > t), 2**62)
-                again = next((b for b, k, n in out if n == node and k == "crash" and b > t), 2**62)
-                back = next((c.t for c in self.changes if boot <= c.t < again
-                             and c.joined.get(node) == PROC_JOIN), again)
-                down_at.setdefault(node, []).append((t, back))
-                self.reboots.setdefault(node, []).append((t, boot))
-        self.down_at = down_at
-        lefts = [c for c in self.changes if any(r == NODE_DOWN and not crashed(down_at, n, c.t)
-                                                for n, r in c.left.items())]
-        used: set[int] = set()
-        for first, group in clusters(lefts):
-            # the latest partition or hang before it, else the latest delay, that no earlier
-            # partition began with: a delay begun between a partition and its detection is not
-            # its cause
-            near = [(r, a) for r, a in anchors if first - STALE <= a <= first and a not in used]
-            begun = max((a for r, a in near if r == min(r for r, _ in near)), default=first)
-            used.add(begun)
-            out.append((begun, "partition", group))
-        joins = [c for c in self.changes if NODE_UP in c.joined.values()]
-        for _, group in clusters(joins):
-            out.append((group[0].t, "merge", group))
-        unexplained = [(c.observer, n, r) for c in self.changes for n, r in c.left.items()
-                       if r != NODE_DOWN and not crashed(down_at, n, c.t)]
-        if unexplained:
-            observer, n, r = unexplained[0]
-            raise UnsupportedError(f"{n} left the CIB managers' group{r} on {observer}")
-        cut_ms = None if cut is None else cut // 1_000_000
-        return sorted((e for e in out if cut_ms is None or e[0] < cut_ms), key=lambda e: e[0])
-
-    def make(self, cut: int | None) -> list[dict[str, Any]]:
-        """The driver's sequence. The parts change, and the observations are made, in the
-        order the changes took effect: a boot when the node's CIB manager joined the group,
-        which need not be the order of the boots. An observation whose begin is before the one
-        above it begins with that one instead (its window ends where it did)."""
-        events = self.events(cut)
-        when = [self.joined(t, what) if kind == "boot" else t for t, kind, what in events]
-        for _, (t, kind, what) in sorted(zip(when, events, strict=True), key=lambda x: x[0]):
-            getattr(self, kind)(t, what)
-        for above, o in zip(self.out, self.out[1:], strict=False):
-            if o["t"] < above["t"]:
-                end = o["t"] + o.pop("span", 0)
-                o["t"] = above["t"]
-                if end > o["t"]:
-                    o["span"] = end - o["t"]
-        return self.out
-
-    def joined(self, t: int, node: str) -> int:
-        """When (ms) the CIB manager of `node`, started at `t`, had joined the group, as its
-        last member said so."""
-        # until its next crash (a leave seen late may be the process before this one's)
-        until = min((a for a, _ in self.down_at.get(node, []) if a > t), default=2**62)
-        return max((c.t for c in self.changes if t <= c.t <= until
-                    and c.joined.get(node) == PROC_JOIN), default=t)
-
-    def ids(self, nodes: set[str] | frozenset[str]) -> list[int]:
-        return sorted(self.index[n] for n in nodes)
-
-    def part_of(self, node: str) -> set[str] | None:
-        return next((p for p in self.parts if node in p), None)
-
-    def boot(self, t: int, node: str) -> None:
-        until = self.joined(t, node)
-        own = next((c for c in self.changes if t <= c.t <= until and c.observer == node
-                    and c.joined.get(node) == PROC_JOIN), None)
-        others = set() if own is None else set(own.members) - {node}
-        if others:
-            part = next((p for p in self.parts if p == others), None)
-            if part is None:
-                raise UnsupportedError(f"{node} joined the CIB managers {sorted(others)}, not a part")
-            part.add(node)
-        else:
-            self.parts.append({node})
-        self.out.append(spanned(t, until, kind="boot", node=self.index[node]))
-
-    def crash(self, t: int, node: str) -> None:
-        part = self.part_of(node)
-        if part is not None:
-            part.discard(node)
-            if not part:
-                self.parts.remove(part)
-        back = next((b for a, b in self.down_at.get(node, []) if a == t), 2**62)  # its CIB manager back
-        seen = [c.t for c in self.changes if t <= c.t < back and node in c.left]
-        until = max((x for x in seen if x <= (seen[0] if seen else t) + CHANGE), default=t)
-        self.out.append(spanned(t, until, kind="crash", node=self.index[node]))
-
-    def partition(self, t: int, group: list[GroupChange]) -> None:
-        gone = {n for c in group for n, r in c.left.items() if r == NODE_DOWN}
-        part = next((p for p in self.parts if gone & p), None)
-        if part is None:
-            raise UnsupportedError(f"{sorted(gone)} left a part they were not in")
-        views = {c.observer: c.members for c in group if c.observer in part}
-        groups = sorted({frozenset(v & part) for v in views.values()}, key=lambda g: sorted(g))
-        rest = part - set().union(*groups)
-        if rest:
-            groups.append(frozenset(rest))
-        if sum(len(g) for g in groups) != len(part) or len(groups) < 2:
-            raise UnsupportedError(f"views {sorted(map(sorted, groups))} do not split the part {sorted(part)}")
-        until = group[-1].t
-        self.parts.remove(part)
-        left = set(part)
-        for g in groups[:-1]:
-            left -= g
-            self.out.append(spanned(t, until, kind="partition",
-                                    groups=sorted([self.ids(g), self.ids(left)])))
-        self.parts += [set(g) for g in groups]
-
-    def merge(self, t: int, group: list[GroupChange]) -> None:
-        view = frozenset().union(*(c.members for c in group))
-        covered = [p for p in self.parts if p & view]
-        if set().union(*covered) != view:
-            raise UnsupportedError(f"the CIB managers {sorted(view)} merged, not whole parts")
-        if len(covered) < 2:
-            return
-        covered.sort(key=lambda p: min(self.index[n] for n in p))
-        joined = set(covered[0])
-        for p in covered[1:]:
-            joined |= p
-            self.out.append(spanned(t, group[-1].t, kind="merge", part=self.ids(joined)))
-        self.parts = [p for p in self.parts if not p & view] + [joined]
-
-
-def crashed(down_at: dict[str, list[tuple[int, int]]], node: str, t: int) -> bool:
-    """Whether `node` was down (from its crash until its CIB manager joined the group again,
-    or until its next crash) at `t` (ms)."""
-    return any(a <= t <= b for a, b in down_at.get(node, []))
-
-
-def clusters(changes: list[GroupChange]) -> list[tuple[int, list[GroupChange]]]:
-    """Lines of the group grouped into changes: each with the lines within CHANGE ms of its first."""
-    out: list[tuple[int, list[GroupChange]]] = []
-    for c in changes:
-        if out and c.t - out[-1][0] <= CHANGE:
-            out[-1][1].append(c)
-        else:
-            out.append((c.t, [c]))
-    return out
-
-
-def node_order(name: str) -> tuple[int, str]:
-    """Nodes in the order of their IDs (node<i> has ID i, as in the test bed)."""
-    tail = name.removeprefix("node")
-    return (int(tail), "") if tail.isdigit() else (2**31, name)
-
-
 def restarts(n: str, logs: list[dict[str, Any]], driver: list[dict[str, Any]]) -> None:
     """Raise if a daemon of node `n` started again with no reboot of the node: a restart the
     model does not have, as of a daemon that exited by itself or with another it depends on."""
@@ -1302,8 +1051,8 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     cut = activity_end(driver)
     logs, kept = node_logs(events, nodes, driver, cut)
     changes = group_changes({n: [ev for ev in logs[n] if ev["src"].endswith("/pacemaker-based")]
-                             for n in nodes})
-    faults = Faults(nodes, driver, changes)
+                             for n in nodes}, GROUP)
+    faults = Faults(nodes, driver, changes, "CIB managers", KILLED)
     driver_seq = faults.make(cut)
     # A node processes a request only after its origin forwarded it, which may come later in
     # the order of the nodes: every forwarding is numbered first, in the order of its origin.

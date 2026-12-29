@@ -96,7 +96,7 @@ skip_empty = true
 [tool.mutmut]
 source_paths = ["difftest/cib.py", "difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
                 "testbed/logcat.py", "testbed/reduce_attrd.py", "testbed/reduce_cib.py",
-                "testbed/reduce_common.py", "testbed/validate.py"]
+                "testbed/reduce_common.py", "testbed/reduce_group.py", "testbed/validate.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds
 # mutated files is harmless: mutmut regenerates them)

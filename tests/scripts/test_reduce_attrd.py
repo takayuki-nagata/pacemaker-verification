@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from testbed import reduce_attrd
+from testbed import reduce_attrd, reduce_group
 from testbed.reduce_attrd import reduce
 from testbed.reduce_common import UnsupportedError
 from tests.scripts import logsite
@@ -353,7 +353,7 @@ class Lines(unittest.TestCase):
                     "start": "Starting Pacemaker node attribute manager"}
             for i, (kind, pid) in enumerate(lines):
                 ev.log("node1", text[kind], i, pid)
-            return reduce_attrd.beginnings(ev.events)
+            return reduce_group.beginnings(ev.events)
 
         d, s, p = ("dir", 10), ("start", 10), ("peer", 10)
         self.assertEqual(begins(d, s, p, d, s), {0, 3})

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from testbed import reduce_cib
+from testbed import reduce_cib, reduce_group
 from testbed.reduce_cib import patchset_changes, reduce
 from testbed.reduce_common import UnsupportedError
 from tests.scripts import logsite
@@ -872,8 +872,8 @@ class RepeatedIds(unittest.TestCase):
             assign(2, 2, {0})
 
     def test_views(self) -> None:
-        def change(t: int, seq: int, *members: str) -> reduce_cib.GroupChange:
-            return reduce_cib.GroupChange(t, seq, "n", {}, {}, frozenset(members))
+        def change(t: int, seq: int, *members: str) -> reduce_group.GroupChange:
+            return reduce_group.GroupChange(t, seq, "n", {}, {}, frozenset(members))
         a, none = frozenset("a"), frozenset[str]()
         logs = {"n": [{"t": t * MS, "seq": seq} for t, seq in ((900, 4), (1000, 5), (1001, 6))]}
         # from its first line after the crash, before a change logged at that line
@@ -1416,19 +1416,19 @@ class Faults(unittest.TestCase):
 
     def test_parts_split_in_the_order_of_their_nodes(self) -> None:
         nodes = [f"node{i}" for i in range(1, 7)]
-        faults = reduce_cib.Faults(nodes, [], [])
+        faults = reduce_group.Faults(nodes, [], [], "CIB managers", reduce_cib.KILLED)
         faults.parts = [set(nodes)]
-        faults.partition(5, [reduce_cib.GroupChange(
-            5, i, n, {m: reduce_cib.NODE_DOWN for m in nodes if m != n}, {}, frozenset({n}))
+        faults.partition(5, [reduce_group.GroupChange(
+            5, i, n, {m: reduce_group.NODE_DOWN for m in nodes if m != n}, {}, frozenset({n}))
             for i, n in enumerate(nodes)])
         self.assertEqual([o["groups"] for o in faults.out],
                          [[[i], list(range(i + 1, 6))] for i in range(5)])
 
     def test_parts_merge_by_their_least_nodes(self) -> None:
         nodes = ["node1", "node2", "node3"]
-        faults = reduce_cib.Faults(nodes, [], [])
+        faults = reduce_group.Faults(nodes, [], [], "CIB managers", reduce_cib.KILLED)
         faults.parts = [{"node3"}, {"node1"}, {"node2"}]
-        faults.merge(5, [reduce_cib.GroupChange(5, 0, "node1", {}, {}, frozenset(nodes))])
+        faults.merge(5, [reduce_group.GroupChange(5, 0, "node1", {}, {}, frozenset(nodes))])
         self.assertEqual([o["part"] for o in faults.out], [[0, 1], [0, 1, 2]])
 
     def test_a_crash_before_the_manager_joined(self) -> None:
@@ -1498,7 +1498,7 @@ class Faults(unittest.TestCase):
             with self.subTest(lines=lines):
                 self.assertEqual(self.faults(ev), [
                     {"t": 1000, "kind": "crash", "node": 1, **({"span": want} if want else {})}])
-        self.assertEqual([t for t in range(20) if reduce_cib.crashed({"n": [(5, 7), (9, 9)]}, "n", t)],
+        self.assertEqual([t for t in range(20) if reduce_group.crashed({"n": [(5, 7), (9, 9)]}, "n", t)],
                          [5, 6, 7, 9])
 
     def test_the_fault_that_began_a_partition(self) -> None:
@@ -1540,12 +1540,12 @@ class Faults(unittest.TestCase):
     def test_nodes_are_numbered_by_their_ids(self) -> None:
         ev = Events().nodes("node10", "node2", "node100").started("node10")
         self.assertEqual(ev.trace()["node_names"], ["node2", "node10", "node100"])
-        self.assertEqual(sorted(["other", "node100", "node3"], key=reduce_cib.node_order),
+        self.assertEqual(sorted(["other", "node100", "node3"], key=reduce_group.node_order),
                          ["node3", "node100", "other"])
 
     def test_lines_of_one_change(self) -> None:
-        changes = [reduce_cib.GroupChange(t, 0, "n", {}, {}, frozenset()) for t in (5, 1005, 1006, 1007)]
-        self.assertEqual([(t, len(group)) for t, group in reduce_cib.clusters(changes)], [(5, 2), (1006, 2)])
+        changes = [reduce_group.GroupChange(t, 0, "n", {}, {}, frozenset()) for t in (5, 1005, 1006, 1007)]
+        self.assertEqual([(t, len(group)) for t, group in reduce_group.clusters(changes)], [(5, 2), (1006, 2)])
 
     def test_lines_of_the_group(self) -> None:
         """Lines are of one change by the process and the event, and of the managers' group only."""
@@ -1558,7 +1558,7 @@ class Faults(unittest.TestCase):
                          ("Group cib event 1: node1 (node 1 pid 9) is member", 8)):
             ev.log("node1", msg, 5, pid=pid, func="other" if msg == "Something" else None)
         self.assertEqual([(sorted(c.left), sorted(c.members), c.seq)
-                          for c in reduce_cib.group_changes({"node1": ev.events})],
+                          for c in reduce_group.group_changes({"node1": ev.events}, "cib")],
                          [(["node2"], [], 0), (["node3"], [], 2), (["node4"], ["node1"], 5)])
 
     def test_merge_within_a_part_changes_nothing(self) -> None:

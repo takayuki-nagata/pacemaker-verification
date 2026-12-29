@@ -114,7 +114,7 @@ def missing_files(table: Collection[str]) -> set[str]:
 def read_kinds() -> set[str]:
     """The strings in the code of the reducers: the kinds of lines that they read, among others."""
     trees = [ast.parse((ROOT / "testbed" / f"reduce_{m}.py").read_text(encoding="utf-8"))
-             for m in ("attrd", "cib", "common")]
+             for m in ("attrd", "cib", "common", "group")]
     return {n.value for t in trees for n in ast.walk(t)
             if isinstance(n, ast.Constant) and isinstance(n.value, str)}
 
