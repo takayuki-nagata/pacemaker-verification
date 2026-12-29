@@ -368,8 +368,8 @@ The multi-node test bed (`testbed/`, described in `testbed/README.md`) runs Pace
 2.1.11 itself and judges the runs by checks made from outside. A **checked** claim says
 that Pacemaker passed those checks in the recorded runs; no model is involved.
 
-- **The cluster.** Three Pacemaker 2.1.11 nodes, built with AddressSanitizer and UBSan, run
-  inside one container of the oracle image. Each node is a set of namespaces with its own
+- **The cluster.** Three Pacemaker 2.1.11 nodes (one or two in some scenarios), built with
+  AddressSanitizer and UBSan, run inside one container of the oracle image. Each node is a set of namespaces with its own
   corosync and its own disk, and a cgroup.
 - **A run.** Every node issues client commands concurrently while the faults of the fault
   model are injected. Every fault is then healed and the cluster is left to settle.
@@ -1339,8 +1339,10 @@ process group apart.
 `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 
-Suspected bugs of Pacemaker, of which only F-0021 was seen on a real cluster, for controllers that were
-started within about a second of each other:
+Suspected bugs of Pacemaker. F-0019 and F-0020 were reproduced on the test bed, where each of their
+conditions was provoked (`C-0157` to `C-0159`, see "The cluster on the test bed"). F-0021 was seen on
+a real cluster for controllers that were started within about a second of each other, and F-0022 was
+not:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1578,7 +1580,7 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101`, `C-0104`, `C-0140` and `C-0145` in
+`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145` and `C-0157` to `C-0159` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1788,6 +1790,23 @@ version field of the CIB to `INT_MAX` and incrementing it. It is the first campa
   change of the configuration. The overflows of `epoch` and `admin_epoch` were refused.
   <!-- inv {"C-0145": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
 
+Campaigns `C-0157` to `C-0159` (commit `5f27489`, same image) are the external checks of 10 runs each
+of three scenarios that provoke what the explorations of the controllers found, with fencing
+disabled. They show that Pacemaker 2.1.11 can behave so, not how likely that is:
+
+- `controld-finalize-vote`: all 10 failed, each only `sanitizer` and `crash` (F-0019). In every run the
+  DC lost an election while the end of a join waited for a transition, and its controller crashed
+  in `do_dc_join_finalize`. It was started again and the cluster settled.
+  <!-- inv {"C-0157": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout` (two nodes): all 10 failed `crash`, `bad-news`, `single-dc`, `cib-agree` and
+  `quiesce` (F-0020). In every run the DC rejected itself after the copying of its CIB had timed
+  out once, and Pacemaker stopped on its node for good. 6 runs (seeds 1, 2, 5, 6, 8 and 9) also failed
+  `exclusive`: node2 started `p2`, which was left running on the DC's node.
+  <!-- inv {"C-0158": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout-alone` (one node): all 10 failed, each only `quiesce` and `single-dc` (F-0020).
+  In every run the node stayed the DC, but was shown as offline to the end of the run.
+  <!-- inv {"C-0159": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+
 Campaign `C-0098` (commit `8cd9ce9`, same image) is the external checks of the 10 runs of
 `cib-faults` above:
 
@@ -1837,7 +1856,7 @@ Campaign `C-0140` (commit `a950043`, same image) is the external checks of ten l
   - 4 failed `attrd-converge` (seeds 5931, 5933, 5935 and 5938; F-0003).
   - 2 failed `wait-local` (seeds 5930 and 5936; F-0004).
 
-The failures were triaged, and every failure in these thirty-two campaigns is accounted for:
+The failures were triaged, and every failure in these thirty-five campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1875,6 +1894,11 @@ The failures were triaged, and every failure in these thirty-two campaigns is ac
     broadcast, so every node's CIB manager aborts at once.
   - `findings/F-0017.md`: a create of several objects in the `status` section that fails
     because one of them exists already leaves the objects before it in the CIB of every node.
+  - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a transition
+    reads the transition graph through a null pointer, and its controller crashes.
+  - `findings/F-0020.md`: a DC whose synchronization of the CIB from itself fails once rejects itself
+    in the next round of the join. Pacemaker then stops on its node, or, when there is no other
+    node, the DC stays and does not count itself as a member.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -1889,15 +1913,17 @@ F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`) and F-0014 (`C-0098`)
 on F-0003 (`C-0061`). `cluster/attrd-wait-cluster-merge` fails on F-0005 (`C-0062`, `C-0074`)
 and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C-0069`).
 `cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
-on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`), and
-`cluster/cib-version-overflow` on F-0011 (`C-0145`). Among the test
+on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
+`cluster/cib-version-overflow` on F-0011 (`C-0145`), `cluster/controld-finalize-vote` on F-0019
+(`C-0157`), and `cluster/controld-sync-timeout` and `cluster/controld-sync-timeout-alone` on F-0020
+(`C-0158`, `C-0159`). Among the test
 bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
 (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`,
 `C-0140`, for
 `crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
-and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074` and `C-0080`, and for
-`daemon-crash` `C-0063` and `C-0069`) failed on a finding.
+and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074`, `C-0080`, `C-0158` and `C-0159`, and for
+`daemon-crash` `C-0063`, `C-0069` and `C-0157`) failed on a finding.
 
 ## What is not covered
 
