@@ -117,6 +117,12 @@ class CheckTest(Base):
                       '/comm == "pacemaker-contr"', p.stdout)  # comm: 15 characters
         self.assertIn('if ($n == "node1")', p.stdout)
 
+    def test_the_longest_stop_the_test_bed_may_ask_for_passes(self) -> None:
+        longest = {**REQUEST, "point": {"function": "f", "max_stop": probe.MAX_STOP_LIMIT}}
+        self.assertIsNone(probe.point_problem(longest))
+        p = self.check(probe.request_text(longest))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_anything_else_is_refused(self) -> None:
         good = probe.request_text(REQUEST)
         bad = {
@@ -133,7 +139,7 @@ class CheckTest(Base):
             "a trailing comma": good.replace("node2,node3", "node2,"),
             "no nodes": good.replace("nodes=node2,node3", "nodes="),
             "max_stop 0": good.replace("max_stop=10", "max_stop=0"),
-            "max_stop 31": good.replace("max_stop=10", "max_stop=31"),
+            "max_stop 61": good.replace("max_stop=10", "max_stop=61"),
             "max_stop not a number": good.replace("max_stop=10", "max_stop=1e1"),
             "nothing": "",
             "an object with no file": good.replace("object=pacemaker-based", "object=libcrmcluster"),
@@ -242,6 +248,18 @@ class ServeTest(Base):
         while not expired.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertNotEqual(state(pid), "T")
+        with self.assertRaisesRegex(LabError, "longer than 1 s"):
+            probes.check_held("sync")
+
+    def test_the_longest_stop_of_a_point(self) -> None:
+        probes = self.serve("stop", max_stop=30)  # the point's own limit comes first
+        probes.arm("sync", {**REQUEST, "point": {"function": "cib_process_sync", "max_stop": 1}})
+        probes.wait_stopped("sync", 30)
+        self.stopped_pid(probes, "sync")
+        expired = probes.path("sync", "expired")
+        deadline = time.monotonic() + 20
+        while not expired.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
         with self.assertRaisesRegex(LabError, "longer than 1 s"):
             probes.check_held("sync")
 
@@ -401,6 +419,10 @@ class ProbesTest(unittest.TestCase):
             "unknown key in point": {**REQUEST, "point": {"function": "f", "line": 3}},
             "function not a string": {**REQUEST, "point": {"function": 3}},
             "return not a boolean": {**REQUEST, "point": {"function": "f", "return": 1}},
+            "max_stop 0": {**REQUEST, "point": {"function": "f", "max_stop": 0}},
+            "max_stop too long": {**REQUEST, "point": {"function": "f", "max_stop": probe.MAX_STOP_LIMIT + 1}},
+            "max_stop not an integer": {**REQUEST, "point": {"function": "f", "max_stop": 2.5}},
+            "max_stop a boolean": {**REQUEST, "point": {"function": "f", "max_stop": True}},
             "unknown daemon": {**REQUEST, "daemon": "sshd"},
             "nodes not a list": {**REQUEST, "nodes": "node2"},
             "empty nodes": {**REQUEST, "nodes": []},

@@ -19,9 +19,10 @@ is the test bed's side of their exchange, through files in a directory both see
                    lets go on what it stopped)
     helper.version the helper, when it starts: bpftrace=<its version line>
 
-The request names only values the helper checks against fixed rules (a daemon of DAEMONS,
-an object of OBJECTS, a C identifier, nodes nodeN, entry or return); the helper puts them
-into a fixed bpftrace program. Nothing the container writes is run as code on the host.
+The request names only values the helper checks against fixed rules: a daemon of DAEMONS, an
+object of OBJECTS, a C identifier, nodes nodeN, entry or return, which the helper puts into a
+fixed bpftrace program; and the longest stop, at most MAX_STOP_LIMIT seconds, which the helper
+itself keeps to. Nothing the container writes is run as code on the host.
 
 The stop is a delay of the daemon, as a pause is: it is recorded as a `fault` event when the
 helper reports it (with the node that stopped, and `begun` the helper's time), and healed by
@@ -46,8 +47,9 @@ DEFAULT_DIR = ROOT / ".lake" / "probe"
 OBJECTS = ("libcib", "libcrmcluster", "libcrmcommon")
 FUNCTION = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 NODE = re.compile(r"node[0-9]{1,2}")
-POINT_KEYS = {"function", "return", "object"}
-MAX_STOP = 10  # seconds a stop may last before the helper lets the daemon go on
+POINT_KEYS = {"function", "return", "object", "max_stop"}
+MAX_STOP = 10  # seconds a stop may last before the helper lets the daemon go on, unless the point says
+MAX_STOP_LIMIT = 60  # the most a point may say (host-probe.sh MAX_STOP_LIMIT)
 ARM_TIMEOUT = 60.0  # seconds the helper may take to attach a probe
 STOP_WAIT = 600  # seconds the helper waits for a stop before it detaches (host-probe.sh)
 POLL = 0.05
@@ -64,6 +66,9 @@ def point_problem(f: dict[str, Any]) -> str | None:
         return "'point.return' must be true or false"
     if "object" in at and at["object"] not in OBJECTS:
         return f"'point.object' must be one of {list(OBJECTS)}"
+    longest = at.get("max_stop", MAX_STOP)
+    if type(longest) is not int or not 1 <= longest <= MAX_STOP_LIMIT:
+        return f"'point.max_stop' must be an integer from 1 to {MAX_STOP_LIMIT} (seconds)"
     if f.get("daemon") not in DAEMONS:
         return f"unknown daemon {f.get('daemon')!r}"
     nodes = f.get("nodes")
@@ -76,7 +81,8 @@ def point_problem(f: dict[str, Any]) -> str | None:
 
 
 def request_text(f: dict[str, Any], max_stop: int = MAX_STOP) -> str:
-    """The request for the stop of delay f (checked by at_problem), as the helper reads it."""
+    """The request for the stop of delay f (checked by point_problem), as the helper reads it: it
+    may last `max_stop` seconds, unless the point says how long."""
     at = f["point"]
     lines = {
         "daemon": f["daemon"],
@@ -84,7 +90,7 @@ def request_text(f: dict[str, Any], max_stop: int = MAX_STOP) -> str:
         "function": at["function"],
         "where": "return" if at.get("return") else "entry",
         "nodes": ",".join(f["nodes"]),
-        "max_stop": str(max_stop),
+        "max_stop": str(at.get("max_stop", max_stop)),
     }
     return "".join(f"{k}={v}\n" for k, v in lines.items())
 
@@ -106,6 +112,7 @@ class Probes:
                  max_stop: int = MAX_STOP):
         self.dir, self.arm_timeout, self.max_stop = directory, arm_timeout, max_stop
         self.ids: dict[str, str] = {}  # handle of the fault -> id of its request
+        self.longest: dict[str, int] = {}  # handle -> seconds its stop may last
 
     def path(self, handle: str, suffix: str) -> Path:
         return self.dir / f"{self.ids[handle]}.{suffix}"
@@ -123,6 +130,7 @@ class Probes:
             raise LabError(f"probe for {handle}: {problem}")
         self.dir.mkdir(parents=True, exist_ok=True)
         self.ids[handle] = uuid.uuid4().hex[:16]
+        self.longest[handle] = f["point"].get("max_stop", self.max_stop)
         tmp = self.path(handle, "tmp")
         tmp.write_text(request_text(f, self.max_stop), encoding="utf-8")
         os.replace(tmp, self.path(handle, "request"))
@@ -155,7 +163,7 @@ class Probes:
         """Before the heal: LabError if the helper let the daemon go on by itself."""
         self._error(handle)
         if self.path(handle, "expired").exists():
-            raise LabError(f"probe for {handle}: the stop lasted longer than {self.max_stop} s; "
+            raise LabError(f"probe for {handle}: the stop lasted longer than {self.longest[handle]} s; "
                            "the host's helper let the daemon go on")
 
     def version(self) -> str:

@@ -25,7 +25,7 @@ set -uo pipefail
 
 BPFTRACE=${BPFTRACE:-sudo bpftrace}
 ARM_WAIT=60      # seconds bpftrace may take to attach
-MAX_STOP_LIMIT=30
+MAX_STOP_LIMIT=60 # testbed/probe.py MAX_STOP_LIMIT
 STOP_WAIT=600    # seconds a probe may wait for its stop (testbed/probe.py STOP_WAIT)
 POLL=0.05
 held=""          # the pid of a process stopped and not yet seen going on

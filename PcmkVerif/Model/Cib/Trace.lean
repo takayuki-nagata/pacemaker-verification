@@ -907,8 +907,9 @@ def Config.turn (tr : Indexed) (c : Config) (s : State) (e : Event) (t : State) 
   | _ => 1
 
 /-- How long after a finalization a trace may end without the copy that it asked for, in
-milliseconds: longer than the test bed delays a node's messages (seconds) or stops a daemon
-(`MAX_STOP` in testbed/probe.py).
+milliseconds: longer than the test bed delays a node's messages (seconds) or, by default, stops a
+daemon (`MAX_STOP` in testbed/probe.py). A stop at a point may ask for longer (`max_stop`); a trace
+that ends during such a stop, before the copy, may be rejected wrongly.
 
 upstream: none (the monitor of trace validation) -/
 def copyGrace : Nat := 15000

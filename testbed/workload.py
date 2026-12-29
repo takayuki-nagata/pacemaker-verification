@@ -30,8 +30,9 @@ on timing. A step is one of:
                                                  stop D of one of the nodes N when it enters
                                                  function F ("return": true: returns from
                                                  it; "object": a library of testbed/probe.py
-                                                 OBJECTS that has F), through the host's
-                                                 helper (testbed/host-probe.sh)
+                                                 OBJECTS that has F; "max_stop": S, the most
+                                                 seconds the stop may last), through the
+                                                 host's helper (testbed/host-probe.sh)
     {"wait": "node-offline", "node": N, "timeout": s}
     {"wait": "node-online", "node": N, "timeout": s}
     {"wait": "settled", "timeout": s}
@@ -51,10 +52,13 @@ out ends the run with an error.
 
 A delay with a `daemon` pauses that daemon of the node (SIGSTOP) until it is healed
 (SIGCONT): its messages and requests wait meanwhile, as a slow process's would. Keep the
-pause well under half a minute: pacemakerd checks each subdaemon over IPC every few seconds
-and kills one that has not answered five times. A stop at a point is such a pause, begun by
+pause well under half a minute, unless the scenario is about a longer one: pacemakerd checks
+each subdaemon over IPC every few seconds and kills one that has not answered five times,
+about 30 s or more after the pause began. A stop at a point is such a pause, begun by
 the daemon's own progress rather than by the test bed; the helper ends one that lasts longer
-than testbed/probe.py MAX_STOP, and the run then ends with an error.
+than its `max_stop` (testbed/probe.py MAX_STOP by default), and the run then ends with an
+error. When pacemakerd kills the daemon first, there is no such error: the check `crash`
+reports the daemon's respawn.
 """
 
 from __future__ import annotations
