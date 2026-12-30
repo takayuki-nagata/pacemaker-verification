@@ -120,7 +120,8 @@ not a proof. Each disagreement is kept as a regression input and classified as a
 model, a bug of Pacemaker, or an intended difference.
 
 Distributed behaviour is tested by trace validation, for the attribute manager and, further
-below, for the CIB managers. The test bed (below) records the daemons' logs and the faults it injects.
+below, for the CIB managers. (There is a validator for the controllers too, with which no campaign
+was made yet.) The test bed (below) records the daemons' logs and the faults it injects.
 `testbed/reduce_attrd.py` turns a run into the observations the model can make (what each
 node logged, in its order, with times, and the faults), and `pcmk-model validate` searches
 for a run of the model with those observations. A trace is **accepted** when there is one.
@@ -136,11 +137,13 @@ monitor is known to refuse (below).
   the search tries every kind of event that the monitor allows, though it leaves out those it takes to
   be refused (`Validator.guide`). That is proved (`PcmkVerif.Proofs.Validate.search_rejected`), of the
   definitions; the trusted base adds the same as for an accepted trace. That the search does try
-  every such kind is proved for the attribute manager (`guide_complete`, and with
-  it `search_rejected`, in `PcmkVerif.Proofs.Attrd`), and tested for both models: for small traces,
+  every such kind is proved for the attribute manager and the controllers (`guide_complete`, and with
+  it `search_rejected`, in `PcmkVerif.Proofs.Attrd` and `PcmkVerif.Proofs.Controld`), and
+  tested for all three models: for small traces,
   most of them made from runs of the models, which together have every kind of event that a trace can have, `checkGuide` compares the kinds the search tries with all those
   of the model within the trace's bounds, at every configuration the search can reach
-  (`tests/lean/TraceCheck.lean`, `tests/lean/CibTraceCheck.lean`). For a recorded run that is accepted,
+  (`tests/lean/TraceCheck.lean`, `tests/lean/CibTraceCheck.lean`,
+  `tests/lean/ControldTraceCheck.lean`). For a recorded run that is accepted,
   `pcmk-model validate --check-guide N` compares them at every `N`-th configuration of the run it
   found, not at the others the search can reach; for a rejected one it checks nothing.
   What is proved is about runs from every node down that the monitor accepts. The monitor refuses some
@@ -158,8 +161,9 @@ monitor is known to refuse (below).
 - The reducers read only log calls that `testbed/logcat.py` lists. The other log calls of the
   source files that hold the modeled code are listed with a reason why they are not read
   (`testbed/unread.py`, which names the few kinds left out), and a test checks against the
-  upstream source that no call of these files is missing, and that every `.c` file the models
-  cite is among them. The reasons are our reading, which no check confirms. Some calls tell what
+  upstream source that no call of these files is missing, and that every `.c` file that the models
+  of the attribute manager and the CIB managers cite is among them (of the files that the model of the
+  controllers cites, only some are). The reasons are our reading, which no check confirms. Some calls tell what
   the models have and no line that is read shows, so trace validation could be stricter there.
   Among them are, of the attribute manager, the end of a write delay, the values removed with a
   node, and how many confirmations a request still waits for and how many clients wait; of the
@@ -167,7 +171,8 @@ monitor is known to refuse (below).
   primary, a CIB being sent, the requests within a transaction, and the elements that a request
   named or did not find; and of the DC, the offers it sends, to whom, why, and how many
   answers it still waits for, the answers to an earlier round it ignores, the end of a sync that
-  succeeded, and why it starts an election again. The test bed does not have the CIB manager log
+  succeeded, and why it starts an election again (the controllers' validator
+  reads some of these). The test bed does not have the CIB manager log
   most of its own yet.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of
@@ -216,7 +221,7 @@ monitor is known to refuse (below).
   traces got the verdict it got at `deed42f`. The intact trace of the run with faults was accepted
   within 5,275 configurations instead of 197,615, but the 55 of its changes that reached the limit
   at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
-- `testbed/perturb.py` makes such a trial repeatable, for both models, with a smaller limit: four times
+- `testbed/perturb.py` makes such a trial repeatable, for the attribute manager and the CIB managers, with a smaller limit: four times
   the configurations that the intact trace took, and at least 20,000. An altered value is one that a client of the
   trace set for the same attribute, so that the change is not refuted by a value that nobody set. At commit
   `d569ca0`, on the first run of each scenario of the campaigns `C-0109` to `C-0115` below
@@ -362,6 +367,25 @@ that starts later). And an update that failed on every node that processed it, a
 was missing, does not show which element, so the model accepts the trace also when the update
 should not have failed.
 
+The controllers have a validator as well (`PcmkVerif.Model.Controld.Trace`, `pcmk-model validate
+--model controld`), fed by `testbed/reduce_controld.py`. **No campaign was made with it yet**, so
+nothing is claimed from it; it was made to accept the recorded runs that it was tried on. Its
+observations are what each controller logs as it counts votes, changes its state and takes part in a
+join, on either side, with the messages that it sends and gets, and the faults. The model takes the
+loose runs (`Cluster.loose`), whose steps are finer than those of the explorations, and which no
+budget limits: what a trace does not show is only the ordering of a message, the start of the
+state machine, a controller that joins or leaves the process group, and a change of the membership
+that corosync did not tell a node as another came after it (`Move.maySilent`). What the model does not
+compute it takes from the trace (`Given`): the processor times, the versions of the CIBs, the order in
+which a controller goes through the nodes, and the nodes that a transition is having fenced or that were
+fenced. So a wrong value there is not seen but by what follows from it, and one that is missing is not
+noticed: the model goes on with the one before. Nor is anything that is still to happen ever required,
+at the end of a trace or within it: an answer of the CIB manager, a change of the membership or a timer
+that never comes does not have a trace rejected. When a node crashes or its controller is killed, or the
+trace ends, within two seconds (`cutWindow`) of the controller's last line, its last step may have logged
+only its first lines. That the search loses no run
+that the monitor accepts is proved (`PcmkVerif.Proofs.Controld.search_rejected`).
+
 ## What is checked
 
 The multi-node test bed (`testbed/`, described in `testbed/README.md`) runs Pacemaker
@@ -483,7 +507,7 @@ does to a claim depends on its direction:
 | **more** runs than Pacemaker | this approximation by itself hides no violation; a counterexample may be a run that Pacemaker does not have | a trace that Pacemaker should not give may be accepted |
 | **fewer** runs than Pacemaker | a violation may be missed: "no violation" says nothing of the missing runs | a trace of a correct run may be rejected, or end without a verdict |
 
-Each row below is about one approximation taken alone. As both models also leave runs out, "no
+Each row below is about one approximation taken alone. As the models also leave runs out, "no
 violation" is a statement about the model within its bounds, never about all runs of Pacemaker.
 
 The tables list the approximations by direction: `more`, `fewer`, or `-` where the approximation
@@ -494,15 +518,15 @@ claim and not repeated here. What a reducer refuses gives no verdict, so an oper
 the reducer keeps away from the model is `-` for trace validation. The module documentation named
 in the last column says more. A new model, or a new part of one, adds its rows here.
 
-Of both models:
+Of more than one model:
 
 | Approximation | Exploration | Trace validation | Where |
 |---|---|---|---|
 | Delivered messages and timers may wait any time, without regard to the configured timeouts and intervals (two exceptions: the election's timeout, listed below, and in trace validation the order of the logged times, `Positions.inOrder`) | more | more | `Attrd.Cluster`, `Cib.Cluster` |
-| A node (or attribute manager) that starts may join any part of the membership, or none, whatever separated the parts | more | attribute manager: - (its peers' lines show whom it joined); CIB: more (the trace shows that the node started, not which part it joined) | `Attrd.Cluster`, `Cib.Cluster` |
+| A node (or attribute manager) that starts may join any part of the membership, or none, whatever separated the parts | more | attribute manager: - (its peers' lines show whom it joined); CIB managers and controllers: more (the trace shows that the node started, not which part it joined) | `Attrd.Cluster`, `Cib.Cluster`, `Controld.Cluster` |
 | The initial state is one settled cluster with node 0 the writer or the DC (trace validation starts with every node down) | fewer | - | `initial`, `initialDown` |
 | Each client request that sets a value (not one that deletes) sets one that no other sets | fewer | - (the values are those of the trace) | `Bounds.values` |
-| The handling of a delivery is one step: nothing else happens on that node meanwhile, and a crash comes before or after it (for the attribute manager, the monitor lets a trace stop within a step) | fewer | fewer | `Attrd.Trace`, `Cib.Trace` |
+| The handling of a delivery is one step: nothing else happens on that node meanwhile, and a crash comes before or after it (for the attribute manager and the controllers, the monitor lets a crash or the end of the trace cut a step off) | fewer | fewer | `Attrd.Trace`, `Cib.Trace`, `Controld.Trace` |
 
 Of the attribute manager (`PcmkVerif.Model.Attrd`):
 
@@ -556,49 +580,48 @@ trace validation allow what explorations leave out:
 | A CIB manager or controller does not crash alone | fewer | - (the reducer refuses it) | `Cib.Cluster` |
 | Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
 
-Of the controllers (`PcmkVerif.Model.Controld`). There is no trace validation of them, so the table
-speaks of explorations only. The model has steps for the validation of traces too (`Cluster.loose`),
-which no exploration takes and nothing uses yet; the table does not speak of them. The first group is
-of one controller, the second of the cluster:
+Of the controllers (`PcmkVerif.Model.Controld`). Trace validation takes the loose runs of the model
+(`Cluster.loose`), which have more steps than those that are explored. The first group is of one
+controller, the second of the cluster:
 
-| Approximation | Exploration | Where |
-|---|---|---|
-| A timer with a period of 0, which upstream never starts, runs too | more | `Controld.Node` (`timer`) |
-| Whether the last loss of an election is recent is a free choice at each step | more | `Election` (`Reading`) |
-| One event and all that follows from it in the state machine is one step; changes of the membership and answers of the CIB manager that are ready at the same time come after it, where upstream several can come before the state machine runs | fewer | `Controld.Node` (`step`) |
-| A controller that finalizes without a transition graph, which upstream reads through a null pointer, is gone | fewer | `Controld.Node` (`doFinalize`) |
-| No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | `Controld.Node` |
-| A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | `Controld.Node` |
-| A node of the process group that was lost for a minute does not count as a member again | fewer | `Controld.Node` (`groupChanged`) |
-| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
-| No failure of the CIB manager but of a synchronization and of the record of a node that joined, none of the executor, and no change of the CIB by a client that calls for an election | fewer | `Controld.Node` |
-| Election storms are not detected, which upstream only logs | - | `Election` |
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| A timer with a period of 0, which upstream never starts, runs too | more | - (the trace shows the timers) | `Controld.Node` (`timer`) |
+| Whether the last loss of an election is recent is a free choice at each step | more | - (a line tells it where it matters) | `Election` (`Reading`) |
+| One event and all that follows from it in the state machine is one step; changes of the membership and answers of the CIB manager that are ready at the same time come after it, where upstream several can come before the state machine runs | fewer | - (the state machine runs in a step of its own, `resume`), but each run of it is one step: fewer | `Controld.Node` (`step`) |
+| A controller that finalizes without a transition graph, which upstream reads through a null pointer, is gone | fewer | fewer | `Controld.Node` (`doFinalize`) |
+| No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | fewer, but for the nodes that the DC is having fenced and those that were, which the trace gives (`downs`, `fenced`) | `Controld.Node` |
+| A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | more, but for the exit | `Controld.Node` |
+| A node of the process group that was lost for a minute does not count as a member again | fewer | fewer | `Controld.Node` (`groupChanged`) |
+| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | more: a transition may end, the scheduler may be asked again and the state machine may be woken whenever the trace has lines for it (`wake`); and fewer: as the scheduler answers or is asked to run again the state machine runs at once (`atOnce`), where upstream something else may come before it | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
+| No failure of the CIB manager but of a synchronization and of the record of a node that joined, none of the executor, and no change of the CIB by a client that calls for an election | fewer | fewer, without the failure of the record too, but for a client's change, which the trace shows (`edited`) | `Controld.Node` |
+| Election storms are not detected, which upstream only logs | - | - | `Election` |
 
-| Approximation | Exploration | Where |
-|---|---|---|
-| A timer runs out only when nothing else is left to do in the part of the node, but for as many as `Budget.earlyTimers` allows; then any timer that is set may, whatever its length and that of the others | more, and fewer | `Controld.Cluster` (`kinds`) |
-| The processor times are numbers in every order at the start, 0 after a restart, and grow only by `Budget.cpuTicks`, whatever a controller does | fewer | `Controld.Cluster` (`cpuOrders`) |
-| A step and the ordering of its first message are one step, and a controller waits until all that it sent is ordered: no fault, early timer or step of the CIB comes in between, and a controller that dies alone still sends the rest | fewer | `Controld.Cluster` (`Cluster.apply`, `Member.work`) |
-| With `Bounds.jointViews`, a change of the membership comes to a controller right after that of the process group, where upstream they come from two connections in any order | fewer | `Controld.Cluster` (`Cluster.newRing`) |
-| Of the CIB there are only its version and the DC that it names. What a DC writes of itself reaches all copies of its part at once, never fails, and counts no version | fewer | `Controld.Cluster` (`Cluster.apply`) |
-| A synchronization copies the CIB as it is when the DC learns that it ended, and fails by itself only if the node asked is gone, then maybe at once, or its CIB is older than the DC's; else within `Budget.cibFailures` | more, and fewer | `Controld.Cluster` (`Cluster.syncEnd`) |
-| A request for the version of the CIB is answered, and never fails | fewer | `Controld.Cluster` (`gen`) |
-| Nodes that stay together miss the same number of the latest messages of those they part from, and a message to one node is not missed | fewer | `Controld.Cluster` (`Cluster.cuts`) |
-| Parts merge two at a time, and a node that boots joins at most one part | fewer | `Controld.Cluster` (`gen`) |
-| A client's change gives a part a version newer than any other, so two parts that both changed never have equal versions | fewer | `Controld.Cluster` (`gen`) |
-| A cluster that has settled at the start had its DC started first and the others in the order of their names, the same CIB everywhere, and one join | fewer | `Controld.Cluster` (`initial`) |
-| Quorum is more than half of the nodes: no `two_node` of corosync, so a cluster of two nodes loses it at every split | fewer | `Controld.Cluster` (`Cluster.quorate`) |
-| The CIB manager of a node whose controller gave up for good goes on, where upstream `pacemakerd` stops all of Pacemaker there | more, and fewer | `Controld.Cluster` (`gen`) |
-| `pacemakerd` does not kill a controller that does not answer it | more | `Controld.Cluster` |
-| No node hangs, and all controllers have the same feature set | fewer | `Controld.Cluster` |
-| A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | `Controld.Cluster` (`gen`) |
+| Approximation | Exploration | Trace validation | Where |
+|---|---|---|---|
+| A timer runs out only when nothing else is left to do in the part of the node, but for as many as `Budget.earlyTimers` allows; then any timer that is set may, whatever its length and that of the others | more, and fewer | more: a timer that is set may run out at any time; the trace shows only that it did | `Controld.Cluster` (`kinds`) |
+| The processor times are numbers in every order at the start, 0 after a restart, and grow only by `Budget.cpuTicks`, whatever a controller does | fewer | - (the trace gives them) | `Controld.Cluster` (`cpuOrders`) |
+| A step and the ordering of its first message are one step, and a controller waits until all that it sent is ordered: no fault, early timer or step of the CIB comes in between, and a controller that dies alone still sends the rest | fewer | - (messages are ordered later, `order`), but a controller that dies alone may still send the rest: more | `Controld.Cluster` (`Cluster.apply`, `Member.work`) |
+| With `Bounds.jointViews`, a change of the membership comes to a controller right after that of the process group, where upstream they come from two connections in any order | fewer | - (they come in any order) | `Controld.Cluster` (`Cluster.newRing`) |
+| Of the CIB there are only its version and the DC that it names. What a DC writes of itself reaches all copies of its part at once, never fails, and counts no version | fewer | - for the version (the trace gives it); as in the exploration for the DC that it names, which only the judged properties read | `Controld.Cluster` (`Cluster.apply`) |
+| A synchronization copies the CIB as it is when the DC learns that it ended, and fails by itself only if the node asked is gone, then maybe at once, or its CIB is older than the DC's; else within `Budget.cibFailures` | more, and fewer | more: it may end in any way at any time, and the trace shows a failure | `Controld.Cluster` (`Cluster.syncEnd`) |
+| A request for the version of the CIB is answered, and never fails | fewer | fewer | `Controld.Cluster` (`gen`) |
+| Nodes that stay together miss the same number of the latest messages of those they part from, and a message to one node is not missed | fewer | fewer | `Controld.Cluster` (`Cluster.cuts`) |
+| Parts merge two at a time, and a node that boots joins at most one part | fewer | fewer | `Controld.Cluster` (`gen`) |
+| A client's change gives a part a version newer than any other, so two parts that both changed never have equal versions | fewer | - | `Controld.Cluster` (`gen`) |
+| A cluster that has settled at the start had its DC started first and the others in the order of their names, the same CIB everywhere, and one join | fewer | - (every node starts down) | `Controld.Cluster` (`initial`) |
+| Quorum is more than half of the nodes: no `two_node` of corosync, so a cluster of two nodes loses it at every split | fewer | fewer | `Controld.Cluster` (`Cluster.quorate`) |
+| The CIB manager of a node whose controller gave up for good goes on, where upstream `pacemakerd` stops all of Pacemaker there | more, and fewer | - (the reducer has the node leave the membership) | `Controld.Cluster` (`gen`) |
+| `pacemakerd` does not kill a controller that does not answer it | more | more, and fewer: a kill that the driver did not make is rejected | `Controld.Cluster` |
+| No node hangs, and all controllers have the same feature set | fewer | fewer; a hang is a partition that leaves the node alone | `Controld.Cluster` |
+| A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | - (the trace gives the versions) | `Controld.Cluster` (`gen`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
 the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
 in order, an update by a daemon, a removal, or a controller that starts later than its CIB manager.
 
 The monitors of trace validation add approximations of their own, about what the logs show. The
-module documentation of `Attrd.Trace` and `Cib.Trace` lists them, by whether they make a trace
+module documentation of `Attrd.Trace`, `Cib.Trace` and `Controld.Trace` lists them, by whether they make a trace
 rejected or accepted wrongly, and "What is tested" above sums them up. The tables above are about
 the models' steps.
 
@@ -1336,8 +1359,9 @@ timer: 5,190,482 states (all), and it is violated (45 steps).
 Nothing was explored of two faults of the environment in one run, or with the membership and the
 process group apart.
 
-**Not tested**: no trace of the controllers is validated against the model. The check
-`single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
+**Not tested**: there is a validator of the controllers' traces (`pcmk-model validate --model
+controld`, see "What is tested"), but no campaign was made with it, so nothing is claimed from it.
+The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 
 Suspected bugs of Pacemaker. F-0019 and F-0020 were reproduced on the test bed, where each of their

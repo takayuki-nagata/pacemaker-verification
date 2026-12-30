@@ -8,7 +8,8 @@ import PcmkVerif.Model.Validate
     pcmk-model validate --model M [--max-configs N] [--check-guide N]  < trace.json
 
 checks whether the trace on standard input (a JSON object, whose form the model defines: for
-attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`) is made by a run of the model
+attrd, `PcmkVerif.Cli.AttrdTrace`; for cib, `PcmkVerif.Cli.CibTrace`; for controld,
+`PcmkVerif.Cli.ControldTrace`) is made by a run of the model
 `M`, and prints one JSON object:
 
     {"model": M, "max_configs": N,

@@ -316,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="testbed/perturb.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("runs", nargs="+", type=Path, help="run directories of testbed/run.py")
     ap.add_argument("--out", type=Path, required=True, help="where to add a record of each validation")
-    ap.add_argument("--model", choices=sorted(REDUCERS), default="attrd",
+    ap.add_argument("--model", choices=("attrd", "cib"), default="attrd",
                     help="the model to validate against (default attrd)")
     ap.add_argument("--places", type=int, default=3, help="places to change for each kind (default 3)")
     ap.add_argument("--factor", type=int, default=4,

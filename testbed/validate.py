@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Validate runs of the test bed against the model of the attribute manager or of the CIB
-managers.
+"""Validate runs of the test bed against the model of the attribute manager, of the CIB managers
+or of the controllers.
 
-    python3 -I testbed/validate.py RUN_DIR... [--model attrd|cib] [--max-configs N]
+    python3 -I testbed/validate.py RUN_DIR... [--model attrd|cib|controld] [--max-configs N]
         [--pcmk-model PATH] [--campaign FILE --area AREA --target T ... [--commit SHA]
         [--image TAG]]
 
 For each run (a directory testbed/run.py wrote), reduces its events.jsonl to the trace of
 the daemons of the model (`--model`, the attribute managers by default: testbed/reduce_attrd.py;
-`cib`, the CIB managers and the controllers' join: testbed/reduce_cib.py), writes it as
-`trace.json` (`cib-trace.json` for `cib`) in the run's directory, runs `pcmk-model validate
---model MODEL` on it and writes the verdict as `validation.json` (`cib-validation.json`) there:
+`cib`, the CIB managers and the controllers' join: testbed/reduce_cib.py; `controld`, the election
+of the DC and the join of the controllers: testbed/reduce_controld.py), writes it as `trace.json`
+(`MODEL-trace.json` for the last two) in the run's directory, runs `pcmk-model validate --model
+MODEL` on it and writes the verdict as `validation.json` (`MODEL-validation.json`) there:
 
     {"model": MODEL,
      "result": "accepted" | "rejected" | "inconclusive" | "unsupported" | "replay-refused",
@@ -22,10 +23,10 @@ takes, 0 included. `reason` is for an unsupported run: why the reducer does not 
 `unlisted`, if there, counts the log lines by call (`file.c:line`) that neither the reducers'
 catalog nor the list of calls they do not read accounts for (testbed/unread.py); it says nothing
 about the verdict. The whole answer of pcmk-model is in `validate.out.json`,
-`cib-validate.out.json`. `replay-refused` is a bug of the validator: its search found a witness
+`MODEL-validate.out.json`. `replay-refused` is a bug of the validator: its search found a witness
 that the replay refused; the answer is kept to look into it, and the other runs are still
-validated. The files of the two models are named apart so that a run validated against both keeps
-both; a validation that ends with no verdict or with a run the reducer does not take keeps nothing
+validated. The files of the models are named apart so that a run validated against several keeps
+them all; a validation that ends with no verdict or with a run the reducer does not take keeps nothing
 of an earlier one but what it wrote. It prints one line per run. Exit status: 0 when every run was
 accepted, 1 when some run was rejected (and every run has a verdict), 2 when some run was
 inconclusive, unsupported or replay-refused, or on a usage or setup error.
@@ -55,7 +56,7 @@ if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): imp
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from difftest.run import campaign_commit  # noqa: E402
-from testbed import reduce_attrd, reduce_cib, unread, workload  # noqa: E402
+from testbed import reduce_attrd, reduce_cib, reduce_controld, unread, workload  # noqa: E402
 from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
@@ -67,6 +68,7 @@ STATUS = {"accepted": 0, "rejected": 0, "inconclusive": 0, "replay-refused": 1}
 REDUCERS: dict[str, Callable[[list[dict[str, Any]]], dict[str, Any]]] = {
     "attrd": reduce_attrd.reduce,
     "cib": reduce_cib.reduce,
+    "controld": reduce_controld.reduce,
 }
 
 

@@ -61,8 +61,8 @@ scripts/lean/       Lean meta-programs: CheckEnv.lean, SpecLock.lean
 tests/scripts/      unit tests of the Python checks, the difftest driver and the test bed
 tests/lean/         Lean libraries of deliberate violations for CheckEnv's tests,
                     ExploreCheck.lean, the explorer's tests on small systems, and
-                    TraceCheck.lean and CibTraceCheck.lean, the trace validators' tests on
-                    traces of model runs, ControldCheck.lean and
+                    TraceCheck.lean, CibTraceCheck.lean and ControldTraceCheck.lean, the trace
+                    validators' tests on traces of model runs, ControldCheck.lean and
                     ControldClusterCheck.lean, runs of the model of the controllers
                     replayed, and CibDesignTable.lean and
                     ControldDesignTable.lean, which print a table each for a test to compare

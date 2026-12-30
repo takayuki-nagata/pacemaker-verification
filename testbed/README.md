@@ -655,6 +655,13 @@ processed it, though nothing then checks that it had to fail). A run in which a 
 manager could not use the CIB on its disk, is unsupported too: what it wrote is observed, since a
 node that restarts starts from it.
 
+With `--model controld` the run is validated against the model of the controllers
+(`PcmkVerif.Model.Controld`): `reduce_controld.py`, whose module documentation says how it reads the
+log, turns the run into what each controller logged about the election of the DC and the join, and
+the faults (`controld-trace.json`, `controld-validation.json`). It needs the controllers' trace
+messages, which runs from before the test bed asked for them lack: these are unsupported. No campaign
+was made with it yet.
+
 To triage a validated run,
 `uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib]` draws it as a
 space-time diagram (`spacetime.html` or `cib-spacetime.html` in the run's directory, one file that

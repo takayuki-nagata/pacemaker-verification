@@ -10,6 +10,7 @@ import PcmkVerif.Cli.ControldExplore
 import PcmkVerif.Cli.Validate
 import PcmkVerif.Cli.AttrdTrace
 import PcmkVerif.Cli.CibTrace
+import PcmkVerif.Cli.ControldTrace
 
 /-!
 # `pcmk-model`
@@ -38,7 +39,8 @@ def models : List (String × Explore.Model) := [("attrd", Attrd.model), ("cib", 
   ("controld", ControldExplore.model)]
 
 /-- The models that `pcmk-model validate` knows. -/
-def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model), ("cib", CibTrace.model)]
+def traceModels : List (String × Validate.Model) := [("attrd", AttrdTrace.model), ("cib", CibTrace.model),
+  ("controld", ControldTrace.model)]
 
 /-- The operations of the requests. -/
 def runOp (op : String) (input : Lean.Json) : Handler Lean.Json :=

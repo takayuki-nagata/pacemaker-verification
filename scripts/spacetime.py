@@ -353,7 +353,7 @@ def figure(trace: dict[str, Any], links: dict[Pos, Pos], marks: Marks | Witness 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="scripts/spacetime.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("run", type=Path, help="a run directory of testbed/run.py")
-    ap.add_argument("--model", choices=sorted(validate.REDUCERS), default="attrd",
+    ap.add_argument("--model", choices=("attrd", "cib"), default="attrd",
                     help="the model whose trace to draw (default attrd)")
     ap.add_argument("-o", "--output", type=Path,
                     help="the HTML file (default RUN_DIR/spacetime.html, cib-spacetime.html for cib)")
