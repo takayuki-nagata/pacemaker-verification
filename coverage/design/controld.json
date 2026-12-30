@@ -484,7 +484,7 @@
     {
       "id": "controld/history",
       "lean": "PcmkVerif.Model.Controld.Design.designHistory",
-      "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before",
+      "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before, without the operations under way",
       "satisfied": {
         "gap": "the model has no records of resources; it only says when one is replaced"
       },
@@ -594,6 +594,189 @@
         "shown of a node with nothing in its queue and no actions left, and that is not to stay down already",
         "in the logs, not that a rejected controller stays down"
       ]
+    },
+    {
+      "id": "controld/ordered",
+      "lean": "PcmkVerif.Model.Controld.Design.designOrdered",
+      "statement": "the DC orders an action once its inputs have ended well, whatever its state as long as it keeps its role",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "not how many actions may be under way at once",
+        "an input whose order could not be sent"
+      ]
+    },
+    {
+      "id": "controld/over",
+      "lean": "PcmkVerif.Model.Controld.Design.designOver",
+      "statement": "a transition is over when nothing is under way and nothing can be begun",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/aborted",
+      "lean": "PcmkVerif.Model.Controld.Design.designAborted",
+      "statement": "an abort calls back nothing that was ordered, and has the scheduler asked where no transition runs",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "when the scheduler is asked once a transition that was aborted is over"
+      ]
+    },
+    {
+      "id": "controld/answer-taken",
+      "lean": "PcmkVerif.Model.Controld.Design.designAnswerTaken",
+      "statement": "the DC begins the transition of an answer of the scheduler that reached it, even if it is outdated by then",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": []
+    },
+    {
+      "id": "controld/order-taken",
+      "lean": "PcmkVerif.Model.Controld.Design.designOrderTaken",
+      "statement": "a node carries out orders by its own state only, whoever sent them, and a start only after asking the agent",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "a node that does not know the resource, and errors in reaching the agent or the executor",
+        "the orders to cancel a repeated check and to delete what is known of a resource"
+      ]
+    },
+    {
+      "id": "controld/reported",
+      "lean": "PcmkVerif.Model.Controld.Design.designReported",
+      "statement": "a node writes what begins and what ends into the CIB itself, and sends the DC only what it does not write and, as it begins, a check that is put off for long",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "cancelled operations"
+      ]
+    },
+    {
+      "id": "controld/result-matched",
+      "lean": "PcmkVerif.Model.Controld.Design.designResultMatched",
+      "statement": "the first result with the name of an action ends it, whatever operation it is of; one with another name aborts",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "results of repeated checks after the first"
+      ]
+    },
+    {
+      "id": "controld/numbered",
+      "lean": "PcmkVerif.Model.Controld.Design.designNumbered",
+      "statement": "a controller keeps its name while it runs, and a scheduler numbers its transitions from 1",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "that the names differ by chance of the UUIDs"
+      ]
+    },
+    {
+      "id": "controld/time-up",
+      "lean": "PcmkVerif.Model.Controld.Design.designTimeUp",
+      "statement": "an action without a result in time is taken for failed and recorded as a timeout, and its node is not told",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "the actions that are not on resources"
+      ]
+    },
+    {
+      "id": "controld/node-lost",
+      "lean": "PcmkVerif.Model.Controld.Design.designNodeLost",
+      "statement": "the actions on a node that is lost are given up at once",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "a node that was expected to leave the process group"
+      ]
+    },
+    {
+      "id": "controld/role-change",
+      "lean": "PcmkVerif.Model.Controld.Design.designRoleChange",
+      "statement": "a DC that stops being it drops its transition and does not call back its orders",
+      "satisfied": {
+        "gap": "no model has transitions with contents"
+      },
+      "happens": {
+        "gap": "no model has transitions with contents"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": []
     }
   ]
 }

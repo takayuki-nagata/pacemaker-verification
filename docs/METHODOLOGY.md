@@ -636,9 +636,9 @@ tell an error of the model from one of Pacemaker. A third kind of statement is f
 properties*, which say what the C code does, read from it and written without a procedure, each
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
-they were written after the model, and the election of the DC and the join
-(`PcmkVerif.Model.Controld.Design`), of which a model was written
-afterwards. They differ
+they were written after the model, and the controllers (`PcmkVerif.Model.Controld.Design`): the election
+of the DC and the join, of which a model was written afterwards, and the transitions, of which there is
+none yet. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -665,8 +665,8 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with
-all but two of them by theorems (`PcmkVerif.Proofs.ControldDesign` and `PcmkVerif.Proofs.Election`)
-like those of the CIB. That the model has a property is shown of its function for one action or event,
+all but two of those of the election and the join by theorems (`PcmkVerif.Proofs.ControldDesign` and
+`PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its function for one action or event,
 mostly for a node with nothing else to do; the record gives the conditions. For the properties that
 name something that can happen, examples show that the model has such a step; they start in one state
 that we chose, and most run a whole step. Neither says anything of the cluster
@@ -679,13 +679,19 @@ that we chose, and most run a whole step. Neither says anything of the cluster
 - what the DC records of the resources of a node that joined (`designHistory`), which the model leaves
   out.
 
-All but `designHistory` are also compared with Pacemaker, by checking the logs of runs of the test bed
-(`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the
-checks, and this document claims no result of them. The logs show less than the properties say. The
-docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
-the log does not tell is counted apart from the violations. Most inputs that the test bed does not
-bring about, such as a node with another feature set or a request without a version, are covered by
-tests of the checks on made-up logs only.
+The eleven on the transitions are statements only, compared neither with a model nor with the logs:
+when the DC orders an action and when a transition is over, what an abort does, which answer of the
+scheduler the DC carries out, which orders a node carries out, how a result reaches the DC and which
+action it ends, how long the names of the actions last, and what becomes of an action whose result does
+not come, whose node is lost or whose DC stops being it.
+
+Those of the election and the join, but for `designHistory`, are also compared with Pacemaker, by
+checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no
+model is involved, no campaign records the checks, and this document claims no result of them. The logs
+show less than the properties say. The docstring of the script says what each check sees, and `limits`
+in the record what it leaves out. What the log does not tell is counted apart from the violations. Most
+inputs that the test bed does not bring about, such as a node with another feature set or a request
+without a version, are covered by tests of the checks on made-up logs only.
 
 ## Expected properties
 

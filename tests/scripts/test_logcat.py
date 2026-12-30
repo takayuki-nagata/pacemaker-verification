@@ -97,12 +97,13 @@ def _log_calls(root: Node, macros: Collection[str]) -> list[int]:
     return sorted(out)
 
 
-# files that the model of the controllers cites for one fact each, which nothing accounts for call by
-# call: what a controller knows of its resources, the main loop's triggers and the options' defaults;
-# and the quorum and the members that corosync tells, whose lines tell the model's membership too, but
-# for those that logcat.py lists (`quorum-changed`) without any reducer reading them
-CITED_ONCE = {"daemons/controld/controld_execd.c", "lib/cluster/corosync.c", "lib/common/mainloop.c",
-              "lib/common/options.c"}
+# files that the model of the controllers cites for one fact each, which nothing accounts for call
+# by call: what a controller knows of its resources, the main loop's triggers and the options'
+# defaults; how the scheduler numbers its transitions and how an action is named; and the quorum and
+# the members that corosync tells, whose lines tell the model's membership too, but for those that
+# logcat.py lists (`quorum-changed`) without any reducer reading them
+CITED_ONCE = {"daemons/controld/controld_execd.c", "lib/cluster/corosync.c", "lib/common/actions.c",
+              "lib/common/mainloop.c", "lib/common/options.c", "lib/pacemaker/pcmk_graph_producer.c"}
 
 
 def cited_files() -> set[str]:

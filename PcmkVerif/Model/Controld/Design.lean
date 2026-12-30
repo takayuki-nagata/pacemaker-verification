@@ -1,19 +1,20 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 /-!
-# The controllers: design properties of the election and the join
+# The controllers: design properties of the election, the join and the transitions
 
 Statements of what the C code of the controller (`pacemaker-controld`) and of the elections
-(`lib/cluster/election.c`) does when the nodes elect the DC and when the DC takes nodes into the
-cluster, read from the code and written without a procedure: each says what holds of one step, or
-what a step can lead to. They are our reading of the implementation, **not** what Pacemaker
-should do, and a disagreement with the documentation is no error here.
+(`lib/cluster/election.c`) does when the nodes elect the DC, when the DC takes nodes into the cluster,
+and when it has them carry out a transition, read from the code and written without a procedure: each
+says what holds of one step, or what a step can lead to. They are our reading of the implementation,
+**not** what Pacemaker should do, and a disagreement with the documentation is no error here.
 
-They were written before a model of the controllers, as `AGENTS.md` ("Order of writing") asks. The
-model of one controller (`PcmkVerif.Model.Controld`) was compared with them afterwards
-(`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), the table of the states with
-upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs of runs
-of the test bed (`testbed/design_controld.py`).
-`coverage/design/controld.json` lists them, and what is missing for each. The properties are the
+Those of the election and the join were written before a model of the controllers, as `AGENTS.md`
+("Order of writing") asks. The model of one controller (`PcmkVerif.Model.Controld`) was compared with
+them afterwards (`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), the table of the
+states with upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs
+of runs of the test bed (`testbed/design_controld.py`). Those of the transitions (the last part) were
+written when no model had transitions with contents, so nothing is compared with them yet.
+`coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 
 Two properties of the join are with those of the CIB and not repeated here: which offer is the best
@@ -25,8 +26,11 @@ a vote and in a request to join; messages that are well formed. Left out: how th
 shuts down and gives up, beyond the table; the exit for good of one that gets an offer from a DC
 with a feature set incompatible with its own; that a takeover makes the CIB manager the primary and
 writes options into the CIB; the order of the queue of inputs, into which some are put at the front;
-Pacemaker Remote nodes; the state in the CIB of nodes that fail; what the DC does once the nodes
-have joined, the scheduler's `I_ELECTION` when it is asked without a synchronized CIB included.
+Pacemaker Remote nodes; the state in the CIB of nodes that fail; the scheduler's `I_ELECTION` when it
+is asked without a synchronized CIB. Of the transitions: what the scheduler decides; the fencing of
+nodes and what a DC does with its result; what clients ask of the resources (`crm_resource`), clean-up
+and refresh included; how many actions the DC allows at once (`batch-limit`, the load of the nodes) and
+the time between them; how repeated checks are cancelled and their later results taken; live migration.
 -/
 
 namespace PcmkVerif.Model.Controld.Design
@@ -850,13 +854,14 @@ def designSynced (s : Synced) : Prop :=
 confirmation of that node in its phase `finalized` and in the same round.
 
 * `held r`: what the node's controller knew of resource `r` when it confirmed: the results of the
-  operations that it saw since it last connected to the executor, so at most since it was started;
+  operations that it saw end since it last connected to the executor, so at most since it was started;
 * `reported r`: what the confirmation says; `now r`: what the DC's own controller knows as the DC
   processes the confirmation;
 * `own`: the confirmation is the DC's own;
 * `after r`: the record afterwards, if the CIB manager applies it (else the DC gives up);
 * `lockBefore r`, `lockAfter r`: whether the record keeps `r` for the node while it is shut down
-  (`shutdown-lock`).
+  (`shutdown-lock`);
+* `pendingAfter r`: whether the record says afterwards that an operation on `r` is under way.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_ack @ Pacemaker-2.1.11 (and
 daemons/controld/controld_execd.c:controld_query_executor_state) -/
@@ -868,6 +873,7 @@ structure HistoryTaken (Resource Result : Type) where
   after : Resource → Option Result
   lockBefore : Resource → Bool
   lockAfter : Resource → Bool
+  pendingAfter : Resource → Bool
 
 /-- **What the DC records of a node that joined**: exactly what the node's controller knew, in place
 of all that the CIB had, at once. The DC takes its own knowledge as it is when it processes its
@@ -877,12 +883,18 @@ It is the knowledge of the controller, not of the executor, and it begins with t
 executor. So a controller that was restarted while resources ran reports none of them, and the
 record of them is gone, until the resources are probed.
 
+An operation that is under way on the node is not in what the controller knows (`designReported`), and
+that it had begun is no longer in the record afterwards, but for a resource that is locked to the node.
+So a resource whose first start is under way as its node joins is in the record as it was before the
+start, usually as found not running by its probe, until the start ends.
+
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_ack @ Pacemaker-2.1.11 (and
 daemons/controld/controld_execd.c:build_active_RAs, which reads `resource_history`;
 daemons/controld/controld_cib.c:controld_node_state_deletion_strings) -/
 def designHistory {Resource Result : Type} (h : HistoryTaken Resource Result) : Prop :=
   h.reported = h.held ∧ h.after = (if h.own then h.now else h.reported) ∧
-    ∀ r, h.lockAfter r = true → h.lockBefore r = true
+    (∀ r, h.lockAfter r = true → h.lockBefore r = true) ∧
+    ∀ r, h.lockBefore r = false → h.pendingAfter r = false
 
 /-- One moment when a controller may write who the DC is (`dc-uuid`) into the CIB.
 
@@ -991,5 +1003,431 @@ def designVerdict (v : Verdict) : Prop :=
   (v.accepts = true → v.staysDown = false ∧
     (v.confirms = true ↔ v.taken = true ∧ ¬ (v.dc = false ∧ v.fromSelf = true)) ∧
     v.raised = if v.confirms = true ∧ v.dc = false then some .notDc else none)
+
+/-! ## The transitions
+
+A transition is a graph of actions that the scheduler gives the DC: each waits for others (its inputs).
+What is said of an action here is said upstream of a *synapse*, which has one action in the graphs that
+the scheduler makes. An *order* is the message by which the DC has a node carry out an action on a
+resource; the DC gives itself orders without a message. -/
+
+/-- The states in which a controller neither goes on with a transition nor aborts one.
+
+upstream: daemons/controld/controld_te_utils.c:te_graph_trigger @ Pacemaker-2.1.11 (and
+`abort_transition_graph`; without `S_ILLEGAL`) -/
+def State.leavesGraph : State → Bool
+  | .starting | .pending | .notDc | .halt | .stopping | .terminate => true
+  | _ => false
+
+/-- An action of a transition that was not begun and whose node was not lost, as the DC goes through
+the graph.
+
+* `running`: the transition is not over; `state`: that of the DC;
+* `waiting`: how many of its inputs have not ended; `failed`: how many ended in a failure that is
+  not to be ignored (`on-fail`), or were given up;
+* `foremost`: its priority is infinite; `outranked`: it is lower than that of an abort;
+* `pseudo`: there is nothing to carry out;
+* `full`: as many actions as the graph may have at once are under way (`batch-limit`);
+* `busy`: its node has as many as it may have;
+* `begun`: the DC orders it now.
+
+upstream: lib/pacemaker/pcmk_graph_consumer.c:should_fire_synapse @ Pacemaker-2.1.11 (and
+`pcmk__execute_graph`) -/
+structure Firing where
+  running : Bool
+  state : State
+  waiting : Nat
+  failed : Nat
+  foremost : Bool
+  outranked : Bool
+  pseudo : Bool
+  full : Bool
+  busy : Bool
+  begun : Bool
+
+/-- **When the DC orders an action**: once its inputs have ended, and well, unless its own priority is
+infinite; not once an abort outranks it, but for one that is nothing to carry out.
+
+The state does not matter as long as the DC keeps its role: also a DC that has called for an election,
+or has nodes join, goes on with its transition, where nothing aborts that.
+
+Left out: an input whose order could not be sent, which counts as neither.
+
+upstream: lib/pacemaker/pcmk_graph_consumer.c:should_fire_synapse @ Pacemaker-2.1.11 (and
+`update_synapse_ready`, `pcmk__update_graph`;
+daemons/controld/controld_te_utils.c:te_graph_trigger) -/
+def designOrdered (f : Firing) : Prop :=
+  f.begun = true ↔ f.running = true ∧ f.state.leavesGraph = false ∧ f.full = false ∧
+    f.waiting = 0 ∧ (f.failed = 0 ∨ f.foremost = true) ∧
+    (f.pseudo = true ∨ (f.outranked = false ∧ f.busy = false))
+
+/-- The DC as it has gone through the graph of a transition that ran.
+
+* `underway`: how many actions were ordered, have not ended and were not given up;
+* `begun`: how many it ordered now; `left`: how many it did not order;
+* `over`: the transition is over.
+
+upstream: lib/pacemaker/pcmk_graph_consumer.c:pcmk__execute_graph @ Pacemaker-2.1.11 -/
+structure Pass where
+  underway : Nat
+  begun : Nat
+  left : Nat
+  over : Bool
+
+/-- **When a transition is over**: when nothing is under way and nothing can be begun, whatever is
+left. So one that was aborted ends only with the last action that was ordered, by its result or as the
+DC gives it up. A DC may look at a transition that is over again, and finds the same.
+
+upstream: lib/pacemaker/pcmk_graph_consumer.c:pcmk__execute_graph @ Pacemaker-2.1.11 -/
+def designOver (p : Pass) : Prop :=
+  p.over = true ↔ p.underway = 0 ∧ p.begun = 0
+
+/-- A controller with a graph that aborts its transition.
+
+* `running`: the transition is not over;
+* `priority`: that of this abort; `before`, `after`: the highest of those of this transition;
+* `awaitsAnswer`: whether it would still take an answer of the scheduler to an earlier question that
+  has not reached it yet;
+* `raises`: it raises the input for asking the scheduler anew, at once or after `transition-delay`;
+* `asks`: it asks the scheduler for that input, if that comes in the same state;
+* `stillRuns`: the transition is not over afterwards.
+
+upstream: daemons/controld/controld_te_utils.c:abort_transition_graph @ Pacemaker-2.1.11 -/
+structure Aborted where
+  state : State
+  running : Bool
+  priority : Nat
+  before : Nat
+  after : Nat
+  awaitsAnswer : Bool
+  raises : Bool
+  asks : Bool
+  stillRuns : Bool
+
+/-- **What an abort does**: it calls back nothing that was ordered. A transition that runs goes on with
+what outranks the abort; where none runs, the scheduler is to be asked now. An answer that has not
+reached the DC yet no longer counts; for one that has, see `designAnswerTaken`. In the states of
+`State.leavesGraph` an abort does nothing.
+
+While the DC elects or has nodes join, the input for asking the scheduler is dropped, as it is asked
+after the join anyway. Not said here: when a transition that was aborted is over, the scheduler is
+asked in the states `policyEngine` and `transitionEngine`, unless all its aborts were ones to wait
+(`A_TE_HALT`).
+
+upstream: daemons/controld/controld_te_utils.c:abort_transition_graph @ Pacemaker-2.1.11 (and
+`update_abort_priority`; daemons/controld/controld_matrix.c:controld_fsa_get_action, for
+`I_PE_CALC`) -/
+def designAborted (a : Aborted) : Prop :=
+  a.stillRuns = a.running ∧
+  (a.state.leavesGraph = true → a.raises = false ∧ a.after = a.before) ∧
+  (a.state.leavesGraph = false → a.awaitsAnswer = false ∧ (a.raises = true ↔ a.running = false) ∧
+    (a.running = true → a.after = max a.before a.priority)) ∧
+  (a.asks = true ↔ a.raises = true ∧ a.state ∈ [.idle, .policyEngine, .transitionEngine])
+
+/-- A DC that takes an answer of the scheduler, a new transition, from its queue.
+
+* `state`: its state then; `running`: it has a transition that is not over;
+* `current`: the answer is still the one that it waits for; not so if an abort came after the answer
+  had reached it, or it has asked again since;
+* `delayed`: the timer of `transition-delay` runs, also if it was started for this very answer;
+* `begins`: it begins the transition of the answer, in place of the one before; `aborts`: it aborts
+  the transition that it has.
+
+upstream: daemons/controld/controld_transition.c:do_te_invoke @ Pacemaker-2.1.11 (and
+daemons/controld/controld_schedulerd.c:handle_reply) -/
+structure AnswerTaken where
+  state : State
+  running : Bool
+  current : Bool
+  delayed : Bool
+  begins : Bool
+  aborts : Bool
+
+/-- **Which answer of the scheduler the DC carries out**: any that reached it in time, if it comes to
+it in the state `policyEngine` and nothing runs. That the answer is outdated by then has the DC abort,
+so that the scheduler is asked again, but the DC begins the outdated transition all the same, unless
+`transition-delay` is set (`current` is not in the condition of `begins`).
+
+upstream: daemons/controld/controld_transition.c:do_te_invoke @ Pacemaker-2.1.11 (and
+daemons/controld/controld_matrix.c:controld_fsa_get_action, for `I_PE_SUCCESS`) -/
+def designAnswerTaken (a : AnswerTaken) : Prop :=
+  (a.begins = true ↔ a.state = .policyEngine ∧ a.running = false ∧ a.delayed = false) ∧
+  (a.aborts = true ↔ a.state = .policyEngine ∧ (a.running = true ∨ a.current = false))
+
+/-- What an order is for, as far as the node that gets it distinguishes. Not meant are the orders to
+cancel a repeated check and to delete what is known of a resource, which are carried out in any state.
+
+upstream: daemons/controld/controld_execd.c:should_nack_action @ Pacemaker-2.1.11 -/
+inductive Task where
+  | start | stop | other
+  deriving DecidableEq, Repr
+
+/-- An order that reaches the controller of a node which knows the resource or can register it.
+
+* `fromItsDc`: the sender is the node that it takes for the DC as the order comes; `sameDc`: it takes
+  the same node for the DC when it is about to begin;
+* `atOrder`, `atBegin`: its state as the order comes, and when it is about to begin;
+* `asksAgent`: it first asks the resource agent what it can do (its metadata), and goes on with other
+  things until the answer comes; `cached`: it has an answer from before; `usesParameters`: the agent is
+  of a kind that has metadata, and that matters for the action;
+* `shutdown`: it is shutting down when it is about to begin; `disconnected`: it has left the cluster
+  then;
+* `begins`, `refuses`: it gives the action to the executor, or answers that it does not.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_invoke @ Pacemaker-2.1.11 (and `do_lrm_rsc_op`,
+`metadata_complete`) -/
+structure OrderTaken where
+  task : Task
+  fromItsDc : Bool
+  sameDc : Bool
+  atOrder : State
+  atBegin : State
+  asksAgent : Bool
+  cached : Bool
+  usesParameters : Bool
+  shutdown : Bool
+  disconnected : Bool
+  begins : Bool
+  refuses : Bool
+
+/-- **Which orders a node carries out**: all but those that its own state forbids when it is about to
+begin. It carries out a stop in any state, and anything else only in `notDc`, `policyEngine` and
+`transitionEngine`, and no start while it shuts down.
+
+It compares the sender with the node that it takes for the DC neither as the order comes nor later
+(`fromItsDc` and `sameDc` are not in the statement). A start always asks the agent first, however long
+that takes, and a stop never does. So a start that one DC ordered can begin when the node has joined
+another meanwhile, and a stop can overtake a start that was ordered before it. An action whose agent
+answers when the controller has left the cluster is neither begun nor refused.
+
+upstream: daemons/controld/controld_execd.c:should_nack_action @ Pacemaker-2.1.11 (and `do_lrm_invoke`,
+`metadata_complete`; lib/common/actions.c:crm_op_needs_metadata) -/
+def designOrderTaken (o : OrderTaken) : Prop :=
+  (o.asksAgent = false → o.atBegin = o.atOrder ∧ o.sameDc = true) ∧
+  (o.asksAgent = true ↔ o.task ≠ .stop ∧ o.usesParameters = true ∧
+    (o.task = .start ∨ o.cached = false)) ∧
+  (o.asksAgent = true ∧ o.disconnected = true → o.begins = false ∧ o.refuses = false) ∧
+  (¬ (o.asksAgent = true ∧ o.disconnected = true) →
+    (o.refuses = true ↔ (o.task = .start ∧ o.shutdown = true) ∨
+      (o.task ≠ .stop ∧ o.atBegin ∉ [.notDc, .policyEngine, .transitionEngine])) ∧
+    o.begins = !o.refuses)
+
+/-- An action that a node's controller has just begun, ended or refused.
+
+* `begun`: it has just begun; `refused`: it is refused; neither: it has ended, and was not cancelled;
+* `recorded`: it is of a kind that the record of a resource keeps (no notification, for instance);
+  `known`: the controller still knows the resource; `pendingToo`: the action is to be recorded as it
+  begins (`record-pending`, the default);
+* `postponed`: it is a repeated check whose first run is put off for more than five minutes;
+* `state`: that of the controller;
+* `writes`: it writes to the record in the CIB, as pending where it has just begun; `everywhere`: by a
+  request that goes to the CIBs of all nodes;
+* `tellsDc`: it sends the result to whoever acts as the DC;
+* `keeps`: it is from now on in what the controller knows of the resource (`HistoryTaken.held`).
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (and `do_lrm_rsc_op`;
+daemons/controld/controld_cib.c:controld_record_pending_op) -/
+structure Reported where
+  begun : Bool
+  refused : Bool
+  recorded : Bool
+  known : Bool
+  pendingToo : Bool
+  postponed : Bool
+  state : State
+  writes : Bool
+  everywhere : Bool
+  tellsDc : Bool
+  keeps : Bool
+
+/-- **How the DC learns of a result**: the node itself writes it into the CIB, whose change the DC
+sees; only what is not written is sent to the DC, a refusal for instance, and that a check which is put
+off for long has succeeded, as it begins. (A node that sends it does not name the DC that ordered the
+action.) In the states `election` and `pending` the node writes only to its own CIB.
+
+What has begun is written as pending, but the controller does not count it among what it knows of the
+resource until it has ended.
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (and
+`update_history_cache`, `controld_ack_event_directly`;
+daemons/controld/controld_cib.c:controld_record_pending_op, `crmd_cib_smart_opt`) -/
+def designReported (r : Reported) : Prop :=
+  (r.begun = true → r.refused = false →
+    (r.writes = true ↔ r.recorded = true ∧ r.pendingToo = true) ∧ r.tellsDc = r.postponed ∧
+      r.keeps = false) ∧
+  (r.refused = true → r.writes = false ∧ r.tellsDc = true ∧ r.keeps = false) ∧
+  (r.begun = false → r.refused = false →
+    (r.writes = true ↔ r.recorded = true ∧ r.known = true) ∧ r.tellsDc = !r.writes ∧
+      (r.recorded = true → (r.keeps = true ↔ r.known = true))) ∧
+  (r.writes = true → (r.everywhere = true ↔ r.state ≠ .election ∧ r.state ≠ .pending))
+
+/-- The name of an action of a transition, which the DC gives with the order and the result brings back
+(`transition-key`, but for the result that it expects).
+
+* `controller`: a random name of the controller process that ordered it (`te_uuid`);
+* `graph`: the number of the transition, which the scheduler gave; `action`: that of the action in it.
+
+upstream: lib/common/actions.c:pcmk__transition_key @ Pacemaker-2.1.11 -/
+structure ActionName where
+  controller : Nat
+  graph : Nat
+  action : Nat
+  deriving DecidableEq, Repr
+
+/-- A result, not of a repeated check, that a DC which looks at it finds for an action that the cluster
+ordered.
+
+* `name`: the name of the action that the result brings; `pending`: it says only that the action has
+  begun;
+* `own`: the DC's own name as a controller; `graph`, `running`: the number of its transition, and
+  whether that is not over;
+* `there`: that transition has an action with the number of the name; `confirmed`: that has
+  ended already, by a result, at the end of its time, or at once as the DC waits for no result;
+  `givenUp`: the DC gave it up as its node was lost, which does not make it `confirmed`;
+* `sameOperation`: that action is the one whose result this is: the same operation on the same resource
+  and node;
+* `bad`: the result is not the one expected, and a failure is not to be ignored;
+* `confirms`: the DC takes the action for ended now; `aborts`: it aborts the transition.
+
+upstream: daemons/controld/controld_te_events.c:process_graph_event @ Pacemaker-2.1.11 -/
+structure ResultMatched where
+  name : ActionName
+  pending : Bool
+  own : Nat
+  graph : Nat
+  running : Bool
+  there : Bool
+  confirmed : Bool
+  givenUp : Bool
+  sameOperation : Bool
+  bad : Bool
+  confirms : Bool
+  aborts : Bool
+
+/-- The result is named like an action of the transition that runs.
+
+upstream: daemons/controld/controld_te_events.c:process_graph_event @ Pacemaker-2.1.11 -/
+def ResultMatched.Named (r : ResultMatched) : Prop :=
+  r.name.controller = r.own ∧ r.name.graph = r.graph ∧ r.running = true ∧ r.there = true
+
+/-- **Which result ends an action**: the first that has its name. What the operation was, on which
+resource and on which node, is not compared (`sameOperation` is not in the statement), so all rests on
+the names being different (`designNumbered`).
+
+So a result can still come for an action that the DC gave up as the node was lost. It counts as a
+failure then, whatever it is.
+
+A result with any other name, of an earlier transition or of another DC, aborts the transition; so the
+DC decides anew after it, and it is not lost.
+
+upstream: daemons/controld/controld_te_events.c:process_graph_event @ Pacemaker-2.1.11 -/
+def designResultMatched (r : ResultMatched) : Prop :=
+  (r.confirms = true ↔ r.pending = false ∧ r.Named ∧ r.confirmed = false) ∧
+  (r.aborts = true ↔ r.pending = false ∧ (¬ r.Named ∨
+    (r.confirmed = false ∧ (r.bad = true ∨ r.givenUp = true))))
+
+/-- Two transitions that controllers got from their schedulers, one after the other on the same node.
+
+* `first`, `second`: the names of the controller, and the numbers that the scheduler gave;
+* `sameController`, `sameScheduler`: the process is the same;
+* `connected`: the controller was connected to the scheduler, as a DC is, when the scheduler ended.
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 (and
+lib/pacemaker/pcmk_graph_producer.c:pcmk__create_graph) -/
+structure Numbered where
+  first : Nat × Nat
+  second : Nat × Nat
+  sameController : Bool
+  sameScheduler : Bool
+  connected : Bool
+
+/-- **How the names are kept apart**: a controller keeps its name for as long as it runs, also when it
+loses the role of the DC and becomes the DC again; the scheduler counts its transitions up, and begins
+again at 1 when it is started again.
+
+A controller whose scheduler ends while it is connected gives up soon after, so that its name ends too.
+One that gave up the role of the DC has disconnected before, and does not notice. If it becomes the DC
+again, its transitions can have the names of its earlier ones: the numbers are then not in order (the
+last part excludes nothing there).
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 (and
+daemons/controld/controld_control.c, which forgets `te_uuid`;
+daemons/controld/controld_schedulerd.c:handle_disconnect, `do_pe_control`;
+lib/pacemaker/pcmk_graph_producer.c:pcmk__create_graph) -/
+def designNumbered (n : Numbered) : Prop :=
+  (n.first.1 = n.second.1 ↔ n.sameController = true) ∧
+  (n.sameScheduler = true → n.first.2 < n.second.2) ∧
+  (n.sameScheduler = false → n.connected = true → n.sameController = false)
+
+/-- An action that was ordered and has not ended for the DC, when its time is up: its own timeout and
+`cluster-delay`, since it was ordered.
+
+* `running`: the transition is not over; `recorded`: as in `Reported`;
+* `confirms`, `fails`: the DC takes it for ended, and for failed; `aborts`: it aborts the transition;
+* `writes`: the DC writes the failure into the record of the node, in place of the node.
+
+upstream: daemons/controld/controld_te_callbacks.c:action_timer_callback @ Pacemaker-2.1.11 -/
+structure TimeUp where
+  running : Bool
+  recorded : Bool
+  confirms : Bool
+  fails : Bool
+  aborts : Bool
+  writes : Bool
+
+/-- **What the DC does with an action whose result does not come**: it takes it for failed, aborts the
+transition and records a timeout for the node. The action may still go on there, and nothing tells the
+node.
+
+upstream: daemons/controld/controld_te_callbacks.c:action_timer_callback @ Pacemaker-2.1.11 (and
+daemons/controld/controld_te_actions.c:controld_record_action_timeout, `te_start_action_timer`) -/
+def designTimeUp (t : TimeUp) : Prop :=
+  t.confirms = t.running ∧ t.fails = t.running ∧ t.aborts = t.running ∧
+  (t.writes = true ↔ t.running = true ∧ t.recorded = true)
+
+/-- An action of a transition that runs, for a node that left the membership, or that left the process
+group without being expected to.
+
+* `onNode`: it is to be carried out there; `pseudo`, `fencing`: it is nothing to carry out, or the
+  fencing of a node; `ended`: it has ended for the DC;
+* `fails`: the DC gives it up, whether it was ordered or not.
+
+upstream: daemons/controld/controld_te_events.c:fail_incompletable_actions @ Pacemaker-2.1.11 -/
+structure NodeLost where
+  onNode : Bool
+  pseudo : Bool
+  fencing : Bool
+  ended : Bool
+  fails : Bool
+
+/-- **What becomes of the actions on a node that is lost**: the DC gives them up at once, and does not
+wait for the time to be up.
+
+upstream: daemons/controld/controld_te_events.c:fail_incompletable_actions @ Pacemaker-2.1.11 (and
+daemons/controld/controld_callbacks.c:peer_update_callback,
+daemons/controld/controld_membership.c:reap_dead_nodes) -/
+def designNodeLost (l : NodeLost) : Prop :=
+  l.fails = true ↔ l.onNode = true ∧ l.pseudo = false ∧ l.fencing = false ∧ l.ended = false
+
+/-- A controller that stops being the DC, or becomes it.
+
+* `after`: its transition graph afterwards;
+* `underway`: how many of its orders have not ended; `calledBack`: how many of them it calls back.
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 -/
+structure RoleChange where
+  becomes : Bool
+  after : Graph
+  underway : Nat
+  calledBack : Nat
+
+/-- **What a DC leaves behind**: its transition is gone at once, and the nodes to which it gave orders
+are not told, so they carry them out. A new DC begins without a transition, and learns nothing of the
+orders of the one before but by what the nodes report and write.
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 (and
+`create_blank_graph`) -/
+def designRoleChange (c : RoleChange) : Prop :=
+  c.calledBack = 0 ∧ c.after = (if c.becomes then .done else .gone)
 
 end PcmkVerif.Model.Controld.Design
