@@ -245,6 +245,13 @@ def begun : Option (List Event × Cluster) :=
 #guard (begun.bind fun (_, s) => playLoose s [.join 1, .view 1, .start 1]).any fun (es, s) =>
   (s.member 1).joined && (s.member 1).ctl.state == .pending &&
     (es.flatMap (·.notes)).any (·.kind == "controller-started")
+-- One that waits for the membership has done with a message that it gets meanwhile: the start is still to
+-- be done, without it.
+#guard ((begun.bind fun (_, s) => playLoose
+    (s.modify 1 fun m => { m with joined := true, inbox := [.msg 0 (.offer 2) true] })
+    [.deliver 1, .resume 1]).any fun (es, s) =>
+  (es.flatMap (·.notes)).any (·.kind == "fsa-input") &&
+    (s.member 1).ctl.queue.isEmpty && (s.member 1).ctl.acts == [.start])
 #guard (begun.bind fun (_, s) => playLoose s [.reform [0, 1]]).any fun (_, s) =>
   (looseKinds s).contains (.skipView 1) &&
     (gen s (.skipView 1)).all fun (_, t) => (t.member 1).views.length + 1 == (s.member 1).views.length

@@ -333,15 +333,15 @@ theorem design_waiting (finalizes : Bool) (n : Node)
 node as the action leaves it. `run_stopped` shows that it goes on as `goesOn` says. -/
 def seenStopped (n : Node) (a : Act) (data : Option (NodeId × Msg)) : Design.Stopped :=
   let m := n.keep a data
-  { asked := n.woken, goesOn := m.woken,
-    kept := match data with
-      | none => m.queue = n.queue ∧ m.acts = addAct a n.acts
-      | some _ => m.queue = n.queue ++ [{ input := .none, data, acts := addAct a n.acts }] ∧
-          m.acts = [] }
+  let entry : Entry := { input := .none, data, acts := addAct a n.acts }
+  { asked := n.woken, starts := a = .start, message := data.isSome, goesOn := m.woken,
+    kept := m.queue = n.queue ∧ m.acts = addAct a n.acts ∨ m.queue = n.queue ++ [entry] ∧ m.acts = [],
+    waits := m.queue = n.queue ++ [entry] }
 
 theorem design_stopped (n : Node) (a : Act) (data : Option (NodeId × Msg)) :
     Design.designStopped (seenStopped n a data) := by
-  cases data <;> simp [Design.designStopped, seenStopped, Node.keep, Node.want]
+  cases data <;> by_cases h : a = .start <;>
+    simp [Design.designStopped, seenStopped, Node.keep, Node.want, h]
 
 /-- After a stop the state machine begins anew, with the trigger cleared, or the step is over. -/
 theorem run_stopped (r : Reading) (fuel : Nat) (data : Option (NodeId × Msg)) (s : Step) (a : Act)

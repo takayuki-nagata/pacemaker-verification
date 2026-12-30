@@ -770,27 +770,36 @@ def designWaiting (w : Waiting) : Prop :=
 
 * `asked`: since it last began it was asked to run: by an input that was raised, or as an offer was
   answered or refused;
-* `kept`: the action is still to be done, with the others that were left. If they came with a
-  message, they wait with it behind what is in the queue; else they join the next entry taken;
+* `starts`: the action is the end of the start, which waits for the membership, among others;
+* `message`: the actions came with a message;
+* `kept`: the action is still to be done, with the others that were left;
+* `waits`: they wait with the message, behind what is in the queue; else they join the next entry
+  taken, without it;
 * `goesOn`: it begins anew at once, with the first entry of the queue.
 
 upstream: daemons/controld/controld_messages.c:register_fsa_input_adv @ Pacemaker-2.1.11
-(`I_WAIT_FOR_EVENT`) -/
+(`I_WAIT_FOR_EVENT`; and daemons/controld/controld_control.c:do_started) -/
 structure Stopped where
   asked : Bool
+  starts : Bool
+  message : Bool
   kept : Bool
+  waits : Bool
   goesOn : Bool
 
 /-- **What a stop does to other inputs**: they are not lost, but wait. The state machine begins anew
 only if it was asked to since it began. Otherwise what is in the queue, such as a vote or a request
 to join, waits for the next event that asks for it: a message, a change of the membership, a timer
 or the end of the transition, but not an answer of the CIB manager that raises nothing. That goes on
-for each: while a transition runs, a DC that wants it to stop is mostly one message behind.
+for each: while a transition runs, a DC that wants it to stop is mostly one message behind. The
+message with which the actions came waits with them, but not at the start (`crmd_fsa_stall(TRUE)`): a
+controller that still starts has done with a message, such as an offer, once it was processed.
 
 upstream: daemons/controld/controld_fsa.c:s_crmd_fsa @ Pacemaker-2.1.11 (its loop; and
 lib/common/mainloop.c:crm_trigger_dispatch) -/
 def designStopped (s : Stopped) : Prop :=
-  s.kept = true ∧ (s.goesOn = true ↔ s.asked = true)
+  s.kept = true ∧ (s.goesOn = true ↔ s.asked = true) ∧
+  (s.waits = true ↔ s.message = true ∧ s.starts = false)
 
 /-- The end of the synchronization of the CIBs for a join.
 

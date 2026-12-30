@@ -699,12 +699,13 @@ def Node.take (n : Node) (e : Entry) : Node :=
     if next = last then n else n.enter last
 
 /-- Keep the action `a`, at which the state machine stops, and those left: in an entry with the
-message that they came with, or as they are if there was none.
+message that they came with, or as they are if there was none, or if the action is the end of the
+start, which does not keep it (`crmd_fsa_stall(TRUE)` in `do_started`).
 
 upstream: daemons/controld/controld_messages.c:register_fsa_input_adv @ Pacemaker-2.1.11
 (`I_WAIT_FOR_EVENT`) -/
 def Node.keep (n : Node) (a : Act) (data : Option (NodeId × Msg)) : Node :=
-  match data with
+  match if a = .start then none else data with
   | none => n.want a
   | some _ =>
     { n with queue := n.queue ++ [{ input := .none, data, acts := addAct a n.acts }], acts := [] }
