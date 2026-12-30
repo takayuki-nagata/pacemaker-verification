@@ -319,6 +319,43 @@
         {"path": "daemons/controld/controld_join_dc.c", "function": "finalize_sync_callback"}
       ],
       "goal": {"runs": 20}
+    },
+    {
+      "id": "controld/trace-voter-leaves",
+      "kind": "trace",
+      "description": "the traces of an election in which a controller dies after its vote was counted (test bed scenario controld-voter-leaves) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_remove"},
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "controld_remove_voter"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "controld/trace-integration-timeout",
+      "kind": "trace",
+      "description": "the traces of a join in which the timer for the offers runs out (test bed scenario controld-integration-timeout) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "daemons/controld/controld_timers.c", "function": "crm_timer_popped"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "check_join_state"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_offer_respond"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "controld/trace-vote-damped",
+      "kind": "trace",
+      "description": "the traces of an election in which a controller that has just lost does not call for a new election at the vote of a node that it is preferred to (test bed scenario controld-vote-damped) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "lib/cluster/election.c", "function": "election_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"}
+      ],
+      "goal": {"runs": 10}
     }
   ],
   "fault_model": [

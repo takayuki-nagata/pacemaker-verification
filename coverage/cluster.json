@@ -133,6 +133,49 @@
       }
     },
     {
+      "id": "cluster/controld-voter-leaves",
+      "kind": "testbed",
+      "description": "A DC election in which a controller dies after its vote was counted ends with one DC, and the vote of the dead controller does not count (testbed/scenarios/controld-voter-leaves.json: another controller paused so that the election waits for its vote, fencing disabled)",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_remove"},
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "controld_remove_voter"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-integration-timeout",
+      "kind": "testbed",
+      "description": "When the timer for the offers runs out with a node that has not answered, the DC does not finish the join without it, and finishes it once the node answers (testbed/scenarios/controld-integration-timeout.json: the CIB manager of the node paused, join-integration-timeout of 10 s, fencing disabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_timers.c", "function": "crm_timer_popped"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "check_join_state"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_offer_respond"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-vote-damped",
+      "kind": "testbed",
+      "description": "A DC election ends with one DC though a controller that has just lost does not call for a new election at the vote of a node that it is preferred to (testbed/scenarios/controld-vote-damped.json: two DCs after a partition, one of them stopped where it votes until a third controller has lost to the other, fencing disabled)",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "lib/cluster/election.c", "function": "election_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_vote"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

@@ -1,0 +1,26 @@
+{
+  "name": "controld-integration-timeout",
+  "description": "The controller of node3 is made to use 15 s of processor time, so that it wins an election that a change of the status section starts and becomes the DC. Node2's CIB manager is then paused and another such change starts an election and a join: node2's controller votes, but cannot answer the offer, for which it asks its CIB manager for the version of the CIB. The DC's timer for the offers (join-integration-timeout, 10 s here) runs out with one node that did not answer; then node2's CIB manager goes on (fencing disabled)",
+  "target": "cluster/controld-integration-timeout",
+  "nodes": 3,
+  "properties": {
+    "stonith-enabled": "false",
+    "join-integration-timeout": "10s"
+  },
+  "attributes": [
+    "a1"
+  ],
+  "steps": [
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node3"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"3\" uname=\"node3\"><transient_attributes id=\"3\"><instance_attributes id=\"status-3\"><nvpair id=\"status-3-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node3"},
+    {"command": ["sleep", "5"], "node": "node3"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node3"], "node": "node3"},
+    {"fault": {"id": "delay", "name": "query", "node": "node2", "daemon": "pacemaker-based"}},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"3\" uname=\"node3\"><transient_attributes id=\"3\"><instance_attributes id=\"status-3\"><nvpair id=\"status-3-w\" name=\"w\" value=\"y\"/></instance_attributes></transient_attributes></node_state>"], "node": "node3"},
+    {"wait": "log", "node": "node3", "daemon": "pacemaker-controld", "text": "Integration Timer just popped", "timeout": 20},
+    {"heal": "query"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

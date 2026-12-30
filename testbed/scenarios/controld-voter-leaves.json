@@ -1,0 +1,28 @@
+{
+  "name": "controld-voter-leaves",
+  "description": "The controller of node3 is made to use 15 s of processor time, so that it wins an election that a change of the status section starts and becomes the DC. Node2's controller is then paused and another such change starts an election, in which node3 waits for the vote of node2 alone, having those of itself and node1. Node1's controller is killed, so that its vote no longer counts, and is started again; then node2's goes on (fencing disabled). A node that did not forget the vote of node1 would win as node2's comes, though node1's new controller did not vote",
+  "target": "cluster/controld-voter-leaves",
+  "nodes": 3,
+  "properties": {
+    "stonith-enabled": "false"
+  },
+  "attributes": [
+    "a1"
+  ],
+  "steps": [
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node3"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"3\" uname=\"node3\"><transient_attributes id=\"3\"><instance_attributes id=\"status-3\"><nvpair id=\"status-3-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node3"},
+    {"command": ["sleep", "5"], "node": "node3"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node3"], "node": "node3"},
+    {"fault": {"id": "delay", "name": "voter", "node": "node2", "daemon": "pacemaker-controld"}},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"3\" uname=\"node3\"><transient_attributes id=\"3\"><instance_attributes id=\"status-3\"><nvpair id=\"status-3-w\" name=\"w\" value=\"y\"/></instance_attributes></transient_attributes></node_state>"], "node": "node3"},
+    {"wait": "log", "node": "node3", "daemon": "pacemaker-controld", "text": "still waiting on 1 of 3 votes", "timeout": 15},
+    {"fault": {"id": "daemon-crash", "node": "node1", "daemon": "pacemaker-controld"}},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "Pacemaker controller successfully started", "timeout": 15},
+    {"heal": "voter"},
+    {"wait": "log", "node": "node3", "daemon": "pacemaker-controld", "text": "still waiting on 1 of 3 votes", "timeout": 10},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

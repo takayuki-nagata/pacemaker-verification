@@ -92,8 +92,8 @@ the daemons use. Each is built and run by the script of the same name:
   transactions have no `cibadmin` interface).
 - `controld-busy.c` asks the node's controller for the list of nodes over and over until the
   controller has used a given number of seconds of processor time (user time), which is what
-  controllers with the same feature set compare in an election (used for findings F-0019 and
-  F-0020).
+  controllers with the same feature set compare in an election (used by the scenarios
+  `controld-*`, but not `controld-sync-timeout-alone`).
 
 Pacemaker is configured with:
 
@@ -300,6 +300,32 @@ three nodes, fencing disabled, and no stop at a point.
 
 The finding expects node1's controller to crash as it gives up the role of DC, so that the run
 fails `sanitizer` and `crash`. A run that passes did not reproduce the finding.
+
+Three scenarios bring about situations of the election and the join that the other runs did not show,
+so that the validator of the controllers' traces meets them (`--model controld`, below). They were
+written after `mutate.py` had shown which errors of the model no run revealed, reproduce no finding,
+and are expected to pass. All have three nodes and fencing disabled, and use `controld-busy` to choose
+who wins an election and a change of the `status` section with `cibadmin` to start one.
+
+- `controld-voter-leaves` (target `cluster/controld-voter-leaves`): node2's controller is paused and
+  node3, the DC, starts an election, in which it counts its own vote and node1's and waits for node2's.
+  Node1's controller is then killed, which takes its vote back, and node2's goes on as soon as node1's
+  has been started again. The new controller of node1 has not voted, so node3 goes on waiting (a step
+  waits for its log to say so), until node2, which has had no DC for 20 s (`dc-deadtime`), starts the
+  next election.
+- `controld-integration-timeout` (target `cluster/controld-integration-timeout`): node2's CIB manager is
+  paused and node3, the DC, starts an election. Node2's controller votes, but does not answer the offer
+  to join, for which it asks its CIB manager for the CIB's version. The DC's timer for the offers
+  (`join-integration-timeout`, set to 10 s) runs out, which a step waits for, and the CIB manager goes
+  on, well before `pacemakerd` would kill it (see `controld-sync-timeout`). The DC does not finish the
+  join without node2: it makes new offers as node2's answer comes, and finishes with all three.
+- `controld-vote-damped` (target `cluster/controld-vote-damped`): `p1` and `p2` are stopped, since
+  both parts may run one without fencing. The controllers are made to prefer node2 to node1 and node1
+  to node3. Node3 is parted from the others and becomes the DC of its part. When the parts merge,
+  node3's controller is stopped where it votes (`election_vote`). Node2 votes too, and once node1 has
+  lost to that vote, node3 goes on. Its vote reaches node1 within 2 s of the loss, and node1 does not
+  call for a new election, although it is preferred to node3; a step waits for its log to say so. The
+  stop needs `host-probe.sh`.
 
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists
@@ -726,7 +752,7 @@ estimates nothing about errors that nobody thought of.
   there).
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `clients/`: client helpers a scenario step builds and runs on a node (see "How a node is
-  built"): `cib-txn-invalid` for finding F-0015, `controld-busy` for F-0019 and F-0020.
+  built"): `cib-txn-invalid` for finding F-0015, `controld-busy` for scenarios of the controllers.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself
   (the scenario, the seed, the commit and why), named by campaign triage. Each record has a

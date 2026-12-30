@@ -4,8 +4,8 @@
 # controld-busy.sh SECONDS: build controld-busy.c against the Pacemaker the test-bed nodes run
 # (the sanitizer build in /opt/pacemaker-san), as cib-txn-invalid.sh does, and keep this node's
 # controller busy until it has used SECONDS of user time. A command step of the scenarios
-# controld-finalize-vote and controld-sync-timeout. It gives up after 50 s, before the driver
-# would (60 s).
+# controld-*, but not controld-sync-timeout-alone. It gives up after 50 s, before the driver would
+# (60 s).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

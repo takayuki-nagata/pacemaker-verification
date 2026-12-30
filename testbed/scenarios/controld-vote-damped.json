@@ -1,0 +1,34 @@
+{
+  "name": "controld-vote-damped",
+  "description": "The controllers of node1 and node2 are made to use 5 s and 15 s of processor time, so that node2 is preferred to node1, and node1 to node3. Node3 is parted from the others and becomes the DC of its own part. As the parts merge, it finds the other DC and calls for an election: its controller is stopped where it begins to vote (election_vote). A change of the status section then has node2 vote, and as soon as node1 has lost to that vote, node3 goes on. Its vote reaches node1 within 2 s of that loss, for which time node1 does not call for a new election though it is preferred to node3 (fencing disabled, and p1 and p2 stopped, since without fencing both parts may run one)",
+  "target": "cluster/controld-vote-damped",
+  "nodes": 3,
+  "properties": {
+    "stonith-enabled": "false"
+  },
+  "attributes": [
+    "a1"
+  ],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["crm_resource", "-r", "p2", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "5"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node2"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"2\" uname=\"node2\"><transient_attributes id=\"2\"><instance_attributes id=\"status-2\"><nvpair id=\"status-2-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node2"},
+    {"command": ["sleep", "5"], "node": "node2"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node2"], "node": "node2"},
+    {"fault": {"id": "partition", "groups": [["node1", "node2"], ["node3"]]}},
+    {"wait": "log", "node": "node3", "daemon": "pacemaker-controld", "text": "Set DC to node3", "timeout": 60},
+    {"command": ["sleep", "5"], "node": "node3"},
+    {"fault": {"id": "delay", "name": "vote", "daemon": "pacemaker-controld", "point": {"function": "election_vote", "object": "libcrmcluster"}, "nodes": ["node3"]}},
+    {"heal": "partition"},
+    {"wait": "stopped", "stop": "vote", "timeout": 60},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"2\" uname=\"node2\"><transient_attributes id=\"2\"><instance_attributes id=\"status-2\"><nvpair id=\"status-2-w\" name=\"w\" value=\"y\"/></instance_attributes></transient_attributes></node_state>"], "node": "node2"},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "lost: vote from node2", "timeout": 8},
+    {"heal": "vote"},
+    {"wait": "log", "node": "node1", "daemon": "pacemaker-controld", "text": "because we lost less than", "timeout": 10},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}
