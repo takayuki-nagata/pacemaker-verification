@@ -699,10 +699,11 @@ not a proof that it has a bug. Each names the harm of a violation and the faults
 expected. `AGENTS.md` ("Order of writing") has them written first, before the specification, which
 then takes those that the documentation supports. The copies of the CIB have four
 (`PcmkVerif.Model.Cib.Expect`), written after the specification, the model and the findings, so
-that they say little of what such statements find when written first. The controllers have four
-(`PcmkVerif.Model.Controld.Expect`), on the election of the DC and the join, written before the
-documentation and the code were read for them, though with the outline known from the model of the
-CIB's copies; see the end of this section.
+that they say little of what such statements find when written first. The controllers have nine
+(`PcmkVerif.Model.Controld.Expect`). Four are on the election of the DC and the join, written before
+the documentation and the code were read for them, though with the outline known from the model of the
+CIB's copies. Five are on the transitions: they were drafted in words after one file of that code had
+been read, and put in Lean after the rest. See the end of this section.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -759,15 +760,19 @@ them. `expectConverges` adds little to `Agreement`: only a cluster whose copies 
 changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overflow, an abort and a
 use after free) violate no statement here.
 
-The first three of the expected properties of the controllers are decided on the states of the model of
-a cluster of them (`PcmkVerif.Model.Controld.Properties`) and explored: see "The DC of a cluster"
-below for the results. No check of the logs looks for them. (The check `single-dc` of the test bed comes near
-`expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems
+The first three of the expected properties of the controllers (in the table below) are decided on the
+states of the model of a cluster of them (`PcmkVerif.Model.Controld.Properties`) and explored: see
+"The DC of a cluster" below for the results. No check of the logs looks for them. (The check
+`single-dc` of the test bed comes near `expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems
 show that what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for
 `expectSettles` only that there is a run of the model that settles, as two fair runs are followed from
 a state and not all of them. `expectRecordMatches` is left out, like the records it is about. The
 documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
-others it says less than they do, as their docstrings record.
+others it says less than they do, as their docstrings record. The five on the transitions, the last in
+the table, are statements only: no model has the operations on resources that they are about, and
+nothing is claimed of them. Their docstrings do not say yet what the documentation supports. (The
+check `exclusive` of the test bed comes near `expectNotActiveTwice`, but also counts nodes that were
+parted.)
 
 | Property | Statement, in short |
 |---|---|
@@ -775,6 +780,11 @@ others it says less than they do, as their docstrings record.
 | `expectAllCounted` | the DC of a settled part counts exactly the nodes that are there |
 | `expectSettles` | a part settles by itself once no request and no fault comes any more: elections and joins end |
 | `expectRecordMatches` | when a node has joined, the DC decides from a record of what really ran there when it reported |
+| `expectOrdersCurrent` | a node does not begin what an earlier DC ordered once it has joined a new one |
+| `expectNotActiveTwice` | a resource that is meant to run once does not run on two nodes that can communicate |
+| `expectResultOwn` | the DC takes no other result for that of an operation it ordered |
+| `expectRecordCurrent` | in a settled part, the record of each resource is that of the last operation on it |
+| `expectTransitionEnds` | once no request and no fault comes any more, every transition ends |
 
 ## Inventory
 
