@@ -1,0 +1,48 @@
+{
+  "id": "C-0160",
+  "date": "2026-12-30",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-finalize-vote"
+  ],
+  "commit": "660584d9a84047187600ac1a361825be2e3065d3",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-finalize-vote",
+    "faults": [
+      "agent-failure",
+      "daemon-crash"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_resource",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 171951,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0019"
+    }
+  ]
+}

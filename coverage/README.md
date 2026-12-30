@@ -120,7 +120,7 @@ verdict on every run. A `proof` target is shown as
 
 A `testbed`, `trace` or `explore` campaign whose triage names only corpus files, and no
 finding, failed through errors of our own tools, not of Pacemaker: of the test bed
-(`testbed/corpus/`) or of the model (`trace/corpus/`, `explore/corpus/`). Its failures are
+(`testbed/corpus/`), or of the model or a reducer (`trace/corpus/`, `explore/corpus/`). Its failures are
 shown next to the target but do not make it `failing`, and its runs (for an exploration,
 its bounds) still count. The verdict is per campaign, so a campaign whose triage names a
 finding makes its targets `failing` even if some of its failures went to the corpus. A

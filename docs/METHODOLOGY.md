@@ -120,8 +120,8 @@ not a proof. Each disagreement is kept as a regression input and classified as a
 model, a bug of Pacemaker, or an intended difference.
 
 Distributed behaviour is tested by trace validation, for the attribute manager and, further
-below, for the CIB managers. (There is a validator for the controllers too, with which no campaign
-was made yet.) The test bed (below) records the daemons' logs and the faults it injects.
+below, for the CIB managers. (There is a validator for the controllers too, but nothing is claimed
+from its first campaigns, which showed an error of its reducer: see "The DC of a cluster".) The test bed (below) records the daemons' logs and the faults it injects.
 `testbed/reduce_attrd.py` turns a run into the observations the model can make (what each
 node logged, in its order, with times, and the faults), and `pcmk-model validate` searches
 for a run of the model with those observations. A trace is **accepted** when there is one.
@@ -368,8 +368,8 @@ was missing, does not show which element, so the model accepts the trace also wh
 should not have failed.
 
 The controllers have a validator as well (`PcmkVerif.Model.Controld.Trace`, `pcmk-model validate
---model controld`), fed by `testbed/reduce_controld.py`. **No campaign was made with it yet**, so
-nothing is claimed from it; it was made to accept the recorded runs that it was tried on. Its
+--model controld`), fed by `testbed/reduce_controld.py`. Its first campaigns, on runs that it had not
+seen, showed an error of the reducer (see "The DC of a cluster"). Its
 observations are what each controller logs as it counts votes, changes its state and takes part in a
 join, on either side, with the messages that it sends and gets, and the faults. The model takes the
 loose runs (`Cluster.loose`), whose steps are finer than those of the explorations, and which no
@@ -1363,8 +1363,17 @@ timer: 5,190,482 states (all), and it is violated (45 steps).
 Nothing was explored of two faults of the environment in one run, or with the membership and the
 process group apart.
 
-**Not tested**: there is a validator of the controllers' traces (`pcmk-model validate --model
-controld`, see "What is tested"), but no campaign was made with it, so nothing is claimed from it.
+**Not yet tested**: the validator of the controllers' traces (`pcmk-model validate --model controld`,
+see "What is tested") was made with 60 recorded runs, all of which it accepts. Of the first 45 runs
+that it had not seen, made and validated at commit `660584d` (image `c3b9afde49ea`; campaigns `C-0165`
+to `C-0169`), it accepted 44 and rejected one, of `controld-sync-timeout` (seed 15). The reducer was
+wrong there, not the model or Pacemaker: it gave a later version of the CIB than the one that the DC had
+read for its own answer to an offer (`trace/corpus/controld-version-read-earlier.json`). That is
+corrected, and the corrected validator accepts all 105 runs; but it was corrected with these runs, so
+they are no evidence for it, and no claim is made from them. The goals of these targets
+(`coverage/controld.json`) are therefore set to need more runs; that the inventory's report shows faults
+as traced for the controllers says only that at least one campaign with each of them had no rejection.
+<!-- inv {"C-0165": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0166": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}, "C-0167": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0168": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0169": {"params.runs": 10, "result.accepted": 9, "result.rejected": 1}} -->
 The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
 does not look at which controller acts as the DC.
 
@@ -1609,7 +1618,7 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145` and `C-0157` to `C-0159` in
+`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145` and `C-0157` to `C-0164` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1885,7 +1894,28 @@ Campaign `C-0140` (commit `a950043`, same image) is the external checks of ten l
   - 4 failed `attrd-converge` (seeds 5931, 5933, 5935 and 5938; F-0003).
   - 2 failed `wait-local` (seeds 5930 and 5936; F-0004).
 
-The failures were triaged, and every failure in these thirty-five campaigns is accounted for:
+Campaigns `C-0160` to `C-0164` (commit `660584d`, same image) are the external checks of the first 45
+runs on which the validator of the controllers' traces was tried:
+
+- `controld-finalize-vote` (seeds 10 to 19): all 10 failed, each only `sanitizer` and `crash` (F-0019),
+  with the crash in `do_dc_join_finalize`.
+  <!-- inv {"C-0160": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout` (seeds 10 to 19): all 10 failed `crash`, `bad-news`, `single-dc`, `cib-agree`
+  and `quiesce` (F-0020), and 3 of them (seeds 11, 12 and 19) also `exclusive`, as in `C-0158`.
+  <!-- inv {"C-0161": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout-alone` (seeds 10 to 19): all 10 failed, each only `quiesce` and `single-dc`
+  (F-0020).
+  <!-- inv {"C-0162": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `cib-partitions` (seeds 5835 to 5839): 3 failed. Seed 5838 failed `cib-replace-split` (F-0010), and
+  seeds 5837 to 5839 failed `exclusive`, as can happen without fencing.
+  <!-- inv {"C-0163": {"params.runs": 5, "result.passed": 2, "result.failed": 3}} -->
+- `cib-faults` (seeds 5945 to 5954): 8 failed.
+  <!-- inv {"C-0164": {"params.runs": 10, "result.passed": 2, "result.failed": 8}} -->
+  - 8 failed `cib-replace-split`: by F-0012 in seeds 5945, 5948, 5949, 5950, 5952 and 5954, and by
+    F-0010 in seeds 5951 and 5953.
+  - 3 failed `wait-local` (seeds 5950, 5952 and 5953; F-0004).
+
+The failures were triaged, and every failure in these forty campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1934,8 +1964,8 @@ the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now f
 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached its goal: its
 only failures, in `C-0005`, were problems of the test bed. `cluster/faults` has more runs than
 its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`, `C-0076`), and on
-F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`) and F-0014 (`C-0098`), with the scenario
-`cib-faults`.
+F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`, `C-0164`) and F-0014 (`C-0098`), with the
+scenario `cib-faults`, and on F-0010 with `cib-partitions` (`C-0163`).
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`, `C-0077`) and F-0005
 (`C-0077`), and `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails
@@ -1944,15 +1974,15 @@ and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C
 `cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
 on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
 `cluster/cib-version-overflow` on F-0011 (`C-0145`), `cluster/controld-finalize-vote` on F-0019
-(`C-0157`), and `cluster/controld-sync-timeout` and `cluster/controld-sync-timeout-alone` on F-0020
-(`C-0158`, `C-0159`). Among the test
+(`C-0157`, `C-0160`), and `cluster/controld-sync-timeout` and `cluster/controld-sync-timeout-alone` on
+F-0020 (`C-0158`, `C-0159`, `C-0161`, `C-0162`). Among the test
 bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
 failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
 (`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`,
-`C-0140`, for
-`crash-reboot` also `C-0008`, for `partition` `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
-and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074`, `C-0080`, `C-0158` and `C-0159`, and for
-`daemon-crash` `C-0063`, `C-0069` and `C-0157`) failed on a finding.
+`C-0140`, `C-0164`, for
+`crash-reboot` also `C-0008`, for `partition` `C-0163`, `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
+and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074`, `C-0080`, `C-0158`, `C-0159` and
+`C-0161` to `C-0163`, and for `daemon-crash` `C-0063`, `C-0069`, `C-0157`, `C-0160` and `C-0163`) failed on a finding.
 
 ## What is not covered
 

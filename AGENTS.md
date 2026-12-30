@@ -81,7 +81,7 @@ difftest/           the differential-test driver (Python): request generators pe
 explore/            explorations (Python): run.py runs `pcmk-model explore` on a model (the
                     explorer is PcmkVerif/Model/Explore.lean) and records the campaign, and
                     corpus/ holds counterexamples that were errors of the model
-trace/corpus/       traces rejected through errors of the model (trace validation:
+trace/corpus/       traces rejected through errors of the model or a reducer (trace validation:
                     testbed/validate.py)
 trace/mutants/      errors that testbed/mutate.py puts into a model, one at a time, to see whether
                     trace validation notices them; a change of the model at such a place updates

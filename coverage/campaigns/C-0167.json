@@ -1,0 +1,207 @@
+{
+  "id": "C-0167",
+  "date": "2026-12-30",
+  "kind": "trace",
+  "area": "controld",
+  "targets": [
+    "controld/trace-cib-faults"
+  ],
+  "commit": "660584d9a84047187600ac1a361825be2e3065d3",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "scenario": "cib-faults",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay",
+      "hang",
+      "partition"
+    ],
+    "workload": [
+      "attrd-delete",
+      "attrd-update",
+      "attrd-update-other",
+      "ban",
+      "crm-attribute-reboot",
+      "standby"
+    ],
+    "runs": 10,
+    "seeds": [
+      5945,
+      5946,
+      5947,
+      5948,
+      5949,
+      5950,
+      5951,
+      5952,
+      5953,
+      5954
+    ],
+    "testbed_commits": [
+      "660584d9a84047187600ac1a361825be2e3065d3"
+    ],
+    "max_configs": 2000000
+  },
+  "result": {
+    "events": 1266328,
+    "observations": 35024,
+    "accepted": 10,
+    "rejected": 0,
+    "transitions": {
+      "boot": {
+        "runs": 10,
+        "steps": 61
+      },
+      "change": {
+        "runs": 0,
+        "steps": 0
+      },
+      "crash": {
+        "runs": 10,
+        "steps": 31
+      },
+      "deliver": {
+        "runs": 10,
+        "steps": 1558
+      },
+      "edited": {
+        "runs": 0,
+        "steps": 0
+      },
+      "given": {
+        "runs": 10,
+        "steps": 302
+      },
+      "graphEnds": {
+        "runs": 10,
+        "steps": 4535
+      },
+      "graphStarts": {
+        "runs": 10,
+        "steps": 4535
+      },
+      "join": {
+        "runs": 10,
+        "steps": 60
+      },
+      "kill": {
+        "runs": 0,
+        "steps": 0
+      },
+      "leave": {
+        "runs": 0,
+        "steps": 0
+      },
+      "merge": {
+        "runs": 10,
+        "steps": 11
+      },
+      "order": {
+        "runs": 10,
+        "steps": 913
+      },
+      "partition": {
+        "runs": 10,
+        "steps": 19
+      },
+      "query": {
+        "runs": 10,
+        "steps": 144
+      },
+      "recalculate": {
+        "runs": 10,
+        "steps": 4225
+      },
+      "record": {
+        "runs": 10,
+        "steps": 115
+      },
+      "reform": {
+        "runs": 1,
+        "steps": 1
+      },
+      "resume": {
+        "runs": 10,
+        "steps": 1850
+      },
+      "skipView": {
+        "runs": 10,
+        "steps": 27
+      },
+      "spawn": {
+        "runs": 10,
+        "steps": 60
+      },
+      "start": {
+        "runs": 10,
+        "steps": 60
+      },
+      "sync": {
+        "runs": 10,
+        "steps": 68
+      },
+      "tick": {
+        "runs": 0,
+        "steps": 0
+      },
+      "timer": {
+        "runs": 10,
+        "steps": 10
+      },
+      "view": {
+        "runs": 10,
+        "steps": 202
+      },
+      "wake": {
+        "runs": 0,
+        "steps": 0
+      }
+    },
+    "properties": {
+      "all-counted": {
+        "runs": 10,
+        "checked": 53,
+        "violated": []
+      },
+      "dc-recorded": {
+        "runs": 10,
+        "checked": 53,
+        "violated": []
+      },
+      "expect-one-dc": {
+        "runs": 10,
+        "checked": 53,
+        "violated": []
+      },
+      "graph-present": {
+        "runs": 10,
+        "checked": 18787,
+        "violated": []
+      },
+      "in-fuel": {
+        "runs": 10,
+        "checked": 18787,
+        "violated": []
+      },
+      "longest-running": {
+        "runs": 10,
+        "checked": 53,
+        "violated": [
+          5945,
+          5946,
+          5952,
+          5953,
+          5954
+        ]
+      },
+      "one-dc": {
+        "runs": 10,
+        "checked": 53,
+        "violated": []
+      }
+    }
+  },
+  "image": "c3b9afde49ea"
+}

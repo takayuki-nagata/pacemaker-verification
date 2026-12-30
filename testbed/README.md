@@ -621,7 +621,7 @@ more, across nodes; it accepts only with a run of the model that a replay checke
 (`PcmkVerif.Proofs.Validate`). The verdict is written as `validation.json`; with
 `--campaign` the runs are recorded as a `trace` campaign (coverage/README.md), those without a
 verdict (inconclusive or unsupported) with the reason. A rejected
-run is either a finding or an error of the model (`trace/corpus/`).
+run is either a finding or an error of the model or the reducer (`trace/corpus/`).
 
 The reducers read only log calls that `logcat.py` lists. `unread.py` lists every other log
 call of the source files that hold the modeled code, with the reason why it is not read (a test
@@ -659,8 +659,8 @@ With `--model controld` the run is validated against the model of the controller
 (`PcmkVerif.Model.Controld`): `reduce_controld.py`, whose module documentation says how it reads the
 log, turns the run into what each controller logged about the election of the DC and the join, and
 the faults (`controld-trace.json`, `controld-validation.json`). It needs the controllers' trace
-messages, which runs from before the test bed asked for them lack: these are unsupported. No campaign
-was made with it yet.
+messages, which runs from before the test bed asked for them lack: these are unsupported. Nothing
+is claimed from its first campaigns yet ("The DC of a cluster" in `docs/METHODOLOGY.md`).
 
 To triage a validated run,
 `uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib|controld]` draws it as a

@@ -16,8 +16,8 @@ validating the traces of test bed runs. The copies of the CIB among the nodes (t
 managers and the controller's join) are modeled, specified, explored within small bounds,
 and tested by validating the traces of test bed runs in which no node restarts. Which
 controller is the DC once the cluster has settled is specified; the election
-and the join of the controllers are modeled, and explored within small bounds, but not compared
-with runs of Pacemaker.
+and the join of the controllers are modeled, and explored within small bounds, but
+no agreement with runs of Pacemaker is claimed yet.
 The cluster's daemons are checked in the scenarios of a multi-node test bed
 (`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 

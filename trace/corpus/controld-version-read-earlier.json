@@ -1,0 +1,11 @@
+{
+ "class": "model-bug",
+ "campaign": "C-0169",
+ "note": "The reducer was wrong, not the model. A controller asks its CIB manager for the version of the CIB when it processes an offer to join, and no log line says what it was told. The reducer gave the version that the CIB manager had logged last by the line of the answer. In the first join of this run the CIB of the DC, node2, went from 0.4.0 to 0.5.0 between its query and its answer to itself. It had read 0.4.0, and accepted itself as no better than node1 with 0.5.0. Told 0.5.0, the model had the DC take itself for the best. Fixed in b2ed2b9: the trace names every version that the CIB had between the offer and the answer, the validator takes any of them, and the lines in which the DC logs the versions of the best offers are observed.",
+ "archive": "rm93-20261230-camp.tar.gz",
+ "sha256": "e0ee1903733e4efc67dbb86d3527f707ae90ca533e4525d5d582876cb215a874",
+ "run": "controld-sync-timeout-15",
+ "seed": 15,
+ "consumed": 100,
+ "observations": 404
+}

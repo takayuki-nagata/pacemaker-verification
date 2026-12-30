@@ -250,6 +250,75 @@
           "daemon-crash": 1
         }
       }
+    },
+    {
+      "id": "controld/trace-cib-partitions",
+      "kind": "trace",
+      "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "lib/cluster/election.c", "function": "election_check"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_ack"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_offer_respond"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_finalize_respond"},
+        {"path": "daemons/controld/controld_callbacks.c", "function": "peer_update_callback"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "controld/trace-cib-faults",
+      "kind": "trace",
+      "description": "the traces of the election and the join under a partition, a hang, a crash that keeps the disk, a delay and a kill of the attribute manager, with fencing (test bed scenario cib-faults) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "lib/cluster/election.c", "function": "election_check"},
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_ack"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_offer_respond"},
+        {"path": "daemons/controld/controld_join_client.c", "function": "do_cl_join_finalize_respond"},
+        {"path": "daemons/controld/controld_callbacks.c", "function": "peer_update_callback"}
+      ],
+      "goal": {"runs": 20}
+    },
+    {
+      "id": "controld/trace-finalize-vote",
+      "kind": "trace",
+      "description": "the traces of a DC that loses an election while the end of a join waits for a transition (test bed scenario controld-finalize-vote, finding F-0019) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_fsa.c", "function": "s_crmd_fsa"}
+      ],
+      "goal": {"runs": 20}
+    },
+    {
+      "id": "controld/trace-sync-timeout",
+      "kind": "trace",
+      "description": "the traces of a DC of two nodes whose synchronization of the CIB fails once (test bed scenario controld-sync-timeout, finding F-0020) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "finalize_sync_callback"}
+      ],
+      "goal": {"runs": 20}
+    },
+    {
+      "id": "controld/trace-sync-timeout-alone",
+      "kind": "trace",
+      "description": "the traces of a DC without other nodes whose synchronization of the CIB fails once (test bed scenario controld-sync-timeout-alone, finding F-0020) are behaviours of the model of the controllers",
+      "upstream": [
+        {"path": "lib/cluster/election.c", "function": "election_count_vote"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_filter_offer"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "do_dc_join_finalize"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "finalize_sync_callback"}
+      ],
+      "goal": {"runs": 20}
     }
   ],
   "fault_model": [
@@ -257,10 +326,11 @@
     "partition",
     "hang",
     "crash-reboot",
-    "daemon-crash"
+    "daemon-crash",
+    "agent-failure"
   ],
   "out_of_scope": [
-    "the transitions: what the DC orders the nodes to do, and the results of operations",
+    "the transitions: what the DC orders the nodes to do, and the results of operations (a resource agent that fails or is late shows only in when a transition ends, and whether another follows)",
     "how a controller starts and shuts down, but for the states and inputs of the join",
     "Pacemaker Remote nodes and guest nodes",
     "controllers of different versions, but for the feature sets in a vote and in a request to join",
