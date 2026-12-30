@@ -96,7 +96,8 @@ skip_empty = true
 [tool.mutmut]
 source_paths = ["difftest/cib.py", "difftest/driver.py", "difftest/scores.py", "scripts/inventory/", "testbed/checks.py",
                 "testbed/logcat.py", "testbed/reduce_attrd.py", "testbed/reduce_cib.py",
-                "testbed/reduce_common.py", "testbed/reduce_group.py", "testbed/validate.py"]
+                "testbed/reduce_common.py", "testbed/reduce_controld.py", "testbed/reduce_group.py",
+                "testbed/validate.py"]
 do_not_mutate = ["scripts/inventory/__main__.py"]
 # what the tests import or read besides the mutated files (copying a directory that holds
 # mutated files is harmless: mutmut regenerates them)
@@ -106,7 +107,8 @@ pytest_add_cli_args_test_selection = [
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
     "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py",
     "tests/scripts/test_reduce_attrd.py", "tests/scripts/test_reduce_cib.py",
-    "tests/scripts/test_reduce_common.py", "tests/scripts/test_testbed_validate.py", "tests/properties/",
+    "tests/scripts/test_reduce_common.py", "tests/scripts/test_reduce_controld.py",
+    "tests/scripts/test_testbed_validate.py", "tests/properties/",
 ]
 pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",

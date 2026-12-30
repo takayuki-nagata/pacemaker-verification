@@ -316,7 +316,7 @@ def _sites() -> list[Site]:
 
 
 def _design_sites() -> list[Site]:
-    """The calls that only testbed/design_controld.py reads."""
+    """The calls that testbed/design_controld.py and testbed/reduce_controld.py read, or one of them."""
     election = "lib/cluster/election.c"
     fsa = "daemons/controld/controld_fsa.c"
     fsa_queue = "daemons/controld/controld_messages.c"
@@ -404,9 +404,18 @@ def _design_sites() -> list[Site]:
         Site("verdict-raised", fsa_queue, "handle_request", 1150, "Raising I_JOIN_RESULT: join-%s", ("join",)),
         Site("dc-queried", "daemons/controld/controld_join_client.c", "do_cl_join_query", 57,
              "Querying for a DC"),
+        Site("announces", "daemons/controld/controld_join_client.c", "do_cl_join_announce", 85,
+             "Announcing availability"),
         # the DC records itself in the CIB as a join ends
         Site("dc-recorded", join_dc, "do_dc_join_final", 1029,
              "Ensuring DC, quorum and node attributes are up-to-date"),
+        # whether the DC's transition has an action that takes a node down: asked as the DC loses the node
+        # or sees it appear, as its status is deleted from the CIB, and for a request of an inactive node
+        # (then with the node's name in place of its ID)
+        Site("down-expected", "daemons/controld/controld_te_events.c", "match_down_event", 413,
+             "Shutdown action %d (%s) found for node %s", ("action", "key", "node")),
+        Site("down-unexpected", "daemons/controld/controld_te_events.c", "match_down_event", 417,
+             "No reason to expect node %s to be down", ("node",)),
         # a node was fenced
         Site("fenced", "daemons/controld/controld_fencing.c", "handle_fence_notification", 571,
              "Peer %s was%s terminated (%s) by %s on behalf of %s@%s: %s%s%s%s | event=%s",
@@ -561,7 +570,7 @@ def _design_sites() -> list[Site]:
 
 
 SITES = _sites() + _design_sites()
-# the kinds of lines that the reducers have to pass over: they take the time of an observation from
+# the kinds of lines that the reducer of the CIB managers has to pass over: they take the time of an observation from
 # the lines before it too, so that a trace would change with what the check of the design reads
 DESIGN_KINDS = frozenset(s.kind for s in _design_sites())
 REASONS = _reasons()

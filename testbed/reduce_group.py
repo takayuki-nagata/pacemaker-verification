@@ -153,12 +153,13 @@ def finish(observer: str, c: dict[str, Any]) -> GroupChange:
 class Faults:
     """The faults of a run for the driver's sequence, and the parts of the process group of the
     `daemons` (what the errors call them) that they leave, to tell the groups of a partition and the
-    parts a merge covers. A kill of a daemon in `killed` is not supported, nor is a
-    daemon that leaves the group while its node stays."""
+    parts a merge covers. A kill of a daemon in `killed` is not supported, nor, but with
+    `alone`, is a daemon that leaves the group while its node stays. Beside the driver's events, `driver`
+    may have `stopped`, a node on which Pacemaker ended for good: a crash until its next boot."""
 
     def __init__(self, nodes: list[str], driver: list[dict[str, Any]], changes: list[GroupChange],
-                 daemons: str, killed: Collection[str]) -> None:
-        self.daemons, self.killed = daemons, killed
+                 daemons: str, killed: Collection[str], alone: bool = False) -> None:
+        self.daemons, self.killed, self.alone = daemons, killed, alone
         self.index = {n: i for i, n in enumerate(nodes)}
         self.driver, self.changes = driver, changes
         self.parts: list[set[str]] = []
@@ -186,6 +187,9 @@ class Faults:
                 if node in up:
                     up.discard(node)
                     out.append((t, "crash", node))
+            elif typ == "stopped" and node in up:  # not the driver's: Pacemaker ended there for good
+                up.discard(node)
+                out.append((t, "crash", node))
             elif typ in ("fault", "heal") and ev.get("id") == "crash-reboot":
                 if typ == "fault":
                     if ev.get("disk", "keep") != "keep":
@@ -232,7 +236,7 @@ class Faults:
             out.append((group[0].t, "merge", group))
         unexplained = [(c.observer, n, r) for c in self.changes for n, r in c.left.items()
                        if r != NODE_DOWN and not crashed(down_at, n, c.t)]
-        if unexplained:
+        if unexplained and not self.alone:
             observer, n, r = unexplained[0]
             raise UnsupportedError(f"{n} left the {self.daemons}' group{r} on {observer}")
         cut_ms = None if cut is None else cut // 1_000_000

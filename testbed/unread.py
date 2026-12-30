@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The log calls of Pacemaker 2.1.11 that the reducers do not read, with the reason.
 
-testbed/reduce_attrd.py and testbed/reduce_cib.py skip every line of a call that
-testbed/logcat.py does not list, so a line they should have read would go unnoticed. This
-module accounts for the rest: UNREAD lists, for the files that hold the modeled code (each .c
-file that a docstring of the models names, and those next to them), every call of a logging
-macro that is not in logcat.SITES, and tests/scripts/test_logcat.py checks against the pinned
-upstream source that the two together are exactly the calls of those files. A call added
+The reducers (testbed/reduce_*.py) skip every line of a call that testbed/logcat.py does not
+list, so a line they should have read would go unnoticed. This module accounts for the rest:
+UNREAD lists, for the files that hold the modeled code (each .c file that a docstring of the
+models of the attribute manager and the CIB names, and those next to them), every call of a
+logging macro that is not in logcat.SITES, and tests/scripts/test_logcat.py checks against the
+pinned upstream source that the two together are exactly the calls of those files. A call added
 upstream, or one forgotten here, fails the test. OTHER_FILES names the further files whose
-lines the daemons logged in recorded runs, which no reducer reads, again with a reason, and
-CATALOG_ONLY the kinds of the catalog's lines that no reducer reads, only other checks.
-`unlisted` counts the lines of a run that neither accounts for; testbed/validate.py reports
-them.
+lines the daemons logged in recorded runs, with a reason why no reducer reads them but those that
+the catalog lists; for the model of the controllers, some of these files hold modeled code, whose
+other calls nothing accounts for one by one. CATALOG_ONLY names the kinds of the catalog's lines
+that no reducer reads, only other checks. `unlisted` counts the lines of a run that neither
+accounts for; testbed/validate.py reports them.
 
 The reasons are our reading of each call, by its function, its level and its text; no check
 shows that a reason is right. GAP is the one that matters: the model has what the line tells,
@@ -382,14 +383,14 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "reap_crm_member": {PLUMBING: (1540, 1549, 1556)},
     },
     "daemons/controld/controld_join_client.c": {
-        "do_cl_join_announce": {OUTSIDE: (75, 85, 92)},
+        "do_cl_join_announce": {GAP: (75, 92)},
         "do_cl_join_offer_respond": {REPEATS: (117,), OUTSIDE: (122, 139)},
         "join_query_callback": {OUTSIDE: (154,), FAILURE: (160,)},
         "set_join_state": {OUTSIDE: (196, 206, 216, 219)},
         "do_cl_join_finalize_respond": {OUTSIDE: (268, 364)},
     },
     "daemons/controld/controld_join_dc.c": {
-        "crm_update_peer_join": {OUTSIDE: (133, 140, 146)},
+        "crm_update_peer_join": {GAP: (133, 140, 146)},
         "join_make_offer": {REPEATS: (228,)},
         "do_dc_join_offer_all": {OUTSIDE: (278,)},
         "do_dc_join_offer_one": {FAILURE: (317,)},
@@ -444,7 +445,7 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
     },
 }
 
-# files that no reducer reads (the catalog may have some of their lines), by reason: those of
+# files of which no reducer reads a line that the catalog does not list, by reason: those of
 # Pacemaker, by path, and those of libqb, by name
 OTHER_FILES: dict[str, tuple[str, ...]] = {
     PLUMBING: (
@@ -474,29 +475,12 @@ LIBQB = ("ipc_setup.c", "ipc_shm.c", "ipcc.c", "ipcs.c", "ringbuffer.c", "ringbu
 # the kinds of lines of the catalog that no reducer reads (testbed/design_cib.py,
 # testbed/design_controld.py or testbed/checks.py may), by reason
 CATALOG_ONLY: dict[str, tuple[str, ...]] = {
-    # why and when a DC leaves a state, what a controller learns of its peers and of another DC,
-    # a client's change that has the DC call for an election, and how many clients wait
-    GAP: ("fsa-transition", "other-dc", "controller-peer", "dc-died", "dc-left", "cib-edited",
-          "waitlist-size"),
-    # which DC a node knows, the queue and the timers of a controller, and what an election compares
-    # and the join as the DC and as the other nodes see it, with the transition that it waits for
-    OUTSIDE: ("fenced", "offer-inactive", "offer-known", "offer-made", "offers-appeared", "request-ignored",
-              "request-rejected", "request-inactive", "check-membership", "check-no-cib", "check-welcomed",
-              "check-integrated", "check-finalized", "join-phase", "some-silent", "count-unconfirmed",
-              "count-more", "count-membership", "count-fewer", "finalize-unanswered", "finalize-delayed",
-              "sync-no-dc", "sync-late", "sync-notifies", "verdict-sent", "confirm-ignored", "confirm-early",
-              "confirm-other-round", "confirm-taken", "confirm-recorded", "offer-discarded",
-              "offer-forgotten", "verdict-rejects", "verdict-own", "verdict-discarded", "verdict-confirmed",
-              "membership-changed", "quorum-changed", "quorum-written", "te-inactive", "te-active",
-              "te-cancels", "te-runs", "te-complete",
-              "dc-unset", "dc-conflict", "dc-queried", "dc-recorded", "offer-raised", "verdict-raised",
-              "not-voting", "not-electing", "fsa-stall", "fsa-exit", "fsa-reset", "timer-started", "timer-runs",
-              "timer-popped", "timer-phases", "controller-started", "recovers", "vote-damped",
-              "cpu-more", "cpu-less"),
-    REPEATS: ("offer-membership", "offers-all", "offers-one", "accepted-count", "check-over",
-              "check-complete", "all-answered", "count-all", "finalize-nobody", "node-state",
-              "controller-node", "cib-changed", "cib-lost", "fsa-input", "dc-takeover", "dc-release",
-              "dc-released", "vote-won", "cpu-read"),
+    # how many clients wait; and of a controller, when its state machine stops with actions left, when
+    # its timers start, how many nodes are in which phase then, and the quorum that a node sees that is not the DC
+    GAP: ("waitlist-size", "fsa-stall", "fsa-reset", "timer-started", "timer-runs", "timer-phases",
+          "quorum-changed"),
+    OUTSIDE: ("fsa-exit",),
+    REPEATS: ("offer-raised", "verdict-raised", "node-state", "cib-changed", "cib-lost"),
 }
 # pragma: no mutate end
 
