@@ -227,14 +227,45 @@ def lost (is : List Item) (p : Phase) : Bool :=
   | .join _ | .resume _ | .wake _ | .edited _ | .given .. | .reform _ | .skipView _ => false
   | _ => true
 
-/-! ## The search and the command line -/
+/-! ## What the environment gives, and a synchronization that fails -/
 
--- The guide names every kind of event that the monitor allows (`Proofs.Controld.guide_complete`), and
--- the kinds of events are those of the model.
-#guard [tr, faulty [.kill 0], voteAgain 2000000 9000000].all fun t =>
-  match search (validator t) t.start.1 t.start.2 100000 with
-  | .accepted w _ => ((validator t).guideGapsAlong 1 0 t.start.1 t.start.2 w).isEmpty
-  | _ => false
+/-- A script that goes on after `script`, without the end of a transition, until the state satisfies `p`. -/
+def untilState (script : List Item) (p : Cluster → Bool) : Option (List Item) :=
+  let rec go (s : Cluster) (done : List Item) : Nat → Option (List Item)
+    | 0 => none
+    | fuel + 1 => if p s then some done.reverse else (left s false).bind fun k =>
+        (gen s k).head?.bind fun (_, t) => go t (.one k :: done) fuel
+  ((play (initialDown 2) script 2000).bind fun (_, s) => go s [] 300).map (script ++ ·)
+
+-- The order in which node 0 goes through the nodes shows in its offers.
+def tabled : Trace := traceOf ([.one (.boot 0 []), .one (.given 0 (.table [1, 0])), .rest,
+  .one (.boot 1 [0]), .rest, .one (.edited 0), .rest])
+#guard (lines tabled 0 "offer-made").getLast? == some [.num ((lines tabled 0 "join-round").length), .num 0]
+#guard result tabled == "accepted"
+#guard result (withArgs tabled 0 "table" fun _ => [.nodes [0, 1]]) == "rejected"
+
+/-- The DC starts an election, and so a join, once more. -/
+def elected : List Item := start ++ [.one (.edited 0)]
+
+/-- Node 1 leaves while the DC waits for its confirmation, after the DC was given `g`, and `h` as the
+group has changed. -/
+def leaves (g h : List Given) : Option Trace :=
+  (untilState elected fun s => (s.member 0).ctl.state = .finalizeJoin &&
+    (s.member 0).ctl.phase 1 == .finalized).map fun is =>
+      traceOf (is ++ g.map (.one ∘ .given 0) ++ [.one (.crash 1), .one (.deliver 0)] ++
+        h.map (.one ∘ .given 0) ++ [.rest])
+def leavesOk (g h : List Given) (f : Trace → Trace) (want : String) : Bool :=
+  (leaves g h).any fun t => result t == "accepted" && result (f t) == want
+-- A node that the transition is to take down keeps its phase as it leaves, any other loses it.
+#guard leavesOk [.downs [1]] [] (withArgs · 0 "downs" fun _ => [.nodes []]) "rejected"
+#guard leavesOk [.downs [1]] [] (withArgs · 0 "downs" fun _ => [.nodes [0]]) "rejected"
+#guard leavesOk [.downs []] [] (withArgs · 0 "downs" fun _ => [.nodes [1]]) "rejected"
+-- The news of a fencing takes the phase of the node that it names: that of the DC itself, if the trace
+-- says so, which then does not take its own confirmation.
+#guard leavesOk [.downs [1]] [.fenced 1] (withArgs · 0 "fenced" fun _ => [.num 0]) "rejected"
+-- (That the news of the fencing is missing is not noticed here: the change of the membership that
+-- follows takes the phase in any case.)
+#guard leavesOk [.downs [1]] [.fenced 1] (without · 0 "fenced") "accepted"
 
 /-- A script that goes on after `script` until a kind of event can happen that logs something, which it
 takes, and then the rest. No transition ends before that. -/
@@ -247,6 +278,28 @@ def upTo (script : List Item) (p : Kind → Bool) : Option (List Item) :=
       | none => (left s false).bind fun k =>
           (gen s k).head?.bind fun (_, t) => go t (.one k :: done) fuel
   ((play (initialDown 2) script 2000).bind fun (_, s) => (go s [] 300)).map (script ++ ·)
+
+/-- The synchronization that the DC asked its own node for ends otherwise than well. -/
+def syncEnds (e : SyncEnd) : Option Trace := (upTo elected (· == .sync 0 0 (some e))).map traceOf
+/-- With another end of the synchronization in the trace. -/
+def syncSays (w : String) (t : Trace) : Trace := withArgs t 0 "sync-failed" fun as => as.dropLast ++ [.word w]
+#guard [SyncEnd.old, .failed].all fun e => (syncEnds e).any fun t =>
+  (lines t 0 "sync-failed").length == 1 && result t == "accepted"
+-- After a failure, not after a copy that was too old, the DC rejects the node in the next join.
+#guard (syncEnds .failed).any fun t => !(lines t 0 "request-rejected").isEmpty
+#guard (syncEnds .failed).any fun t => result (syncSays "old" t) == "rejected"
+#guard (syncEnds .old).any fun t => result (syncSays "failed" t) == "rejected"
+#guard (syncEnds .old).any fun t => result (without t 0 "sync-failed") == "rejected"
+
+/-! ## The search and the command line -/
+
+-- The guide names every kind of event that the monitor allows (`Proofs.Controld.guide_complete`), and
+-- the kinds of events are those of the model.
+#guard [tr, faulty [.kill 0], voteAgain 2000000 9000000].all fun t =>
+  match search (validator t) t.start.1 t.start.2 100000 with
+  | .accepted w _ => ((validator t).guideGapsAlong 1 0 t.start.1 t.start.2 w).isEmpty
+  | _ => false
+
 /-- The DC has the scheduler run again; and node 1 joins again while the transition runs, so that the
 state machine of the DC stops and waits for something to wake it. -/
 def again : List Item := start ++ [.one (.recalculate 0)]

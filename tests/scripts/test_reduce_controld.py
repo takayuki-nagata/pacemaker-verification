@@ -348,6 +348,13 @@ class Given(unittest.TestCase):
         ev.log("node1", line.format("other", ""), 42)
         self.assertEqual(obs(ev, 0), [("start",), ("fenced", 1)])
 
+    def test_fenced_before_it_was_seen(self) -> None:
+        """The controller then logs the node as lost, outside of a change of the membership."""
+        ev = two().log("node1", "Peer node2 was terminated (reboot) by node1 on behalf of x@node1: OK | event=1", 40)
+        ev.log("node1", "Cluster node node2 is now lost (was in unknown state)", 40)
+        with self.assertRaisesRegex(UnsupportedError, "node2 was fenced before node1 ever saw it"):
+            reduce(ev.events)
+
 
 class FaultsTest(unittest.TestCase):
     def driver(self, ev: Events) -> list[tuple[Any, ...]]:

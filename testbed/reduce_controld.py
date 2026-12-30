@@ -45,9 +45,10 @@ run unsupported. Beside them:
 A controller that pacemakerd kills, as it does not answer after a pause, has no `kill`: the trace has
 its next `start` without a cause.
 
-A run whose controllers did not log their messages (at trace level, testbed/lab.py) is not supported.
-A node that shuts down in order is not covered; the test bed's scenarios have none before the end of
-the activity, which ends the trace (`activity_end`).
+A run whose controllers did not log their messages (at trace level, testbed/lab.py) is not supported,
+nor is one in which a node was fenced that a controller never saw. A node that shuts down in order is
+not covered; the test bed's scenarios have none before the end of the activity, which ends the trace
+(`activity_end`).
 
     python3 -I testbed/reduce_controld.py RUN_DIR
 
@@ -86,6 +87,9 @@ TIMERS = {"Election Trigger": "dc", "Integration Timer": "integration",
 WORDS = {"in": "inactive", "": "active", "Acknowledg": "ack", "Nack": "nack"}
 # why a controller does no more with a vote than to log it
 VOTES = {"Recorded": "counted", "Peer is not part of our cluster": "outside"}
+# what a controller says of the state of a node that it has not seen. Only the news of its fencing makes
+# such a node lost (crmd_peer_down), which is a step that the model does not have.
+UNSEEN = "in unknown state"
 OLDER = "Update was older than existing configuration"
 
 # The lines that become an observation, with their fields: `n` a number, `i` a node, `o` a node by its
@@ -291,7 +295,6 @@ class Node:
                     self.downs = downs
                     self.before(ev, "downs", sorted(downs))
         elif kind == "fenced":
-            self.changing = False  # it may log a node as lost too, outside of a membership
             if not f["not"] and f["target"] in self.index:
                 self.add(ev, kind, self.node(f["target"]))
         elif kind in ("cpu-more", "cpu-less"):
@@ -313,6 +316,8 @@ class Node:
             self.add(ev, kind, int(f["join"]), self.node(f.get("node", self.me)))
         elif kind == "controller-node" and f["type"] == "Remote":
             return
+        elif kind == "controller-node" and f["state"] == "lost" and f["was"] == UNSEEN:
+            raise UnsupportedError(f"{self.me}: {f['node']} was fenced before {self.me} ever saw it")
         else:
             if kind == "join-answered":
                 if self.cib is None:
