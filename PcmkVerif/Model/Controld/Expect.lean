@@ -29,9 +29,10 @@ up a result), and before the documentation was searched for them. They were put 
 rest had been read. The cases that the docstrings and the fields leave out were named then, each
 because nothing goes wrong in it, the cluster cannot know better, or something else answers for it
 (fencing, the administrator, the configuration): among them clones and live migration, nodes that were
-parted, a resource that somebody starts by hand, and a check that is repeated without a new result.
-What the documentation supports of the five is not recorded yet. No model has transitions with contents
-yet, so nothing decides them.
+parted, a resource that somebody starts by hand, and a check that is repeated without a new result. The
+documentation was searched for them last: each docstring says what the documentation supports, and what
+is definite enough is in four statements of `PcmkVerif.Spec.Controld`. No model has transitions with
+contents yet, so nothing decides them.
 
 The properties are the definitions with the prefix `expect`.
 -/
@@ -224,6 +225,8 @@ Example: a node that gets an order to start a database, joins a new DC before it
 the order satisfies it; if it starts the database after all, it violates it. A node that joins the same
 DC twice in one term, and carries out what that ordered in between, satisfies it.
 
+We found nothing in the documentation on what becomes of an order when the DC changes.
+
 upstream: none (an expectation of ours) -/
 def expectOrdersCurrent {Term : Type} (b : Begun Term) : Prop :=
   ∀ t earlier, b.joined = t :: earlier → b.orderedIn ∈ earlier → b.orderedIn = t
@@ -257,6 +260,15 @@ Example: a database whose start is still going on on node 1 as the DC fails, and
 starts on node 2 meanwhile, violates it; so does one that is started on node 2 before its stop on
 node 1 is over.
 
+The documentation presupposes it, and does not say when it holds: `multiple-active` is "What should the
+cluster do if it ever finds the resource active on more than one node?" (*Pacemaker Explained*). What
+it says of a stop that failed is stated in `PcmkVerif.Spec.Controld.FailedStopHolds`, and that a
+resource is probed first on a node that starts in `ProbedFirst` there. This adds every other way to run
+a resource twice, and that it matters at every moment. Where fencing is disabled, the documentation
+lets a resource be started elsewhere as soon as its node does not respond (`stonith-enabled`). If the
+two nodes can still communicate, as when only the controller of one failed, that violates this property
+though it is documented.
+
 upstream: none (an expectation of ours) -/
 def expectNotActiveTwice {Node Resource : Type} (p : Placement Node Resource) : Prop :=
   ∀ r n m, p.single r → p.connected r n m → p.active r n → p.active r m → n = m
@@ -288,6 +300,12 @@ run is put off for long.
 Example: a DC that orders a stop, gets the late result of a stop that was ordered before, and still
 waits satisfies it; one that then orders the start elsewhere violates it, and so does one that orders
 it since no answer to the stop came in time, while that still runs.
+
+The documentation says only when the DC considers an action failed for want of an answer
+(`PcmkVerif.Spec.Controld.SilenceFails`), and that an entry of the history has a `transition-key` of,
+among others, the numbers of the action and the transition and the UUID of the controller that
+scheduled it (*Pacemaker Explained*, "Node History"), but not what the DC does with a result that comes
+later or belongs to another operation.
 
 upstream: none (an expectation of ours) -/
 def expectResultOwn {Result : Type} (a : Awaited Result) : Prop :=
@@ -334,6 +352,12 @@ operation did end, or a later one, its result has to replace that failure.
 Example: a node that stops a resource and starts it again, whose record ends with the start, satisfies
 it; if the result of the stop is written after that of the start, and stays, it is violated.
 
+The documentation says that the record is "just enough to determine the resource's state" and is
+ordered by `call-id` (*Pacemaker Explained*, "Node History"): see
+`PcmkVerif.Spec.Controld.HistoryTellsLast`. This adds the result of the operation, also a new one of a
+repeated check, and that no late result of an operation from before the history was cleared is taken
+for the last once another operation has ended there since.
+
 upstream: none (an expectation of ours) -/
 def expectRecordCurrent {Node Resource Result : Type} (s : Records Node Resource Result) : Prop :=
   s.settled → ∀ n ∈ s.members, ∀ r, ¬ s.erased n r → ¬ s.givenUp n r →
@@ -360,6 +384,9 @@ It does not say how soon.
 
 Example: a transition whose DC waits for the result of a start on a node that has crashed, and gives
 up on it, satisfies it; one whose DC waits for that result for ever violates it.
+
+The documentation supports it for an operation without an answer, which the DC considers failed after
+some time (`PcmkVerif.Spec.Controld.SilenceFails`). It does not say that the transition then ends.
 
 upstream: none (an expectation of ours) -/
 def expectTransitionEnds (t : Remaining) : Prop :=

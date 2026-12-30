@@ -769,18 +769,18 @@ changing. The other findings about the CIB (F-0011, F-0015 and F-0016: an overfl
 use after free) violate no statement here.
 
 The first three of the expected properties of the controllers (in the table below) are decided on the
-states of the model of a cluster of them (`PcmkVerif.Model.Controld.Properties`) and explored: see
-"The DC of a cluster" below for the results. No check of the logs looks for them. (The check
-`single-dc` of the test bed comes near `expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems
-show that what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for
-`expectSettles` only that there is a run of the model that settles, as two fair runs are followed from
-a state and not all of them. `expectRecordMatches` is left out, like the records it is about. The
-documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the
-others it says less than they do, as their docstrings record. The five on the transitions, the last in
-the table, are statements only: no model has the operations on resources that they are about, and
-nothing is claimed of them. Their docstrings do not say yet what the documentation supports. (The
-check `exclusive` of the test bed comes near `expectNotActiveTwice`, but also counts nodes that were
-parted.)
+states of the model of a cluster of them (`PcmkVerif.Model.Controld.Properties`) and explored: see "The
+DC of a cluster" below for the results. No check of the logs looks for them. (The check `single-dc` of
+the test bed comes near `expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems show that
+what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for `expectSettles` only
+that there is a run of the model that settles, as two fair runs are followed from a state and not all
+of them. `expectRecordMatches` is left out, like the records it is about. The documentation supports
+part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the others it says less than
+they do, as their docstrings record. The five on the transitions, the last in the table, are statements
+only: no model has the operations on resources that they are about, and nothing is claimed of them.
+Their docstrings say what the documentation supports, and four statements of `PcmkVerif.Spec.Controld`
+give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
+bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
 | Property | Statement, in short |
 |---|---|
@@ -1339,6 +1339,25 @@ checks what"):
   "Node ID of the cluster's current designated controller (DC)");
 - `LongestRunning`: none of its controllers has been running longer than the DC's (*Pacemaker
   Administration*: "Pacemaker ensures that the longest-running node is the cluster's DC").
+
+And of what the DC orders and what is recorded of it, approved in the same way; all four quote *Pacemaker
+Explained*, and their docstrings say what they read into it:
+
+- `SilenceFails`: the DC considers an action failed for which it got no response within the action's
+  timeout and `cluster-delay` together;
+- `ProbedFirst`: on a node that first starts, a resource is probed before anything else is done with it
+  there, unless probes are turned off (guest nodes are meant too, though it can happen that the cluster
+  starts a resource without a probe on a guest that it has just started);
+- `HistoryTellsLast`: when nothing is under way, the entry with the highest `call-id` in the history of
+  a resource is the action that was executed last since the history was cleared, where a repeated check
+  counts from its first run and cancelled ones, and those whose failure was cleared, are left out;
+- `FailedStopHolds`: with the default `on-fail` and `requires`, a resource that is meant to run on one
+  node at a time, other than a fence device, and failed to stop on a node is not started elsewhere
+  before the node is fenced or the resource is known to be stopped there; with fencing disabled, also
+  once the node has left the cluster or does not respond.
+
+Nothing is proved, explored or tested of these four: no model has transitions with contents yet. They
+were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
 though that the election compares processor time was known from the attribute manager, which uses
