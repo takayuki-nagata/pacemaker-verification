@@ -39,7 +39,10 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # there change the text of a help or an error, the encoding or layout of a file, a default for a
 # field that every event has, or a first value that is replaced before it is read, or give the
 # same result (`strict=` of lists of one length, another number for "never"); a few differ only
-# for two events in the same millisecond or nanosecond
+# for two events in the same millisecond or nanosecond. The reducers were measured again on
+# 2026-12-30, when testbed/reduce_group.py (817 of 877) was taken out of testbed/reduce_attrd.py
+# and testbed/reduce_cib.py, and testbed/reduce_controld.py (1,063 of 1,147) was added; of those
+# left there, many change what a field holds before the start of the process sets it
 FLOORS: dict[str, int] = {
     "difftest/cib.py": 100,
     "difftest/driver.py": 95,
@@ -53,9 +56,11 @@ FLOORS: dict[str, int] = {
     "scripts/inventory/schema.py": 97,
     "testbed/checks.py": 94,
     "testbed/logcat.py": 91,
-    "testbed/reduce_attrd.py": 96,
-    "testbed/reduce_cib.py": 94,
+    "testbed/reduce_attrd.py": 97,
+    "testbed/reduce_cib.py": 95,
     "testbed/reduce_common.py": 96,
+    "testbed/reduce_controld.py": 92,
+    "testbed/reduce_group.py": 93,
     "testbed/validate.py": 85,
 }
 
