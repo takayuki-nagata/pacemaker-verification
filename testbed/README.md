@@ -685,8 +685,8 @@ With `--model controld` the run is validated against the model of the controller
 (`PcmkVerif.Model.Controld`): `reduce_controld.py`, whose module documentation says how it reads the
 log, turns the run into what each controller logged about the election of the DC and the join, and
 the faults (`controld-trace.json`, `controld-validation.json`). It needs the controllers' trace
-messages, which runs from before the test bed asked for them lack: these are unsupported. Nothing
-is claimed from its first campaigns yet ("The DC of a cluster" in `docs/METHODOLOGY.md`).
+messages, which runs from before the test bed asked for them lack: these are unsupported. What its
+campaigns show is in "The DC of a cluster" in `docs/METHODOLOGY.md`.
 
 To triage a validated run,
 `uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib|controld]` draws it as a

@@ -10,9 +10,9 @@ The project specifies parts of [Pacemaker](https://github.com/ClusterLabs/pacema
 2.1.11 in Lean 4, builds an executable model of them, proves properties of the model, and
 checks the model against the real implementation with differential tests. For the daemons,
 a multi-node test bed (`testbed/`) runs Pacemaker under injected faults and concurrent
-client commands and checks what is visible from outside, and the model of the attribute
-manager is explored exhaustively within bounds and has to account for the traces of the
-test bed's runs (trace validation).
+client commands and checks what is visible from outside, and the models of the attribute
+manager, of the copies of the CIB and of the controllers are explored exhaustively within
+bounds and have to account for the traces of the test bed's runs (trace validation).
 
 What the project claims has four kinds, and documents must keep them apart (see "Current
 claims" in `docs/METHODOLOGY.md` for those made so far):

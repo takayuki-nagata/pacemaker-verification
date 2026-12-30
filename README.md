@@ -16,8 +16,8 @@ validating the traces of test bed runs. The copies of the CIB among the nodes (t
 managers and the controller's join) are modeled, specified, explored within small bounds,
 and tested by validating the traces of test bed runs in which no node restarts. Which
 controller is the DC once the cluster has settled is specified; the election
-and the join of the controllers are modeled, and explored within small bounds, but
-no agreement with runs of Pacemaker is claimed yet.
+and the join of the controllers are modeled, explored within small bounds, and tested by
+validating the traces of test bed runs.
 The cluster's daemons are checked in the scenarios of a multi-node test bed
 (`testbed/README.md`). See "Current claims" in `docs/METHODOLOGY.md`.
 
@@ -27,9 +27,9 @@ What the project claims:
 - **explored** (exhaustive enumeration, so far for the attribute manager, the copies of
   the CIB, and the election of the DC with the join): the model
   satisfies a property in every state reachable within stated bounds;
-- **tested** (differential tests, and trace validation for the attribute manager and the copies
-  of the CIB): the model agrees with Pacemaker 2.1.11 on the inputs and the test bed runs that
-  were made;
+- **tested** (differential tests, and trace validation for the attribute manager, the copies
+  of the CIB, and the election of the DC with the join): the model agrees with Pacemaker
+  2.1.11 on the inputs and the test bed runs that were made;
 - **checked** (the multi-node test bed, `testbed/`): Pacemaker 2.1.11 passed external
   checks, such as no sanitizer report and no resource active on two nodes, in the runs
   that were made; no model is involved.

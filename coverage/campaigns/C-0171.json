@@ -1,0 +1,41 @@
+{
+  "id": "C-0171",
+  "date": "2026-12-30",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-integration-timeout"
+  ],
+  "commit": "448bf96327de281d0f1364fff0078a5b3f4e96ba",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-integration-timeout",
+    "faults": [
+      "delay"
+    ],
+    "workload": [
+      "cibadmin",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 122942,
+    "passed": 10,
+    "failed": 0
+  },
+  "image": "c3b9afde49ea"
+}

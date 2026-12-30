@@ -120,8 +120,8 @@ not a proof. Each disagreement is kept as a regression input and classified as a
 model, a bug of Pacemaker, or an intended difference.
 
 Distributed behaviour is tested by trace validation, for the attribute manager and, further
-below, for the CIB managers. (There is a validator for the controllers too, but nothing is claimed
-from its first campaigns, which showed an error of its reducer: see "The DC of a cluster".) The test bed (below) records the daemons' logs and the faults it injects.
+below, for the CIB managers and the controllers. The test bed (below) records the daemons' logs and
+the faults it injects.
 `testbed/reduce_attrd.py` turns a run into the observations the model can make (what each
 node logged, in its order, with times, and the faults), and `pcmk-model validate` searches
 for a run of the model with those observations. A trace is **accepted** when there is one.
@@ -368,8 +368,8 @@ was missing, does not show which element, so the model accepts the trace also wh
 should not have failed.
 
 The controllers have a validator as well (`PcmkVerif.Model.Controld.Trace`, `pcmk-model validate
---model controld`), fed by `testbed/reduce_controld.py`. Its first campaigns, on runs that it had not
-seen, showed an error of the reducer (see "The DC of a cluster"). Its
+--model controld`), fed by `testbed/reduce_controld.py`. Its first campaigns showed an error of the
+reducer; what is claimed rests on later ones (see "The DC of a cluster"). Its
 observations are what each controller logs as it counts votes, changes its state and takes part in a
 join, on either side, with the messages that it sends and gets, and the faults. The model takes the
 loose runs (`Cluster.loose`), whose steps are finer than those of the explorations, and which no
@@ -1363,19 +1363,103 @@ timer: 5,190,482 states (all), and it is violated (45 steps).
 Nothing was explored of two faults of the environment in one run, or with the membership and the
 process group apart.
 
-**Not yet tested**: the validator of the controllers' traces (`pcmk-model validate --model controld`,
-see "What is tested") was made with 60 recorded runs, all of which it accepts. Of the first 45 runs
+**Tested** by trace validation (`pcmk-model validate --model controld`, see "What is tested"): 75 runs
+of the test bed, made at commit `448bf96` (image `c3b9afde49ea`) with seeds fixed beforehand and
+validated with that commit's model, reducer and default limit, have traces that are among the behaviours
+of the model. None was rejected and none ended without a verdict. The claim is about these runs, and about
+the observations that the reducer takes from them:
+
+| Campaign | Scenario | Seeds | Accepted |
+|---|---|---|---|
+| `C-0178` | `controld-voter-leaves` | 10 to 19 | 10 of 10 |
+| `C-0179` | `controld-integration-timeout` | 10 to 19 | 10 of 10 |
+| `C-0180` | `controld-vote-damped` | 10 to 19 | 10 of 10 |
+| `C-0181` | `controld-finalize-vote` | 20 to 29 | 10 of 10 |
+| `C-0182` | `controld-sync-timeout` | 20 to 29 | 10 of 10 |
+| `C-0183` | `controld-sync-timeout-alone` | 20 to 29 | 10 of 10 |
+| `C-0184` | `cib-partitions` | 5840 to 5844 | 5 of 5 |
+| `C-0185` | `cib-faults` | 5955 to 5964 | 10 of 10 |
+
+<!-- inv {"C-0178": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0179": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0180": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0181": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+<!-- inv {"C-0182": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0183": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0184": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}, "C-0185": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}} -->
+
+- The runs are new, but the scenarios are not independent of the validator: it was made and corrected
+  with other seeds of the last five, and the first three were written to bring about situations that it
+  had not met until then. Trial runs of these three with other seeds were validated before, but nothing
+  was changed for them: the model, the reducer and the validator are those of commit `b2ed2b9`, with which
+  the trials below were made.
+- The model has the behaviour of F-0019 and F-0020 where the runs show it: the runs of the model found for
+  all of `C-0181` violate `graph-present`, and those for all of `C-0183` violate `all-counted`. For
+  `C-0182`, the other scenario of F-0020, only the accepted lines show it (the synchronization that fails
+  and what follows); no property but `longest-running` is violated there. The runs found for
+  54 of the 75 runs violate `longest-running`, which F-0021 leads one to expect; we did not read them one
+  by one. No other property was violated.
+  <!-- inv {"C-0181": {"result.properties.graph-present.violated": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]}, "C-0183": {"result.properties.all-counted.violated": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]}} -->
+- An accepted trace tells little where the validator takes values from the trace or cannot see the
+  difference; what it was shown to notice, and what not, follows the first campaigns below.
+
+The **first campaigns** are no evidence for the validator as it is now. It had been made with 60 recorded
+runs, all of which it accepts. Of the first 45 runs
 that it had not seen, made and validated at commit `660584d` (image `c3b9afde49ea`; campaigns `C-0165`
 to `C-0169`), it accepted 44 and rejected one, of `controld-sync-timeout` (seed 15). The reducer was
 wrong there, not the model or Pacemaker: it gave a later version of the CIB than the one that the DC had
 read for its own answer to an offer (`trace/corpus/controld-version-read-earlier.json`). That is
 corrected, and the corrected validator accepts all 105 runs; but it was corrected with these runs, so
-they are no evidence for it, and no claim is made from them. The goals of these targets
-(`coverage/controld.json`) are therefore set to need more runs; that the inventory's report shows faults
-as traced for the controllers says only that at least one campaign with each of them had no rejection.
+no claim is made from them. The goals of these targets (`coverage/controld.json`) were therefore set so
+that these campaigns alone do not reach them.
 <!-- inv {"C-0165": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0166": {"params.runs": 5, "result.accepted": 5, "result.rejected": 0}, "C-0167": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0168": {"params.runs": 10, "result.accepted": 10, "result.rejected": 0}, "C-0169": {"params.runs": 10, "result.accepted": 9, "result.rejected": 1}} -->
-The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names the same DC. It
-does not look at which controller acts as the DC.
+How much this validation notices was tried with `testbed/mutate.py` and `testbed/perturb.py` (described
+with the attribute manager's validation above), at the state of commit `b2ed2b9`, on eight runs of those
+with which the validator was made: the runs with seed 0 of the three scenarios `controld-finalize-vote`,
+`controld-sync-timeout` and `controld-sync-timeout-alone`, those of `cib-partitions` with seeds 5830 and
+5831, and those of `cib-faults` with seeds 5920, 5929 and 5941. This trial is no campaign.
+
+- **Errors put into the model** (`trace/mutants/controld.json`, 30, chosen before the first trial), with a
+  limit of 200,000 configurations: 20 were rejected with at least one of the eight runs, and 10 were
+  accepted with all. No search came near the limit (the longest took 25,310 configurations).
+  - The limit and the way to judge were changed after results were known. Before the first trial we had
+    asked for two thirds of the errors to be rejected and at most a quarter to end without a verdict, with
+    four times the configurations of the unchanged model, and at least 20,000, as the limit. The first trial
+    just met that (20 rejected, none at the limit, 10 accepted). After the correction of the reducer it
+    was missed: 17 were rejected, 3 reached the limit and 10 were accepted. With eight times the
+    configurations it was 20, 0 and 10. Many rejections needed nearly 20,000 configurations, so that the
+    share said more about the limit than about the validator. We dropped the criterion and give every
+    result instead.
+  - Of the 10 that were accepted, three are about situations that no saved run had. Three scenarios
+    were then written to bring these about (`controld-voter-leaves`, `controld-integration-timeout` and
+    `controld-vote-damped`; see `testbed/README.md`). One run of each (seed 2) rejects its error:
+    `voter-not-removed`, `integration-timer-reversed` and `loss-not-damped`. Since the scenarios were made
+    for these errors, that shows only that the validator can notice them.
+  - The other seven were accepted with these three runs too. For each we looked for the reason, in the 105
+    runs saved until then:
+    - `tie-to-higher-name`: no election was decided by the names, for which two controllers must have used
+      the same processor time to the microsecond.
+    - `phases-skipped`, `confirmation-of-any-round` and `confirmation-of-any-round-logged`: no controller
+      logged that it refused a change of phase, or a confirmation of another round. The model with each of
+      these errors also has the same number of states as without it, and no violation, within the bounds of
+      `C-0146`, `C-0148` and `C-0150`. So these may be cases against which the C code guards and which do
+      not come about.
+    - `start-keeps-message`: 27 runs have a controller that got an offer while it still started, but the end
+      of the start does not read the message, and no line tells whether it was kept.
+    - `split-loses-nothing`: in the runs of the model that the search found, no message was under way to a
+      node as it was parted from the sender: a model that always loses all such messages accepts the 105
+      runs with the same number of configurations.
+    - `membership-after-state-machine`: another order of the steps explains the same lines. The validator
+      cannot tell whether the model has this order right.
+- **Changed traces** (up to one place for each change and kind of observation), with four times the
+  configurations of the intact trace, and at least 20,000, as the limit: of 1,225 changes, 917 were
+  rejected, 278 reached the limit and 30 were accepted.
+  - None of the 661 altered lines was accepted (500 were rejected, 161 reached the limit).
+  - Of 494 lines left out, 11 were accepted. Nine of these are about an answer of the CIB manager
+    (`confirm-recorded`, `sync-late` and `offer-forgotten`), which the model lets be late without end; the
+    others are a `finalize-delayed` and a `te-cancels`.
+  - The other 19 accepted changes are to what the model takes from the trace (`Given`; 70 changes):
+    versions of the CIB (10), nodes fenced or to be fenced (5), processor times (3) and the order of the
+    nodes (1). Of several versions that an answer may have had, only the first is altered. So a wrong
+    value there often goes unnoticed.
+
+The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names
+the same DC. It does not look at which controller acts as the DC.
 
 Suspected bugs of Pacemaker. F-0019 and F-0020 were reproduced on the test bed, where each of their
 conditions was provoked (`C-0157` to `C-0159`, see "The cluster on the test bed"). F-0021 was seen on
@@ -1618,7 +1702,7 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145` and `C-0157` to `C-0164` in
+`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164` and `C-0170` to `C-0177` in
 `coverage/campaigns/`). No model is involved: these runs are judged only by the external
 checks, as they were at the campaigns' commits.
 
@@ -1915,7 +1999,34 @@ runs on which the validator of the controllers' traces was tried:
     F-0010 in seeds 5951 and 5953.
   - 3 failed `wait-local` (seeds 5950, 5952 and 5953; F-0004).
 
-The failures were triaged, and every failure in these forty campaigns is accounted for:
+Campaigns `C-0170` to `C-0177` (commit `448bf96`, same image) are the external checks of the 75 runs with
+which the validator of the controllers' traces was tested ("The DC of a cluster" above):
+
+- `controld-voter-leaves`, `controld-integration-timeout` and `controld-vote-damped` (seeds 10 to 19 each):
+  all 30 passed. In each the log has the line for which the scenario waits, so the situation came about.
+  <!-- inv {"C-0170": {"params.runs": 10, "result.passed": 10, "result.failed": 0}, "C-0171": {"params.runs": 10, "result.passed": 10, "result.failed": 0}, "C-0172": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
+- `controld-finalize-vote` (seeds 20 to 29): all 10 failed, each only `sanitizer` and `crash` (F-0019),
+  with the crash in `do_dc_join_finalize`.
+  <!-- inv {"C-0173": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout` (seeds 20 to 29): all 10 failed `crash`, `bad-news`, `single-dc`, `cib-agree`
+  and `quiesce` (F-0020), and 4 of them (seeds 20, 23, 28 and 29) also `exclusive`, as in `C-0158`.
+  <!-- inv {"C-0174": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-sync-timeout-alone` (seeds 20 to 29): all 10 failed, each only `quiesce` and `single-dc`
+  (F-0020).
+  <!-- inv {"C-0175": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `cib-partitions` (seeds 5840 to 5844): 4 failed.
+  <!-- inv {"C-0176": {"params.runs": 5, "result.passed": 1, "result.failed": 4}} -->
+  - 3 failed `wait-local` (seeds 5840, 5842 and 5843; F-0004).
+  - 1 failed `attrd-converge` (seed 5842; F-0003).
+  - 1 failed `exclusive` (seed 5841): during a partition node2 started `p2`, which ran on node3 in the
+    other part, as can happen without fencing.
+- `cib-faults` (seeds 5955 to 5964): 7 failed.
+  <!-- inv {"C-0177": {"params.runs": 10, "result.passed": 3, "result.failed": 7}} -->
+  - 7 failed `cib-replace-split`: by F-0012 in seeds 5956, 5958, 5959, 5962, 5963 and 5964, and by F-0010
+    in seed 5961, in a variant that the finding describes.
+  - 1 failed `wait-local` (seed 5964; F-0004).
+
+The failures were triaged, and every failure in these 48 campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -1963,9 +2074,10 @@ The failures were triaged, and every failure in these forty campaigns is account
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
 (`C-0066`: its commands include `--wait=local`). `cluster/fencing` has reached its goal: its
 only failures, in `C-0005`, were problems of the test bed. `cluster/faults` has more runs than
-its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`, `C-0076`), and on
-F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`, `C-0164`) and F-0014 (`C-0098`), with the
-scenario `cib-faults`, and on F-0010 with `cib-partitions` (`C-0163`).
+its goal of 20, but fails on F-0003 and F-0004 (also `C-0068`, `C-0075`, `C-0076`). With the scenario
+`cib-faults` it fails on F-0004, F-0010 and F-0012 (`C-0098`, `C-0099`, `C-0104`, `C-0140`, `C-0164`,
+`C-0177`), on F-0003 (the first four of these) and on F-0014 (`C-0098`), and with `cib-partitions` on
+F-0010 (`C-0163`) and on F-0003 and F-0004 (`C-0176`).
 `cluster/attrd-wait-cluster` fails on F-0002 (`C-0002`, `C-0038`, `C-0077`) and F-0005
 (`C-0077`), and `cluster/attrd-wait-local` on F-0004 (`C-0010`, `C-0036`, `C-0067`).
 `cluster/attrd-rejoin` fails on F-0003 (`C-0008`, `C-0009`). `cluster/attrd-rejoin-hang` fails
@@ -1974,15 +2086,16 @@ and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C
 `cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
 on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
 `cluster/cib-version-overflow` on F-0011 (`C-0145`), `cluster/controld-finalize-vote` on F-0019
-(`C-0157`, `C-0160`), and `cluster/controld-sync-timeout` and `cluster/controld-sync-timeout-alone` on
-F-0020 (`C-0158`, `C-0159`, `C-0161`, `C-0162`). Among the test
-bed's campaigns, the faults `hang`, `fence-failure` and `agent-failure` have a campaign without
-failures. `delay`, `partition`, `crash-reboot` and `daemon-crash` have none, because every campaign that used them
-(`C-0004`, `C-0006`, `C-0040`, `C-0068`, `C-0075`, `C-0076`, `C-0098`, `C-0099`, `C-0104`,
-`C-0140`, `C-0164`, for
-`crash-reboot` also `C-0008`, for `partition` `C-0163`, `C-0002`, `C-0038`, `C-0062`, `C-0074`, `C-0077`
-and `C-0080`, for `delay` `C-0062`, `C-0063`, `C-0069`, `C-0074`, `C-0080`, `C-0158`, `C-0159` and
-`C-0161` to `C-0163`, and for `daemon-crash` `C-0063`, `C-0069`, `C-0157`, `C-0160` and `C-0163`) failed on a finding.
+(`C-0157`, `C-0160`, `C-0173`), and `cluster/controld-sync-timeout` and
+`cluster/controld-sync-timeout-alone` on F-0020 (`C-0158`, `C-0159`, `C-0161`, `C-0162`, `C-0174`,
+`C-0175`). `cluster/controld-voter-leaves`,
+`cluster/controld-integration-timeout` and `cluster/controld-vote-damped` have reached their goals of 10
+runs without failures (`C-0170` to `C-0172`). Among the test bed's campaigns, the faults `hang`,
+`fence-failure`, `agent-failure`, `delay` (`C-0170` to `C-0172`), `partition` (`C-0172`) and
+`daemon-crash` (`C-0170`) have a campaign without failures. For the last three these are only the
+scenarios just named: every other campaign that used them failed on a finding. `crash-reboot` has none,
+as all of its campaigns failed on a finding (`C-0004`, `C-0006`, `C-0008`, `C-0040`, `C-0068`, `C-0075`,
+`C-0076`, `C-0098`, `C-0099`, `C-0104`, `C-0140`, `C-0164` and `C-0177`).
 
 ## What is not covered
 

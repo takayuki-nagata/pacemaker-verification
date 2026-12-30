@@ -1,0 +1,49 @@
+{
+  "id": "C-0174",
+  "date": "2026-12-30",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-sync-timeout"
+  ],
+  "commit": "448bf96327de281d0f1364fff0078a5b3f4e96ba",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-sync-timeout",
+    "faults": [
+      "delay"
+    ],
+    "workload": [
+      "cibadmin",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "bpftrace": [
+      "bpftrace v0.26.0"
+    ]
+  },
+  "result": {
+    "events": 76767,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0020"
+    }
+  ]
+}
