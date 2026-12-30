@@ -52,10 +52,10 @@ theorem fitting_head {tr : Indexed} {c : Config} {j : Nat} {m : Note} {ms : List
     · simp [hr, he, hs]
 
 /-- When the monitor allows a step with observations, the first is the next one of its sequence. -/
-theorem consume_head {tr : Indexed} {c c' : Config} {e : Event} {j : Nat} {m : Note} {ms : List Note}
-    (hp : project tr.nodes e = (j, m :: ms)) (h : c.consume tr e = some c') :
+theorem consumeStep_head {tr : Indexed} {c c' : Config} {e : Event} {j : Nat} {m : Note}
+    {ms : List Note} (hp : project tr.nodes e = (j, m :: ms)) (h : c.consumeStep tr e = some c') :
     ∃ o, c.head tr.rests j = some o ∧ o.obs = m := by
-  unfold Config.consume at h
+  unfold Config.consumeStep at h
   simp only [hp] at h
   unfold Positions.head
   cases hr : c.rest tr.rests j with
@@ -68,10 +68,17 @@ theorem consume_head {tr : Indexed} {c c' : Config} {e : Event} {j : Nat} {m : N
       exact ⟨o, rfl, fitting_head hr hc.1⟩
     · simp at h
 
-/-- What an observation gives a node is what the observation of that says. -/
-theorem given_note {o : Note} {g : Given} (h : o.given = some g) : g.note.given = some g := by
-  unfold Note.given at h
-  split at h <;> first | (obtain rfl := Option.some.inj h; rfl) | simp at h
+/-- When the monitor allows that the environment gives a node something, the next observation of the node
+says it. -/
+theorem consumeGiven_head {tr : Indexed} {c c' : Config} {n : Election.NodeId} {g : Given}
+    (h : c.consumeGiven tr n g = some c') : ∃ o, c.head tr.rests n = some o ∧ g ∈ o.obs.givens := by
+  unfold Config.consumeGiven at h
+  obtain ⟨o, ho, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    exact ⟨o, ho, List.contains_iff_mem.mp hc.1⟩
+  · simp at h
 
 /-- The guide of the controllers' validator names every kind of event that the monitor allows. -/
 theorem guide_complete (tr : Trace) :
@@ -81,35 +88,35 @@ theorem guide_complete (tr : Trace) :
   rcases hk with hk | hk
   · refine .inl (List.mem_filter.mpr ⟨hk, ?_⟩)
     have key {kind : String} {args : List Arg}
+        (hs : c.consume tr.index e = c.consumeStep tr.index e)
         (hp : project tr.index.nodes e = (tr.index.nodes, [{ kind, args }])) :
         (c.head tr.index.rests tr.index.nodes).any (·.obs.kind == kind) = true := by
-      obtain ⟨o, ho, hm⟩ := consume_head hp hc
+      obtain ⟨o, ho, hm⟩ := consumeStep_head hp (hs ▸ hc)
       simp [ho, hm]
     have of {m : Controld.Move} (ha : e.action = m) :
         project tr.index.nodes e = project tr.index.nodes { e with action := m } := by rw [← ha]
     cases k with
     | boot | kill | merge | reform =>
       have ha := congrArg (·.1.action) (List.mem_singleton.mp hg)
-      exact key ((of ha).trans rfl)
+      exact key (by unfold Config.consume; rw [ha]) ((of ha).trans rfl)
     | crash =>
       obtain ⟨x, -, hx⟩ := List.mem_map.mp hg
       have ha := (congrArg (·.1.action) hx).symm
-      exact key ((of ha).trans rfl)
+      exact key (by unfold Config.consume; rw [ha]) ((of ha).trans rfl)
     | partition =>
       obtain ⟨_, -, hx⟩ := List.mem_flatMap.mp hg
       obtain ⟨x, -, hx⟩ := List.mem_map.mp hx
       have ha := (congrArg (·.1.action) hx).symm
-      exact key ((of ha).trans rfl)
+      exact key (by unfold Config.consume; rw [ha]) ((of ha).trans rfl)
     | _ => rfl
   · right
-    simp only [Trace.givens, List.mem_flatMap, List.mem_range, List.mem_filterMap,
-      Option.map_eq_some_iff] at hk
-    obtain ⟨n, hn, o, -, g, hg', rfl⟩ := hk
+    simp only [Trace.givens, List.mem_flatMap, List.mem_range, List.mem_map] at hk
+    obtain ⟨n, hn, o, -, g, -, rfl⟩ := hk
     simp only [gen, List.mem_singleton, Prod.mk.injEq] at hg
     obtain ⟨rfl, -⟩ := hg
-    obtain ⟨o, ho, hm⟩ := consume_head rfl hc
-    simp only [Config.givenNext, List.mem_filterMap, List.mem_range]
-    exact ⟨n, hn, by simp [ho, hm, given_note hg']⟩
+    obtain ⟨o, ho, hm⟩ := consumeGiven_head hc
+    simp only [Config.givenNext, List.mem_flatMap, List.mem_range]
+    exact ⟨n, hn, by simp [ho, hm]⟩
 
 /-- When the search for a run that explains a trace of the controllers rejects, the model has no loose
 run from every node down that the monitor accepts. `tests/lean/ControldTraceCheck.lean` has traces

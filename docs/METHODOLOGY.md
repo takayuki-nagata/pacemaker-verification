@@ -378,8 +378,12 @@ state machine, a controller that joins or leaves the process group, and a change
 that corosync did not tell a node as another came after it (`Move.maySilent`). What the model does not
 compute it takes from the trace (`Given`): the processor times, the versions of the CIBs, the order in
 which a controller goes through the nodes, and the nodes that a transition is having fenced or that were
-fenced. So a wrong value there is not seen but by what follows from it, and one that is missing is not
-noticed: the model goes on with the one before. Nor is anything that is still to happen ever required,
+fenced. So a wrong value there is not seen but by what follows from it, nor is one that is missing: the
+model goes on with the one before or, for the version in an answer to an offer, with 0.0.0. No line
+says which version of the CIB a controller read for its answer, so the trace names every version that the
+node's CIB had between the offer and the answer, and the model may take any of them (`Note.givens`). The DC logs the version of an offer that is
+better than those before, and that of the best as it finalizes the join; those lines are observations,
+which the model has to give. Nor is anything that is still to happen ever required,
 at the end of a trace or within it: an answer of the CIB manager, a change of the membership or a timer
 that never comes does not have a trace rejected. When a node crashes or its controller is killed, or the
 trace ends, within two seconds (`cutWindow`) of the controller's last line, its last step may have logged

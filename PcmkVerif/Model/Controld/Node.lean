@@ -465,6 +465,15 @@ def Node.judgeNote (n : Node) (src : NodeId) (version : Cib.Version) (accepts : 
   else if n.failedSyncs.contains src || n.active src then { kind := "request-rejected", args := about }
   else { kind := "request-inactive", args := about }
 
+/-- The line with the version of a CIB that was offered: that of a better offer as it is taken, and that
+of the best as the join is finalized.
+
+upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11 ("New max
+generation"; and `do_dc_join_finalize`, "Requested CIB version") -/
+def generationNote (v : Cib.Version) : Note :=
+  { kind := "join-generation",
+    args := [.num v.adminEpoch.toNat, .num v.epoch.toNat, .num v.numUpdates.toNat] }
+
 /-- Take a request to join.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_filter_offer @ Pacemaker-2.1.11 -/
@@ -473,7 +482,8 @@ def doTakeRequest (src : NodeId) (round : Nat) (version : Cib.Version) (feature 
   let s := if round ≠ s.n.joinId then s.say "request-ignored" [.num round, .num src] else
     let (accepts, best) := s.n.judge src version feature schemaKnown
     let note := s.n.judgeNote src version accepts
-    let s := (s.say note.kind note.args).map fun n => { n with best }.setPhase src
+    let better := if note.args.contains (.word "better") then [generationNote version] else []
+    let s := (s.map (·.log (note :: better))).map fun n => { n with best }.setPhase src
       (if accepts then .integrated else if feature < featureNacked then .nackQuiet else .nack)
     s.say "accepted-count" [.num s.n.joinId, .num (s.n.phaseCount .integrated)]
   s.map fun n => (n.checkJoin n.state).1
@@ -509,7 +519,8 @@ def doFinalize (s : Step) : Step × Bool :=
     | .running => (s.say "finalize-delayed" [join], true)
     | .gone => ((s.map ({ · with exited := true, queue := [], acts := [] })).emit .undefined, false)
     | .done =>
-      (((s.say "join-finalized" [join, .num s.n.finalizable, .num from_]).map fun n =>
+      let requested := s.n.best.toList.map fun (_, v) => generationNote v
+      (((s.map (·.log (⟨"join-finalized", [join, .num s.n.finalizable, .num from_]⟩ :: requested))).map fun n =>
         { n with syncs := n.syncs ++ [from_] }).emit (.syncFrom from_), false)
 
 /-- Send node `p` its verdict, if it waits for one.

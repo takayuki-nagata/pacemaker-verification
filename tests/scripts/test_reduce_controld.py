@@ -147,7 +147,10 @@ class Lines(unittest.TestCase):
             sites = [s for s in logcat.SITES if s.kind == kind]
             self.assertTrue(sites, kind)
             for s in sites:
-                self.assertLessEqual({f for f, _ in fields}, set(s.fields), kind)
+                if s.xml:  # its fields are the attributes of the element
+                    self.assertEqual([f for f, _ in fields], ["admin_epoch", "epoch", "num_updates"])
+                else:
+                    self.assertLessEqual({f for f, _ in fields}, set(s.fields), kind)
 
     def test_a_line_about_no_node(self) -> None:
         with self.assertRaisesRegex(UnsupportedError, "node1: a line about 'node7', not a node"):
@@ -241,18 +244,29 @@ class Given(unittest.TestCase):
             reduce(ev.log("node1", "Current CPU usage is: 2s, 60600us", 44).events)
 
     def test_version(self) -> None:
-        """An answer to an offer has the version that the node's CIB manager had last."""
+        """An answer to an offer has a version that the node's CIB manager had since the offer: each, the
+        latest first, and no older one."""
         answer = "Respond to join offer join-1 from node1"
         done = "Completed cib_modify operation for section status: OK (rc=0, origin=node1/x/3, version=0.7.{})"
-        ev = two().log("node2", done.format(1), 40, BASED).log("node2", done.format(2), 41, BASED)
+        offer = "Processing I_JOIN_OFFER: [ state=S_PENDING cause=C_HA_MESSAGE origin=route_message ]"
+        ev = two().log("node2", done.format(1), 38, BASED).log("node2", done.format(2), 39, BASED)
+        ev.log("node2", offer, 40).log("node2", done.format(2), 41, BASED)
         ev.log("node2", "Replaced 0.7.2 with 1.0.3 from node1", 42, BASED).log("node2", answer, 43)
-        self.assertEqual(obs(ev, 1), [("start",), ("version", 1, 0, 3), ("join-answered", 1, 0)])
-        with self.assertRaisesRegex(UnsupportedError, "node2: a request to join before any version"):
+        self.assertEqual(obs(ev, 1), [("start",), ("fsa-input", "joinOffer", "pending"),
+                                      ("version", 1, 0, 3, 0, 7, 2), ("join-answered", 1, 0)])
+        # the next offer is answered with what the CIB manager had last
+        ev.log("node2", offer, 44).log("node2", answer, 45)
+        self.assertEqual(obs(ev, 1)[-2:], [("version", 1, 0, 3), ("join-answered", 1, 0)])
+        with self.assertRaisesRegex(UnsupportedError, "node2: an offer or an answer before any version"):
             reduce(two().log("node2", answer, 43).events)
         one = two().log("node2", done.format(1), 40, BASED).log("node2", answer, 43)
         self.assertEqual(obs(one, 1), [("start",), ("version", 0, 7, 1), ("join-answered", 1, 0)])
+        # the version that it had at the offer is not known, though it logged one before the answer
+        late = two().log("node2", offer, 39).log("node2", done.format(1), 40, BASED).log("node2", answer, 43)
+        with self.assertRaisesRegex(UnsupportedError, "node2: an offer or an answer before any version"):
+            reduce(late.events)
         # a CIB manager that starts has no version until it logs one
-        with self.assertRaisesRegex(UnsupportedError, "node2: a request to join before any version"):
+        with self.assertRaisesRegex(UnsupportedError, "node2: an offer or an answer before any version"):
             reduce(ev.log("node2", START, 50, BASED).log("node2", answer, 51).events)
 
     def test_order_of_an_offer_to_all(self) -> None:

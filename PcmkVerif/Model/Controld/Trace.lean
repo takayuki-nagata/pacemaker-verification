@@ -25,7 +25,8 @@ that fails, a client's change (`cib-edited`) and what wakes the state machine.
 What makes a trace accepted though Pacemaker did something that the model does not say:
 * what the environment gives is believed: a wrong processor time, version, order of the nodes or set of
   nodes being fenced shows only in what follows from it. A trace may also give a value that no step
-  uses, and one that lacks a value is not noticed: the model goes on with the one before;
+  uses, and that it lacks a value shows only in what follows too: the model goes on with the one before
+  (in an answer to an offer, with the version 0.0.0);
 * the kinds of lines that `testbed/reduce_controld.py` does not make into observations constrain
   nothing, nor do inputs, messages and timers that the model leaves out;
 * a message may be ordered any time after it was sent, and a controller that is killed may still send
@@ -33,6 +34,8 @@ What makes a trace accepted though Pacemaker did something that the model does n
 * nothing that is still to happen is ever asked for, at the end of a trace or within it: the answers of
   the CIB manager, the changes of the membership, the timers. A timer that is set may run out at any
   time, whatever its length;
+* the version of the CIB that a controller read for its answer to an offer is any of those that the
+  trace names, all that the node's CIB had between the offer and the answer (`Note.givens`);
 * the start of a node shows only that node, not the part of the cluster that it joins, and which of the
   latest messages are missed at a split or a crash is free;
 * the lines that a step lacks at its end pass for cut off when the node's next crash or kill, or the end
@@ -48,8 +51,7 @@ What makes a trace of a correct run rejected:
 * a crash between the lines of which the reducer makes one observation (`group`);
 * a node that was frozen in the middle of a step and crashed, or was still frozen as the trace ended, more
   than `cutWindow` after its last line;
-* a fault whose span the reducer gives too short;
-* a version of the CIB that changed between the query of the controller and its line `join-answered`.
+* a fault whose span the reducer gives too short.
 
 `PcmkVerif.Proofs.Controld.search_rejected`: when the search rejects a trace, no loose run of the model
 is one that the monitor accepts.
@@ -95,17 +97,26 @@ def Given.note : Given → Note
   | .downs l => { kind := "downs", args := [.nodes l] }
   | .fenced p => { kind := "fenced", args := [.num p] }
 
-/-- What an observation says that the environment gave a node, if it is one of those.
+/-- The versions that a list of numbers names, three for each.
 
 upstream: none (the observations trace validation compares) -/
-def Note.given (o : Note) : Option Given :=
+def versionsOf : List Arg → List Version
+  | .num a :: .num e :: .num u :: rest => ⟨a, e, u⟩ :: versionsOf rest
+  | _ => []
+
+/-- What an observation says that the environment gave a node, if it is one of those: one of these. Only
+the version of the CIB may be one of several: no line says which of them the controller read, where the
+CIB changed between the offer and the answer.
+
+upstream: none (the observations trace validation compares) -/
+def Note.givens (o : Note) : List Given :=
   match o.kind, o.args with
-  | "cpu", [.num us] => some (.cpu us)
-  | "version", [.num a, .num e, .num u] => some (.version ⟨a, e, u⟩)
-  | "table", [.nodes l] => some (.table l)
-  | "downs", [.nodes l] => some (.downs l)
-  | "fenced", [.num p] => some (.fenced p)
-  | _, _ => none
+  | "cpu", [.num us] => [.cpu us]
+  | "version", args => (versionsOf args).map .version
+  | "table", [.nodes l] => [.table l]
+  | "downs", [.nodes l] => [.downs l]
+  | "fenced", [.num p] => [.fenced p]
+  | _, _ => []
 
 /-- The observations of a step, with their sequence: the node's, or the driver's (number `nodes`).
 
@@ -179,11 +190,21 @@ def Config.fitting (tr : Indexed) (c : Config) (j : Nat) (mine : List Note) : Na
       | none => shown.length = window.length && tr.ends ≤ last + cutWindow
     if ended && shown.map (·.obs) == mine.take shown.length then shown.length else 0
 
+/-- Consume the observation that says what the environment gives node `n`, if that is the next one there,
+`g` is one of the things that it may say (`Note.givens`), and it may come now.
+
+upstream: none (the monitor of trace validation) -/
+def Config.consumeGiven (tr : Indexed) (c : Config) (n : NodeId) (g : Given) : Option Config :=
+  (c.head tr.rests n).bind fun o =>
+    if o.obs.givens.contains g && c.inOrder tr.rests Timed.latest o.t then
+      some { pos := c.pos.modify n (· + 1) }
+    else none
+
 /-- Consume the observations of a step, if they are the next ones of its sequence, and the first of
 them may come now.
 
 upstream: none (the monitor of trace validation) -/
-def Config.consume (tr : Indexed) (c : Config) (e : Event) : Option Config :=
+def Config.consumeStep (tr : Indexed) (c : Config) (e : Event) : Option Config :=
   let (j, mine) := project tr.nodes e
   match (c.rest tr.rests j).take mine.length with
   | [] => if mine.isEmpty && e.action.maySilent then some c else none
@@ -192,6 +213,14 @@ def Config.consume (tr : Indexed) (c : Config) (e : Event) : Option Config :=
     if n ≠ 0 && c.inOrder tr.rests Timed.latest first.t then
       some { pos := c.pos.modify j (· + n) }
     else none
+
+/-- Consume the observations of an event, if the monitor allows it.
+
+upstream: none (the monitor of trace validation) -/
+def Config.consume (tr : Indexed) (c : Config) (e : Event) : Option Config :=
+  match e.action with
+  | .given n g => c.consumeGiven tr n g
+  | _ => c.consumeStep tr e
 
 /-- Whether a kind of event may make a transition that the monitor allows, by the next observation of
 the driver: a fault only as the next one there.
@@ -210,15 +239,15 @@ def worth (driver : Option Timed) : Kind → Bool
 
 upstream: none (the monitor of trace validation) -/
 def Config.givenNext (tr : Indexed) (c : Config) : List Kind :=
-  (List.range tr.nodes).filterMap fun n =>
-    (c.head tr.rests n).bind fun o => o.obs.given.map (.given n)
+  (List.range tr.nodes).flatMap fun n =>
+    ((c.head tr.rests n).map (·.obs.givens)).getD [] |>.map (.given n)
 
 /-- Everything that the trace says that the environment gives a node.
 
 upstream: none (the monitor of trace validation) -/
 def Trace.givens (tr : Trace) : List Kind :=
   (List.range tr.nodes).flatMap fun n =>
-    (tr.seqs.getD n []).filterMap fun o => o.obs.given.map (.given n)
+    (tr.seqs.getD n []).flatMap fun o => o.obs.givens.map (.given n)
 
 /-- The deliveries of the process group that node `j` shows next, until its controller is started
 again: at most `horizon` observations are read.

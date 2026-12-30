@@ -13,8 +13,9 @@ value, delay, version, digest, request, kind of message or change of the CIB; th
 are others that clients of the trace set for the same attribute, as one that nobody set would be
 refuted at once; a digest is another of the trace; for a message sent that shows it, another state
 of the sender's election). Of the controllers' lines, every argument is altered: to another node,
-word, state, input or operation of a message, or the next number; a list of nodes loses its last, or
-is reversed where its order counts. The kinds of the driver's faults are named `drv:KIND`. The
+word, state, input or operation of a message, or the next number (of several versions of the CIB,
+only the first, so that another may still explain the trace); a list of nodes loses its last, or is
+reversed where its order counts. The kinds of the driver's faults are named `drv:KIND`. The
 places depend only on the run's name, the change and the kind; more places include those of fewer.
 FILE gets one JSON object a line for each validation:
 

@@ -605,7 +605,12 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let s := if early then
       { s with budget := { s.budget with earlyTimers := s.budget.earlyTimers - 1 } } else s
     s.steps n (.timer n t early) (timer · t)
-  | .query n => s.steps n (.query n) (queryDone · (s.member n).version true)
+  | .query n =>
+    let version := (s.member n).version
+    -- In a loose run, the trace gives the version for each answer, and nothing else reads it: without it
+    -- the states that differ only in what an earlier answer said are one.
+    let s := if s.loose then s.modify n ({ · with version := ⟨0, 0, 0⟩ }) else s
+    s.steps n (.query n) (queryDone · version true)
   | .sync n i forced => match (s.member n).ctl.syncs[i]? with
     | none => []
     | some from_ =>

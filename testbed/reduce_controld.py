@@ -17,9 +17,11 @@ time after it joined, and one that is killed in between never does, so that line
 **What the environment gives a controller**, which the model takes from the trace:
 * `start`, the start of the process, from its first line that the catalog has (`dir-changed`);
 * `cpu`, the processor time that it read for a vote, in microseconds (`cpu-read`);
-* `version`, the version of the node's CIB as the controller answers an offer: the latest that the
-  CIB manager of the node had logged by then (the controller asked for it a little before: with an
-  update in between, the trace may be rejected);
+* `version`, the version of the node's CIB that the controller put into its answer to an offer. It asks
+  the CIB manager of the node for it as it takes the offer, and no line says what it was told. So this
+  names every version that the CIB manager logged from then on until the answer, and the one that it had
+  before, the latest first: the validator takes any of them. When it had logged none before the offer,
+  the run is refused;
 * `table`, the order in which the process goes through the nodes that it knows, a hash table's. The
   offers to all nodes and the lists of the phases (`join-phase`, of which only this order is read, not
   the phases) show it, in full or in part. A process has one order here, put at its start; one that
@@ -134,6 +136,7 @@ LINES = {
     "finalize-unanswered": "join:n count:n",
     "fsa-transition": "from:s to:s",
     "join-answered": "join:n dc:i",
+    "join-generation": "admin_epoch:n epoch:n num_updates:n",
     "join-round": "join:n",
     "membership-changed": "",
     "not-electing": "",
@@ -219,7 +222,9 @@ class Node:
         self.changed: str | None = None  # the node of the line of CHANGES just read
         self.event: tuple[Any, str] | None = None  # the change of the group that is read
         self.group: dict[str, Any] = {}
-        self.cib: tuple[int, int, int] | None = None
+        # the versions of the CIB since the last offer, the one before included: the last is the present one
+        self.cib: list[tuple[int, int, int]] = []
+        self.cib_unknown = False  # whether the last offer came before any version of the CIB was logged
         self.table: list[int] = []  # the order of the nodes that the process showed so far
         self.table_at = 0  # where in `out` that order goes
         self.run: list[int] = []  # the nodes of the last lines, as far as they are one pass
@@ -257,9 +262,9 @@ class Node:
         """A line of the node's CIB manager."""
         f = line.fields
         if line.kind == "dir-changed":
-            self.cib = None
+            self.cib = []
         elif line.kind in ("cib-completed", "cib-replaced"):
-            self.cib = (int(f["admin_epoch"]), int(f["epoch"]), int(f["num_updates"]))
+            self.cib.append((int(f["admin_epoch"]), int(f["epoch"]), int(f["num_updates"])))
 
     def read(self, ev: dict[str, Any], line: logcat.Line) -> None:
         """A line of the node's controller."""
@@ -284,6 +289,9 @@ class Node:
                 self.begins()
                 self.got.append((self.add(ev, "got", self.node(sender), op), queued))
         elif kind == "fsa-input":
+            if f["input"] == "I_JOIN_OFFER":
+                self.cib = self.cib[-1:]
+                self.cib_unknown = not self.cib
             if f["input"] in INPUTS:
                 self.add(ev, kind, camel(f["input"]), camel(f["state"]))
         elif kind == "timer-popped":
@@ -328,9 +336,9 @@ class Node:
             raise UnsupportedError(f"{self.me}: {f['node']} was fenced before {self.me} ever saw it")
         else:
             if kind == "join-answered":
-                if self.cib is None:
-                    raise UnsupportedError(f"{self.me}: a request to join before any version of the CIB")
-                self.add(ev, "version", *self.cib)
+                if self.cib_unknown or not self.cib:
+                    raise UnsupportedError(f"{self.me}: an offer or an answer before any version of the CIB")
+                self.add(ev, "version", *(n for v in dict.fromkeys(reversed(self.cib)) for n in v))
             if kind in BEGINS and not (kind == "controller-node" and self.changing):
                 self.begins()
             if kind in ("controller-node", "membership-changed"):

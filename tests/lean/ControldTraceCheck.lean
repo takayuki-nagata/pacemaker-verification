@@ -98,6 +98,24 @@ def tr : Trace := traceOf start
 -- What the environment gives a node may come without a use of it, but it is not made up.
 #guard result (alter tr 0 (· ++ [{ t := 100000, obs := (Given.version ⟨0, 7, 0⟩).note }])) == "accepted"
 
+-- Where the CIB of a node changed between the offer and the answer, the trace names each version that it
+-- had, and the validator takes any: here node 1 has the better CIB, and the DC logs that.
+def versioned : Trace := traceOf [.one (.boot 0 []), .one (.given 0 (.cpu 5000)),
+  .one (.given 0 (.version ⟨0, 5, 0⟩)), .rest, .one (.boot 1 [0]), .one (.given 1 (.version ⟨0, 7, 0⟩)), .rest]
+def answeredWith (vs : List PcmkVerif.Model.Cib.Version) : Trace :=
+  withArgs versioned 1 "version" fun _ => vs.flatMap fun v => (Given.version v).note.args
+#guard result versioned == "accepted" && lines versioned 1 "version" == [[.num 0, .num 7, .num 0]]
+#guard (lines versioned 0 "join-finalized").contains [.num 1, .num 2, .num 1]
+#guard result (answeredWith [⟨0, 3, 0⟩]) == "rejected"
+#guard result (answeredWith [⟨0, 3, 0⟩, ⟨0, 4, 9⟩]) == "rejected"
+#guard result (answeredWith [⟨0, 7, 0⟩, ⟨0, 3, 0⟩]) == "accepted"
+#guard result (answeredWith [⟨0, 3, 0⟩, ⟨0, 7, 0⟩]) == "accepted"
+#guard result (answeredWith []) == "rejected"
+-- A version that would be the best too, but is not the one that the DC logs.
+#guard lines versioned 0 "join-generation" |>.contains [.num 0, .num 7, .num 0]
+#guard result (answeredWith [⟨0, 6, 0⟩]) == "rejected"
+#guard result (answeredWith [⟨0, 6, 0⟩, ⟨0, 7, 0⟩]) == "accepted"
+
 -- The times order the steps across the nodes, but for a millisecond: node 1 cannot get the DC's verdict
 -- before that is sent.
 def verdictAt (tr : Trace) (t : Nat → Nat) : Trace :=
@@ -322,7 +340,12 @@ def guides : List (GuideCheck Cluster Kind Config) :=
   guides.any (·.allowed.any (·.ctorIdx == k.ctorIdx))
 -- What the environment gives is read as it is written.
 #guard [Given.cpu 7, .version ⟨1, 2, 3⟩, .table [1, 0], .downs [2], .fenced 1].all fun g =>
-  g.note.given == some g
+  g.note.givens == [g]
+#guard (⟨"version", [1, 2, 3, 1, 2, 4].map .num⟩ : Note).givens == [.version ⟨1, 2, 3⟩, .version ⟨1, 2, 4⟩]
+-- The command line takes one version or several, and no part of one.
+def taken (n : Nat) : Bool := (PcmkVerif.Cli.ControldTrace.checkObs 2 false
+  { t := 0, obs := ⟨"version", List.replicate n (.num 1)⟩ }).toBool
+#guard taken 3 && taken 6 && ![0, 1, 2, 4, 5, 7].any taken
 -- The command line takes every line that these runs log.
 #guard guideTraces.all fun t => t.seqs.zipIdx.all fun (s, i) => s.all fun o =>
   (PcmkVerif.Cli.ControldTrace.checkObs t.nodes (i == t.nodes) o).toBool

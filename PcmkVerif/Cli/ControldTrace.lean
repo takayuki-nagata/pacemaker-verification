@@ -38,6 +38,7 @@ def lineForms : List (String × String) :=
     ("dc-unset", "i"), ("election-timed-out", ""), ("finalize-delayed", "n"), ("finalize-nobody", "n"),
     ("finalize-unanswered", "nn"), ("fsa-input", "ww"), ("fsa-transition", "ww"), ("got", "im"),
     ("group", "ll"), ("join-accepted", "niw"), ("join-answered", "ni"), ("join-finalized", "nni"),
+    ("join-generation", "nnn"),
     ("join-round", "n"), ("membership-changed", ""), ("not-electing", ""), ("not-voting", "w"),
     ("offer-discarded", "i"), ("offer-forgotten", "n"), ("offer-inactive", "ni"), ("offer-known", "ni"),
     ("offer-made", "ni"), ("offer-membership", "n"), ("offers-all", "nn"), ("offers-appeared", "n"),
@@ -50,7 +51,8 @@ def lineForms : List (String × String) :=
     ("vote-damped", "ni"), ("vote-done", "niww"), ("vote-ignored", "niw"), ("vote-lost", "niwi"),
     ("vote-pass", "niwi"), ("vote-started", "n"), ("vote-won", ""), ("votes-missing", "nn")]
 
-/-- The forms of what the environment gives a node, and of the start of its controller. -/
+/-- The forms of what the environment gives a node, and of the start of its controller. That of `version`
+may come several times over (`Note.givens`). -/
 def givenForms : List (String × String) :=
   [("cpu", "n"), ("downs", "l"), ("fenced", "i"), ("start", ""), ("table", "l"), ("version", "nnn")]
 
@@ -94,7 +96,9 @@ def checkObs (nodes : Nat) (driver : Bool) (o : Timed) : Except String Unit := d
   let forms := if driver then faultForms else lineForms ++ givenForms
   match forms.lookup o.obs.kind with
   | none => throw s!"unknown kind {o.obs.kind} on the sequence of {if driver then "the driver" else "a node"}"
-  | some form =>
+  | some once =>
+    let times := if o.obs.kind == "version" then max 1 (o.obs.args.length / once.length) else 1
+    let form := String.join (List.replicate times once)
     unless form.length == o.obs.args.length && (form.toList.zip o.obs.args).all fun (f, a) =>
         hasForm nodes f a do
       throw s!"{o.obs.kind}: its arguments do not have the form {form}"
