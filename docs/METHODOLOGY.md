@@ -221,7 +221,7 @@ monitor is known to refuse (below).
   traces got the verdict it got at `deed42f`. The intact trace of the run with faults was accepted
   within 5,275 configurations instead of 197,615, but the 55 of its changes that reached the limit
   at `deed42f` (52 of the earlier kinds, 3 to its messages) still did: the rank did not settle them.
-- `testbed/perturb.py` makes such a trial repeatable, for the attribute manager and the CIB managers, with a smaller limit: four times
+- `testbed/perturb.py` makes such a trial repeatable, for each of the validators, with a smaller limit: four times
   the configurations that the intact trace took, and at least 20,000. An altered value is one that a client of the
   trace set for the same attribute, so that the change is not refuted by a value that nobody set. At commit
   `d569ca0`, on the first run of each scenario of the campaigns `C-0109` to `C-0115` below

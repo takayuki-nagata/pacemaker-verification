@@ -3,7 +3,7 @@
 """How sensitive trace validation is: validate the traces of runs of the test bed again with one
 observation removed or altered.
 
-    python3 -I testbed/perturb.py RUN_DIR... --out FILE [--model attrd|cib] [--places N]
+    python3 -I testbed/perturb.py RUN_DIR... --out FILE [--model attrd|cib|controld] [--places N]
         [--factor N] [--max-configs N] [--timeout SECONDS] [--jobs N] [--pcmk-model PATH]
 
 For each run (a directory testbed/run.py wrote), reduces it as testbed/validate.py does and
@@ -12,9 +12,11 @@ validates the trace intact, then changed in one place: for every kind of observa
 value, delay, version, digest, request, kind of message or change of the CIB; the values and delays
 are others that clients of the trace set for the same attribute, as one that nobody set would be
 refuted at once; a digest is another of the trace; for a message sent that shows it, another state
-of the sender's election). The kinds of the driver's faults are named `drv:KIND`. The places depend
-only on the run's name, the change and the kind; more places include those of fewer. FILE gets one
-JSON object a line for each validation:
+of the sender's election). Of the controllers' lines, every argument is altered: to another node,
+word, state, input or operation of a message, or the next number; a list of nodes loses its last, or
+is reversed where its order counts. The kinds of the driver's faults are named `drv:KIND`. The
+places depend only on the run's name, the change and the kind; more places include those of fewer.
+FILE gets one JSON object a line for each validation:
 
     {"run": NAME, "model": MODEL, "op": "intact" | "drop" | "alter", "kind": KIND,
      "seq": i, "index": i, "obs": {...}, "altered": {...},
@@ -33,7 +35,9 @@ last record counts. It is refused if it has validations of a run of the same nam
 pcmk-model or another trace.
 
 This judges the validator, not Pacemaker, so it writes no campaign. It prints the counts for each
-change and kind, of all that FILE has of the runs given. Exit status: 0 when the trial ran, 1 when
+change and kind, of all that FILE has of the runs given; and those of all changes but those of what
+the validator believes (`GIVEN`: what the trace says of the environment, which is no output of the
+model). Exit status: 0 when the trial ran, 1 when
 an intact trace was not accepted (its changes are not tried) or the replay refused a witness, 2
 when the reducer did not take a run, or on a usage or setup error.
 """
@@ -56,6 +60,7 @@ from typing import Any
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from testbed import reduce_controld  # noqa: E402
 from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 from testbed.validate import MODEL, REDUCERS, STATUS  # noqa: E402
@@ -148,6 +153,51 @@ def other_state(election: str | None, _: Trace, __: Obs) -> str | None:
     return election and ("lost" if election != "lost" else "won")
 
 
+def next_of(*words: str) -> Change:
+    """The word after this one, of those that may be in its place."""
+    return lambda word, _, __: words[(words.index(word) + 1) % len(words)]
+
+
+def one_less(nodes: list[int], _: Trace, __: Obs) -> list[int]:
+    """The nodes without the last, or if there is none, the first node of the cluster."""
+    return nodes[:-1] if nodes else [0]
+
+
+def other_order(nodes: list[int], _: Trace, __: Obs) -> list[int]:
+    return nodes[::-1]
+
+
+OPERATION = {"vote": "no-vote", "no-vote": "vote", "join_announce": "join_offer", "join_offer": "join_announce",
+             "join_request": "join_confirm", "join_confirm": "join_request", "join_ack_nack": "noop",
+             "noop": "join_ack_nack"}
+
+
+def other_operation(op: str, _: Trace, __: Obs) -> str:
+    return OPERATION[op]
+
+
+state = next_of("idle", "election", "integration", "finalizeJoin", "notDc", "policyEngine", "recovery", "releaseDc",
+                "starting", "pending", "stopping", "terminate", "transitionEngine", "halt")
+# the words of the controllers' lines, by the kind and the field
+WORDS: dict[tuple[str, str], Change] = {
+    ("controller-node", "state"): next_of("member", "lost"),
+    ("controller-peer", "change"): next_of("now", "no longer"),
+    ("other-dc", "op"): other_operation,
+    ("quorum-written", "quorum"): next_of("true", "false"),
+    ("te-cancels", "in"): next_of("active", "inactive"),
+    ("verdict-sent", "verdict"): next_of("ack", "nack"),
+    ("vote-ignored", "op"): other_operation,
+    ("vote-lost", "op"): other_operation,
+    ("vote-pass", "op"): other_operation,
+}
+
+
+def controller_line(kind: str) -> list[tuple[str, Change]]:
+    """How the arguments of a line of `reduce_controld.LINES` are altered."""
+    how: dict[str, Change] = {"n": one_more, "i": next_node, "o": next_node, "s": state}
+    return [(field, how[form] if form in how else WORDS[kind, field]) for field, form in reduce_controld.FIELDS[kind]]
+
+
 # for each model, the fields altered of each kind of observation, and how (not the DC of `set-dc`:
 # the model has no node log that another took over)
 ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
@@ -185,11 +235,54 @@ ALTER: dict[str, dict[str, list[tuple[str, Change]]]] = {
         "drv:boot": [("node", next_node)],
         "drv:crash": [("node", next_node)],
     },
+    # every argument, in their order (`args`)
+    "controld": {
+        **{kind: fields for kind in reduce_controld.LINES if (fields := controller_line(kind))},
+        "confirm-taken": [("join", one_more), ("node", next_node)],
+        "cpu-less": [("own", one_more), ("peer", one_more)],
+        "cpu-more": [("own", one_more), ("peer", one_more)],
+        "fsa-input": [("input", next_of(*map(reduce_controld.camel, sorted(reduce_controld.INPUTS)))),
+                      ("state", state)],
+        "got": [("from", next_node), ("op", other_operation)],
+        "group": [("left", one_less), ("members", one_less)],
+        "join-accepted": [("join", one_more), ("node", next_node), ("how", next_of("first", "better", "plain"))],
+        "join-finalized": [("join", one_more), ("count", one_more), ("host", next_node)],
+        "sent": [("to", lambda to, trace, obs: 0 if to == "all" else next_node(to, trace, obs)),
+                 ("op", other_operation)],
+        "sync-failed": [("join", one_more), ("host", next_node), ("how", next_of("old", "failed"))],
+        "timer-popped": [("timer", next_of(*reduce_controld.TIMERS.values()))],
+        "vote-done": [("round", one_more), ("peer", next_node), ("op", other_operation),
+                      ("how", next_of("counted", "outside"))],
+        # what the environment gives
+        "cpu": [("time", one_more)],
+        "downs": [("nodes", one_less)],
+        "fenced": [("node", next_node)],
+        "table": [("nodes", other_order)],
+        "version": [("admin_epoch", one_more), ("epoch", one_more), ("num_updates", one_more)],
+        "drv:boot": [("node", next_node)],
+        "drv:crash": [("node", next_node)],
+        "drv:kill": [("node", next_node)],
+    },
 }
+# the kinds of observations that the validator takes from the trace, for each model that has any
+GIVEN = {"controld": {"cpu", "downs", "fenced", "table", "version"}}
 
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def altered(obs: Obs, field: str, at: int, change: Change, trace: Trace) -> Obs | None:
+    """The observation with another value of the field `field`, which is its argument `at` where it has a
+    list of these; None if there is no other or no such field."""
+    if "args" in obs:
+        args = obs["args"]
+        new = {**obs, "args": [*args[:at], change(args[at], trace, obs), *args[at + 1:]]}
+    elif field in obs:
+        new = {**obs, field: change(obs[field], trace, obs)}
+    else:
+        return None
+    return new if new != obs else None
 
 
 def changed_at(trace: Trace, j: int, i: int, new: list[dict[str, Any]]) -> Trace:
@@ -218,19 +311,17 @@ def trials(trace: Trace, name: str, model: str, places: int) -> Iterator[tuple[d
             what = {"op": "drop", "kind": kind, "seq": j, "index": i, "obs": trace["sequences"][j][i]}
             yield what, changed_at(trace, j, i, [])
     for kind, fields in sorted(ALTER[model].items()):
-        for field, change in fields:
+        for at, (field, change) in enumerate(fields):
             made = 0
             for j, i in shuffled(f"alter {field}", kind):
                 if made == places:
                     break
                 obs = trace["sequences"][j][i]
-                if field not in obs:
-                    continue
-                altered = {**obs, field: change(obs[field], trace, obs)}
-                if altered != obs:  # there may be no other node, value or request: try elsewhere
+                new = altered(obs, field, at, change, trace)
+                if new is not None:  # there may be no other node, value or request: try elsewhere
                     made += 1
                     yield {"op": "alter", "kind": kind, "field": field, "seq": j, "index": i,
-                           "obs": obs, "altered": altered}, changed_at(trace, j, i, [altered])
+                           "obs": obs, "altered": new}, changed_at(trace, j, i, [new])
 
 
 def key(r: dict[str, Any]) -> tuple[Any, ...]:
@@ -303,7 +394,9 @@ def table(records: list[dict[str, Any]]) -> str:
     for r in records:
         if r["op"] != "intact":
             what = f"{r['kind']}.{r['field']}" if "field" in r else r["kind"]
-            for row in ((r["op"], what), (r["op"], "all"), ("all", "")):
+            given = GIVEN.get(r["model"], set())
+            for row in ((r["op"], what), (r["op"], "all"), ("all", ""),
+                        *([("all", "but what is given")] if given and r["kind"] not in given else [])):
                 rows.setdefault(row, Counter())[r["result"]] += 1
     lines = [f"{'':<32}" + "".join(f"{x:>15}" for x in results)]
     for (op, what), n in sorted(rows.items(), key=lambda kv: (kv[0][0] == "all", kv[0][0],
@@ -316,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="testbed/perturb.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("runs", nargs="+", type=Path, help="run directories of testbed/run.py")
     ap.add_argument("--out", type=Path, required=True, help="where to add a record of each validation")
-    ap.add_argument("--model", choices=("attrd", "cib"), default="attrd",
+    ap.add_argument("--model", choices=sorted(ALTER), default="attrd",
                     help="the model to validate against (default attrd)")
     ap.add_argument("--places", type=int, default=3, help="places to change for each kind (default 3)")
     ap.add_argument("--factor", type=int, default=4,

@@ -678,16 +678,19 @@ one that the reducer makes now; otherwise it marks nothing and says why. It is a
 ### How sensitive the validation is
 
 An acceptance is worth as much as the wrong traces that would not have been accepted.
-`testbed/perturb.py RUN_DIR... --out FILE [--model cib]` validates each run's trace intact, and then
+`testbed/perturb.py RUN_DIR... --out FILE [--model cib|controld]` validates each run's trace intact, and then
 again with one observation removed or altered, at a few places for each kind of observation, and
 prints how many of the changed traces were rejected, reached the limit without a verdict, gave no
 answer (out of time, or killed) or were accepted. Only the rejected ones were refuted. An accepted one is not always
-a gap: without a query, say, a trace is as possible as with it. The limit for the changed traces is a multiple of the
+a gap: without a query, say, a trace is as possible as with it. What the environment gave a controller
+(its processor time, the version of its CIB, the order of its nodes, those that are to be fenced and
+those that were) the validator takes from the trace, so
+the changes of that are counted apart. The limit for the changed traces is a multiple of the
 configurations that the intact one took (its module documentation has the details). FILE has a
 line for each validation, and a trial that was stopped continues from it. The trial judges the
 validator, not Pacemaker, so it is no campaign.
 
-`testbed/mutate.py RUN_DIR... --work DIR --out FILE [--model cib]` asks the same of a wrong model. It puts the
+`testbed/mutate.py RUN_DIR... --work DIR --out FILE [--model cib|controld]` asks the same of a wrong model. It puts the
 errors of `trace/mutants/MODEL.json` into the model one at a time, each a misreading of a C function or of what corosync does
 (some are errors that the model once had), builds the changed model in a copy of the library in DIR,
 and validates the same runs with it. An error is noticed only when some run is rejected: without a

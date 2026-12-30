@@ -8,6 +8,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import shutil
 import stat
 import subprocess
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from testbed import perturb, validate
+from testbed import perturb, reduce_controld, validate
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "trace" / "attrd-rejoin-restart-5"
@@ -144,6 +145,59 @@ class Changes(unittest.TestCase):
         seq = [{"kind": "replaced", "new": "0.1.0", "from": 0}]
         made = perturb.trials({"nodes": 2, "sequences": [seq, [], []], "requests": []}, "r", "cib", 1)
         self.assertEqual([w.get("field") for w, _ in made], [None, "new", "from"])
+
+    def test_controllers(self) -> None:
+        """Every argument of the forms that pcmk-model reads is altered, to another of its form."""
+        cli = (ROOT / "PcmkVerif" / "Cli" / "ControldTrace.lean").read_text(encoding="utf-8")
+        forms = dict(re.findall(r'\("([\w-]+)", "(\w*)"\)', cli))
+        alter = perturb.ALTER["controld"]
+        self.assertEqual({k for k in forms if forms[k]} - {k.removeprefix("drv:") for k in alter},
+                         {"merge", "partition", "reform"})
+        words = {"input": "electionDc", "state": "idle", "to": "all", "how": "first", "timer": "dc",
+                 "change": "now", "quorum": "true", "in": "active", "verdict": "ack", "op": "vote"}
+        particular = {("controller-node", "state"): "member", ("sync-failed", "how"): "old",
+                      ("vote-done", "how"): "counted", ("fsa-transition", "from"): "halt",
+                      ("fsa-transition", "to"): "idle"}
+        # what the lines that logcat.py knows can say
+        states = ["idle", "election", "halt"]
+        words_of = {("controller-node", "state"): ["lost"], ("controller-peer", "change"): ["no longer"],
+                    ("fsa-input", "input"): ["electionDc", "error"], ("fsa-input", "state"): states,
+                    ("fsa-transition", "from"): states, ("fsa-transition", "to"): states,
+                    ("join-accepted", "how"): ["better", "plain"], ("not-voting", "state"): states,
+                    ("other-dc", "op"): ["no-vote"], ("quorum-written", "quorum"): ["false"],
+                    ("sync-failed", "how"): ["failed"], ("sync-late", "state"): states,
+                    ("te-cancels", "in"): ["inactive"], ("timer-popped", "timer"): ["integration", "finalization"],
+                    ("verdict-sent", "verdict"): ["nack"], ("vote-done", "op"): ["no-vote"],
+                    ("vote-done", "how"): ["outside"], ("vote-ignored", "op"): ["no-vote"],
+                    ("vote-lost", "op"): ["no-vote"], ("vote-pass", "op"): ["no-vote"]}
+        for kind, fields in alter.items():
+            form = forms[kind.removeprefix("drv:")]
+            args = [{"n": 5, "i": 2, "l": [0, 2]}[f] if f in "nil" else particular.get((kind, name), words.get(name))
+                    for f, (name, _) in zip(form, fields, strict=True)]
+            seqs: list[list[dict[str, Any]]] = [[], [], [], []]
+            seqs[3 if kind.startswith("drv:") else 0] = [{"t": 1, "kind": kind.removeprefix("drv:"), "args": args}]
+            made = [w for w, _ in perturb.trials({"nodes": 3, "sequences": seqs}, "r", "controld", 1) if "field" in w]
+            with self.subTest(kind=kind):
+                self.assertEqual([w["field"] for w in made], [name for name, _ in fields])
+                for at, (f, w) in enumerate(zip(form, made, strict=True)):
+                    new = w["altered"]["args"]
+                    self.assertEqual([i for i in range(len(args)) if new[i] != args[i]], [at])
+                    if f == "m":
+                        self.assertIn(new[at], reduce_controld.MESSAGES)
+                    elif f == "w":
+                        self.assertIn(new[at], words_of.get((kind, fields[at][0]), []))
+                    want = {"n": 6, "i": 0, "a": 0, "l": [2, 0] if kind == "table" else [0]}
+                    self.assertEqual(new[at], want.get(f, new[at]))
+        self.assertEqual(perturb.one_less([], {}, {}), [0])
+        self.assertEqual(perturb.OPERATION.keys(), reduce_controld.MESSAGES)
+
+    def test_what_is_given_is_counted_apart(self) -> None:
+        records = [{"model": m, "op": "drop", "kind": k, "result": r} for m, k, r in (
+            ("controld", "cpu", "accepted"), ("controld", "got", "rejected"), ("controld", "got", "rejected"))]
+        out = perturb.table(records)
+        self.assertRegex(out, r"all +2 +0 +0 +1 +0\n")
+        self.assertRegex(out, r"all but what is given +2 +0 +0 +0 +0$")
+        self.assertNotIn("given", perturb.table([{**r, "model": "cib"} for r in records]))
 
     def test_places_that_cannot_be_altered_are_passed_over(self) -> None:
         one = {"kind": "client", "attr": 1, "value": "x", "delay": None}

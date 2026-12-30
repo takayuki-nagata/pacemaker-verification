@@ -3,7 +3,7 @@
 """Whether trace validation notices errors of the model: validate runs of the test bed again with one
 error put into the model.
 
-    python3 -I testbed/mutate.py RUN_DIR... --work DIR --out FILE [--model attrd|cib] [--mutant ID ...]
+    python3 -I testbed/mutate.py RUN_DIR... --work DIR --out FILE [--model attrd|cib|controld] [--mutant ID ...]
         [--factor N] [--max-configs N] [--timeout SECONDS]
 
 The errors are those of `trace/mutants/MODEL.json`, a list of
@@ -66,7 +66,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # what `lake build pcmk-model` reads, besides the modules under PcmkVerif/
 PROJECT = ("PcmkVerif.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json")
 MARK = ".mutate"  # the file that tells a directory of ours from any other; not empty while its build is no sound one
-MODULES = {"attrd": "PcmkVerif/Model/Attrd/", "cib": "PcmkVerif/Model/Cib/"}
+# where the modules of each model are
+MODULES: dict[str, tuple[str, ...]] = {
+    "attrd": ("PcmkVerif/Model/Attrd/",), "cib": ("PcmkVerif/Model/Cib/",),
+    "controld": ("PcmkVerif/Model/Controld/", "PcmkVerif/Model/Election.lean")}
 KEYS = {"id", "file", "old", "new", "misreading", "upstream"}
 MORE = ("positions", "next")
 

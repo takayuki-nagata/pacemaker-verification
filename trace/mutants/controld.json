@@ -1,0 +1,324 @@
+[
+ {
+  "id": "election-ignores-cpu",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "  else if self.cpu < peer.cpu then false\n  else if peer.cpu < self.cpu then true\n",
+  "new": "",
+  "misreading": "an election compares the feature sets and the names, not the processor time",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_count_vote"
+  }
+ },
+ {
+  "id": "tie-to-higher-name",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "else !(peer.name < self.name)",
+  "new": "else peer.name < self.name",
+  "misreading": "of two nodes with equal processor times that with the higher name is preferred",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_count_vote"
+  }
+ },
+ {
+  "id": "loser-keeps-votes",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "{ election := { reset e with state := .lost, lossSet := true }",
+  "new": "{ election := { e with state := .lost, lossSet := true }",
+  "misreading": "a node that loses an election keeps its timer and the votes that it counted",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_count_vote"
+  }
+ },
+ {
+  "id": "win-needs-more-votes",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "if active ≤ voted.length then",
+  "new": "if active < voted.length then",
+  "misreading": "an election is won only with more votes than there are active members",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_check"
+  }
+ },
+ {
+  "id": "loss-not-damped",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "if preferred && !(e.lossSet && r.lossRecent) then",
+  "new": "if preferred then",
+  "misreading": "a node that is preferred calls for a new election also when it lost one just before",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_count_vote"
+  }
+ },
+ {
+  "id": "old-round-counted",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "round != e.count then unchanged",
+  "new": "round > e.count then unchanged",
+  "misreading": "a no-vote to an earlier vote of the node counts for its present one",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_count_vote"
+  }
+ },
+ {
+  "id": "voter-not-removed",
+  "file": "PcmkVerif/Model/Election.lean",
+  "old": "def remove (e : State) (peer : NodeId) : State := { e with voted := e.voted.map (·.erase peer) }",
+  "new": "def remove (e : State) (_peer : NodeId) : State := e",
+  "misreading": "the vote of a node that left still counts",
+  "upstream": {
+   "path": "lib/cluster/election.c",
+   "function": "election_remove"
+  }
+ },
+ {
+  "id": "offer-one-not-to-itself",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "    let s := if p ≠ s.n.self then makeOffer false s s.n.self else s\n",
+  "new": "",
+  "misreading": "a DC that is asked for an offer makes none to itself",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "do_dc_join_offer_one"
+  }
+ },
+ {
+  "id": "phases-skipped",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "phaseNumber phase == phaseNumber last + 1",
+  "new": "phaseNumber phase > phaseNumber last",
+  "misreading": "a node may skip phases of the join",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "crm_update_peer_join"
+  }
+ },
+ {
+  "id": "confirmation-of-any-round",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "  else if round ≠ s.n.joinId then\n    (s.say \"confirm-other-round\"",
+  "new": "  else if false then\n    (s.say \"confirm-other-round\"",
+  "misreading": "a confirmation of an earlier round of the join is taken for the present one",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "do_dc_join_ack"
+  }
+ },
+ {
+  "id": "finalize-during-transition",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "    | .running => (s.say \"finalize-delayed\" [join], true)\n    | .gone => ((s.map ({ · with exited := true, queue := [], acts := [] })).emit .undefined, false)\n    | .done =>\n",
+  "new": "    | .gone => ((s.map ({ · with exited := true, queue := [], acts := [] })).emit .undefined, false)\n    | .done | .running =>\n",
+  "misreading": "a DC finalizes a join also while a transition runs",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "do_dc_join_finalize"
+  }
+ },
+ {
+  "id": "finalize-delay-forgotten",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "(s.say \"finalize-delayed\" [join], true)",
+  "new": "(s.say \"finalize-delayed\" [join], false)",
+  "misreading": "a DC that logs that it delays the end of a join, as a transition runs, does not come back to it",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "do_dc_join_finalize"
+  }
+ },
+ {
+  "id": "failed-sync-forgotten",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "{ n with failedSyncs := Election.insertVoter from_ n.failedSyncs } else n",
+  "new": "n else n",
+  "misreading": "a DC goes on accepting a node whose CIB it failed to get (without finding F-0020)",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "finalize_sync_callback"
+  }
+ },
+ {
+  "id": "old-copy-is-a-failure",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "let n := if result = .failed then",
+  "new": "let n := if result ≠ .ok then",
+  "misreading": "a DC rejects a node from then on also when the copy of its CIB was only refused as too old",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "finalize_sync_callback"
+  }
+ },
+ {
+  "id": "round-keeps-best",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "({ · with join := .none }), best := none,",
+  "new": "({ · with join := .none }),",
+  "misreading": "a new round of the join keeps the best offer of the one before",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "start_join_round"
+  }
+ },
+ {
+  "id": "join-ignores-membership",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "  if n.membershipId ≠ n.peerSeq then\n    ((if n.highestSeq",
+  "new": "  if false then\n    ((if n.highestSeq",
+  "misreading": "a DC goes on with a join though the membership changed since its offers",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "check_join_state"
+  }
+ },
+ {
+  "id": "join-only-logs-membership",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "  if n.membershipId ≠ n.peerSeq then\n    ((if n.highestSeq < n.peerSeq then { n with highestSeq := n.peerSeq }.raiseFirst .nodeJoin\n      else n).say \"check-membership\" [join],\n      false)\n  else if state",
+  "new": "  let n := if n.membershipId ≠ n.peerSeq then\n      (if n.highestSeq < n.peerSeq then { n with highestSeq := n.peerSeq }.raiseFirst .nodeJoin\n      else n).say \"check-membership\" [join]\n    else n\n  if state",
+  "misreading": "a DC logs that the membership changed since its offers and goes on with the join all the same (it still asks for a new round)",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "check_join_state"
+  }
+ },
+ {
+  "id": "confirmation-of-any-round-logged",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "(s.say \"confirm-other-round\" [.num round, .num src]).map (·.setPhase src .nack)",
+  "new": "(s.say \"confirm-other-round\" [.num round, .num src]).map (·.setPhase src .confirmed)",
+  "misreading": "a confirmation of an earlier round of the join is logged as such and confirms the node all the same",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "do_dc_join_ack"
+  }
+ },
+ {
+  "id": "expected-loss-ends-phase",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "  else if n.expectedDown.contains p then n\n",
+  "new": "",
+  "misreading": "a node that the transition is to fence loses its phase of the join as soon as it leaves the process group",
+  "upstream": {
+   "path": "daemons/controld/controld_callbacks.c",
+   "function": "peer_update_callback"
+  }
+ },
+ {
+  "id": "loser-keeps-dc-name",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "      let n := n.forgetDc\n      if n.dc then",
+  "new": "      if n.dc then",
+  "misreading": "a node that loses an election does not forget the DC that it knew at once, only as it enters S_PENDING",
+  "upstream": {
+   "path": "daemons/controld/controld_election.c",
+   "function": "do_election_count_vote"
+  }
+ },
+ {
+  "id": "loser-stays-dc",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "      if n.dc then { n.raise .releaseDc with primary := false }\n      else if",
+  "new": "      if n.dc then n\n      else if",
+  "misreading": "a DC that loses an election does not release its role",
+  "upstream": {
+   "path": "daemons/controld/controld_election.c",
+   "function": "do_election_count_vote"
+  }
+ },
+ {
+  "id": "other-dc-only-logged",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "if n.state ≠ .election then n.raiseError .election none (some (src, m)) else n.wake",
+  "new": "n.wake",
+  "misreading": "a DC that hears of another one logs that and does nothing about it",
+  "upstream": {
+   "path": "daemons/controld/controld_callbacks.c",
+   "function": "crmd_ha_msg_filter"
+  }
+ },
+ {
+  "id": "integration-timer-reversed",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "if n.phaseCount .welcomed = 0 then n.raiseError .election",
+  "new": "if n.phaseCount .welcomed ≠ 0 then n.raiseError .election",
+  "misreading": "as the timer of the offers runs out, the DC elects anew if a node did not answer, and goes on if all did",
+  "upstream": {
+   "path": "daemons/controld/controld_timers.c",
+   "function": "crm_timer_popped"
+  }
+ },
+ {
+  "id": "start-keeps-message",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "match if a = .start then none else data with",
+  "new": "match data with",
+  "misreading": "a controller that still starts keeps the message at which its state machine stops",
+  "upstream": {
+   "path": "daemons/controld/controld_control.c",
+   "function": "do_started"
+  },
+  "fixed_by": "54771f3"
+ },
+ {
+  "id": "appeared-node-not-joined",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "if n.active p then n.raiseFirst .nodeJoin else n",
+  "new": "n",
+  "misreading": "a DC waits for a node that appears to ask for an offer",
+  "upstream": {
+   "path": "daemons/controld/controld_callbacks.c",
+   "function": "peer_update_callback"
+  }
+ },
+ {
+  "id": "election-keeps-dc-name",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "    | .election => n.forgetDc\n",
+  "new": "    | .election => n\n",
+  "misreading": "a node that begins an election keeps the DC that it knew",
+  "upstream": {
+   "path": "daemons/controld/controld_fsa.c",
+   "function": "do_state_transition"
+  }
+ },
+ {
+  "id": "appeared-node-offers-all",
+  "file": "PcmkVerif/Model/Controld/Node.lean",
+  "old": "if unknownOnly && phaseNumber (s.n.phase p) > 0 then",
+  "new": "if false then",
+  "misreading": "as a node appears, the DC offers the join anew to every node, also to those that have an offer",
+  "upstream": {
+   "path": "daemons/controld/controld_join_dc.c",
+   "function": "join_make_offer"
+  }
+ },
+ {
+  "id": "split-loses-nothing",
+  "file": "PcmkVerif/Model/Controld/Cluster.lean",
+  "old": "(List.range (k + 1)).map fun j =>",
+  "new": "(List.range 1).map fun j =>",
+  "misreading": "nodes that part, or that lose one that crashes, always receive every message sent before that",
+  "upstream": "none (corosync's delivery)"
+ },
+ {
+  "id": "membership-after-state-machine",
+  "file": "PcmkVerif/Model/Controld/Cluster.lean",
+  "old": "when (!m.views.isEmpty) (.view n) ++\n    -- Corosync",
+  "new": "when (!m.views.isEmpty && !c.woken) (.view n) ++\n    -- Corosync",
+  "misreading": "a change of the membership, like a message, comes to a controller only after its state machine ran",
+  "upstream": "none (the main loop's priorities)"
+ },
+ {
+  "id": "every-membership-told",
+  "file": "PcmkVerif/Model/Controld/Cluster.lean",
+  "old": "    when (m.views.length > 1) (.skipView n) ++\n",
+  "new": "",
+  "misreading": "corosync tells a controller every membership, also one that another followed at once",
+  "upstream": "none (corosync's delivery)"
+ }
+]
