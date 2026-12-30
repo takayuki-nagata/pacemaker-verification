@@ -206,3 +206,48 @@ def alone : Option Cluster :=
   t.isDc 0 && u.isDc 0 && 3 < (t.member 0).ctl.joinId &&
     3 + (t.member 0).ctl.joinId < (u.member 0).ctl.joinId && !u.counted [0, 1] 0 &&
     (u.member 0).ctl.phase 1 != .confirmed
+
+/-! ## Loose runs -/
+
+/-- The same cluster in loose runs. -/
+def loose (s : Cluster) : Cluster :=
+  { s with loose := true, members := s.members.map fun m =>
+      { m with ctl := { m.ctl with deferred := true } } }
+/-- `play` by the kinds of loose runs, with the events. -/
+def playLoose (s : Cluster) (ks : List Kind) : Option (List Event × Cluster) :=
+  ks.foldlM (fun (es, s) k => if (looseKinds s).contains k then
+    (gen s k).head?.map fun (e, t) => (es ++ [e], t) else none) ([], s)
+
+-- A client's change has the DC call for an election: the state machine runs in a step of its own, the
+-- vote is ordered in another, and each step says what it logs, which no exploration does.
+#guard (playLoose (loose (warm {})) [.edited 0]).any fun (es, s) =>
+  es.map (·.notes) == [[{ kind := "cib-edited" }]] && (s.member 0).ctl.state == .idle &&
+    (looseKinds s).contains (.resume 0) && !(looseKinds s).contains (.wake 0)
+#guard (playLoose (loose (warm {})) [.edited 0, .resume 0]).any fun (es, s) =>
+  (s.member 0).ctl.state == .election && (s.member 0).outbox.length == 1 &&
+    (s.member 0).inbox.isEmpty && s.members.all (·.ctl.notes.isEmpty) &&
+    ((es.map (·.notes)).getD 1 []).map (·.kind) ==
+      ["fsa-input", "fsa-transition", "dc-unset", "sent", "vote-started"]
+#guard (playLoose (loose (warm {})) [.edited 0, .resume 0, .order 0]).any fun (_, s) =>
+  (s.member 0).outbox.isEmpty && s.members.all (·.inbox.length == 1)
+#guard (warm { partition := 1 }).loose == false && ((gen (warm { partition := 1 }) (.partition [0, 1] [1])).head?.bind
+  fun (_, s) => (gen s (.deliver 0)).head?).any fun (e, t) => e.notes.isEmpty &&
+    t.members.all (·.ctl.notes.isEmpty)
+-- Without budgets, faults of every kind are there.
+#guard (kinds (warm {})).isEmpty && [.kill 0, .crash 1, .partition [0, 1] [1], .reform [0, 1]].all
+  (looseKinds (loose (warm {}))).contains
+-- A controller that starts: it joins the process group in a step of its own, and has to wait for the
+-- membership before it is started; only the latest of two changes may be told.
+def begun : Option (List Event × Cluster) :=
+  (playLoose (loose (warm {} 2 false)) [.crash 1, .boot 1 [0]]).bind fun (_, s) => playLoose s [.spawn 1]
+#guard begun.any fun (es, s) => es.map (·.notes) == [[{ kind := "start" }]] &&
+  !(s.member 1).joined && (looseKinds s).contains (.join 1) && !(looseKinds s).contains (.start 1)
+#guard (begun.bind fun (_, s) => playLoose s [.join 1, .view 1, .start 1]).any fun (es, s) =>
+  (s.member 1).joined && (s.member 1).ctl.state == .pending &&
+    (es.flatMap (·.notes)).any (·.kind == "controller-started")
+#guard (begun.bind fun (_, s) => playLoose s [.reform [0, 1]]).any fun (_, s) =>
+  (looseKinds s).contains (.skipView 1) &&
+    (gen s (.skipView 1)).all fun (_, t) => (t.member 1).views.length + 1 == (s.member 1).views.length
+-- What the environment gives reaches the node; the order in which it goes through the nodes may name
+-- only some.
+#guard (gen (loose (warm {} 3)) (.given 0 (.table [2]))).all fun (_, s) => (s.member 0).ctl.ids == [2, 0, 1]

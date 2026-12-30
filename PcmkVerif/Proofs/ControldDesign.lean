@@ -39,6 +39,50 @@ theorem want_all (as : List Act) (n : Node) :
   | nil => rfl
   | cons a as ih => simp only [List.foldl_cons, ih]; rfl
 
+/-! What a step logs changes nothing else, and is no concern of the design properties. -/
+
+attribute [local simp] Node.say Step.say
+
+section
+variable (n : Node) (l : List Note)
+@[simp] theorem log_self : (n.log l).self = n.self := rfl
+@[simp] theorem log_feature : (n.log l).feature = n.feature := rfl
+@[simp] theorem log_state : (n.log l).state = n.state := rfl
+@[simp] theorem log_queue : (n.log l).queue = n.queue := rfl
+@[simp] theorem log_acts : (n.log l).acts = n.acts := rfl
+@[simp] theorem log_woken : (n.log l).woken = n.woken := rfl
+@[simp] theorem log_deferred : (n.log l).deferred = n.deferred := rfl
+@[simp] theorem log_table : (n.log l).table = n.table := rfl
+@[simp] theorem log_expectedDown : (n.log l).expectedDown = n.expectedDown := rfl
+@[simp] theorem log_exited : (n.log l).exited = n.exited := rfl
+@[simp] theorem log_staysDown : (n.log l).staysDown = n.staysDown := rfl
+@[simp] theorem log_starting : (n.log l).starting = n.starting := rfl
+@[simp] theorem log_dc : (n.log l).dc = n.dc := rfl
+@[simp] theorem log_haveCib : (n.log l).haveCib = n.haveCib := rfl
+@[simp] theorem log_dcName : (n.log l).dcName = n.dcName := rfl
+@[simp] theorem log_election : (n.log l).election = n.election := rfl
+@[simp] theorem log_dcTimer : (n.log l).dcTimer = n.dcTimer := rfl
+@[simp] theorem log_integrationTimer : (n.log l).integrationTimer = n.integrationTimer := rfl
+@[simp] theorem log_finalizationTimer : (n.log l).finalizationTimer = n.finalizationTimer := rfl
+@[simp] theorem log_primary : (n.log l).primary = n.primary := rfl
+@[simp] theorem log_quorum : (n.log l).quorum = n.quorum := rfl
+@[simp] theorem log_peers : (n.log l).peers = n.peers := rfl
+@[simp] theorem log_joinId : (n.log l).joinId = n.joinId := rfl
+@[simp] theorem log_membershipId : (n.log l).membershipId = n.membershipId := rfl
+@[simp] theorem log_peerSeq : (n.log l).peerSeq = n.peerSeq := rfl
+@[simp] theorem log_highestSeq : (n.log l).highestSeq = n.highestSeq := rfl
+@[simp] theorem log_best : (n.log l).best = n.best := rfl
+@[simp] theorem log_failedSyncs : (n.log l).failedSyncs = n.failedSyncs := rfl
+@[simp] theorem log_graph : (n.log l).graph = n.graph := rfl
+@[simp] theorem log_query : (n.log l).query = n.query := rfl
+@[simp] theorem log_syncs : (n.log l).syncs = n.syncs := rfl
+@[simp] theorem log_records : (n.log l).records = n.records := rfl
+@[simp] theorem log_active (p : NodeId) : (n.log l).active p = n.active p := rfl
+@[simp] theorem log_activeCount : (n.log l).activeCount = n.activeCount := rfl
+@[simp] theorem log_phase (p : NodeId) : (n.log l).phase p = n.phase p := rfl
+@[simp] theorem log_phaseCount (ph : Phase) : (n.log l).phaseCount ph = n.phaseCount ph := rfl
+end
+
 /-! ## The states -/
 
 /-- The input `i` in the queue, alone. -/
@@ -87,8 +131,8 @@ theorem enter_keeps (n : Node) (last : State) :
     simp [Node.enter, Node.want, Node.unwant, Node.forgetDc, Election.timeoutStop, h, hl, hc]
 
 /-- The first timer actions of a set, done: whether a timer runs that ran or not (`runs`). -/
-def after (acts : List Act) (stop start : Act) (runs : Bool) : Bool :=
-  acts.contains start || (runs && !acts.contains stop)
+def after (acts : List Act) (stop begins : Act) (runs : Bool) : Bool :=
+  acts.contains begins || (runs && !acts.contains stop)
 
 /-- What the step `Node.take` shows of a change of the state by the input `i`. The timers of the
 join and of a node without a DC are as the actions that it leaves have them, which come first. -/
@@ -105,12 +149,13 @@ def seenEntered (n : Node) (i : Input) : Design.Entered :=
 theorem take_input (n : Node) (i : Input) (h : n.acts = []) :
     (n.take (entry i)).state = (designTable n.state i).1 ∧
       (n.take (entry i)).acts = actsOf n.state i := by
-  simp only [Node.take, entry, List.foldl_nil, want_all, h, actsOf]
+  simp only [Node.take, entry, List.foldl_nil, want_all, actsOf]
   by_cases hs : (designTable n.state i).1 = n.state
-  · simp [hs]
+  · simp [hs, h]
   · simp only [hs, ite_false]
     refine ⟨(enter_keeps _ _).1, ?_⟩
-    exact (enter_keeps _ _).2.2.2.2.2.2.2.2
+    rw [(enter_keeps _ _).2.2.2.2.2.2.2.2]
+    simp only [Node.say, Node.log, h]
 
 /-- What the actions of a change of the state do to the timers, for all states and inputs. -/
 theorem actsOf_timers (last : State) (i : Input) (h : (designTable last i).1 ≠ last)
@@ -138,8 +183,10 @@ theorem design_entered (n : Node) (i : Input) (h : n.acts = []) :
     refine ⟨{ n with
       state := (designTable n.state i).1,
       acts := ((designTable n.state i).2.map Act.table ++ haltActs n.state i).foldl
-        (fun l a => addAct a l) [] }, ?_, rfl, rfl⟩
-    · simp only [Node.take, entry, List.foldl_nil, want_all, h, hne', ite_false]
+        (fun l a => addAct a l) [],
+      notes := (n.say "fsa-input" [.word (inputName i), .word (stateName n.state)]).notes },
+      ?_, rfl, rfl⟩
+    · simp only [Node.take, entry, List.foldl_nil, want_all, h, hne', ite_false, Node.say, Node.log]
   obtain ⟨m, hm, hms, hme⟩ := hk
   obtain ⟨-, -, -, -, -, k1, k2, k3, -⟩ := enter_keeps m n.state
   rw [← hm] at k1 k2 k3
@@ -328,11 +375,14 @@ theorem design_fromDc (n : Node) (src : NodeId) (h : n.acts = []) :
     cases hd : n.dc <;> by_cases hs : src = n.self <;> by_cases hk : d = src <;>
       simp_all [Node.want, addAct, Act.priority]
 
-/-- A node that takes the sender of a message for the DC does so from then on. -/
+/-- A node that takes the sender of a message for the DC does so from then on, and nothing else
+changes but what it logs. -/
 theorem fromDc_taken (n : Node) (src : NodeId) (h : (n.updateDc src).2 = true) :
-    (n.updateDc src).1 = { n with dcName := some src } := by
+    ∃ l, (n.updateDc src).1 = { n.log l with dcName := some src } := by
   unfold Node.updateDc at *
-  split <;> simp_all
+  split
+  · simp_all
+  · exact ⟨_, rfl⟩
 
 /-- The answer of the CIB manager is always for the last offer: the node forgets the query for an
 earlier one (`query_forgotten`). `answered_out` has the request itself. -/
@@ -383,6 +433,12 @@ theorem design_verdict (n : Node) (src : NodeId) (round : Nat) (accepts : Bool)
 @[simp] theorem setPhase_dc (n : Node) (p : NodeId) (ph : Phase) :
     (n.setPhase p ph).dc = n.dc := rfl
 
+@[simp] theorem setPhase_joinId (n : Node) (p : NodeId) (ph : Phase) :
+    (n.setPhase p ph).joinId = n.joinId := rfl
+
+@[simp] theorem setPhase_self (n : Node) (p : NodeId) (ph : Phase) :
+    (n.setPhase p ph).self = n.self := rfl
+
 theorem updateDc_dc (n : Node) (p : NodeId) : (n.updateDc p).1.dc = n.dc := by
   unfold Node.updateDc; split <;> rfl
 
@@ -393,6 +449,11 @@ theorem checkJoin_keeps (n : Node) (st : State) :
   unfold Node.checkJoin Node.raise Node.push Node.raiseFirst
   repeat' split
   all_goals simp
+
+theorem checkJoin_ids (n : Node) (st : State) : (n.checkJoin st).1.ids = n.ids := by
+  unfold Node.checkJoin Node.raise Node.push Node.raiseFirst
+  repeat' split
+  all_goals rfl
 
 theorem makeOffer_dc (u : Bool) (s : Step) (p : NodeId) : (makeOffer u s p).n.dc = s.n.dc := by
   unfold makeOffer; dsimp only; repeat' split
@@ -496,13 +557,14 @@ theorem act_dc (r : Reading) (data : Option (NodeId × Msg)) (s : Step) (a : Act
       | rfl
       | exact doVote_dc r s
       | exact doDcTimerStart_dc s
-      | exact updateQuorum_dc _ _ s
+      | exact updateQuorum_dc _ _ (s.say "dc-recorded")
       | exact doOfferAll_dc s
       | exact doOfferOne_dc _ s
       | exact doFinalize_dc s
       | exact doAnnounce_dc s
   | count => exact count
   | check => exact doCheck_dc s
+  | started => simp only [act]; split <;> rfl
   | _ => rfl
 
 theorem take_dc (n : Node) (e : Entry) : (n.take e).dc = n.dc := by
@@ -515,6 +577,12 @@ theorem take_dc (n : Node) (e : Entry) : (n.take e).dc = n.dc := by
   split
   · exact hw _ _
   · exact hw _ _
+  · split
+    · rw [(enter_keeps _ _).2.1]; exact hw _ _
+    · exact hw _ _
+  · split
+    · exact ((enter_keeps _ _).2.1).trans (hw _ _)
+    · exact hw _ _
   · split
     · rw [(enter_keeps _ _).2.1]; exact hw _ _
     · exact hw _ _
@@ -568,10 +636,11 @@ theorem checkJoin_phase (n : Node) (st : State) (p : NodeId) :
     (n.checkJoin st).1.phase p = n.phase p := by
   simp [Node.phase, checkJoin_keeps]
 
-/-- A node that leaves, as the DC sees it. -/
-theorem phase_leave (n : Node) (p : NodeId) (hd : n.dc = true) (h : p < n.peers.length) :
+/-- A node that leaves, as the DC sees it that is not having it fenced. -/
+theorem phase_leave (n : Node) (p : NodeId) (hd : n.dc = true) (h : p < n.peers.length)
+    (he : p ∉ n.expectedDown) :
     Design.designPhase .leave (n.phase p) ((n.dcSees p false).phase p) := by
-  simp [Design.designPhase, Node.dcSees, hd, checkJoin_phase, setPhase_phase, h, nextPhase,
+  simp [Design.designPhase, Node.dcSees, hd, he, checkJoin_phase, setPhase_phase, h, nextPhase,
     phaseNumber]
 
 theorem phase_round (n : Node) (p : NodeId) :
@@ -587,8 +656,11 @@ theorem offer_phase (n : Node) (p : NodeId) (h : p < n.peers.length) :
 theorem phase_offer (s : Step) (p : NodeId) (h : s.n.active p = true) :
     Design.designPhase .offer (s.n.phase p) ((makeOffer false s p).n.phase p) := by
   have hl := active_lt h
-  simpa [Design.designPhase, makeOffer, h] using
-    offer_phase { s.n with membershipId := s.n.peerSeq } p hl
+  have : (makeOffer false s p).n.phase p = .welcomed := by
+    unfold makeOffer
+    simp only [h, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false]
+    exact offer_phase { s.n with membershipId := s.n.peerSeq } p hl
+  simp [Design.designPhase, this]
 
 /-- What the request of the present round does to the phase of its sender. -/
 theorem takeRequest_phase (n : Node) (src : NodeId) (v : Cib.Version) (f : Nat) (k : Bool)
@@ -597,9 +669,10 @@ theorem takeRequest_phase (n : Node) (src : NodeId) (v : Cib.Version) (f : Nat) 
       if (n.judge src v f k).1 then (if n.phase src = .welcomed then .integrated else n.phase src)
       else if f < featureNacked then .nackQuiet else .nack := by
   unfold doTakeRequest
-  simp only [ne_eq, not_true_eq_false, ite_false, map_n, checkJoin_phase]
+  simp only [ne_eq, not_true_eq_false, ite_false, map_n, checkJoin_phase, Step.say, Node.say,
+    log_phase]
   rw [setPhase_phase _ _ _ _ (by exact h)]
-  have hb (b) : ({ n with best := b } : Node).phase src = n.phase src := rfl
+  have hb (b) (l : List Note) : ({ n.log l with best := b } : Node).phase src = n.phase src := rfl
   rw [hb]
   cases (n.judge src v f k).1 <;> by_cases hf : f < featureNacked <;> cases n.phase src <;>
     simp [hf, nextPhase, phaseNumber]
@@ -617,7 +690,9 @@ theorem phase_verdict (s : Step) (p : NodeId) (h : s.n.active p = true) :
     Design.designPhase .verdict (s.n.phase p) ((finalizeFor s p).n.phase p) := by
   have hl := active_lt h
   unfold Design.designPhase finalizeFor
-  cases hp : s.n.phase p <;> simp [h, hp, setPhase_phase _ _ _ _ hl, nextPhase, phaseNumber]
+  cases hp : s.n.phase p <;> simp [h, hp]
+  rw [setPhase_phase _ _ _ _ (by exact hl)]
+  simp [hp, nextPhase, phaseNumber]
 
 theorem phase_confirm (n : Node) (src : NodeId) (round : Nat) (h : src < n.peers.length) :
     Design.designPhase (.confirm (round == n.joinId)) (n.phase src)
@@ -679,32 +754,38 @@ theorem makeOffer_keeps (u : Bool) (s : Step) (p : NodeId) :
     (makeOffer u s p).n.joinId = s.n.joinId ∧ (makeOffer u s p).n.self = s.n.self ∧
       (∀ q, (makeOffer u s p).n.active q = s.n.active q) ∧
       ∀ q, q ≠ p → (makeOffer u s p).n.phase q = s.n.phase q := by
-  have hm (n : Node) (k : Nat) (q : NodeId) :
-      ({ n with membershipId := k } : Node).active q = n.active q := rfl
+  have ha (n : Node) (k : Nat) (l : List Note) (q : NodeId) :
+      ({ n with membershipId := k, notes := l } : Node).active q = n.active q := rfl
+  have hp (n : Node) (k : Nat) (l : List Note) (q : NodeId) :
+      ({ n with membershipId := k, notes := l } : Node).phase q = n.phase q := rfl
   unfold makeOffer
-  dsimp only
-  by_cases ha : s.n.active p = true
-  · have hl := active_lt ha
-    simp only [ha, Bool.not_true, Bool.false_eq_true, ite_false]
+  generalize (if s.n.membershipId ≠ s.n.peerSeq then _ else _) = l
+  by_cases h : s.n.active p = true
+  · have hl := active_lt h
+    simp only [h, Bool.not_true, Bool.false_eq_true, ite_false]
     split
-    · exact ⟨rfl, rfl, fun _ => rfl, fun _ _ => rfl⟩
-    · refine ⟨rfl, rfl, fun q => by simp [hm], fun q hq => ?_⟩
-      simp only [emit_n, map_n]
+    · simp [ha, hp]
+    · refine ⟨by simp, by simp, fun q => by simp [ha], fun q hq => ?_⟩
+      simp only [emit_n, map_n, Step.say, Node.say]
       rw [setPhase_phase _ _ _ _ (by simpa using hl), ite_eq_right hq,
-        setPhase_phase _ _ _ _ (by exact hl), ite_eq_right hq]
-      rfl
-  · simp [ha]
+        setPhase_phase _ _ _ _ (by simpa using hl), ite_eq_right hq]
+      simp [hp]
+  · simp [h]
 
 /-- Whether the node `p` gets an offer. -/
 def getsOffer (unknownOnly : Bool) (n : Node) (p : NodeId) : Bool :=
   n.active p && !(unknownOnly && (0 < phaseNumber (n.phase p) : Bool))
 
+@[simp] theorem getsOffer_log (u : Bool) (n : Node) (l : List Note) :
+    getsOffer u (n.log l) = getsOffer u n := rfl
+
 theorem makeOffer_out (u : Bool) (s : Step) (p : NodeId) :
     (makeOffer u s p).out =
       if getsOffer u s.n p then s.out ++ [.send (some p) (.offer s.n.joinId)] else s.out := by
-  have hm (n : Node) (k : Nat) (q : NodeId) :
-      ({ n with membershipId := k } : Node).phase q = n.phase q := rfl
+  have hm (n : Node) (k : Nat) (l : List Note) (q : NodeId) :
+      ({ n with membershipId := k, notes := l } : Node).phase q = n.phase q := rfl
   unfold makeOffer getsOffer
+  generalize (if s.n.membershipId ≠ s.n.peerSeq then _ else _) = l
   cases ha : s.n.active p <;> cases u <;> by_cases hp : 0 < phaseNumber (s.n.phase p) <;>
     simp [hp, hm] <;> rfl
 
@@ -748,26 +829,51 @@ theorem mem_offers (l : List NodeId) (p : NodeId) (j : Nat) :
   simp
 
 theorem mem_ids {n : Node} {p : NodeId} (h : n.active p = true) : p ∈ n.ids := by
-  simpa [Node.ids] using active_lt h
+  have := active_lt h
+  unfold Node.ids
+  dsimp only
+  split
+  · simpa using this
+  · by_cases ht : p ∈ n.table <;> simp [ht, this]
+
+theorem eraseDups_nodup (l : List NodeId) : l.eraseDups.Nodup := by
+  match l with
+  | [] => simp
+  | a :: l =>
+    rw [List.eraseDups_cons]
+    refine List.nodup_cons.mpr ⟨by simp [List.mem_eraseDups], eraseDups_nodup _⟩
+termination_by l.length
+decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le ..)
+
+/-- The nodes that a join goes through are all different, in whatever order. -/
+theorem ids_nodup (n : Node) : n.ids.Nodup := by
+  unfold Node.ids
+  dsimp only
+  split
+  · exact List.nodup_range
+  · refine List.nodup_append.mpr ⟨(eraseDups_nodup _).filter _, List.nodup_range.filter _, ?_⟩
+    intro a ha b hb e
+    simp only [List.mem_filter, List.mem_eraseDups] at ha hb
+    simp [e ▸ ha.1] at hb
 
 theorem design_offered (why : Design.Offering) (asked p : NodeId) (n : Node) :
     Design.designOffered (seenOffer why asked p n) := by
-  have hids : n.ids.Nodup := List.nodup_range
+  have hids : n.ids.Nodup := ids_nodup n
   unfold Design.designOffered seenOffer
   cases why with
   | all =>
-    have hact : (n.newRound.forgetDc).active p = n.active p := by
-      simp only [Node.active, Node.newRound, Node.forgetDc, List.getElem?_map]
+    have hact (l : List Note) : ((n.newRound.log l).forgetDc).active p = n.active p := by
+      simp only [Node.active, Node.newRound, Node.forgetDc, Node.log, List.getElem?_map]
       cases n.peers[p]? <;> rfl
-    simp only [doOfferAll, map_n, offers_joinId, offers_out _ _ hids, map_out, List.nil_append,
+    simp only [doOfferAll, Step.say, Node.say, map_n, log_joinId, offers_joinId, offers_out _ _ hids, map_out, List.nil_append,
       mem_offers]
     refine ⟨?_, rfl⟩
     simp only [List.mem_filter, getsOffer, Bool.false_and, Bool.not_false, Bool.and_true, and_true,
       hact]
     exact ⟨fun h => h.2, fun h => ⟨mem_ids h, h⟩⟩
   | appeared =>
-    simp only [doOfferOne, map_n, map_out, checkJoin_keeps, offers_joinId, offers_out _ _ hids,
-      List.nil_append, mem_offers]
+    simp only [doOfferOne, Step.say, Node.say, map_n, map_out, log_joinId, checkJoin_keeps,
+      offers_joinId, offers_out _ _ hids, getsOffer_log, List.nil_append, mem_offers]
     refine ⟨?_, rfl⟩
     simp only [List.mem_filter, getsOffer, Bool.true_and, Bool.and_eq_true]
     constructor
@@ -790,12 +896,14 @@ theorem design_offered (why : Design.Offering) (asked p : NodeId) (n : Node) :
     have hact (q : NodeId) : s.n.active q = n.active q := (hk.2.2.1 q).trans (ha q)
     have hout : s.out = if n.active asked then [.send (some asked) (.offer n.joinId)] else [] := by
       rw [ho]; simp only [getsOffer, ha, hj]; simp
-    have he : doOfferOne (some asked) { n } =
-        if asked ≠ s.n.self then makeOffer false s s.n.self else s := by
-      rw [← hs]; rfl
+    have he : (doOfferOne (some asked) { n }).out =
+          (if asked ≠ s.n.self then makeOffer false s s.n.self else s).out ∧
+        (doOfferOne (some asked) { n }).n.joinId =
+          (if asked ≠ s.n.self then makeOffer false s s.n.self else s).n.joinId := by
+      rw [← hs]; exact ⟨rfl, rfl⟩
     clear hs hk ho ha hj hids
     dsimp only
-    rw [he, hself]
+    rw [he.1, he.2, hself]
     generalize n.self = me
     have hsym (a b : NodeId) (h : a ≠ b) : ¬ b = a := fun e => h e.symm
     by_cases h : asked = me
@@ -906,15 +1014,18 @@ theorem design_synced (n : Node) (from_ : NodeId) (result : SyncEnd) (hq : n.que
 theorem synced_verdicts (n : Node) (from_ : NodeId) (result : SyncEnd) :
     (finishSync from_ result { n }).out =
       if (seenSynced n from_ result).verdicts then
+        let s : Step := { n := ({ n with haveCib := true }.checkJoin n.state).1 }
         (n.ids.foldl finalizeFor
-          { n := ({ n with haveCib := true }.checkJoin n.state).1 }).out
+          (s.say "sync-notifies" [.num n.joinId, .num s.n.finalizable])).out
       else [] := by
   cases result with
   | ok =>
+    have hi : ({ n with haveCib := true }.checkJoin n.state).1.ids = n.ids := checkJoin_ids _ _
     unfold seenSynced finishSync
+    dsimp only
+    rw [hi]
     by_cases hd : n.dc = true <;> by_cases hs : n.state = .finalizeJoin <;>
-      cases hc : ({ n with haveCib := true }.checkJoin .finalizeJoin).2 <;>
-      simp_all [Node.ids, checkJoin_keeps]
+      cases hc : ({ n with haveCib := true }.checkJoin n.state).2 <;> simp [hd, hs, checkJoin_keeps]
   | _ => simp [seenSynced, finishSync]
 
 /-! ## What raises the inputs -/
@@ -937,9 +1048,9 @@ theorem raised_timers (n : Node) (h : Rests n) :
   obtain ⟨hq, ha⟩ := h
   refine ⟨?_, ?_, ?_, ?_⟩
   · simp [Raises, inputs, Design.designRaised, Node.popped, Node.raise, Node.push, hq]
-  · have hc : ({ n with integrationTimer := false } : Node).phaseCount .welcomed =
-        n.phaseCount .welcomed := rfl
-    simp only [Raises, inputs, Design.designRaised, Node.popped, hc]
+  · have hc (l : List Note) : ({ n.log l with integrationTimer := false } : Node).phaseCount
+        .welcomed = n.phaseCount .welcomed := rfl
+    simp only [Raises, inputs, Design.designRaised, Node.popped, Node.say, hc]
     by_cases h1 : n.phaseCount .welcomed = 0 <;>
       simp [h1, Node.raiseError, Node.raiseFirst, hq, ha]
   · by_cases h1 : n.state = .finalizeJoin <;>
@@ -998,8 +1109,8 @@ theorem raised_dcLeft (n : Node) (p : NodeId) (q : Peer) (h : Rests n) (hd : n.d
     (hn : n.dcName = some p) (hs : p ≠ n.self) (hp : n.peers[p]? = some q) (ho : q.online = true)
     (hst : n.state ≠ .stopping) : Raises n.dc .dcLeft (n.processChanged p false) := by
   have ha := setPeer_active n p ({ · with known := true, online := false }) q hp
-  have ha' : ((n.setPeer p ({ · with known := true, online := false })).removeVoter p).active p =
-      false := by
+  have ha' (l : List Note) : (({ n with notes := l }.setPeer p
+      ({ · with known := true, online := false })).removeVoter p).active p = false := by
     refine Eq.trans ?_ (ha.trans ?_)
     · rfl
     · simp [Peer.active]
@@ -1030,8 +1141,9 @@ theorem raised_selfReaped (n : Node) (q : Peer) (h : Rests n) (hp : n.peers[n.se
 theorem raised_peerAppeared (n : Node) (p : NodeId) (q : Peer) (h : Rests n)
     (hp : n.peers[p]? = some q) (hm : q.member = true) (ho : q.online = false)
     (hst : n.state ≠ .stopping) : Raises n.dc .peerAppeared (n.processChanged p true) := by
-  have ha : (n.setPeer p ({ · with known := true, online := true })).active p = true := by
-    rw [setPeer_active _ _ _ _ hp]; simp [Peer.active, hm]
+  have ha (l : List Note) :
+      ((n.log l).setPeer p ({ · with known := true, online := true })).active p = true := by
+    rw [setPeer_active _ _ _ _ (by exact hp)]; simp [Peer.active, hm]
   simp only [Raises, inputs, Design.designRaised, Node.processChanged, hp]
   cases hd : n.dc <;> simp [ho, ha, Node.dcSees, Node.raiseFirst] <;>
     simp [Node.setPeer, Node.wake, hd, hst, h.1]

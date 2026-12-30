@@ -170,11 +170,23 @@ upstream: lib/cluster/election.c:record_vote @ Pacemaker-2.1.11 -/
 def record (e : State) (peer : NodeId) : State :=
   { e with voted := some (insertVoter peer (e.voted.getD [])) }
 
+/-- What the node logs of a message that it processed: `ignored`, as it holds no election; `counted`,
+as a voice for itself; `outside`, as the sender is no active member; and how it judges the vote of
+another: `pass`, `damped` (it is preferred, but lost recently) or `lost`. Nothing (`silent`) of a
+message that is superseded, and of a no-vote to the vote of another, which is an error (upstream
+warns of it, which is left out).
+
+upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (its log messages) -/
+inductive Said where
+  | silent | ignored | counted | outside | pass | damped | lost
+  deriving BEq, Repr, DecidableEq
+
 /-- What processing a message did.
 
 * `election`: the election afterwards; `result`: what the caller is told, none for an error;
 * `answer`: the no-vote to the sender, if it gets one;
-* `lossNow`: whether `last_election_loss` is now the time of this step.
+* `lossNow`: whether `last_election_loss` is now the time of this step;
+* `said`: what it logs; `compared`: whether it compared the processor times (`compare_age`).
 
 upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (its effects) -/
 structure Counted where
@@ -182,6 +194,8 @@ structure Counted where
   result : Option Standing
   answer : Option Msg := none
   lossNow : Bool := false
+  said : Said := .silent
+  compared : Bool := false
   deriving Repr, DecidableEq
 
 /-- The nodes that the message is about: who voted, and for the number of which vote.
@@ -198,7 +212,8 @@ upstream: lib/cluster/election.c:election_count_vote @ Pacemaker-2.1.11 (its end
 def lose (e : State) (peer : NodeId) (m : Msg) : Counted :=
   let (owner, round) := m.about peer
   { election := { reset e with state := .lost, lossSet := true }, result := some .lost,
-    answer := some (.noVote owner round), lossNow := true }
+    answer := some (.noVote owner round), lossNow := true,
+    said := .lost }
 
 /-- Node `self`, with the feature set `version`, processes the vote or no-vote `m` of `peer`, where
 `active` says which nodes are active members and `canWin` whether it may win.
@@ -213,21 +228,23 @@ def countVote (self : NodeId) (version : Nat) (r : Reading) (canWin : Bool)
   let unchanged : Counted := { election := e, result := some e.state }
   if !canWin || !active self then lose e peer m
   else if owner == self && round != e.count then unchanged -- superseded
-  else if !active peer then unchanged
+  else if !active peer then { unchanged with said := .outside }
   else
     -- Its own vote, or a no-vote, is a voice for the node itself.
     let voice : Counted :=
       if owner != self then { election := e, result := none }
-      else if e.state = .inProgress then { election := record e peer, result := some e.state }
-      else unchanged
+      else if e.state = .inProgress then
+        { election := record e peer, result := some e.state, said := .counted }
+      else { unchanged with said := .ignored }
     match m with
     | .noVote .. => voice
     | .vote _ peerVersion peerCpu =>
       if peer == self then voice
-      else if prefers ⟨version, r.cpu, self⟩ ⟨peerVersion, peerCpu, peer⟩ &&
-          !(e.lossSet && r.lossRecent) then
-        { election := { timeoutStop e with state := .start, lossSet := false },
-          result := some .start }
-      else lose e peer m
+      else
+        let preferred := prefers ⟨version, r.cpu, self⟩ ⟨peerVersion, peerCpu, peer⟩
+        if preferred && !(e.lossSet && r.lossRecent) then
+          { election := { timeoutStop e with state := .start, lossSet := false },
+            result := some .start, said := .pass, compared := true }
+        else { lose e peer m with said := if preferred then .damped else .lost, compared := true }
 
 end PcmkVerif.Model.Election

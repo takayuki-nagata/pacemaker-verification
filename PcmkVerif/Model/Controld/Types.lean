@@ -94,7 +94,8 @@ def Msg.toDc : Msg → Bool
 
 /-- An action of the state machine: one of those in the table of the design properties, which leaves
 the others out; a timer of the join; the count of a vote and the check of the election after it; or
-to have a transition stop, because of a join (`halt`) or at its end (`cancel`).
+to have a transition stop, because of a join (`halt`) or at its end (`cancel`); or to start, for which
+something is missing still (`start`) or not (`started`).
 
 upstream: daemons/controld/controld_fsa.h:A_ELECTION_COUNT @ Pacemaker-2.1.11 (and the other
 `A_*`) -/
@@ -103,6 +104,7 @@ inductive Act where
   | integrationStop | integrationStart | finalizationStop | finalizationStart
   | count | check
   | halt | cancel
+  | start | started
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The place of an action in the order in which the state machine does them.
@@ -119,22 +121,23 @@ def Act.priority : Act → Nat
   | .table .answerOffer => 7
   | .table .vote => 8
   | .count => 9
-  | .table .query => 10
-  | .table .dcTimerStart => 11
-  | .table .takeOver => 12
-  | .table .release => 13
-  | .table .recordDc => 14
-  | .check => 15
-  | .table .voteLate => 16
-  | .table .offerAll => 17
-  | .table .offerOne => 18
-  | .table .takeRequest => 19
-  | .table .takeConfirmation => 20
-  | .table .finalize => 21
-  | .table .announce => 22
-  | .halt => 23
-  | .cancel => 24
-  | .table .released => 25
+  | .start | .started => 10
+  | .table .query => 11
+  | .table .dcTimerStart => 12
+  | .table .takeOver => 13
+  | .table .release => 14
+  | .table .recordDc => 15
+  | .check => 16
+  | .table .voteLate => 17
+  | .table .offerAll => 18
+  | .table .offerOne => 19
+  | .table .takeRequest => 20
+  | .table .takeConfirmation => 21
+  | .table .finalize => 22
+  | .table .announce => 23
+  | .halt => 24
+  | .cancel => 25
+  | .table .released => 26
 
 /-- Add an action to a set of actions, kept as a list in the order in which they are done.
 
@@ -148,11 +151,13 @@ def addAct (a : Act) : List Act → List Act
 
 /-- An input in the queue of the state machine: none (`I_NULL`, `I_WAIT_FOR_EVENT`: only its
 actions), one of the table, that the scheduler is to run again (`I_PE_CALC`), or the end of a
-controller that gives up (`I_TERMINATE`).
+controller that gives up (`I_TERMINATE`). The last two, that the scheduler answered (`I_PE_SUCCESS`)
+and that the transition ended (`I_TE_SUCCESS`), are queued only where the state machine runs in a
+step of its own (`Node.deferred`).
 
 upstream: daemons/controld/controld_fsa.h:crmd_fsa_input @ Pacemaker-2.1.11 -/
 inductive Queued where
-  | none | input (i : Input) | calculate | terminate
+  | none | input (i : Input) | calculate | terminate | scheduled | complete
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- An entry of the queue: the input, the message with its sender, and actions that are to be done
@@ -163,6 +168,24 @@ structure Entry where
   input : Queued
   data : Option (NodeId × Msg) := none
   acts : List Act := []
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What a line of the log tells: a number (a node by its index), a word, or a list of nodes.
+
+upstream: none (the log messages as the model keeps them) -/
+inductive Arg where
+  | num (n : Nat) | word (w : String) | nodes (l : List NodeId)
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- A line of the log that a step leaves: its kind, by the name that `testbed/logcat.py` has for it,
+and what it tells. Only the validation of traces reads them. They are some of the lines that a
+controller logs, not all: no input that the scheduler or a transition raises (`I_PE_CALC`,
+`I_PE_SUCCESS`, `I_TE_SUCCESS`), for example, and not that the DC still waits for answers.
+
+upstream: none (the log messages as the model keeps them) -/
+structure Note where
+  kind : String
+  args : List Arg := []
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a controller knows of a node: whether it has met it at all, so that it is in the cache,
@@ -186,7 +209,13 @@ def Peer.active (p : Peer) : Bool := p.member && p.online
 
 * `self`, `feature`: its node and its feature set;
 * `state`, `queue`, `acts`: `fsa_state`, `fsa_message_queue` and `fsa_actions`, the actions left;
-* `woken`: the trigger of the state machine is set; only within a step;
+* `woken`: the trigger of the state machine is set; only within a step, unless `deferred`;
+* `deferred`: the state machine runs in a step of its own (`resume`), not in the step that asks for
+  it, so that several events may come before it runs, as upstream. The explorations leave that out;
+  the validation of traces needs it;
+* `table`: the order in which it goes through the nodes, which is that of a hash table upstream, as
+  far as it is given: the nodes that are not in it come after, by index;
+* `notes`: what it logged in this step, only within a step;
 * `exited`: it gave up and is gone; `staysDown`: `R_STAYDOWN`, it is not started again;
 * `starting`: `R_STARTING`; `dc`: `R_THE_DC`; `haveCib`: `R_HAVE_CIB`;
 * `dcName`: the node that it takes for the DC;
@@ -200,6 +229,8 @@ def Peer.active (p : Peer) : Bool := p.member && p.online
   reacted to;
 * `best`: whose CIB is the best offer, and its version; `failedSyncs`: `failed_sync_nodes`;
 * `graph`: `transition_graph`;
+* `expectedDown`: in a trace, the nodes that the DC's transition is having fenced (a node that
+  it shuts down counts here too, though upstream resets its phase at once: no trace has one so far);
 * `query`: the round of the offer for which it waits for the version of its CIB;
 * `syncs`: the synchronizations it asked for that have not ended, by the node asked;
 * `records`: how many of its updates of the record of a node that joined have not ended.
@@ -213,6 +244,10 @@ structure Node where
   queue : List Entry := []
   acts : List Act := []
   woken : Bool := false
+  deferred : Bool := false
+  table : List NodeId := []
+  expectedDown : List NodeId := []
+  notes : List Note := []
   exited : Bool := false
   staysDown : Bool := false
   starting : Bool := true
@@ -259,12 +294,14 @@ inductive Effect where
   | outOfFuel
   deriving BEq, Hashable, Repr, DecidableEq
 
-/-- A step under way: the controller, and what it did to others so far, in order.
+/-- A step under way: the controller, and what it did to others so far, in order, with how many
+notes it had made before each (`marks`), so that the order of the two is known.
 
 upstream: none (one step of one node) -/
 structure Step where
   n : Node
   out : List Effect := []
+  marks : List Nat := []
   deriving BEq, Repr, DecidableEq
 
 /-- Whether the node `p` is an active member, as far as `n` knows.

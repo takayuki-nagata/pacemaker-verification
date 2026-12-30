@@ -557,8 +557,9 @@ trace validation allow what explorations leave out:
 | Digests are always intact, and versions do not overflow (`findings/F-0011.md`) | fewer | fewer | `Cib.Node` |
 
 Of the controllers (`PcmkVerif.Model.Controld`). There is no trace validation of them, so the table
-speaks of explorations only. The first group is of one controller, the second
-of the cluster:
+speaks of explorations only. The model has steps for the validation of traces too (`Cluster.loose`),
+which no exploration takes and nothing uses yet; the table does not speak of them. The first group is
+of one controller, the second of the cluster:
 
 | Approximation | Exploration | Where |
 |---|---|---|

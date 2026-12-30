@@ -43,6 +43,16 @@ every order of them; a controller that is started again has 0, and `Budget.cpuTi
 steps in which one uses more. The order in which the controllers were started (`Member.rank`) is
 kept apart from it.
 
+**Loose runs** (`Cluster.loose`) are for the validation of traces, not for the explorations. They have
+what upstream does and the explorations leave out: a message is ordered some time after the step
+that sent it, and the node goes on meanwhile; a controller joins the process group some time after
+it was started (`Kind.join`); the state machine runs in a step of its own (`Kind.resume`,
+`Node.deferred`), also when something that is not modelled wakes it (`Kind.wake`); a client changes
+the nodes or the status in the CIB, so that the DC calls for an election (`Kind.edited`); and no
+budget applies (`looseKinds`). As the scheduler answers (`Kind.graphStarts`) or is asked to run again
+(`Kind.recalculate`), the state machine still runs at once (`atOnce`): upstream another event may come
+in between.
+
 **Faults**, each within its budget: a part splits (`partition`), a node crashes and boots again
 (`crash`, `boot`), a controller dies alone (`kill`), and a synchronization or the update of a record
 fails though nothing is in its way (`Budget.cibFailures`). Parts may always merge, and a controller
@@ -140,7 +150,8 @@ structure Member where
 
 /-- The global state: the nodes by index, the parts of the membership (each sorted, and sorted by
 their least node; a node that is down is in none), the membership that each part has (`rings`, by
-node), the number of the latest one, `Bounds.jointViews`, and the budgets left.
+node), the number of the latest one, `Bounds.jointViews`, whether the runs are loose (see above), and
+the budgets left.
 
 upstream: none (the global state of the transition system) -/
 structure Cluster where
@@ -149,7 +160,20 @@ structure Cluster where
   rings : List Nat
   ring : Nat := 1
   jointViews : Bool := false
+  loose : Bool := false
   budget : Budget
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What the environment gives a node in a loose run, as a trace shows it: the processor time that the
+controller used, in microseconds, as it reads it; the version of the node's CIB; and the order in
+which the controller goes through the nodes (`Node.table`); the nodes that its transition is having
+fenced (`Node.expectedDown`); and that a node was fenced, whose join is forgotten then
+(controld_utils.c:crmd_peer_down).
+
+upstream: none (the environment of the transition system) -/
+inductive Given where
+  | cpu (us : Nat) | version (v : Version) | table (l : List NodeId)
+  | downs (l : List NodeId) | fenced (p : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- An event.
@@ -176,11 +200,19 @@ inductive Move where
   | boot (node : NodeId) (part : List NodeId)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
+  | join (node : NodeId)
+  | resume (node : NodeId)
+  | wake (node : NodeId)
+  | edited (node : NodeId)
+  | given (node : NodeId) (g : Given)
+  | reform (part : List NodeId)
+  | skipView (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- An event with what the exploration is to see of its step: whether the last loss of the node was
 recent, where that made a difference; the nodes that missed the latest messages of those they parted
-from, and how many; and whether the controller read a graph that is not there, or did not finish.
+from, and how many; and whether the controller read a graph that is not there, or did not finish. In a
+loose run, also the lines that the node logs (`notes`).
 
 upstream: none (the events of the transition system) -/
 structure Event where
@@ -189,6 +221,7 @@ structure Event where
   dropped : List (NodeId × Nat) := []
   undefined : Bool := false
   outOfFuel : Bool := false
+  notes : List Note := []
   deriving BEq, Repr, DecidableEq
 
 /-! ## Access to the state -/
@@ -280,15 +313,39 @@ def Cluster.order (s : Cluster) (n : NodeId) : Cluster :=
     | none => s.enqueue part (.msg n m false)
     | some p => if part.contains p then s.enqueue [p] (.msg n m true) else s
 
+/-- The lines that a step logs, in order: its notes, and one for each message that it sends.
+
+upstream: lib/cluster/cpg.c:send_cpg_text @ Pacemaker-2.1.11 (its log message) -/
+def Step.lines (st : Step) : List Note :=
+  let sends := (st.out.zip st.marks).filterMap fun
+    | (.send to m, k) =>
+      some (k, { kind := "sent", args := [match to with
+        | some p => .num p
+        | none => .word "all", .word m.op] : Note })
+    | _ => none
+  let (out, rest, _) := sends.foldl (fun (out, rest, at_) (k, note) =>
+    (out ++ rest.take (k - at_) ++ [note], rest.drop (k - at_), k)) ([], st.n.notes, 0)
+  out ++ rest
+
+/-- What a node logs as it takes what the process group delivers, before it acts on that.
+
+upstream: lib/cluster/cpg.c:check_message_sanity @ Pacemaker-2.1.11 (and `pcmk__cpg_confchg_cb`;
+their log messages) -/
+def Move.taken : Move → List Note
+  | .deliver _ (.msg src m _) => [{ kind := "got", args := [.num src, .word m.op] }]
+  | .deliver _ (.group left members) => [{ kind := "group", args := [.nodes left, .nodes members] }]
+  | _ => []
+
 /-- Carry out what the controller of `n` did in a step.
 
 upstream: none (the effects of a step on the others) -/
 def Cluster.apply (s : Cluster) (n : NodeId) (st : Step) : Cluster :=
   let sends := st.out.filterMap fun | .send to m => some (to, m) | _ => none
-  let s := s.modify n fun m => { m with ctl := st.n, outbox := m.outbox ++ sends }
+  let s := s.modify n fun m =>
+    { m with ctl := { st.n with notes := [] }, outbox := m.outbox ++ sends }
   let s := if st.out.contains .writeDc then
     s.modifyAll (s.partOf n) ({ · with dcUuid := some n }) else s
-  s.order n
+  if s.loose then s else s.order n
 
 /-- The transitions of a step `f` of the controller of `n` in `s`, after which the state is changed
 by `g`: one for each answer to whether its last loss is recent, where that matters.
@@ -300,7 +357,8 @@ def Cluster.steps (s : Cluster) (n : NodeId) (a : Move) (f : Reading → Node �
   let one (recent : Bool) : Event × Cluster :=
     let st := f { cpu := m.cpu, lossRecent := recent } m.ctl
     ({ action := a, lossRecent := recent, undefined := st.out.contains .undefined,
-       outOfFuel := st.out.contains .outOfFuel }, g (s.apply n st))
+       outOfFuel := st.out.contains .outOfFuel,
+       notes := if s.loose then a.taken ++ st.lines else [] }, g (s.apply n st))
   let first := one false
   if !m.ctl.election.lossSet then [first] else
     let second := one true
@@ -350,7 +408,7 @@ def Cluster.lose (s : Cluster) (rest gone : List NodeId) : Cluster :=
 upstream: none (the end of a process) -/
 def Member.gone (m : Member) : Member :=
   { m with ctl := { (Member.idle m.ctl.self m.ctl.peers.length).ctl with
-                      staysDown := m.ctl.staysDown },
+                      staysDown := m.ctl.staysDown, deferred := m.ctl.deferred },
            joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0 }
 
 /-! ## What is left to do -/
@@ -362,7 +420,9 @@ def Member.busy (m : Member) : Bool :=
   if m.ctl.exited then m.joined || !m.ctl.staysDown
   else !m.inbox.isEmpty || !m.views.isEmpty || !m.outbox.isEmpty || m.ctl.state = .starting ||
     m.ctl.query.isSome || !m.ctl.syncs.isEmpty || m.ctl.records ≠ 0 || m.ctl.graph = .running ||
-    (m.ctl.dc && m.ctl.state = .policyEngine)
+    (m.ctl.dc && m.ctl.state = .policyEngine) ||
+    -- In a loose run: it has not joined the process group yet, or the state machine is to run or stopped.
+    (m.ctl.deferred && (!m.joined || m.ctl.woken || !m.ctl.queue.isEmpty || !m.ctl.acts.isEmpty))
 
 /-- Whether nothing is left to do in a part but by a timer, a fault or a client.
 
@@ -407,6 +467,13 @@ inductive Kind where
   | boot (node : NodeId) (part : List NodeId)
   | partition (part group : List NodeId)
   | merge (a b : List NodeId)
+  | join (node : NodeId)
+  | resume (node : NodeId)
+  | wake (node : NodeId)
+  | edited (node : NodeId)
+  | given (node : NodeId) (g : Given)
+  | reform (part : List NodeId)
+  | skipView (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- How a synchronization that `n` asked `from_` for ends if nothing else goes wrong: it fails if
@@ -468,6 +535,56 @@ def kinds (s : Cluster) : List Kind :=
   within b.partition (s.parts.flatMap fun p => (splits p).map (.partition p)) ++
   s.parts.flatMap fun p => (s.parts.filter fun q => p.head! < q.head!).map (.merge p)
 
+/-- What a controller may do next in a loose run that needs no fault: also what is seldom, since a
+trace shows whether it happened. A failure to record a node that joined is left out.
+
+upstream: none (the transition relation of the model) -/
+def Member.looseWork (m : Member) (n : NodeId) : List Kind :=
+  let when (b : Bool) (k : Kind) : List Kind := if b then [k] else []
+  let c := m.ctl
+  when (m.joined && !m.outbox.isEmpty) (.order n) ++
+  if c.exited then when m.joined (.leave n) ++ when (!m.joined && !c.staysDown) (.spawn n)
+  else
+    when (!m.joined) (.join n) ++
+    -- The state machine goes before the next message of the process group.
+    when c.woken (.resume n) ++
+    when (!m.inbox.isEmpty && !c.woken) (.deliver n) ++
+    when (!c.woken && (!c.queue.isEmpty || !c.acts.isEmpty)) (.wake n) ++
+    when (!m.views.isEmpty) (.view n) ++
+    -- Corosync tells only the latest of the changes that came before the last one was told.
+    when (m.views.length > 1) (.skipView n) ++
+    when (c.peerSeq ≠ 0 && (c.acts.contains .start || c.queue.any (·.acts.contains .start)))
+      (.start n) ++
+    when c.query.isSome (.query n) ++
+    (List.range c.syncs.length).flatMap (fun i =>
+      [.sync n i (some .ok), .sync n i (some .old), .sync n i (some .failed)]) ++
+    when (c.records ≠ 0) (.record n true) ++
+    when (c.dc && c.state = .policyEngine) (.graphStarts n) ++
+    (if c.graph = .running then [.graphEnds n false, .graphEnds n true] else []) ++
+    when (c.dc && c.graph = .done) (.recalculate n) ++
+    when c.dc (.edited n) ++
+    m.timers.map (.timer n · false)
+
+/-- The kinds of events that are enabled in `s` in a loose run.
+
+upstream: none (the transition relation of the model) -/
+def looseKinds (s : Cluster) : List Kind :=
+  let up := s.parts.flatten
+  up.flatMap (fun n => (s.member n).looseWork n) ++
+  (up.filter s.running).map .kill ++ up.map .crash ++
+  ((List.range s.members.length).filter (!up.contains ·)).flatMap
+    (fun n => .boot n [] :: s.parts.map (.boot n)) ++
+  s.parts.flatMap (fun p => (splits p).map (.partition p)) ++
+  s.parts.map .reform ++
+  s.parts.flatMap fun p => (s.parts.filter fun q => p.head! < q.head!).map (.merge p)
+
+/-- A step in which the state machine runs at once, also in a loose run, where upstream another event
+may come before it.
+
+upstream: none (the transition relation of the model) -/
+def atOnce (f : Node → Step) (n : Node) : Step :=
+  (f { n with deferred := false }).map ({ · with deferred := n.deferred })
+
 /-- The transitions of one kind of event from `s`.
 
 upstream: none (the transition relation of the model) -/
@@ -496,8 +613,9 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       let s := if forced.isSome then
         { s with budget := { s.budget with cibFailures := s.budget.cibFailures - 1 } } else s
       let host := s.member from_
+      -- In a loose run, the versions come from the trace.
       -- Each CIB manager refuses a copy that is older than its own CIB (`cib_process_replace`).
-      let s := if result = .ok then
+      let s := if result = .ok && !s.loose then
         s.modifyAll (s.partOf n) fun m =>
           if Cib.compareVersions host.version m.version == .lt then m
           else { m with version := host.version, dcUuid := host.dcUuid } else s
@@ -507,14 +625,15 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       { s with budget := { s.budget with cibFailures := s.budget.cibFailures - 1 } }
     s.steps n (.record n ok) (recordDone · ok)
   | .start n => s.steps n (.start n) started
-  | .graphStarts n => s.steps n (.graphStarts n) fun _ c => { n := graphStarts c }
+  | .graphStarts n => s.steps n (.graphStarts n) fun r c =>
+      if s.loose then atOnce (answered r) c else { n := graphStarts c }
   | .graphEnds n again =>
     let s := if again then
       { s with budget := { s.budget with transitions := s.budget.transitions - 1 } } else s
     s.steps n (.graphEnds n again) (graphEnds · again)
   | .recalculate n =>
     let s := { s with budget := { s.budget with transitions := s.budget.transitions - 1 } }
-    s.steps n (.recalculate n) recalculate
+    s.steps n (.recalculate n) fun r => atOnce (recalculate r)
   | .tick n =>
     [({ action := .tick n },
       { s.modify n fun m => { m with cpu := m.cpu + 1 } with
@@ -533,12 +652,12 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let view : View := { seq := s.rings.getD n 0, members := part, quorum := s.quorate part }
     let s := s.modify n fun m =>
       -- As it connects, it takes itself to be online (`pcmk__cpg_connect`).
-      { m with ctl := { m.ctl with exited := false }.setPeer n
-                 ({ · with known := true, online := true }), joined := true,
+      { m with ctl := { m.ctl with exited := false, acts := if s.loose then [.start] else [] }.setPeer n
+                 ({ · with known := true, online := true }), joined := !s.loose,
                views := if s.jointViews then [] else [view],
                rank := 1 + (s.members.map (·.rank)).foldl max 0 }
-    let s := s.enqueue members (.group [] members)
-    [({ action := .spawn n },
+    let s := if s.loose then s else s.enqueue members (.group [] members)
+    [({ action := .spawn n, notes := if s.loose then [{ kind := "start" }] else [] },
       (if s.jointViews then s.enqueue [n] (.view view) else s).normRanks)]
   | .kill n =>
     let s := { s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }
@@ -571,6 +690,21 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let s := if (s.group a).isEmpty || (s.group b).isEmpty then s else
       s.enqueue joined (.group [] (s.group joined))
     [({ action := .merge a b }, s.newRing joined)]
+  | .join n =>
+    let s := s.modify n ({ · with joined := true })
+    let members := sortNodes (s.group (s.partOf n))
+    [({ action := .join n }, s.enqueue members (.group [] members))]
+  | .resume n => s.steps n (.resume n) resume
+  | .wake n => s.steps n (.wake n) fun r c => resume r c.wake
+  | .edited n => s.steps n (.edited n) edited
+  | .skipView n => [({ action := .skipView n }, s.modify n fun m => { m with views := m.views.tail })]
+  | .reform p => [({ action := .reform p }, s.newRing p)]
+  | .given n g => [({ action := .given n g }, s.modify n fun m => match g with
+      | .cpu us => { m with cpu := us }
+      | .version v => { m with version := v }
+      | .table l => { m with ctl := { m.ctl with table := l } }
+      | .downs l => { m with ctl := { m.ctl with expectedDown := l } }
+      | .fenced p => { m with ctl := m.ctl.setPhase p .none })]
 
 /-- Every event enabled in `s`, with the state it leads to.
 

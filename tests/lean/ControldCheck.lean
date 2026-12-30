@@ -66,6 +66,9 @@ def dc : Node :=
 #guard (deliver r0 1 (.noop true) dc).out == [.send none (.election (.vote 1 fs 0))]
 #guard (deliver r0 1 (.noop true) dc).n.dc
 #guard deliver r0 1 (.noop false) dc == { n := dc }
+-- A verdict that a member did not wait for has it say that it is there, not ask for a DC.
+#guard ((deliver r0 1 (.ack 3 true) member).n.notes.map (·.kind)) ==
+  ["fsa-input", "fsa-transition", "dc-unset", "announces"]
 #guard deliver r0 0 (.noop true) dc == { n := dc }
 
 -- A member that gets an offer first forgets its DC (it is `pending` then), so it takes that of any
@@ -304,7 +307,8 @@ def slow : Node :=
 -- When the time runs out and no offer is open any more, the DC calls for an election.
 #guard (timer r0 .integration { slow with peers := peers [.none, .none] }).n.state == .election
 #guard (timer r0 .finalization { busy with finalizationTimer := true }).n.state == .election
-#guard timer r0 .finalization { dc with finalizationTimer := true } == { n := dc }
+#guard timer r0 .finalization { dc with finalizationTimer := true } ==
+  { n := dc.say "timer-popped" [.word "finalization"] }
 #guard timer r0 .dc member == { n := member }
 
 -- No step of these runs ran out of turns.

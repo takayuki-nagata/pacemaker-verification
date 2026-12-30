@@ -112,12 +112,14 @@ theorem countVote_barred {self version : Nat} {r : Reading} {canWin : Bool} {act
 theorem countVote_peer {self version : Nat} {r : Reading} {active : Nat → Bool} {e : State}
     {peer round pv pc : Nat} (ha : active self = true) (hs : peer ≠ self) :
     countVote self version r true active e peer (.vote round pv pc) =
-      if active peer = false then { election := e, result := some e.state }
+      if active peer = false then { election := e, result := some e.state, said := .outside }
       else if prefers ⟨version, r.cpu, self⟩ ⟨pv, pc, peer⟩ &&
           !(e.lossSet && r.lossRecent) then
         { election := { timeoutStop e with state := .start, lossSet := false },
-          result := some .start }
-      else lose e peer (.vote round pv pc) := by
+          result := some .start, said := .pass, compared := true }
+      else { lose e peer (.vote round pv pc) with
+        said := if prefers ⟨version, r.cpu, self⟩ ⟨pv, pc, peer⟩ then .damped else .lost,
+        compared := true } := by
   cases hp : active peer <;> simp only [countVote, Msg.about, ha, hp] <;> simp [hs]
 
 /-- What a no-vote, or the node's own vote, does to a node that can take part. -/
@@ -126,10 +128,12 @@ theorem countVote_voice {self version : Nat} {r : Reading} {active : Nat → Boo
     countVote self version r true active e peer m =
       if (m.about peer).1 = self ∧ (m.about peer).2 ≠ e.count then
         { election := e, result := some e.state }
-      else if active peer = false then { election := e, result := some e.state }
+      else if active peer = false then
+        { election := e, result := some e.state, said := .outside }
       else if (m.about peer).1 ≠ self then { election := e, result := none }
-      else if e.state = .inProgress then { election := record e peer, result := some e.state }
-      else { election := e, result := some e.state } := by
+      else if e.state = .inProgress then
+        { election := record e peer, result := some e.state, said := .counted }
+      else { election := e, result := some e.state, said := .ignored } := by
   cases m with
   | noVote owner round =>
     cases hp : active peer <;> by_cases ho : owner = self <;> simp [countVote, Msg.about, ha, hp, ho]
