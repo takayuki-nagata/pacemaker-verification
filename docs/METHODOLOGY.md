@@ -162,17 +162,17 @@ monitor is known to refuse (below).
   source files that hold the modeled code are listed with a reason why they are not read
   (`testbed/unread.py`, which names the few kinds left out), and a test checks against the
   upstream source that no call of these files is missing, and that every `.c` file that the models
-  of the attribute manager and the CIB managers cite is among them (of the files that the model of the
-  controllers cites, only some are). The reasons are our reading, which no check confirms. Some calls tell what
+  of the daemons cite is among them, but for four that the model of the controllers cites for one fact
+  each (`CITED_ONCE` in `tests/scripts/test_logcat.py`). The reasons are our reading, which no check confirms. Some calls tell what
   the models have and no line that is read shows, so trace validation could be stricter there.
   Among them are, of the attribute manager, the end of a write delay, the values removed with a
   node, and how many confirmations a request still waits for and how many clients wait; of the
   CIB managers, the answers to a primary's request for digests that it ignores or finds equal, the start of a
   primary, a CIB being sent, the requests within a transaction, and the elements that a request
-  named or did not find; and of the DC, the offers it sends, to whom, why, and how many
-  answers it still waits for, the answers to an earlier round it ignores, the end of a sync that
-  succeeded, and why it starts an election again (the controllers' validator
-  reads some of these). The test bed does not have the CIB manager log
+  named or did not find; and of the controllers, the inputs
+  that wait in the queue of the state machine or are dropped at its end, the timers that it starts and
+  stops, why the end of its start waits, that the DC halts a transition for a join, and a message for
+  the DC that a node which is not the DC drops. The test bed does not have the CIB manager log
   most of its own yet.
 - Acceptance is weaker the less a trace shows. Faults take effect within a span of time, up
   to about 8 seconds where corosync has to notice a loss, and the election's comparison of

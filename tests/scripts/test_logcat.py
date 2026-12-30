@@ -97,11 +97,23 @@ def _log_calls(root: Node, macros: Collection[str]) -> list[int]:
     return sorted(out)
 
 
+# files that the model of the controllers cites for one fact each, which nothing accounts for call by
+# call: what a controller knows of its resources, the main loop's triggers and the options' defaults;
+# and the quorum and the members that corosync tells, whose lines tell the model's membership too, but
+# for those that logcat.py lists (`quorum-changed`) without any reducer reading them
+CITED_ONCE = {"daemons/controld/controld_execd.c", "lib/cluster/corosync.c", "lib/common/mainloop.c",
+              "lib/common/options.c"}
+
+
 def cited_files() -> set[str]:
-    """The .c files that the docstrings of the models name (`upstream:`)."""
-    sources = [p.read_text(encoding="utf-8") for area in ("Attrd", "Cib")
-               for p in (ROOT / "PcmkVerif" / "Model" / area).glob("*.lean")]
-    return {m for t in sources for m in re.findall(r"\b((?:lib|daemons)/[\w./-]+\.c):\w", t)}
+    """The .c files that the docstrings of the models name (`upstream:`), but for CITED_ONCE."""
+    model = ROOT / "PcmkVerif" / "Model"
+    sources = [p.read_text(encoding="utf-8") for p in
+               [model / "Election.lean", *(p for area in ("Attrd", "Cib", "Controld")
+                                           for p in (model / area).glob("*.lean"))]]
+    cited = {m for t in sources for m in re.findall(r"\b((?:lib|daemons)/[\w./-]+\.c):\w", t)}
+    assert cited >= CITED_ONCE, "a file of CITED_ONCE that no model cites"
+    return cited - CITED_ONCE
 
 
 def missing_files(table: Collection[str]) -> set[str]:
@@ -394,7 +406,7 @@ class Unread(unittest.TestCase):
 
     def test_a_missing_file_is_found(self) -> None:
         for f in ("lib/common/patchset.c", "lib/cluster/election.c", "daemons/based/based_io.c",
-                  "daemons/controld/controld_join_dc.c"):
+                  "daemons/controld/controld_join_dc.c", "daemons/controld/controld_transition.c"):
             self.assertEqual(missing_files(set(unread.UNREAD) - {f}), {f})
 
     def test_kinds_that_no_reducer_reads(self) -> None:

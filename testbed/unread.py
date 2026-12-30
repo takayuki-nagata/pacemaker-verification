@@ -4,21 +4,22 @@
 The reducers (testbed/reduce_*.py) skip every line of a call that testbed/logcat.py does not
 list, so a line they should have read would go unnoticed. This module accounts for the rest:
 UNREAD lists, for the files that hold the modeled code (each .c file that a docstring of the
-models of the attribute manager and the CIB names, and those next to them), every call of a
-logging macro that is not in logcat.SITES, and tests/scripts/test_logcat.py checks against the
+models names, but for the few that tests/scripts/test_logcat.py excepts, and for the attribute
+manager and the CIB manager those next to them), every call of a logging macro that is not in
+logcat.SITES, and tests/scripts/test_logcat.py checks against the
 pinned upstream source that the two together are exactly the calls of those files. A call added
 upstream, or one forgotten here, fails the test. OTHER_FILES names the further files whose
 lines the daemons logged in recorded runs, with a reason why no reducer reads them but those that
-the catalog lists; for the model of the controllers, some of these files hold modeled code, whose
-other calls nothing accounts for one by one. CATALOG_ONLY names the kinds of the catalog's lines
+the catalog lists. CATALOG_ONLY names the kinds of the catalog's lines
 that no reducer reads, only other checks. `unlisted` counts the lines of a run that neither
 accounts for; testbed/validate.py reports them.
 
 The reasons are our reading of each call, by its function, its level and its text; no check
 shows that a reason is right. GAP is the one that matters: the model has what the line tells,
 and nothing that is read shows it, so trace validation could be stricter there. The lines of
-the CIB manager and of election.c below the level that the test bed asks for are not even in
-the log (testbed/lab.py, TRACE_FILES and PCMK_DEBUG); a gap among those needs that first.
+the CIB manager, of election.c and of the controller below the level that the test bed asks for
+are not even in the log (testbed/lab.py, TRACE_FILES and PCMK_DEBUG); a gap among those needs that
+first.
 
 Not in the list: the assertions (CRM_CHECK, CRM_LOG_ASSERT, pcmk__assert), which log from
 lib/common/results.c, the two calls in the header controld_cib.h, for a missing connection, so
@@ -44,8 +45,8 @@ FAILURE = "failure"
 # a step on the way to what another line tells, or the same again
 REPEATS = "repeats"
 # belongs to a part that the models leave out, or whose outcome they leave free, such as the
-# comparison of CPU times in an election (docs/METHODOLOGY.md, "Attribute manager" and
-# "CIB versions")
+# comparison of CPU times in an election of attribute managers (docs/METHODOLOGY.md, "Attribute
+# manager" and "CIB versions"; for the controllers, PcmkVerif/Model/Controld/Node.lean)
 OUTSIDE = "outside"
 # the model has it, and no line that is read shows it
 GAP = "gap"
@@ -433,6 +434,104 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "fsa_dump_inputs": {OUTSIDE: tuple(range(458, 525, 3))},
         "fsa_dump_actions": {OUTSIDE: tuple(range(532, 683, 3))},
     },
+    "daemons/controld/controld_control.c": {
+        "do_ha_control": {PLUMBING: (52, 85), FAILURE: (72, 89)},
+        "do_shutdown_req": {OUTSIDE: (116,)},
+        "crmd_fast_exit": {REPEATS: (130, 137)},
+        "crmd_exit": {PLUMBING: (159, 170, 179, 189, 200, 287, 294, 299, 314), FAILURE: (163,),
+            GAP: (212,)},
+        "do_exit": {REPEATS: (329,)},
+        "do_startup": {PLUMBING: (343, 353)},
+        "accept_controller_client": {PLUMBING: (366,)},
+        "dispatch_controller_ipc": {PLUMBING: (396,)},
+        "ipc_client_disconnected": {PLUMBING: (412,)},
+        "ipc_connection_destroyed": {PLUMBING: (425,)},
+        "do_stop": {PLUMBING: (435,)},
+        "do_started": {GAP: (455, 460, 467, 474, 481, 488), PLUMBING: (493,), FAILURE: (496,)},
+        "config_query_callback": {FAILURE: (532, 536, 550), OUTSIDE: (555,)},
+        "controld_trigger_config_as": {OUTSIDE: (630,)},
+        "crm_read_options": {OUTSIDE: (645,)},
+        "crm_shutdown": {OUTSIDE: (673,)},
+    },
+    "daemons/controld/controld_corosync.c": {
+        "crmd_cs_dispatch": {FAILURE: (44, 64), REPEATS: (56,)},
+        "crmd_cs_destroy": {FAILURE: (81,)},
+    },
+    "daemons/controld/controld_membership.c": {
+        "reap_dead_nodes": {GAP: (37,)},
+        "crmd_node_update_complete": {OUTSIDE: (97,), FAILURE: (100, 101, 105, 106)},
+        "create_node_state_update": {OUTSIDE: (130, 142)},
+        "remove_conflicting_node_callback": {OUTSIDE: (202,)},
+        "search_conflicting_node_callback": {OUTSIDE: (216, 263)},
+        "node_list_update_callback": {FAILURE: (291, 292, 296, 297)},
+        "populate_cib_nodes": {OUTSIDE: (329, 362)},
+        "cib_quorum_update_complete": {REPEATS: (401,), FAILURE: (404, 405)},
+    },
+    "daemons/controld/controld_messages.c": {
+        "register_fsa_input_adv": {FAILURE: (70, 124, 142, 164), GAP: (98, 113, 158),
+            PLUMBING: (125, 132)},
+        "fsa_dump_queue": {GAP: (181,)},
+        "delete_fsa_input": {PLUMBING: (212, 238), FAILURE: (232,)},
+        "get_message": {REPEATS: (253,)},
+        "fsa_typed_data_adv": {FAILURE: (263, 266, 269)},
+        "relay_message": {PLUMBING: (364, 366, 474, 476, 495, 498, 499, 515, 517), FAILURE: (372,
+            375, 381, 383, 508, 510), OUTSIDE: (461, 463), REPEATS: (467, 489), GAP: (488,)},
+        "authorize_version": {PLUMBING: (533,)},
+        "controld_authorize_ipc_message": {PLUMBING: (569, 584, 597, 598, 606)},
+        "handle_message": {FAILURE: (630, 632)},
+        "handle_failcount_op": {FAILURE: (670,), OUTSIDE: (678,)},
+        "handle_lrm_delete": {OUTSIDE: (737, 763)},
+        "create_ping_reply": {OUTSIDE: (842,)},
+        "verify_feature_set": {OUTSIDE: (981, 984)},
+        "handle_shutdown_self_ack": {OUTSIDE: (1001, 1007, 1014, 1021)},
+        "handle_shutdown_ack": {OUTSIDE: (1033, 1041, 1044, 1051)},
+        "handle_request": {REPEATS: (1064,), FAILURE: (1066, 1217, 1218), OUTSIDE: (1120, 1139,
+            1183, 1185)},
+        "handle_response": {OUTSIDE: (1229, 1249), FAILURE: (1231, 1238, 1258)},
+        "handle_shutdown_request": {OUTSIDE: (1281, 1283)},
+        "send_msg_via_ipc": {FAILURE: (1342,)},
+        "broadcast_remote_state_message": {OUTSIDE: (1369,)},
+    },
+    "daemons/controld/controld_schedulerd.c": {
+        "save_cib_contents": {FAILURE: (68, 71)},
+        "handle_disconnect": {FAILURE: (92,)},
+        "handle_reply": {FAILURE: (129,), OUTSIDE: (158,)},
+        "new_schedulerd_ipc_connection": {FAILURE: (193, 202)},
+        "do_pe_control": {OUTSIDE: (230,), FAILURE: (233,)},
+        "controld_stop_sched_timer": {OUTSIDE: (276,)},
+        "do_pe_invoke": {FAILURE: (331, 356), OUTSIDE: (338, 342, 351, 365)},
+        "force_local_option": {FAILURE: (383,), OUTSIDE: (396, 406)},
+        "do_pe_invoke_callback": {FAILURE: (449, 500), OUTSIDE: (455, 461, 465, 471, 506)},
+    },
+    "daemons/controld/controld_te_actions.c": {
+        "execute_pseudo_action": {OUTSIDE: (74,)},
+        "execute_cluster_action": {OUTSIDE: (148, 155), FAILURE: (182, 190)},
+        "controld_record_action_event": {FAILURE: (278,), OUTSIDE: (314,)},
+        "controld_record_action_timeout": {OUTSIDE: (330,)},
+        "execute_rsc_action": {FAILURE: (376, 445, 462), OUTSIDE: (404, 452, 458)},
+        "te_update_job_count_on": {OUTSIDE: (524,)},
+        "allowed_on_node": {OUTSIDE: (600, 607, 613)},
+        "notify_crmd": {REPEATS: (707,), FAILURE: (748,), GAP: (753,)},
+    },
+    "daemons/controld/controld_te_utils.c": {
+        "stop_te_timer": {OUTSIDE: (28, 32)},
+        "te_graph_trigger": {REPEATS: (42,), OUTSIDE: (46, 73, 77, 82)},
+        "controld_trigger_graph_as": {PLUMBING: (121,)},
+        "node_pending_timer_popped": {OUTSIDE: (194,)},
+        "init_node_pending_timer": {OUTSIDE: (226,)},
+        "update_abort_priority": {OUTSIDE: (323, 326, 333)},
+        "abort_transition_graph": {GAP: (403,), OUTSIDE: (363, 413, 442, 450, 463, 476, 486)},
+    },
+    "daemons/controld/controld_timers.c": {
+        "controld_stop_timer": {GAP: (96, 103)},
+        "crm_timer_popped": {OUTSIDE: (189, 211), GAP: (217,)},
+        "controld_configure_fsa_timers": {PLUMBING: (323, 333)},
+        "controld_shutdown_start_countdown": {OUTSIDE: (480,)},
+    },
+    "daemons/controld/controld_transition.c": {
+        "do_te_control": {GAP: (57,), OUTSIDE: (61,), PLUMBING: (67,), FAILURE: (71, 77)},
+        "do_te_invoke": {GAP: (103, 139), OUTSIDE: (148, 156), FAILURE: (133, 161, 162)},
+    },
     "daemons/controld/controld_fsa.c": {
         "init_dotfile": {OUTSIDE: tuple(range(44, 83))},
         "do_fsa_action": {OUTSIDE: (93,)},
@@ -456,14 +555,10 @@ OTHER_FILES: dict[str, tuple[str, ...]] = {
         "daemons/controld/pacemaker-controld.c",
     ),
     OUTSIDE: (
-        "daemons/controld/controld_attrd.c", "daemons/controld/controld_control.c",
-        "daemons/controld/controld_execd.c",
-        "daemons/controld/controld_fencing.c", "daemons/controld/controld_membership.c",
-        "daemons/controld/controld_messages.c", "daemons/controld/controld_metadata.c",
-        "daemons/controld/controld_schedulerd.c", "daemons/controld/controld_te_actions.c",
+        "daemons/controld/controld_attrd.c", "daemons/controld/controld_execd.c",
+        "daemons/controld/controld_fencing.c", "daemons/controld/controld_metadata.c",
         "daemons/controld/controld_te_callbacks.c", "daemons/controld/controld_te_events.c",
-        "daemons/controld/controld_te_utils.c", "daemons/controld/controld_throttle.c",
-        "daemons/controld/controld_timers.c", "daemons/controld/controld_transition.c",
+        "daemons/controld/controld_throttle.c",
         "lib/cib/cib_attrs.c", "lib/common/watchdog.c", "lib/fencing/st_actions.c",
         "lib/fencing/st_client.c", "lib/lrmd/lrmd_client.c",
         "lib/pacemaker/pcmk_graph_consumer.c", "lib/pacemaker/pcmk_graph_logging.c",
