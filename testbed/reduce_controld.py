@@ -197,12 +197,19 @@ def operation(me: str, payload: str) -> str:
     return m[1]
 
 
+Queued = tuple[str, int, int, int]  # a line that queued a message: the node, pid, number and time (ns)
+Pos = tuple[int, int]  # an observation: its sequence and index
+
+
 class Node:
     """The observations of one node."""
 
     def __init__(self, me: str, index: dict[str, int], messages: Messages) -> None:
         self.me, self.index, self.messages = me, index, messages
         self.out: list[dict[str, Any]] = []
+        # the observations of the messages, by the line that queued each
+        self.sent: dict[Queued, dict[str, Any]] = {}
+        self.got: list[tuple[dict[str, Any], Queued]] = []
         self.since = 0  # when the process began (ns)
         self.joined: dict[str, int] = {}  # when the process logged the join of each peer (ns)
         self.begin = 0  # where in `out` the last line of BEGINS is
@@ -269,12 +276,13 @@ class Node:
             self.group_line(ev, kind, f)
         elif kind == "cpg-send":
             if (op := operation(self.me, f["payload"])) in MESSAGES:
-                self.add(ev, "sent", "all" if f["target"] == "all" else self.node(f["target"]), op)
+                self.sent[self.me, int(ev["pid"]), int(f["id"]), ev["t"]] = self.add(
+                    ev, "sent", "all" if f["target"] == "all" else self.node(f["target"]), op)
         elif kind == "cpg-deliver":
-            sender, op, _ = self.messages.received(self.me, ev["t"], self.since, self.joined, f)
+            sender, op, queued = self.messages.received(self.me, ev["t"], self.since, self.joined, f)
             if op in MESSAGES:
                 self.begins()
-                self.add(ev, "got", self.node(sender), op)
+                self.got.append((self.add(ev, "got", self.node(sender), op), queued))
         elif kind == "fsa-input":
             if f["input"] in INPUTS:
                 self.add(ev, kind, camel(f["input"]), camel(f["state"]))
@@ -463,8 +471,15 @@ def reforms(logs: dict[str, list[dict[str, Any]]], index: dict[str, int], cut: i
             and not any(o["kind"] == "crash" and since[s] <= o["t"] <= max(times[s]) for o in driver_seq)]
 
 
-def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """The trace of a run's events (events.jsonl)."""
+def message_links(nodes: list[Node]) -> dict[Pos, Pos]:
+    """The observation `sent` of the message of every `got`."""
+    at = {id(o): (j, i) for j, node in enumerate(nodes) for i, o in enumerate(node.out)}
+    sent = {queued: at[id(o)] for node in nodes for queued, o in node.sent.items()}
+    return {at[id(o)]: sent[queued] for node in nodes for o, queued in node.got if queued in sent}
+
+
+def reduce(events: list[dict[str, Any]], links: dict[Pos, Pos] | None = None) -> dict[str, Any]:
+    """The trace of a run's events (events.jsonl). `links` gets the observation `sent` of every `got`."""
     driver = [ev for ev in events if ev.get("src") == "driver"]
     nodes = sorted({ev["node"] for ev in driver if ev.get("type") == "power"}, key=node_order)
     if not nodes:
@@ -488,9 +503,8 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
     driver_seq += reforms(own, index, cut, driver_seq)
     driver_seq.sort(key=lambda o: o["t"])
     messages = Messages(own, operation)
-    seqs = []
-    for n in nodes:
-        node = Node(n, index, messages)
+    read = [Node(n, index, messages) for n in nodes]
+    for n, node in zip(nodes, read, strict=True):
         for ev in logs[n]:
             if cut is not None and ev["t"] >= cut:
                 break
@@ -501,8 +515,9 @@ def reduce(events: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 node.read(ev, line)
         node.finish_table()
-        seqs.append(node.out)
-    return {"nodes": len(nodes), "sequences": [*seqs, driver_seq]}
+    if links is not None:
+        links.update(message_links(read))
+    return {"nodes": len(nodes), "node_names": nodes, "sequences": [*(node.out for node in read), driver_seq]}
 
 
 def main(argv: list[str] | None = None) -> int:

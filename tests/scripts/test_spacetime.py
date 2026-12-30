@@ -15,7 +15,7 @@ from typing import Any
 from unittest import mock
 
 from scripts import spacetime
-from testbed import validate
+from testbed import reduce_controld, validate
 from testbed.reduce_attrd import reduce
 from testbed.trace import read_jsonl
 
@@ -147,6 +147,31 @@ class Figure(unittest.TestCase):
         self.assertIn('from=0, old="0.1.0"', t["replaced"].hovertext[0])
         self.assertLess(len(t["applied"].hovertext[0]), spacetime.FIELD_CHARS + 100)
 
+    def test_controllers(self) -> None:
+        """Their observations have a list of arguments instead of named fields."""
+        trace = {"node_names": ["node1", "node2"], "sequences": [
+            [{"t": 10, "kind": "sent", "args": ["all", "vote"]}, {"t": 11, "kind": "sent", "args": [1, "noop"]}],
+            [{"t": 12, "kind": "got", "args": [0, "vote"]}],
+            [{"t": 10, "kind": "crash", "args": [1], "span": 2}, {"t": 13, "kind": "partition", "args": [[0], [1]]},
+             {"t": 14, "kind": "reform", "args": [[0]], "span": 1}, {"t": 15, "kind": "merge", "args": [[0, 1]]}]]}
+        w = spacetime.Witness({"events": [
+            {"event": "Move.wake 0", "at": [2, 0, 0]}, {"event": "Move.timer 1 (Timer.dc) false", "at": [2, 0, 0]},
+            {"event": "Move.change [0, 1]", "at": [2, 0, 0]}, {"event": "Move.deliver 1", "at": [2, 1, 4]}]})
+        fig = spacetime.figure(trace, {(1, 0): (0, 0)}, w)
+        t = traces(fig)
+        self.assertEqual(list(t["message vote"].y), [0, 2, None])
+        self.assertEqual(list(t["sent, not received in the trace"].y), [1])
+        note = spacetime.Marks({"result": "rejected", "positions": [0, 0, 0], "state": {"nodes": [
+            {"state": "idle", "dc": True, "queue": ["x"]}, {"controller": "gone"}]}}).note()
+        self.assertIn('node 0: state="idle", dc=true, queue=1<br>node 1: controller="gone"', note)
+        self.assertIn('args=[0, "vote"]', t["got"].hovertext[0])
+        self.assertEqual([(s.x0, s.y0, s.y1, s.fillcolor) for s in fig.layout.shapes], [
+            (0.7, 0, 2, "orange"), (-0.3, 3, 5, "grey"), (0.7, 3, 5, "grey"), (-0.3, 4, 5, "orange"),
+            (0.7, 4, 5, "orange")])
+        self.assertEqual(list(t["unobserved timer"].x), [0.85])
+        self.assertIn('args="1 (Timer.dc) false"', t["unobserved timer"].hovertext[0])
+        self.assertEqual(list(t["unobserved change"].x), [1.85])
+
     def test_fixture(self) -> None:
         links: dict[tuple[int, int], tuple[int, int]] = {}
         trace = reduce(read_jsonl(FIXTURE / "events.jsonl"), links)
@@ -250,6 +275,19 @@ class Main(unittest.TestCase):
             rc, out, err = self.main(str(self.run_dir), "--model", "cib")
         self.assertEqual((rc, out.strip()), (0, str(self.run_dir / "cib-spacetime.html")))
         self.assertIn("the run in cib-validate.out.json does not end where the trace does", err)
+
+    def test_controld(self) -> None:
+        def reduce_run(_: Any, links: dict[tuple[int, int], tuple[int, int]]) -> dict[str, Any]:
+            links[1, 0] = (0, 0)
+            return {"node_names": ["node1", "node2"], "sequences": [
+                [{"t": 1, "kind": "sent", "args": ["all", "vote"]}],
+                [{"t": 2, "kind": "got", "args": [0, "vote"]}], []]}
+        with mock.patch.object(reduce_controld, "reduce", reduce_run):
+            rc, out, err = self.main(str(self.run_dir), "--model", "controld")
+        self.assertEqual((rc, err), (0, ""))
+        html = self.run_dir / "controld-spacetime.html"
+        self.assertEqual(out.strip(), str(html))
+        self.assertIn("message vote", html.read_text(encoding="utf-8"))
 
     def test_errors(self) -> None:
         rc, _, err = self.main(str(self.dir))

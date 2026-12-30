@@ -231,6 +231,12 @@ class Given(unittest.TestCase):
         ev.log("node1", "Lose: 2 vs 5 (seconds)", 43)
         self.assertEqual(obs(ev, 0, times=True)[2:], [
             (41, "cpu", 2060511), (41, "got", 1, "vote"), (43, "cpu-less", 2, 5)])
+        # the message still leads to its receipt, though the processor time was put before that
+        links: dict[tuple[int, int], tuple[int, int]] = {}
+        trace = reduce(ev.events, links)
+        self.assertEqual(links, {(0, 3): (1, 1)})
+        self.assertEqual([trace["sequences"][j][i]["kind"] for j, i in ((0, 3), (1, 1))], ["got", "sent"])
+        self.assertEqual(trace["node_names"], ["node1", "node2"])
         with self.assertRaisesRegex(UnsupportedError, "two readings of the processor time from one event on"):
             reduce(ev.log("node1", "Current CPU usage is: 2s, 60600us", 44).events)
 

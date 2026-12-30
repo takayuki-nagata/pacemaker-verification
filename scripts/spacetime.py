@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Draw a run of the test bed as a space-time diagram of its attribute or CIB managers, for triage.
+"""Draw a run of the test bed as a space-time diagram of one of its daemons, for triage.
 
-    uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib] [-o FILE]
+    uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib|controld] [-o FILE]
 
 Reduces the run's events.jsonl to the trace the validator of the model reads
-(testbed/reduce_attrd.py, or testbed/reduce_cib.py with `--model cib`) and writes one HTML file
-(RUN_DIR/spacetime.html, or cib-spacetime.html, unless -o names another) that opens offline: Plotly's JavaScript is
-in it. A development tool: it needs Plotly (the dev group of pyproject.toml), and it never
-runs pcmk-model.
+(testbed/reduce_attrd.py for the attribute managers, or with `--model` that of the CIB managers or
+the controllers) and writes one HTML file (RUN_DIR/spacetime.html, or MODEL-spacetime.html for
+another model, unless -o names another) that opens offline: Plotly's JavaScript is in it. A
+development tool: it needs Plotly (the dev group of pyproject.toml), and it never runs pcmk-model.
 
 The diagram has one column per node, time (ms since the first observation) going down. Every
 observation is a marker of its kind (the legend shows and hides kinds), with its fields, its
 sequence and its index there on hover. For the attribute managers, every message received is an
-arrow from the observation `sent` of its sender to the `delivered` of its receiver; for the CIB
+arrow from the observation `sent` of its sender to the `delivered` of its receiver, and for the
+controllers to the `got`; for the CIB
 managers, every request is one from the `forwarded` of the node that sends it to the `applied`
 or `failed` of each node that processes it. A message or request that no node is seen to
 receive within the trace (which ends at the driver's activity-end) is marked apart. A copy of
@@ -27,7 +28,7 @@ hover), and ends at the next merge of any kind, which may be another node's rejo
 partition holds.
 
 When the run's directory holds the validator's answer (validate.out.json or
-cib-validate.out.json, written by testbed/validate.py) for a rejected or inconclusive trace,
+MODEL-validate.out.json, written by testbed/validate.py) for a rejected or inconclusive trace,
 the observations the furthest configuration consumed are drawn solid and the rest faded, the
 next observation of every sequence is circled in red, the model's state there is summed up in a
 note, and the view starts around them. For an accepted trace, the transitions of the run found
@@ -36,7 +37,7 @@ node's column, or in the faults' for one of no single node, at the time of the l
 before them; `order`, which is most of them, is hidden until its entry in the legend is
 clicked. The first violation of each property of the model on that run is circled in red. That
 run is one explanation of the trace: Pacemaker may have taken another. The positions count in
-the trace that was validated, so this needs the trace.json (or cib-trace.json) that
+the trace that was validated, so this needs the trace.json (or MODEL-trace.json) that
 testbed/validate.py wrote beside it to equal the trace reduced now, and the next observations
 validate.out.json names to be those of the trace at its positions, or the run it found to
 consume the whole trace: otherwise (the reducer changed since, the trace was edited, as in a
@@ -60,7 +61,7 @@ if __package__ in (None, ""):  # run as a file (python path/to/this.py): import 
 
 import plotly.graph_objects as go  # noqa: E402
 
-from testbed import reduce_attrd, validate  # noqa: E402
+from testbed import reduce_attrd, reduce_controld, validate  # noqa: E402
 from testbed.reduce_common import UnsupportedError  # noqa: E402
 from testbed.trace import read_jsonl  # noqa: E402
 
@@ -71,14 +72,17 @@ SAME_MS_STEP = 0.07
 SAME_MS_MAX = 8
 # the same for transitions without an observation, which go to the left
 SILENT_STEP = 0.02
-STATE_KEYS = ("status", "writer", "election", "round", "voted", "primary", "dc")
-STATE_LISTS = ("inbox", "outbox", "waitlist", "expected")
+STATE_KEYS = ("status", "controller", "state", "writer", "election", "round", "voted", "primary", "dc", "dc_name",
+              "join_id", "graph")
+STATE_LISTS = ("inbox", "outbox", "waitlist", "expected", "queue", "actions", "views")
 # how much of the trace before the next observations the view starts with (ms)
 VIEW_MS = 2000
 # the longest field of an observation shown on hover (a CIB's changes can be hundreds)
 FIELD_CHARS = 300
 # transitions of the run found that are hidden until asked for
 HIDDEN = ("order",)
+# what an observation that matters is circled with
+RING = {"symbol": "circle-open", "size": 18, "color": "red", "line": {"width": 3}}
 
 
 class Marks:
@@ -107,12 +111,21 @@ class Marks:
         return "<br>".join(lines)
 
 
+def named(event: dict[str, Any]) -> dict[str, Any]:
+    """An event with its name and its arguments apart: one of the controllers has both in one text, as
+    Lean writes it (`Move.deliver 0 (Delivery.group [] [0])`)."""
+    name, _, args = str(event["event"]).partition(" ")
+    if not name.startswith("Move."):
+        return event
+    return {**event, "event": name.removeprefix("Move."), "args": args}
+
+
 class Witness:
     """The run that the validator found for an accepted trace: its events, each with how far the
     sequences are consumed after it, and what it says of the model's properties."""
 
     def __init__(self, out: dict[str, Any]) -> None:
-        self.events: list[dict[str, Any]] = out["events"]
+        self.events: list[dict[str, Any]] = [named(e) for e in out["events"]]
         self.properties: dict[str, dict[str, Any]] = out.get("properties", {})
 
     def before(self, move: int) -> list[int]:
@@ -142,6 +155,9 @@ class Witness:
         # an offer names the node offered to as well, but it is a step of the DC
         first, second = ("dc", "node") if event["event"] in ("offer", "reoffer") else ("node", "dc")
         node = event.get(first, event.get(second))
+        if "args" in event:  # of the controllers: the node comes first, if it is an event of one
+            word = event["args"].partition(" ")[0]
+            node = int(word) if word.isdigit() else None
         column = node if isinstance(node, int) else len(seqs) - 1
         return column - 0.15, max(times) if times else min(s[0]["t"] for s in seqs if s)
 
@@ -226,137 +242,171 @@ def hover(trace: dict[str, Any], pos: Pos) -> str:
     return f"{o['kind']} [{pos[0]}:{pos[1]}] t={o['t']}<br>{fields}"
 
 
+def kind_of_message(sent: dict[str, Any], got: dict[str, Any]) -> str:
+    """What the arrow from the observation `sent` to the observation `got` is called in the legend."""
+    if sent["kind"] == "forwarded":
+        return f"request {got['kind']}"
+    return f"message {sent['args'][1] if 'args' in sent else sent['msg']}"
+
+
+def struck(fault: dict[str, Any]) -> int | None:
+    """The node that a fault strikes, None for one of more than one."""
+    node = fault["args"][0] if fault.get("args") else fault.get("node")
+    return node if isinstance(node, int) else None
+
+
+class Drawing:
+    """The figure being made of a trace, with where its observations are."""
+
+    def __init__(self, trace: dict[str, Any]) -> None:
+        self.trace = trace
+        self.seqs: list[list[dict[str, Any]]] = trace["sequences"]
+        self.faults = len(self.seqs) - 1
+        times = [o["t"] for s in self.seqs for o in s]
+        self.t0 = min(times, default=0)
+        self.end = max(times, default=0) - self.t0
+        self.xs = layout_x(trace)
+        self.fig = go.Figure()
+
+    def obs(self, pos: Pos) -> dict[str, Any]:
+        return self.seqs[pos[0]][pos[1]]
+
+    def y(self, pos: Pos) -> int:
+        return int(self.obs(pos)["t"]) - self.t0
+
+    def markers(self, name: str, poss: list[Pos], marker: dict[str, Any]) -> None:
+        """A marker at each of the observations, under one name."""
+        self.fig.add_trace(go.Scatter(
+            x=[self.xs[p] for p in poss], y=[self.y(p) for p in poss], mode="markers", name=name,
+            marker=marker, hovertext=[hover(self.trace, p) for p in poss], hoverinfo="text"))
+
+    def bands(self) -> None:
+        """The bands of the faults, under everything else."""
+        faults = self.seqs[self.faults]
+
+        def band(cols: list[int], y0: int, y1: int, color: str, opacity: float) -> None:
+            for c in cols:
+                self.fig.add_shape(type="rect", x0=c - 0.3, x1=c + 0.9, y0=y0, y1=y1, fillcolor=color,
+                                   opacity=opacity, line_width=0, layer="below")
+
+        def until(i: int, node: int | None, *kinds: str) -> int:
+            return next((p["t"] - self.t0 for p in faults[i + 1:] if p["kind"] in kinds and struck(p) == node),
+                        self.end)
+        for i, o in enumerate(faults):
+            start, node = o["t"] - self.t0, struck(o)
+            cols = list(range(self.faults)) if node is None else [node]
+            if o.get("span"):
+                band(cols, start, start + o["span"], "orange", 0.25)
+            if o["kind"] == "hang":
+                band(cols, start, until(i, node, "resume", "crash"), "grey", 0.15)
+            elif o["kind"] == "partition":
+                band(cols, start, until(i, None, "merge"), "grey", 0.15)
+
+    def arrows(self, links: dict[Pos, Pos]) -> None:
+        """The arrows of the messages, one trace per kind of message."""
+        by_msg: dict[str, list[tuple[Pos, Pos]]] = {}
+        for got, sent in sorted(links.items()):
+            by_msg.setdefault(kind_of_message(self.obs(sent), self.obs(got)), []).append((sent, got))
+        for name, pairs in sorted(by_msg.items()):
+            ax: list[float | None] = []
+            ay: list[int | None] = []
+            size: list[int] = []
+            for sent, got in pairs:
+                ax += [self.xs[sent], self.xs[got], None]
+                ay += [self.y(sent), self.y(got), None]
+                size += [0, 9, 0]
+            self.fig.add_trace(go.Scatter(x=ax, y=ay, mode="lines+markers", name=name,
+                                          legendgroup="messages", line={"width": 1}, hoverinfo="skip",
+                                          marker={"symbol": "arrow", "angleref": "previous", "size": size}))
+
+    def observations(self, links: dict[Pos, Pos], marks: Marks | Witness | None) -> None:
+        """The observations, one trace per kind, faded where the validator had not consumed them,
+        and again the messages that nobody received."""
+        kinds: dict[str, list[Pos]] = {}
+        for j, seq in enumerate(self.seqs):
+            for i, o in enumerate(seq):
+                kinds.setdefault(o["kind"], []).append((j, i))
+        for kind, poss in sorted(kinds.items()):
+            opacity = [0.3 if isinstance(marks, Marks) and not marks.consumed(p) else 1.0 for p in poss]
+            self.markers(kind, poss, {"size": 7, "opacity": opacity,
+                                      "symbol": "diamond" if poss[0][0] == self.faults else "circle"})
+        received = set(links.values())
+        lost = [(j, i) for j in range(self.faults) for i, o in enumerate(self.seqs[j])
+                if o["kind"] in ("sent", "forwarded") and (j, i) not in received]
+        if lost:
+            self.markers("sent, not received in the trace", lost, {"symbol": "x", "size": 10, "color": "black"})
+
+    def unobserved(self, run: Witness) -> None:
+        """The transitions of the run found that show no observation."""
+        crosses: dict[tuple[float, int], int] = {}  # how many are at a place, side by side
+        for event, moves in sorted(run.silent().items()):
+            at = []
+            for x, t in (run.place(self.trace, m) for m in moves):
+                k = crosses[(x, t)] = crosses.get((x, t), -1) + 1
+                at.append((x - min(k, SAME_MS_MAX) * SILENT_STEP, t))
+            self.fig.add_trace(go.Scatter(
+                x=[x for x, _ in at], y=[t - self.t0 for _, t in at], mode="markers",
+                name=f"unobserved {event}", visible="legendonly" if event in HIDDEN else True,
+                marker={"symbol": "cross-thin", "size": 9, "line": {"width": 2}},
+                hovertext=[f"{event} (move {m} of the run found)<br>"
+                           + ", ".join(f"{k}={short(v)}" for k, v in run.events[m - 1].items()
+                                       if k not in ("event", "at")) for m in moves], hoverinfo="text"))
+
+    def violations(self, run: Witness) -> None:
+        """Where the run found first violates each property."""
+        for name, p in sorted(run.properties.items()):
+            if p["first"] is None:
+                continue
+            m = p["first"]["move"]
+            shown = [(self.xs[q], self.y(q)) for q in (run.shown(m) if m else [])]
+            if not shown:
+                x, t = run.place(self.trace, m) if m else (self.faults - 0.15, self.t0)
+                shown = [(x, t - self.t0)]
+            self.fig.add_trace(go.Scatter(
+                x=[x for x, _ in shown], y=[t for _, t in shown], mode="markers",
+                name=f"first violation of {name}", marker=RING,
+                hovertext=[f"{name} violated first at move {m} of the run found"] * len(shown),
+                hoverinfo="text"))
+
+
 def figure(trace: dict[str, Any], links: dict[Pos, Pos], marks: Marks | Witness | None = None,
            warning: str | None = None, title: str = "") -> go.Figure:
     """The space-time diagram of a reduced trace, the links from what a node received to what
     was sent, and where the validator stopped or the run it found."""
-    seqs: list[list[dict[str, Any]]] = trace["sequences"]
-    names: list[str] = list(trace["node_names"])
-    faults = len(seqs) - 1
-    times = [o["t"] for s in seqs for o in s]
-    t0 = min(times, default=0)
-    end = max(times, default=0) - t0
-    xs = layout_x(trace)
-
-    def y(pos: Pos) -> int:
-        return int(seqs[pos[0]][pos[1]]["t"]) - t0
-
-    fig = go.Figure()
-    # bands of the faults, under everything else
-    for i, o in enumerate(seqs[faults]):
-        start = o["t"] - t0
-        cols = [o["node"]] if isinstance(o.get("node"), int) else list(range(faults))
-        if o.get("span"):
-            for c in cols:
-                fig.add_shape(type="rect", x0=c - 0.3, x1=c + 0.9, y0=start, y1=start + o["span"],
-                              fillcolor="orange", opacity=0.25, line_width=0, layer="below")
-        stop: int | None = None
-        if o["kind"] == "hang":
-            stop = next((p["t"] - t0 for p in seqs[faults][i + 1:]
-                         if p["kind"] in ("resume", "crash") and p.get("node") == o["node"]), end)
-        elif o["kind"] == "partition":
-            stop = next((p["t"] - t0 for p in seqs[faults][i + 1:] if p["kind"] == "merge"), end)
-        if stop is not None:
-            for c in cols:
-                fig.add_shape(type="rect", x0=c - 0.3, x1=c + 0.9, y0=start, y1=stop,
-                              fillcolor="grey", opacity=0.15, line_width=0, layer="below")
-    # arrows of the messages, one trace per kind of message
-    by_msg: dict[str, list[tuple[Pos, Pos]]] = {}
-    for got, sent in sorted(links.items()):
-        msg = seqs[sent[0]][sent[1]].get("msg")
-        name = f"message {msg}" if msg else f"request {seqs[got[0]][got[1]]['kind']}"
-        by_msg.setdefault(name, []).append((sent, got))
-    for name, pairs in sorted(by_msg.items()):
-        ax: list[float | None] = []
-        ay: list[int | None] = []
-        size: list[int] = []
-        for sent, got in pairs:
-            ax += [xs[sent], xs[got], None]
-            ay += [y(sent), y(got), None]
-            size += [0, 9, 0]
-        fig.add_trace(go.Scatter(x=ax, y=ay, mode="lines+markers", name=name,
-                                 legendgroup="messages", line={"width": 1}, hoverinfo="skip",
-                                 marker={"symbol": "arrow", "angleref": "previous", "size": size}))
-    received = set(links.values())
-    lost = [(j, i) for j in range(faults) for i, o in enumerate(seqs[j])
-            if o["kind"] in ("sent", "forwarded") and (j, i) not in received]
-    # the observations, one trace per kind, faded where the validator had not consumed them
-    kinds: dict[str, list[Pos]] = {}
-    for j, seq in enumerate(seqs):
-        for i, o in enumerate(seq):
-            kinds.setdefault(o["kind"], []).append((j, i))
-    for kind, poss in sorted(kinds.items()):
-        opacity = [0.3 if isinstance(marks, Marks) and not marks.consumed(p) else 1.0 for p in poss]
-        fig.add_trace(go.Scatter(
-            x=[xs[p] for p in poss], y=[y(p) for p in poss], mode="markers", name=kind,
-            marker={"size": 7, "opacity": opacity,
-                    "symbol": "diamond" if poss[0][0] == faults else "circle"},
-            hovertext=[hover(trace, p) for p in poss], hoverinfo="text"))
-    if lost:
-        fig.add_trace(go.Scatter(
-            x=[xs[p] for p in lost], y=[y(p) for p in lost], mode="markers",
-            name="sent, not received in the trace", marker={"symbol": "x", "size": 10, "color": "black"},
-            hovertext=[hover(trace, p) for p in lost], hoverinfo="text"))
-    notes = [warning] if warning else []
-    y_range = [end + 50, -50]
+    d = Drawing(trace)
+    d.bands()
+    d.arrows(links)
+    d.observations(links, marks)
+    y_range = [d.end + 50, -50]
     if isinstance(marks, Witness):
-        crosses: dict[tuple[float, int], int] = {}  # how many are at a place, side by side
-        for event, moves in sorted(marks.silent().items()):
-            at = []
-            for x, t in (marks.place(trace, m) for m in moves):
-                k = crosses[(x, t)] = crosses.get((x, t), -1) + 1
-                at.append((x - min(k, SAME_MS_MAX) * SILENT_STEP, t))
-            fig.add_trace(go.Scatter(
-                x=[x for x, _ in at], y=[t - t0 for _, t in at], mode="markers",
-                name=f"unobserved {event}", visible="legendonly" if event in HIDDEN else True,
-                marker={"symbol": "cross-thin", "size": 9, "line": {"width": 2}},
-                hovertext=[f"{event} (move {m} of the run found)<br>"
-                           + ", ".join(f"{k}={short(v)}" for k, v in marks.events[m - 1].items()
-                                       if k not in ("event", "at")) for m in moves], hoverinfo="text"))
-        for name, p in sorted(marks.properties.items()):
-            if p["first"] is None:
-                continue
-            m = p["first"]["move"]
-            shown = [(xs[q], y(q)) for q in (marks.shown(m) if m else [])]
-            if not shown:
-                x, t = marks.place(trace, m) if m else (faults - 0.15, t0)
-                shown = [(x, t - t0)]
-            fig.add_trace(go.Scatter(
-                x=[x for x, _ in shown], y=[t for _, t in shown], mode="markers",
-                name=f"first violation of {name}",
-                marker={"symbol": "circle-open", "size": 18, "color": "red", "line": {"width": 3}},
-                hovertext=[f"{name} violated first at move {m} of the run found"] * len(shown),
-                hoverinfo="text"))
-        notes.append(marks.note())
+        d.unobserved(marks)
+        d.violations(marks)
     elif marks is not None:
         nxt = marks.next(trace)
-        fig.add_trace(go.Scatter(
-            x=[xs[p] for p in nxt], y=[y(p) for p in nxt], mode="markers", name="next (validator)",
-            marker={"symbol": "circle-open", "size": 18, "color": "red", "line": {"width": 3}},
-            hovertext=[hover(trace, p) for p in nxt], hoverinfo="text"))
-        notes.append(marks.note())
+        d.markers("next (validator)", nxt, RING)
         if nxt:
-            ys = [y(p) for p in nxt]
+            ys = [d.y(p) for p in nxt]
             y_range = [max(ys) + VIEW_MS // 4, min(ys) - VIEW_MS]
-    fig.update_layout(
+    notes = [*([warning] if warning else []), *([marks.note()] if marks is not None else [])]
+    d.fig.update_layout(
         title=title, height=900, hovermode="closest", legend={"groupclick": "toggleitem"},
-        xaxis={"tickvals": list(range(len(seqs))), "ticktext": [*names, "faults"],
-               "range": [-0.5, len(seqs) - 0.2], "side": "top"},
+        xaxis={"tickvals": list(range(len(d.seqs))), "ticktext": [*trace["node_names"], "faults"],
+               "range": [-0.5, len(d.seqs) - 0.2], "side": "top"},
         yaxis={"title": "ms since the first observation", "range": y_range},
         annotations=[{"text": n, "xref": "paper", "yref": "paper", "x": 0, "y": -0.02 - 0.04 * k,
                       "showarrow": False, "align": "left", "xanchor": "left", "yanchor": "top"}
                      for k, n in enumerate(notes)],
         margin={"b": 60 + 20 * sum(1 + n.count("<br>") for n in notes)})
-    return fig
+    return d.fig
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="scripts/spacetime.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("run", type=Path, help="a run directory of testbed/run.py")
-    ap.add_argument("--model", choices=("attrd", "cib"), default="attrd",
+    ap.add_argument("--model", choices=sorted(validate.REDUCERS), default="attrd",
                     help="the model whose trace to draw (default attrd)")
     ap.add_argument("-o", "--output", type=Path,
-                    help="the HTML file (default RUN_DIR/spacetime.html, cib-spacetime.html for cib)")
+                    help="the HTML file (default RUN_DIR/spacetime.html, MODEL-spacetime.html but for attrd)")
     args = ap.parse_args(argv)
     events_file = args.run / "events.jsonl"
     if not events_file.exists():
@@ -367,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.model == "attrd":
             trace = reduce_attrd.reduce(events, links)
+        elif args.model == "controld":
+            trace = reduce_controld.reduce(events, links)
         else:
             trace = validate.REDUCERS[args.model](events)
             links = request_links(trace)

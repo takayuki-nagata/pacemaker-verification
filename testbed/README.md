@@ -663,13 +663,13 @@ messages, which runs from before the test bed asked for them lack: these are uns
 was made with it yet.
 
 To triage a validated run,
-`uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib]` draws it as a
-space-time diagram (`spacetime.html` or `cib-spacetime.html` in the run's directory, one file that
+`uv run --locked --group dev python scripts/spacetime.py RUN_DIR [--model cib|controld]` draws it as a
+space-time diagram (`spacetime.html` or `MODEL-spacetime.html` in the run's directory, one file that
 opens offline): a column per node, the observations of the trace, an arrow for every message from
 the line that queued it to each line that received it (for the CIB managers, for every request,
 to each node that processed it), and the faults as bands. For a rejected or inconclusive run it
 marks where the validator stopped (from `validate.out.json` or
-`cib-validate.out.json`) and sums up the model's state there.
+`MODEL-validate.out.json`) and sums up the model's state there.
 For an accepted run it shows the transitions of the run found that no observation shows, and where
 that run first violates each property of the model. It does so only if the saved trace equals the
 one that the reducer makes now; otherwise it marks nothing and says why. It is a development tool (Plotly, from the
