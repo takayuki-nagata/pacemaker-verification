@@ -7,7 +7,7 @@ from __future__ import annotations
 import unittest
 
 from testbed.design_controld_join import PROPERTIES
-from tests.scripts.test_design_controld_logs import Log, LogCase, dc, end, member
+from tests.scripts.test_design_controld_logs import WIN, Log, LogCase, dc, end, member
 
 SYNC, FILTER, COMMIT = "finalize_sync_callback", "do_dc_join_filter_offer", "join_node_state_commit_callback"
 NODE3 = ("Cluster node node3 is now member (was in unknown state)",
@@ -319,17 +319,25 @@ class JoinTest(LogCase):
         self.broken(end(runs().add("Cancelling the transition: active"), "S_TRANSITION_ENGINE"), "waiting", "goes on")
 
     def test_a_finalization_that_waits(self) -> None:
-        delays = "Delaying join-1 finalization while transition in progress"
+        delays = "Delaying join-2 finalization while transition in progress"
         stalls = [m.replace("do_te_invoke", "do_dc_join_finalize") for m in HALT]
 
         def waits() -> Log:
-            log = dc().add("Processing graph 1 (ref=r) derived from f").requests().finalizes()
+            """The DC wins another election while its transition goes on."""
+            log = dc().joins().takes("I_PE_SUCCESS", "S_POLICY_ENGINE", "g", "S_TRANSITION_ENGINE")
+            log.add("Processing graph 1 (ref=r) derived from f", "Updated cache after membership event 6.")
+            log.takes("I_ELECTION", "S_TRANSITION_ENGINE", "f", "S_ELECTION").wait(3000).reads(600).votes(2)
+            answer = "Processed election-DC round 2 {} (current round 2) from {} (Recorded)"
+            log.add(answer.format("vote", "node1")).missing(1).add(answer.format("no-vote", "node2"))
+            log.add("election-DC won by local node").takes("I_ELECTION_DC", "S_ELECTION", WIN, "S_INTEGRATION")
+            log.timer("Integration Timer", "I_INTEGRATED").add("Taking over DC status for this partition")
+            log.offers("Making join-2 offers based on membership event 6").requests().finalizes()
             return log.without("Finalizing join").add(delays)
 
-        goes_on = ("Transition 1 is now complete", "Finalizing join-1 for 2 nodes (sync'ing from local CIB)")
+        goes_on = ("Transition 1 is now complete", "Finalizing join-2 for 2 nodes (sync'ing from local CIB)")
         self.fine(end(waits().add(*stalls), "S_FINALIZE_JOIN").add(*goes_on), "finalizing", "waiting")
         self.broken(end(waits(), "S_FINALIZE_JOIN"), "waiting", "goes on while")
-        self.broken(finalizing().without("Finalizing join").add(delays), "finalizing",
+        self.broken(finalizing().without("Finalizing join").add(delays.replace("-2", "-1")), "finalizing",
                     "waits, but the transition is done")
         self.broken(end(waits().add(*stalls), "S_FINALIZE_JOIN").add(goes_on[1]), "finalizing", "is running")
         self.broken(finalizing().add(*stalls), "waiting", "does not wait to finalize")

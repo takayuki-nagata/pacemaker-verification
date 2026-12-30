@@ -679,19 +679,21 @@ that we chose, and most run a whole step. Neither says anything of the cluster
 - what the DC records of the resources of a node that joined (`designHistory`), which the model leaves
   out.
 
-The eleven on the transitions are statements only, compared neither with a model nor with the logs:
-when the DC orders an action and when a transition is over, what an abort does, which answer of the
+The eleven on the transitions are compared with the logs only, as no model has transitions yet: when
+the DC orders an action and when a transition is over, what an abort does, which answer of the
 scheduler the DC carries out, which orders a node carries out, how a result reaches the DC and which
 action it ends, how long the names of the actions last, and what becomes of an action whose result does
 not come, whose node is lost or whose DC stops being it.
 
-Those of the election and the join, but for `designHistory`, are also compared with Pacemaker, by
-checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no
-model is involved, no campaign records the checks, and this document claims no result of them. The logs
-show less than the properties say. The docstring of the script says what each check sees, and `limits`
-in the record what it leaves out. What the log does not tell is counted apart from the violations. Most
-inputs that the test bed does not bring about, such as a node with another feature set or a request
-without a version, are covered by tests of the checks on made-up logs only.
+All but `designHistory` are also compared with Pacemaker, by checking the logs of runs of the test bed
+(`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the
+checks, and this document claims no result of them. The logs show less than the properties say. The
+docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
+the log does not tell is counted apart from the violations. Most inputs that the test bed does not
+bring about, such as a node with another feature set or a request without a version, are covered by
+tests of the checks on made-up logs only. So are, of the transitions, an action whose time is up, a
+result that comes after its node was lost, and the other situations that the script lists, which did
+not come about in the runs that we looked at.
 
 ## Expected properties
 

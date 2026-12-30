@@ -13,7 +13,7 @@ Those of the election and the join were written before a model of the controller
 them afterwards (`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), the table of the
 states with upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs
 of runs of the test bed (`testbed/design_controld.py`). Those of the transitions (the last part) were
-written when no model had transitions with contents, so nothing is compared with them yet.
+written when no model had transitions with contents, so only the logs are compared with them yet.
 `coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 

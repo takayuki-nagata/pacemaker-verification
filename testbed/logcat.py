@@ -48,7 +48,8 @@ import xml.etree.ElementTree as ET
 from functools import cache
 from typing import Any, NamedTuple
 
-MACROS = {"CRM_XS": "|", "PRIu32": "u", "PRIu64": "lu", "CRM_CORE_DIR": "%s"}
+MACROS = {"CRM_XS": "|", "PRIu32": "u", "PRIu64": "lu", "CRM_CORE_DIR": "%s",
+          "PCMK__OP_FMT": "%s_%s_%u", "PCMK_OPT_CLUSTER_DELAY": "cluster-delay"}
 # A printf conversion of the forms above, or `%%`
 CONVERSION = re.compile(r"%(?:%|#?\d*(\.\d+)?(l|ll|z)?([sdiupx]))")
 FIELD = {"s": ".*?", "d": "-?[0-9]+", "i": "-?[0-9]+", "u": "[0-9]+", "x": "(?:0x)?[0-9a-f]+",
@@ -324,6 +325,12 @@ def _design_sites() -> list[Site]:
     dc_election = "daemons/controld/controld_election.c"
     dc_peers = "daemons/controld/controld_callbacks.c"
     join_dc = "daemons/controld/controld_join_dc.c"
+    te_actions = "daemons/controld/controld_te_actions.c"
+    te_events = "daemons/controld/controld_te_events.c"
+    te_utils = "daemons/controld/controld_te_utils.c"
+    execd = "daemons/controld/controld_execd.c"
+    cib = ("admin_epoch", "epoch", "num_updates", "func", "line")
+    event = ("graph", "action", "key", "node")
     return [
         # the end of the connection to the CIB manager, from which on the controller minds no node
         Site("cib-lost", "daemons/controld/controld_cib.c", "handle_cib_disconnect", 40,
@@ -561,6 +568,73 @@ def _design_sites() -> list[Site]:
              "Processing graph %d (ref=%s) derived from %s", ("graph", "ref", "file")),
         Site("te-complete", "daemons/controld/controld_te_utils.c", "te_graph_trigger", 88,
              "Transition %d is now complete", ("graph",)),
+        # what the DC orders in a transition, and what it makes of the results
+        Site("te-named", "daemons/controld/controld_transition.c", "do_te_control", 67,
+             "Registering TE UUID: %s", ("uuid",)),
+        Site("te-redundant", "daemons/controld/controld_transition.c", "do_te_invoke", 148,
+             "Transition is redundant: %s expected but %s received", ("expected", "received")),
+        Site("action-ordered", te_actions, "execute_rsc_action", 404,
+             "Initiating %s operation %s%s on %s%s | action %d",
+             ("task", "key", "locally", "node", "no_wait", "action"),
+             {"locally": (" locally", ""), "no_wait": (" without waiting", "")}),
+        Site("pseudo-done", te_actions, "execute_pseudo_action", 74,
+             "Pseudo-action %d (%s) fired and confirmed", ("action", "key")),
+        Site("te-abort-suppressed", te_utils, "abort_transition_graph", 363,
+             "Abort %s suppressed: state=%s (%scomplete)", ("text", "state", "in"), {"in": ("in", "")}),
+        Site("te-aborted", te_utils, "abort_transition_graph", 403,
+             "Transition %d aborted: %s | source=%s:%d complete=%s",
+             ("graph", "text", "func", "line", "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 413,
+             "Transition %d aborted by %s.%s: %s | cib=%d.%d.%d source=%s:%d path=%s complete=%s",
+             ("graph", "element", "id", "text", *cib, "path", "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 442,
+             "Transition %d aborted by deletion of %s: %s | cib=%d.%d.%d source=%s:%d path=%s complete=%s",
+             ("graph", "id", "text", *cib, "path", "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 450,
+             "Transition %d aborted by %s doing %s %s=%s: %s | cib=%d.%d.%d source=%s:%d path=%s complete=%s",
+             ("graph", "id", "op", "name", "value", "text", *cib, "path", "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 463,
+             "Transition %d aborted by operation %s '%s' on %s: %s | magic=%s cib=%d.%d.%d source=%s:%d complete=%s",
+             ("graph", "key", "op", "node", "text", "magic", *cib, "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 476,
+             "Transition %d aborted by %s '%s' on %s: %s | cib=%d.%d.%d source=%s:%d complete=%s",
+             ("graph", "element", "op", "node", "text", *cib, "complete")),
+        Site("te-aborted", te_utils, "abort_transition_graph", 486,
+             "Transition %d aborted by %s.%s '%s': %s | cib=%d.%d.%d source=%s:%d path=%s complete=%s",
+             ("graph", "element", "id", "op", "text", *cib, "path", "complete")),
+        Site("event-invalid", te_events, "process_graph_event", 574,
+             "Transition %d action %d (%s on %s): %s", (*event, "status")),
+        Site("event-other", te_events, "process_graph_event", 580,
+             "Transition %d action %d (%s on %s): expected '%s' but got '%s' | "
+             "target-rc=%d rc=%d call-id=%d event='%s'",
+             (*event, "expected", "got", "target_rc", "rc", "call", "why")),
+        Site("event-other", te_events, "process_graph_event", 588,
+             "Transition %d action %d (%s on %s): %s | rc=%d target-rc=%d call-id=%d",
+             (*event, "why", "rc", "target_rc", "call")),
+        Site("event-confirmed", te_events, "process_graph_event", 594,
+             "Transition %d action %d (%s on %s) confirmed: %s | rc=%d call-id=%d", (*event, "got", "rc", "call")),
+        Site("event-confirmed", te_events, "process_graph_event", 602,
+             "Transition %d action %d (%s on %s): expected '%s' but got '%s' | target-rc=%d rc=%d call-id=%d",
+             (*event, "expected", "got", "target_rc", "rc", "call")),
+        Site("time-up", "daemons/controld/controld_te_callbacks.c", "action_timer_callback", 690,
+             "Node %s did not send %s result (via %s) within %dms (action timeout plus cluster-delay)",
+             ("node", "task", "via", "ms")),
+        Site("action-offline", te_events, "fail_incompletable_actions", 140,
+             "Action %d (%s) was pending on %s (offline)", ("action", "key", "id")),
+        Site("action-unordered", te_events, "fail_incompletable_actions", 146,
+             "Action %d (%s) is scheduled for %s (offline)", ("action", "key", "id")),
+        # what a node does with an order
+        Site("agent-asked", execd, "do_lrm_invoke", 1590, "Retrieving metadata for %s (%s%s%s:%s) asynchronously",
+             ("rsc", "standard", "colon", "provider", "type"), {"colon": (":", "")}),
+        Site("op-requested", execd, "do_lrm_rsc_op", 1987,
+             "Requesting local execution of %s operation for %s on %s | transition_key=%s op_key=%s_%s_%u",
+             ("task", "rsc", "node", "name", "key_rsc", "key_task", "interval")),
+        Site("op-refused", execd, "do_lrm_rsc_op", 1995,
+             "Discarding attempt to perform action %s on %s in state %s (shutdown=%s)",
+             ("task", "rsc", "state", "shutdown")),
+        Site("op-pending", "daemons/controld/controld_cib.c", "controld_record_pending_op", 757,
+             "Recording pending %s-interval %s for %s on %s in the CIB", ("interval", "task", "rsc", "node")),
+        Site("op-result", execd, "log_executor_event", 2209, "%s", ("text",)),
         Site("quorum-changed", "lib/cluster/corosync.c", "quorum_notification_cb", 278,
              "Quorum acquired | membership=%lu members=%lu", ("seq", "members")),
         Site("quorum-changed", "lib/cluster/corosync.c", "quorum_notification_cb", 281,

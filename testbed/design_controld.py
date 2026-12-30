@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check runs of the test bed against the design properties of the controllers' election and join
-(PcmkVerif/Model/Controld/Design.lean), straight from the logs: no model takes part.
+"""Check runs of the test bed against the design properties of the controllers' election, join and
+transitions (PcmkVerif/Model/Controld/Design.lean), straight from the logs: no model takes part.
 
     python3 -I testbed/design_controld.py RUN_DIR...
 
 prints, as JSON, for every property how many times it was judged (`judged`), how many times the
-log does not tell (`open`) and the violations; the exit status is 1 when there is one.
+log does not tell (`open`) and the violations; the exit status is 1 when there is one. Under
+`happened` it lists the situations that are named at the end.
 
 A property is judged per process of a controller, from the line in which it changes to its
 directory. A *step* is what the controller logs from one input that it takes from its queue to the
@@ -75,6 +76,50 @@ node that left or was fenced are not certain until the next such line (design_co
     verdict     that a node answers a verdict, with its round, and what that raises; that the DC sent
                 that verdict (open without its log). Not that a rejected controller stays down
 
+The transitions are followed from the lines of the DC, and what a node does with an order from its own
+(design_controld_orders.py checks these):
+
+    ordered     that an action is ordered only while a transition runs, in a state that goes on with one,
+                and once. Not that its inputs have ended, the priorities or the limits, which are not
+                logged
+    over        a transition is over only when every action that it ordered has ended or was given up,
+                and one begins only when the one before is over. Not that it is over as soon as that;
+                the line may come again for the last one
+    aborted     the state in which an abort is done or suppressed, whether the transition ran, and its
+                number. Not the priority, nor that the scheduler is asked
+    answer-taken  the state in which a transition begins. Not that an answer is outdated, which is
+                counted below
+    order-taken a start follows the question to the agent; the state in which an action is refused or not.
+                Not that a stop asks no agent, as the question does not name the action (so another
+                action of the resource can be taken for the start that waits), nor whether the sender is
+                the DC, which the statement leaves out too
+    reported    what begins is recorded as pending, if `record-pending` is not turned off, as in no run of
+                the test bed. Not how a result reaches the DC
+    result-matched  a result that ends an action has the number of the transition that runs and of an action
+                that it ordered and that has not ended, or was given up as its node was lost; the
+                reason why another does not end one. Open for a refusal and for a result for another DC,
+                whose line does not tell enough
+    numbered    a process keeps its name, no other has it, and the numbers go up while it stays the DC
+    time-up     an action whose time is up was ordered that long before and had not ended, and the next
+                abort is for it. Not what is recorded. Only for actions on resources
+    node-lost   an action that is given up as its node is lost was ordered or not, as the line says. Not
+                that all of them are given up
+    role-change a controller orders nothing, and runs no transition, between losing the role of the DC and
+                getting a new one from the scheduler
+
+Situations, which violate no property and may lead to a problem:
+
+    join-underway   a node confirms a join while an operation that is not repeated is under way, or an
+                order waits for the agent
+    begun-for-earlier-dc  a node begins what a node ordered that is not the DC which it joined last (one
+                that is the DC again is not told apart)
+    ended-by-another  a result ends another operation, or one on another resource, instance or node
+    ended-after-loss  a result comes for an action that was given up as its node was lost
+    ordered-in-election  an action is ordered in S_ELECTION
+    numbered-again  a controller that is the DC again gets a transition with a number that it had before,
+                or a lower one
+    outdated-transition  the DC begins a transition that it has just found outdated
+
 What a process that ends had still to do is open. An error that is raised outside a step puts off
 the actions of the step before too, so that one missing there is open and no violation.
 """
@@ -90,11 +135,12 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import design_controld_join, logcat  # noqa: E402
+from testbed import design_controld_join, design_controld_orders, logcat  # noqa: E402
 from testbed.design_cib import Report, run_checks  # noqa: E402
 
 PROPERTIES = ("table", "entered", "role", "raised", "preferred", "cpu-kept", "counted", "reaction",
-              "voting", "won", "stopped", *design_controld_join.PROPERTIES)
+              "voting", "won", "stopped", *design_controld_join.PROPERTIES,
+              *design_controld_orders.PROPERTIES)
 DAEMON = "pacemaker-controld"
 
 STATES = ("S_IDLE", "S_ELECTION", "S_INTEGRATION", "S_FINALIZE_JOIN", "S_NOT_DC", "S_POLICY_ENGINE",
@@ -264,10 +310,14 @@ class Controller:
         # whether it accepts (and where)
         self.verdicts: list[tuple[int, str, str, bool]] = []
         self.confirmed: list[tuple[int, str, str, bool, str]] = []
+        self.named: list[design_controld_orders.Named] = []
+        self.begun: list[design_controld_orders.Begun] = []
+        self.processes = 0
         self.start(0)
 
     def start(self, t: int) -> None:
         self.now, self.awake = t, 0
+        self.processes += 1
         self.state: str | None = None
         self.step: Step | None = None
         self.left: set[str] = set()  # kinds of lines of actions that were put off
@@ -297,6 +347,7 @@ class Controller:
         self.damped = False
         self.answer: tuple[str, str] | None = None  # the node a no-vote is due to, and where
         self.join = design_controld_join.Join(self)
+        self.orders = design_controld_orders.Orders(self)
         self.uncounted: str | None = None  # where it recorded an answer, before it counts them
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
@@ -315,7 +366,7 @@ class Controller:
         if self.step is not None:
             due += ["entered" for timer, state in JOIN_TIMERS.items()
                     if self.step.to == state != self.step.state and timer not in self.step.seen]
-        for prop in due + self.join.end():
+        for prop in due + self.join.end() + self.orders.end():
             self.report.open[prop] += 1
 
     def tick(self, t: int) -> None:
@@ -323,6 +374,9 @@ class Controller:
         self.now = t
 
     def line(self, kind: str, f: dict[str, str], where: str) -> None:
+        if kind in design_controld_orders.KINDS:
+            self.orders.line(kind, f, where)
+            return
         self.join.settles(kind, where)
         if (raises := self.reaction()) is not None:
             self.could[raises] = self.awake
@@ -337,6 +391,7 @@ class Controller:
         if handler is not None:
             handler(f, where)
         self.join.line(kind, f, where)
+        self.orders.line(kind, f, where)
 
     # the state machine
 
@@ -820,6 +875,7 @@ def check(events: Iterable[dict[str, Any]], name: str = "") -> Report:
         c.end()
     votes_sent(controllers, report)
     verdicts_sent(controllers, report)
+    design_controld_orders.names(controllers.values(), report)
     return report
 
 

@@ -420,7 +420,6 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "append_restart_list": {OUTSIDE: (603, 605)},
         "append_secure_list": {OUTSIDE: (636, 639)},
         "controld_add_resource_history_xml_as": {OUTSIDE: (686, 711), FAILURE: (693,)},
-        "controld_record_pending_op": {OUTSIDE: (757,)},
         "cib_rsc_callback": {OUTSIDE: (771, 776, 779)},
         "controld_update_cib": {REPEATS: (836,), FAILURE: (843,)},
         "controld_update_resource_history": {FAILURE: (887,), OUTSIDE: (934, 947)},
@@ -504,21 +503,20 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "do_pe_invoke_callback": {FAILURE: (449, 500), OUTSIDE: (455, 461, 465, 471, 506)},
     },
     "daemons/controld/controld_te_actions.c": {
-        "execute_pseudo_action": {OUTSIDE: (74,)},
         "execute_cluster_action": {OUTSIDE: (148, 155), FAILURE: (182, 190)},
         "controld_record_action_event": {FAILURE: (278,), OUTSIDE: (314,)},
         "controld_record_action_timeout": {OUTSIDE: (330,)},
-        "execute_rsc_action": {FAILURE: (376, 445, 462), OUTSIDE: (404, 452, 458)},
+        "execute_rsc_action": {FAILURE: (376, 445, 462), OUTSIDE: (452, 458)},
         "te_update_job_count_on": {OUTSIDE: (524,)},
         "allowed_on_node": {OUTSIDE: (600, 607, 613)},
         "notify_crmd": {REPEATS: (707,), FAILURE: (748,), GAP: (753,)},
     },
     "daemons/controld/controld_te_events.c": {
-        "fail_incompletable_actions": {OUTSIDE: (140, 146, 156)},
+        "fail_incompletable_actions": {REPEATS: (156,)},
         "update_failcount": {OUTSIDE: (196, 243), FAILURE: (204,)},
         "get_cancel_action": {OUTSIDE: (335, 339)},
         "confirm_cancel_action": {OUTSIDE: (363,)},
-        "process_graph_event": {OUTSIDE: (474, 538, 574, 580, 588, 594, 602), FAILURE: (464,)},
+        "process_graph_event": {OUTSIDE: (474, 538), FAILURE: (464,)},
     },
     "daemons/controld/controld_te_callbacks.c": {
         "te_update_diff_v1": {OUTSIDE: (120, 122, 188, 196)},
@@ -531,7 +529,7 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "te_update_diff": {OUTSIDE: (557, 561, 568, 579), FAILURE: (592,)},
         "process_te_message": {OUTSIDE: (611, 619, 627, 632), FAILURE: (639,)},
         "cib_action_updated": {FAILURE: (655,)},
-        "action_timer_callback": {OUTSIDE: (683, 690)},
+        "action_timer_callback": {OUTSIDE: (683,)},
     },
     "lib/pacemaker/pcmk_graph_consumer.c": {
         "free_graph_action": {FAILURE: (38,)},
@@ -555,7 +553,6 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "node_pending_timer_popped": {OUTSIDE: (194,)},
         "init_node_pending_timer": {OUTSIDE: (226,)},
         "update_abort_priority": {OUTSIDE: (323, 326, 333)},
-        "abort_transition_graph": {GAP: (403,), OUTSIDE: (363, 413, 442, 450, 463, 476, 486)},
     },
     "daemons/controld/controld_timers.c": {
         "controld_stop_timer": {GAP: (96, 103)},
@@ -564,8 +561,8 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "controld_shutdown_start_countdown": {OUTSIDE: (480,)},
     },
     "daemons/controld/controld_transition.c": {
-        "do_te_control": {GAP: (57,), OUTSIDE: (61,), PLUMBING: (67,), FAILURE: (71, 77)},
-        "do_te_invoke": {GAP: (103, 139), OUTSIDE: (148, 156), FAILURE: (133, 161, 162)},
+        "do_te_control": {GAP: (57,), OUTSIDE: (61,), FAILURE: (71, 77)},
+        "do_te_invoke": {GAP: (103, 139), OUTSIDE: (156,), FAILURE: (133, 161, 162)},
     },
     "daemons/controld/controld_fsa.c": {
         "init_dotfile": {OUTSIDE: tuple(range(44, 83))},
@@ -608,7 +605,10 @@ CATALOG_ONLY: dict[str, tuple[str, ...]] = {
     # its timers start, how many nodes are in which phase then, and the quorum that a node sees that is not the DC
     GAP: ("waitlist-size", "fsa-stall", "fsa-reset", "timer-started", "timer-runs", "timer-phases",
           "quorum-changed"),
-    OUTSIDE: ("fsa-exit",),
+    # and what the DC orders in a transition, what a node does with that, and what the DC makes of it
+    OUTSIDE: ("fsa-exit", "te-named", "te-redundant", "action-ordered", "pseudo-done", "te-aborted",
+              "te-abort-suppressed", "event-invalid", "event-other", "event-confirmed", "time-up", "action-offline",
+              "action-unordered", "agent-asked", "op-requested", "op-refused", "op-pending", "op-result"),
     REPEATS: ("offer-raised", "verdict-raised", "node-state", "cib-changed", "cib-lost"),
 }
 # pragma: no mutate end

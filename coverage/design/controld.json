@@ -606,10 +606,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "ordered"
+        ]
       },
       "limits": [
         "not how many actions may be under way at once",
+        "in the logs, not the inputs, the priorities and the limits",
         "an input whose order could not be sent"
       ]
     },
@@ -624,9 +627,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "over"
+        ]
       },
-      "limits": []
+      "limits": [
+        "in the logs, not that a transition is over as soon as it can be"
+      ]
     },
     {
       "id": "controld/aborted",
@@ -639,10 +646,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "aborted"
+        ]
       },
       "limits": [
-        "when the scheduler is asked once a transition that was aborted is over"
+        "when the scheduler is asked once a transition that was aborted is over",
+        "in the logs, not the priority nor that the scheduler is asked"
       ]
     },
     {
@@ -656,9 +666,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "answer-taken"
+        ]
       },
-      "limits": []
+      "limits": [
+        "in the logs, only the state in which a transition begins; that an outdated one begins is counted and no violation"
+      ]
     },
     {
       "id": "controld/order-taken",
@@ -671,11 +685,15 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "order-taken"
+        ]
       },
       "limits": [
         "a node that does not know the resource, and errors in reaching the agent or the executor",
-        "the orders to cancel a repeated check and to delete what is known of a resource"
+        "in the logs, not that a repeated check asks the agent when nothing is known of it",
+        "the orders to cancel a repeated check and to delete what is known of a resource",
+        "in the logs, not that a stop asks no agent"
       ]
     },
     {
@@ -689,10 +707,14 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "reported"
+        ]
       },
       "limits": [
-        "cancelled operations"
+        "cancelled operations",
+        "in the logs, only that what begins is recorded as pending",
+        "in the logs, as if record-pending were on"
       ]
     },
     {
@@ -706,10 +728,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "result-matched"
+        ]
       },
       "limits": [
-        "results of repeated checks after the first"
+        "results of repeated checks after the first",
+        "in the logs, a refusal and a result for another DC are left open"
       ]
     },
     {
@@ -723,10 +748,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "numbered"
+        ]
       },
       "limits": [
-        "that the names differ by chance of the UUIDs"
+        "that the names differ by chance of the UUIDs",
+        "in the logs, a new scheduler is not told apart from the one before"
       ]
     },
     {
@@ -740,10 +768,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "time-up"
+        ]
       },
       "limits": [
-        "the actions that are not on resources"
+        "the actions that are not on resources",
+        "in the logs, not what is recorded"
       ]
     },
     {
@@ -757,10 +788,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "node-lost"
+        ]
       },
       "limits": [
-        "a node that was expected to leave the process group"
+        "a node that was expected to leave the process group",
+        "in the logs, not that every action on the node is given up"
       ]
     },
     {
@@ -774,9 +808,13 @@
         "gap": "no model has transitions with contents"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "role-change"
+        ]
       },
-      "limits": []
+      "limits": [
+        "in the logs, only that nothing is ordered without the role"
+      ]
     }
   ]
 }

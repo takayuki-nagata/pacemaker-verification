@@ -181,14 +181,13 @@ def _string(node: Node) -> str | None:
 
 def _format(call: Node) -> tuple[str | None, int]:
     """The first argument of a call that is a string, and the number of conversions the
-    arguments after it fill: one each, and one for each macro in the string that is read as a
-    field."""
+    arguments after it fill: one each, and one for each CRM_CORE_DIR in the string, which is read
+    as a field."""
     args = call.child_by_field_name("arguments")
     named = args.named_children if args is not None else []
     for i, a in enumerate(named):
         if (text := _string(a)) is not None:
-            macros = [c for c in a.named_children if c.type == "identifier"
-                      and _conversions(logcat.MACROS.get((c.text or b"").decode(), ""))]
+            macros = [c for c in a.named_children if c.type == "identifier" and c.text == b"CRM_CORE_DIR"]
             return text, len([x for x in named[i + 1:] if x.type != "comment"]) + len(macros)
     return None, 0
 
@@ -366,6 +365,13 @@ class Catalog(unittest.TestCase):
             ("fenced", 571): ("Peer node3 was terminated (reboot) by node1 on behalf of pacemaker-controld.29@node1: "
                               "OK | event=ec8a7b44", {"target": "node3", "not": "", "origin": "node1"}),
             ("te-cancels", 110): ("Cancelling the transition: inactive", {"in": "in"}),
+            ("action-ordered", 404): ("Initiating stop operation pc_stop_0 locally on node2 | action 2",
+                                      {"task": "stop", "key": "pc_stop_0", "locally": " locally",
+                                       "node": "node2", "no_wait": "", "action": "2"}),
+            ("te-abort-suppressed", 363): ("Abort Peer Halt suppressed: state=S_PENDING (complete)",
+                                           {"text": "Peer Halt", "state": "S_PENDING", "in": ""}),
+            ("agent-asked", 1590): ("Retrieving metadata for p1 (ocf:testbed:Probe) asynchronously",
+                                    {"rsc": "p1"}),  # what is in the parentheses splits in more than one way
             ("fsa-exit", 282): ("Exiting the FSA: queue=0, fsa_actions=0x2, stalled=true",
                                 {"queue": "0", "actions": "0x2", "stalled": "true"}),
         }

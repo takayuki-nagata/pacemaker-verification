@@ -132,6 +132,8 @@ class Report:
         self.judged = dict.fromkeys(properties, 0)
         self.open = dict.fromkeys(properties, 0)
         self.violations: dict[str, list[str]] = {p: [] for p in properties}
+        # situations that violate nothing and may lead to a problem, with where they came about
+        self.happened: defaultdict[str, list[str]] = defaultdict(list)
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
         self.judged[prop] += 1
@@ -143,10 +145,13 @@ class Report:
             self.judged[p] += other.judged[p]
             self.open[p] += other.open[p]
             self.violations[p] += other.violations[p]
+        for situation, where in other.happened.items():
+            self.happened[situation] += where
 
     def to_json(self) -> dict[str, Any]:
-        return {p: {"judged": self.judged[p], "open": self.open[p],
-                    "violations": self.violations[p]} for p in self.judged}
+        out: dict[str, Any] = {p: {"judged": self.judged[p], "open": self.open[p],
+                                   "violations": self.violations[p]} for p in self.judged}
+        return out | {"happened": dict(self.happened)} if self.happened else out
 
 
 class Manager:
