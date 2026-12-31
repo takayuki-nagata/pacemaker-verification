@@ -623,7 +623,7 @@ has with `Bounds.resource`, and no loose run:
 
 | Approximation (with `Bounds.resource`) | Exploration | Where |
 |---|---|---|
-| The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, orders a start again of which the record says that it is under way, and stops it where it runs twice, where an operation failed, or without quorum. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
+| The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, orders a start again of which the record says that it is under way, and stops it where it runs twice, where an operation failed, or without quorum or on a node in standby. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
 | No fencing ends: the resource is started nowhere while a node of the cluster has not joined, or after a stop that failed | fewer | `Controld.Graph` (`plans`) |
 | There is one resource, which runs on one node at a time, without repeated checks, notifications, promotion, migration, or a limit on how many actions are under way | fewer | `Controld.Graph` |
 | A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it, or if its resource was erased | fewer | `Controld.Cluster` (`Exec.finish`) |
@@ -640,6 +640,7 @@ has with `Bounds.resource`, and no loose run:
 | The result of a dropped operation reaches a DC on another node before the deletion, or after it, but before it only if nothing else that was sent to that DC waits, and in the same way for every other DC of the part | fewer | `Controld.Cluster` (`Cluster.ways`) |
 | Every erasure on the request of a client has the DC decide anew, where upstream one that deletes no entry does not if another one was asked for in the same second; that the client has the failures counted anew too, which is another change that the DC may see, is left out | more, and fewer | `Controld.Cluster` (`erasureShows`) |
 | An operation that has been given to the executor is under way at once if no other is, where upstream there is a moment in which the resource can be dropped with that operation, the client being told first | fewer | `Controld.Cluster` (`Exec.unregister`) |
+| Of what the configuration says, there are only the nodes in standby (`Budget.standbys`), which a client such as `crm_standby` changes in the CIBs of a whole part in one step, and every DC of the part sees in it, if it looks at the changes. A client such as `cibadmin`, after which the DC would call for an election too, and standby until the node starts again are left out. Two copies that differ in this may have the same version, if a client changes a part whose copies had not been synchronized yet | more, and fewer | `Controld.Cluster` (`gen`) |
 | A DC that connects to its executor anew after a failure does not take the operations under way for failed at once | fewer | `Controld.Node` (`doReconnect`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
@@ -829,9 +830,17 @@ and theorems relate what is decided to the statements, as for the five. No such 
 yet, but runs of the model that violate `expectCheckedAfterErase` and `expectNotActiveTwice` are replayed in
 `tests/lean/ControldClusterCheck.lean`; whether Pacemaker does the same has not been tried. Of the failures
 that `expectFailureErased` is about, the model has only that a DC gave up waiting for an operation, which no
-result and no report of a node brings back into the record; so that nothing violates it there would say little. The other
-four are not decided by anything yet, as the model has no such requests. No check of the logs looks for
-violations of the seven. Their docstrings quote what
+result and no report of a node brings back into the record; so that nothing violates it there would say little.
+
+The last two, on standby, are decided and related to the statements in the same way, where clients put nodes in
+standby (`Budget.standbys`). A request counts only if it was made while all nodes were up and could
+communicate: others may be lost by design when parts meet, and one made while a node was down is left out too.
+One that counts is in every copy of the CIB, so it cannot be lost in the model, and the scheduler, which is
+ours, starts nothing on such a node. So `expectNoStartInStandby` cannot be violated in the model, and that it
+holds there says nothing of Pacemaker. An exploration of the other two can show only whether the DC decides
+anew after the request, whether its record is right about where the resource runs, and whether a start that was
+ordered before the request is made good. The two on the removal of a node are not decided by anything yet, as
+the model has no such request. No check of the logs looks for violations of the seven. Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
@@ -1422,9 +1431,9 @@ That the model probes first and holds a resource after a failed stop comes from 
 ours, so it says nothing of Pacemaker's. They were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
-had been read for these requests. A function decides `ErasedRechecked` on the states of the model with a
-resource, and a theorem relates it to the statement, but no exploration of it has been recorded yet. No model
-has the requests that the other two are about. So nothing is proved, explored or tested of these three:
+had been read for these requests. Functions decide `ErasedRechecked` and `StandbyEmpty` on the states of the
+model with a resource, and theorems relate them to the statements, but no exploration of them has been
+recorded yet. No model has the request that `RemovedGone` is about. So nothing is proved, explored or tested of these three:
 
 - `StandbyEmpty`: once the cluster has nothing left to do, the only resources that are active on a node in
   standby, as far as the DC knows, are those that are unmanaged, failed to stop or have to wait for another one, unless the node still

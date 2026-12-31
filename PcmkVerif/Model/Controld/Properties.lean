@@ -335,6 +335,33 @@ def failureErasedB (s : Cluster) (part : List NodeId) : Bool :=
   !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
     (s.member n).exec.forgiven.all fun f => (recordOf (s.member d).records n).gaveUp ≠ some f
 
+/-- `Spec.Controld.StandbyEmpty`, decided for a part: on a node that is in standby by the CIB of the DC, the
+record there tells of no resource that is active, unless a stop failed, so that the node is to be fenced.
+
+upstream: none (the decision of a property of the specification) -/
+def standbyEmptyB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
+    let status := (recordOf (s.member d).records n).status
+    !(s.member d).standby.contains n || status = .stuck || !status.tellsActive
+
+/-- `Expect.expectStandbyEmpty`, decided for a part: the resource is not active on a node that a client had put in
+standby, unless a stop of it failed there.
+
+upstream: none (the decision of an expected property) -/
+def standbyAskedB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || part.all fun n =>
+    !s.asked.contains n || !(s.member n).exec.active || (s.member n).exec.stopFailed
+
+/-- `Expect.expectNoStartInStandby`, decided for the starts that DCs order in a step to `t`: none on a node that a
+client had put in standby as the scheduler made the transition. It always holds in the model: such a request is in
+every CIB (`Cluster.asked`), so also in the one that the scheduler, which starts nothing there, was given.
+
+upstream: none (the decision of an expected property) -/
+def noStartInStandbyB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
+  o.task ≠ .start || (List.range t.members.length).all fun d =>
+    !t.isDc d || (t.member d).ctl.te.all fun x =>
+      x.uuid ≠ o.name.controller || !x.standby.contains o.node
+
 /-- Whether a transition runs in the state.
 
 upstream: none (where `transitionEndsB` is asked) -/
@@ -393,7 +420,13 @@ def resourceProperties : List (Explore.Property Cluster Event) :=
    ofStep "expect-erase-harmless" (fun s e _ => eraseHarmlessB s e) fun s e _ =>
      s.members.any (·.exec.calm) && !e.action.disturbs,
    { name := "expect-failure-erased", state := fun s => s.parts.all (failureErasedB s),
-     applies := fun s => settled s && s.members.any (·.exec.forgiven.isSome) }]
+     applies := fun s => settled s && s.members.any (·.exec.forgiven.isSome) },
+   { name := "standby-empty", state := fun s => s.parts.all (standbyEmptyB s),
+     applies := fun s => settled s && s.members.any (!·.standby.isEmpty) },
+   { name := "expect-standby-empty", state := fun s => s.parts.all (standbyAskedB s),
+     applies := fun s => settled s && !s.asked.isEmpty },
+   ofStep "expect-no-start-in-standby" (fun _ e t => noStartInStandbyB e t) fun s e _ =>
+     e.ordered.any (·.task = .start) && !s.asked.isEmpty]
 
 /-- The properties of the controllers for their explorations.
 

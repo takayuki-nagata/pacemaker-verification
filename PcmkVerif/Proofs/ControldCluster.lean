@@ -481,6 +481,63 @@ theorem failureErasedB_sound (s : Cluster) (part : List NodeId) (h : failureEras
   have := h d hd n hn
   simpa [hf] using this
 
+/-- What the DC `d` of a part knows of a node `n`: whether it is in standby, and the resource. The model has no
+resource that is unmanaged or that waits for another one. A node on which a stop failed is to be fenced. -/
+def inStandby (s : Cluster) (part : List NodeId) (d n : NodeId) : Spec.Controld.InStandby Unit where
+  standby := n ∈ (s.member d).standby
+  settled := s.settled part = true ∧ s.resource = true
+  mustFence := (recordOf (s.member d).records n).status = .stuck
+  active _ := (recordOf (s.member d).records n).status.tellsActive = true
+  unmanaged _ := False
+  stopFailed _ := False
+  held _ := False
+
+/-- Where `standbyEmptyB` holds of a part, `StandbyEmpty` does of each of its nodes and each DC of it. -/
+theorem standbyEmptyB_sound (s : Cluster) (part : List NodeId) (h : standbyEmptyB s part = true)
+    (d n : NodeId) (hd : d ∈ s.dcs part) (hn : n ∈ part) :
+    Spec.Controld.StandbyEmpty (inStandby s part d n) := by
+  intro hb ⟨hs, hr⟩ hf _ ha
+  simp only [inStandby] at hb hf ha
+  simp only [standbyEmptyB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  have := h d hd n hn
+  simp [hb, hf, ha] at this
+
+/-- The nodes of a part that a client had put in standby (`Cluster.asked`), and the resource on them. -/
+def standby (s : Cluster) (part : List NodeId) : Expect.Standby NodeId Unit where
+  members := part
+  settled := s.settled part = true ∧ s.resource = true
+  standby n := n ∈ s.asked
+  active _ n := (s.member n).exec.active = true
+  kept _ n := (s.member n).exec.stopFailed = true
+
+/-- Where `standbyAskedB` holds of a part, `expectStandbyEmpty` does. -/
+theorem standbyAskedB_sound (s : Cluster) (part : List NodeId) (h : standbyAskedB s part = true) :
+    Expect.expectStandbyEmpty (standby s part) := by
+  intro ⟨hs, hr⟩ n hn hb _ ha
+  simp only [standby] at hn hb ha ⊢
+  simp only [standbyAskedB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  simpa [hb, ha] using h n hn
+
+/-- A start of a DC with the engine `x`. That the DC knew of the request is not a condition here, as a request that
+counts reaches the CIBs of all nodes. For the same reason no run of the model can violate the property. -/
+def startOrdered (x : Engine) (o : Order) : Expect.StartOrdered NodeId where
+  node := o.node
+  standby n := n ∈ x.standby
+
+/-- Where `noStartInStandbyB` holds of a step to `t`, `expectNoStartInStandby` does of each start that a DC
+orders in it. -/
+theorem noStartInStandbyB_sound (e : Event) (t : Cluster) (h : noStartInStandbyB e t = true) (o : Order)
+    (ho : o ∈ e.ordered) (hs : o.task = .start) (d : NodeId) (hd : d < t.members.length)
+    (hdc : t.isDc d = true) (x : Engine) (hx : (t.member d).ctl.te = some x)
+    (hu : x.uuid = o.name.controller) : Expect.expectNoStartInStandby (startOrdered x o) := by
+  intro hn
+  simp only [noStartInStandbyB, List.all_eq_true] at h
+  have := h o ho
+  simp only [hs, ne_eq, not_true, decide_false, Bool.false_or, List.all_eq_true, List.mem_range] at this
+  have := this d hd
+  simp only [startOrdered] at hn
+  simp [hdc, hx, hu, hn] at this
+
 /-- A fair run that is followed until no transition runs is a run of the model. -/
 theorem fairUntilOver_runs (a : Bool) : ∀ (fuel : Nat) (s : Cluster), Runs s (fairUntilOver a fuel s)
   | 0, s => .refl s

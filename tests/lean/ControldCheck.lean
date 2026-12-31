@@ -344,8 +344,8 @@ def order_ (task : Design.Task) (graph action : Nat := 0) (node : Nat := 0) : Or
           gaveUp := some { order_ .start 3 with name := ⟨2, 3, 0⟩ } } : Record).status == .failed
 
 /-- The transitions that the scheduler may give nodes 0 and 1 for what the record tells of them. -/
-def planned (a b : Status) (all quorum moves : Bool) : List (List (Design.Task × Nat)) :=
-  (plans [0, 1] all quorum (fun p => if p = 0 then a else b) moves).map (·.1.map fun p => (p.task, p.node))
+def planned (a b : Status) (all quorum moves : Bool) (standby : List Nat := []) : List (List (Design.Task × Nat)) :=
+  (plans [0, 1] all quorum (fun p => if p = 0 then a else b) (standby.contains ·) moves).map (·.1.map fun p => (p.task, p.node))
 #guard planned .unknown .unknown true true false ==
   [[(.other, 0), (.other, 1), (.start, 0)], [(.other, 0), (.other, 1), (.start, 1)]]
 #guard planned .running .stopped true true false == [[]]
@@ -359,3 +359,12 @@ def planned (a b : Status) (all quorum moves : Bool) : List (List (Design.Task �
 #guard planned .stopped .stopped true false false == [[]] && planned .stopped .stopped false true false == [[]]
 #guard planned .stopped .stuck true true false == [[]]
 #guard planned .running .stopped true false false == [[(.stop, 0)]]
+-- On a node in standby nothing runs: it is moved away, or only stopped if there is no other node.
+#guard planned .running .stopped true true true [0] == [[(.stop, 0), (.start, 1)]]
+#guard planned .running .stopped true true true [0, 1] == [[(.stop, 0)]]
+#guard planned .running .stopped true true true [1] == [[]]
+-- It is stopped there also while a node is missing or after a failed stop, though it is started nowhere then.
+#guard planned .running .stopped false true true [0] == [[(.stop, 0)]]
+#guard planned .running .stopped false true true [1] == [[]]
+#guard planned .running .stuck true true true [0] == [[(.stop, 0)]]
+#guard planned .stopped .stopped true true false [0] == [[(.start, 1)]]

@@ -11,7 +11,7 @@ The bounds (`coverage/README.md`) of an exploration of a cluster of controllers
 
     {"nodes": n, "depth": d, "cold": 0, "joint_views": 0, "early_timers": t,
      "cib_failures": f, "transitions": r, "cpu_ticks": c, "changes": m,
-     "resource": 0, "moves": v, "scheduler_restarts": w, "erases": e,
+     "resource": 0, "moves": v, "scheduler_restarts": w, "erases": e, "standbys": y,
      "faults": {"partition": k, "crash-reboot": k, "daemon-crash": k, "delay": 1}}
 
 `nodes` (default 2) is the number of nodes, and `depth` (12) that of steps. The others are 0 by
@@ -76,7 +76,8 @@ def budgetKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget)
    ("changes", (·.changes), fun b n => { b with changes := n }),
    ("moves", (·.moves), fun b n => { b with moves := n }),
    ("scheduler_restarts", (·.schedulerRestarts), fun b n => { b with schedulerRestarts := n }),
-   ("erases", (·.erases), fun b n => { b with erases := n })]
+   ("erases", (·.erases), fun b n => { b with erases := n }),
+   ("standbys", (·.standbys), fun b n => { b with standbys := n })]
 
 /-- The faults the model knows, with their setters. -/
 def faultKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget)) :=

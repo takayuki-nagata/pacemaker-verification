@@ -193,7 +193,7 @@ def begins (current : Bool) (graph : Nat) (ps : List Planned) (n : Node) : Node 
   else
     let n := if current then n else n.abort
     graphStarts (n.onEngine fun e =>
-      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [] })
+      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [], standby := [] })
 
 /-- An order or a result is delivered. A result is for the DC, another node drops it.
 
@@ -248,6 +248,12 @@ in the configuration as it told a client.
 upstream: daemons/controld/controld_te_callbacks.c:process_delete_diff @ Pacemaker-2.1.11 (and
 `te_update_diff_element_v2`, for the configuration) -/
 def seesErased (r : Reading) (n : Node) : Step := step r n lookAnew
+
+/-- The DC sees that a client changed the configuration.
+
+upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.1.11 (and
+`te_update_diff_element_v2`) -/
+def seesChange (r : Reading) (n : Node) : Step := step r n lookAnew
 
 /-! ## The erasure of the history -/
 

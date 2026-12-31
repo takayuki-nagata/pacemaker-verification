@@ -527,6 +527,38 @@ def wrongEarly (ks : List Kind) (i : Nat) : Option (List String × Cluster) := w
   until_ (fun s => (s.member 0).ctl.te.any (·.asking.any (·.task = .start))) 60 s).any fun s =>
     (play s [.operationEnds 1, .erase 1]).any fun s => activeOn s == [1] && s.members.all (!·.exec.calm)
 
+/-! ## Standby -/
+
+-- A client puts the node in standby on which the resource runs: it is moved away. Taken out again, the node may
+-- have the resource, which stays where it is.
+def spared : Option (List Event × Cluster) := playNth (with_ { standbys := 2 }) [(.standby [0, 1] 0, 0)]
+#guard spared.any fun (es, s) => es.map (·.action) == [.standby [0, 1] 0 true] && s.asked == [0] &&
+  s.members.all (·.standby == [0]) && (s.member 0).ctl.state = .policyEngine
+#guard spared.any fun (_, s) => let t := rest s
+  activeOn t == [1] && fine t && t.parts.all t.settled
+#guard (spared.bind fun (_, s) => playNth (rest s) [(.standby [0, 1] 0, 0)]).any fun (_, s) =>
+  s.asked == [] && s.members.all (·.standby == []) && activeOn (rest s) == [1] && fine (rest s)
+-- With both in standby, it runs nowhere.
+#guard (spared.bind fun (_, s) => playNth (rest s) [(.standby [0, 1] 1, 0)]).any fun (_, s) =>
+  activeOn (rest s) == [] && fine (rest s) && (rest s).parts.all (rest s).settled
+-- With three nodes, of which one is down, the other two have quorum: it is stopped, and started nowhere.
+#guard (play (with_ { standbys := 1, crashReboot := 1 } 0 3) [.crash 2, .standby [0, 1] 0]).any fun s =>
+  let t := rest s
+  t.parts.all t.settled && activeOn t == [] && t.parts.all (standbyEmptyB t)
+-- A request in one part of a cluster that is parted does not count, though the CIBs of the part have it. After
+-- the merge, all have the newer CIB.
+#guard (play (with_ { standbys := 1, partition := 1 }) [.partition [0, 1] [1]]).any fun s =>
+  (play (rest s) [.standby [0] 0, .merge [0] [1]]).any fun s => s.asked == [] &&
+    (s.member 0).standby == [0] && (s.member 1).standby == [] && (rest s).members.all (·.standby == [0])
+-- What the model does not violate would be noticed.
+#guard spared.any fun (_, s) => let t := (rest s).modify 0 fun m => { m with exec := { m.exec with active := true } }
+  !standbyAskedB t [0, 1]
+#guard !standbyEmptyB (changed 0 fun m => { m with standby := [0] }) [0, 1] &&
+  standbyEmptyB (changed 0 fun m => { m with standby := [1] }) [0, 1]
+#guard !noStartInStandbyB { action := .tick 0, ordered := [by1 .start 1] }
+    (changed 0 fun m => { m with ctl := { m.ctl with te := m.ctl.te.map ({ · with standby := [1] }) } }) &&
+  noStartInStandbyB { action := .tick 0, ordered := [by1 .start 1, by1 .stop 0] } still
+
 /-! ## Numbers -/
 
 -- To keep the order, and whether one follows right on another.

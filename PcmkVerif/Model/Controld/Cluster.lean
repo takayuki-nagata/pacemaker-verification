@@ -73,8 +73,9 @@ As the scheduler runs, a client may have the resource moved, within a budget (`B
 also have the history of the resource on a node erased (`Budget.erases`). The executor then drops the
 resource, but goes on with an operation that is under way (`Exec.loose`), also next to what is ordered after
 that. The deletion of the record is one step with what the controller does. The result of an operation that
-was dropped goes to the DC as a message, which it may also take before it sees the deletion (`early`). Loose
-runs have no resource.
+was dropped goes to the DC as a message, which it may also take before it sees the deletion (`early`).
+Or a client puts a node in standby, or takes it out again (`Budget.standbys`): that is a change of the CIBs
+of a part, which a synchronization of the CIB copies. Loose runs have no resource.
 
 Left out: nodes that hang (a message may wait as long as one likes, but no timer runs out meanwhile,
 unless early), an orderly shutdown, and nodes with different feature sets.
@@ -97,7 +98,8 @@ deriving instance ReflBEq, LawfulBEq for Timer
 * `changes`: how often a client changes the CIB of a part;
 * `moves`: how often a client has the resource moved to another node;
 * `schedulerRestarts`: how often the scheduler of a node that is not the DC is started again;
-* `erases`: how often a client has the history of the resource on a node erased.
+* `erases`: how often a client has the history of the resource on a node erased;
+* `standbys`: how often a client puts a node in standby, or takes it out.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Budget where
@@ -112,6 +114,7 @@ structure Budget where
   moves : Nat := 0
   schedulerRestarts : Nat := 0
   erases : Nat := 0
+  standbys : Nat := 0
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The bounds of an exploration: the number of nodes, whether it begins before any controller was
@@ -205,7 +208,8 @@ structure Exec where
   gone;
 * `cpu`: the processor time that it used;
 * `exec`: the resource on the node; `records`: the record of it, by node, in the node's CIB;
-* `graphs`: how many transitions the scheduler of the node has made since it was started.
+* `graphs`: how many transitions the scheduler of the node has made since it was started;
+* `standby`: the nodes that are in standby by the node's CIB.
 
 upstream: none (one node of the transition system) -/
 structure Member where
@@ -221,12 +225,16 @@ structure Member where
   exec : Exec := {}
   records : List Record := []
   graphs : Nat := 0
+  standby : List NodeId := []
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The global state: the nodes by index, the parts of the membership (each sorted, and sorted by
 their least node; a node that is down is in none), the membership that each part has (`rings`, by
 node), the number of the latest one, `Bounds.jointViews`, whether the runs are loose (see above),
-`Bounds.resource`, and the budgets left.
+`Bounds.resource`, and the budgets left. `asked` is for the properties only: the nodes that a client had put in
+standby, by the last request for each. A request counts only if all nodes were up and in one part as it was
+made, so that it reached every CIB. One that did not takes its node off the list: it may be lost as parts meet,
+and is left out also where a node was only down, which the expected properties would count.
 
 upstream: none (the global state of the transition system) -/
 structure Cluster where
@@ -237,6 +245,7 @@ structure Cluster where
   jointViews : Bool := false
   loose : Bool := false
   resource : Bool := false
+  asked : List NodeId := []
   budget : Budget
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -286,6 +295,7 @@ inductive Move where
   | operationEnds (node : NodeId) (d : Done)
   | looseEnds (node : NodeId) (d : Done) (early : Bool)
   | erase (node : NodeId) (early : Bool)
+  | standby (part : List NodeId) (node : NodeId) (on : Bool)
   | metadata (node : NodeId) (index : Nat)
   | restartScheduler (node : NodeId)
   | plan (node : NodeId) (actions : List Planned) (moved : Bool)
@@ -614,6 +624,15 @@ def Cluster.applyAll (s : Cluster) (n : NodeId) (st : Step) : Cluster × List Or
         let (s, b, o, _) := one s p (d.step { cpu := m.cpu } m.ctl)
         (s, began ++ b, out ++ o)
 
+/-- An event of the resource, from the operations that began and the effects of its steps.
+
+upstream: none (the events of the transition system) -/
+def Event.ofEffects (a : Move) (lossRecent : Bool) (began : List Order) (out : List Effect) : Event :=
+  { action := a, lossRecent, undefined := out.contains .undefined,
+    outOfFuel := out.contains .outOfFuel, began,
+    ordered := out.filterMap fun | .ordered o => some o | _ => none,
+    counted := out.filterMap fun | .counted d o => some (d, o) | _ => none }
+
 /-- The transitions of a step `f` of the controller of `n` in `s`, after which the state is changed
 by `g`: one for each answer to whether its last loss is recent, where that matters.
 
@@ -625,10 +644,7 @@ def Cluster.steps (s : Cluster) (n : NodeId) (a : Move) (f : Reading → Node �
     let st := f { cpu := m.cpu, lossRecent := recent } m.ctl
     if s.resource then
       let (t, began, out) := s.applyAll n st
-      ({ action := a, lossRecent := recent, undefined := out.contains .undefined,
-         outOfFuel := out.contains .outOfFuel, began,
-         ordered := out.filterMap fun | .ordered o => some o | _ => none,
-         counted := out.filterMap fun | .counted d o => some (d, o) | _ => none }, g t)
+      (Event.ofEffects a recent began out, g t)
     else
     ({ action := a, lossRecent := recent, undefined := st.out.contains .undefined,
        outOfFuel := st.out.contains .outOfFuel,
@@ -871,6 +887,7 @@ inductive Kind where
   | restartScheduler (node : NodeId)
   | looseEnds (node : NodeId) (index : Nat)
   | erase (node : NodeId)
+  | standby (part : List NodeId) (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- How a synchronization that `n` asked `from_` for ends if nothing else goes wrong: it fails if
@@ -933,6 +950,8 @@ def kinds (s : Cluster) : List Kind :=
   within b.schedulerRestarts ((run.filter fun n =>
     !(s.member n).ctl.dc && (s.member n).graphs ≠ 0).map .restartScheduler) ++
   within b.erases ((free.filter fun n => (s.member n).joined && (s.member n).ctl.te.isSome).map .erase) ++
+  within b.standbys ((s.parts.filter fun p => p.all fun n => dcs.contains n || !s.running n ||
+    !(s.member n).ctl.dc).flatMap fun p => ids.map (.standby p)) ++
   within b.daemonCrash (run.map .kill) ++
   within b.crashReboot (up.map .crash) ++
   (ids.filter (!up.contains ·)).flatMap (fun n => .boot n [] :: s.parts.map (.boot n)) ++
@@ -992,13 +1011,13 @@ def atOnce (f : Node → Step) (n : Node) : Step :=
 /-- Whether the resource runs well on node `n`, and nothing is to stop it: it is active there and nowhere else,
 as the operation that ended last there found or left it; so say the records in the CIB of each DC, with no
 failure; and no stop is planned, ordered or under way anywhere, nor a start on another node, after which it may
-have to be stopped as it runs twice.
+have to be stopped as it runs twice; and the node is not in standby by any CIB.
 
 upstream: none (what the expected properties are about) -/
 def Cluster.runsWell (s : Cluster) (n : NodeId) : Bool :=
   let ns := List.range s.members.length
   ns.all (fun p => (s.member p).exec.active == (p == n)) &&
-    (s.member n).exec.last.any (·.outcome = .running) &&
+    (s.member n).exec.last.any (·.outcome = .running) && s.members.all (!·.standby.contains n) &&
     s.members.all (fun m =>
       !(m.ctl.dc && !m.ctl.exited) || ns.all fun p =>
         let r := recordOf m.records p
@@ -1025,7 +1044,7 @@ def Cluster.ways (s : Cluster) (n : NodeId) (results : Bool) : List Bool :=
 upstream: none (the events of the transition system) -/
 def Move.disturbs : Move → Bool
   | .partition .. | .merge .. | .crash _ | .boot .. | .kill _ | .change _ | .tick _
-  | .recalculate _ | .restartScheduler _ | .erase .. => true
+  | .recalculate _ | .restartScheduler _ | .erase .. | .standby .. => true
   | .plan _ _ moved => moved
   | .timer _ _ early => early
   | .graphEnds _ again => again
@@ -1095,7 +1114,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       let s := if result = .ok && !s.loose then
         s.modifyAll (s.partOf n) fun m =>
           if Cib.compareVersions host.version m.version == .lt then m
-          else { m with version := host.version, dcUuid := host.dcUuid } else s
+          else { m with version := host.version, dcUuid := host.dcUuid, standby := host.standby } else s
       s.steps n (.sync n i result) (syncDone · i result)
   | .record n ok =>
     let s := if ok then s else
@@ -1108,14 +1127,14 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
         m.ctl.active p && m.ctl.phase p = .confirmed
       let graph := m.nextGraph
       (plans joined (joined.length = s.members.length) m.ctl.quorum
-        (fun p => (recordOf m.records p).status) (s.budget.moves ≠ 0)).flatMap fun (ps, moved) =>
+        (fun p => (recordOf m.records p).status) (m.standby.contains ·) (s.budget.moves ≠ 0)).flatMap fun (ps, moved) =>
           let s := s.modify n ({ · with graphs := graph })
           let s := if moved then
             { s with budget := { s.budget with moves := s.budget.moves - 1 } } else s
           let unsure := (List.range s.members.length).filter fun p =>
             (s.member p).exec.unchecked.contains n
           s.steps n (.plan n ps moved) fun _ c =>
-            { n := (begins true graph ps c).onEngine ({ · with unsure }) }
+            { n := (begins true graph ps c).onEngine ({ · with unsure, standby := s.asked }) }
     else s.steps n (.graphStarts n) fun r c =>
       if s.loose then atOnce (answered r) c else { n := graphStarts c }
   | .graphEnds n again =>
@@ -1135,6 +1154,20 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     [({ action := .change p },
       { s.modifyAll p ({ · with version := ⟨0, epoch, 0⟩ }) with
         budget := { s.budget with changes := s.budget.changes - 1 } })]
+  | .standby p n =>
+    let on := !p.any fun q => (s.member q).standby.contains n
+    let put (l : List NodeId) := if on then insertNode n l else l.erase n
+    let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
+    let t := s.modifyAll p fun m => { m with version := ⟨0, epoch, 0⟩, standby := put m.standby }
+    let t := { t with
+      asked := if p.length = s.members.length then put s.asked else s.asked.erase n
+      budget := { s.budget with standbys := s.budget.standbys - 1 } }
+    let (t, began, out) := (p.filter fun d => s.running d && (s.member d).ctl.dc).foldl (init := (t, [], []))
+      fun (t, began, out) d =>
+        let m := t.member d
+        let (t, b, o) := t.applyAll d (seesChange { cpu := m.cpu } m.ctl)
+        (t, began ++ b, out ++ o)
+    [(Event.ofEffects (.standby p n on) false began out, t)]
   | .leave n =>
     let rest := (s.partOf n).erase n
     [({ action := .leave n }, ((s.lose rest [n]).modify n Member.gone).normRanks)]

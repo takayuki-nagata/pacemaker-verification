@@ -637,6 +637,56 @@
       }
     },
     {
+      "id": "controld/standby-empty",
+      "kind": "explore",
+      "description": "in a settled part, the record of its DC has no resource active on a node that is in standby by its CIB, unless a stop failed (Spec.Controld.StandbyEmpty), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "te_update_diff"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "standbys": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-standby-empty",
+      "kind": "explore",
+      "description": "in a settled part, the resource is not active on a node that a client had put in standby while all nodes could communicate (Expect.expectStandbyEmpty), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "te_update_diff"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_finalize"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "standbys": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
       "id": "controld/trace-cib-partitions",
       "kind": "trace",
       "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",

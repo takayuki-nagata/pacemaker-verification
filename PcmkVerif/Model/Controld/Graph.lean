@@ -173,7 +173,9 @@ structure GraphAction where
   before;
 * `waits`: clients wait to be told that the history of the resource was erased (`deletion_ops`);
 * `unsure`, for the properties only: the nodes whose history had been erased as the scheduler made the
-  transition, and on which no operation that began after that has ended since.
+  transition, and on which no operation that began after that has ended since;
+* `standby`, for the properties only: the nodes that a client had put in standby as the scheduler made the
+  transition (`Cluster.asked`).
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11
 (`transition_graph`, `te_uuid`; daemons/controld/controld_lrm.h, `lrm_state_t`) -/
@@ -189,6 +191,7 @@ structure Engine where
   cached : Bool := false
   waits : Bool := false
   unsure : List NodeId := []
+  standby : List NodeId := []
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The present term of a controller that acts as the DC.
@@ -200,7 +203,7 @@ def Engine.term (e : Engine) : Term := ⟨e.uuid, e.takes⟩
 
 upstream: daemons/controld/controld_transition.c:create_blank_graph @ Pacemaker-2.1.11 -/
 def Engine.blank (e : Engine) : Engine :=
-  { e with graph := 0, actions := [], aborted := 0, restart := false, unsure := [] }
+  { e with graph := 0, actions := [], aborted := 0, restart := false, unsure := [], standby := [] }
 
 /-- The infinite priority.
 
@@ -285,16 +288,19 @@ structure Planned where
 whether the choice is that a client had the resource moved.
 
 * `joined`: the nodes that have joined; `all`: these are all nodes of the cluster; `quorum`: the part has
-  quorum; `status p`: what the record tells of `p`; `moves`: a client may have the resource moved.
+  quorum; `status p`: what the record tells of `p`; `standby p`: `p` is in standby; `moves`: a client may have
+  the resource moved.
 
 Nodes of which nothing is known are probed, before the resource is started anywhere. It is stopped
 where it runs without quorum, where an operation failed, and where it runs on two nodes or more. It is
 started, after all that, if it runs nowhere else. A start that is under way, by the record, is ordered again,
 as Pacemaker's scheduler does (lib/pacemaker/pcmk_sched_primitive.c:create_pending_start). With fencing
-enabled but never done, it is started only if all nodes have joined and no stop failed.
+enabled but never done, it is started only if all nodes have joined and no stop failed. On a node in standby it
+is stopped, also where it cannot be started elsewhere, and never started.
 
 upstream: none (the scheduler is ours, in place of lib/pacemaker/pcmk_scheduler.c) -/
-def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status) (moves : Bool) :
+def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status) (standby : NodeId → Bool)
+    (moves : Bool) :
     List (List Planned × Bool) :=
   let probes := (joined.filter (status · = .unknown)).map fun p => { task := .other, node := p }
   let running := joined.filter fun p => status p = .running || status p = .starting
@@ -302,14 +308,19 @@ def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status
   let stops (ps : List NodeId) : List Planned := ps.map fun p => { task := .stop, node := p }
   let start (before : List Planned) (p : NodeId) : List Planned :=
     before ++ [{ task := .start, node := p, inputs := List.range before.length }]
+  -- On each node that may have it, or nowhere if none may.
+  let anywhere (before : List Planned) : List (List Planned × Bool) :=
+    match joined.filter (!standby ·) with
+    | [] => [(before, false)]
+    | ps => ps.map fun p => (start before p, false)
   if !quorum then [(probes ++ stops (running ++ broken), false)]
   else if !all || joined.any (status · = .stuck) then
-    [(probes ++ stops (broken ++ if 1 < running.length then running else []), false)]
+    [(probes ++ stops (broken ++ if 1 < running.length then running else running.filter standby), false)]
   else match running, broken with
-    | [p], [] =>
+    | [p], [] => if standby p then anywhere (probes ++ stops [p]) else
       (if status p = .starting then start probes p else probes, false) :: if moves then
-        (joined.filter (· ≠ p)).map fun q => (start (probes ++ stops [p]) q, true) else []
-    | _, _ => joined.map fun q => (start (probes ++ stops (running ++ broken)) q, false)
+        (joined.filter fun q => q ≠ p && !standby q).map fun q => (start (probes ++ stops [p]) q, true) else []
+    | _, _ => anywhere (probes ++ stops (running ++ broken))
 
 /-- The actions of a transition, named and in the term of the DC.
 

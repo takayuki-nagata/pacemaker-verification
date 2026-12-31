@@ -40,8 +40,9 @@ They were drafted in words before the documentation and the C code were read for
 with the outline of the transitions known, and put in this form after both had been read. The cases that
 the docstrings leave out were named then, each with its reason; none is left out because Pacemaker seems
 to violate it. What the documentation supports of three of them is in `PcmkVerif.Spec.Controld`, written
-last. The three on the erasure of a history are decided (`PcmkVerif.Model.Controld.Properties`); the
-other four are not, as no model has those requests. They are not about how the
+last. The three on the erasure of a history and the two on standby are decided
+(`PcmkVerif.Model.Controld.Properties`); those on the removal of a node are not, as no model has that
+request. They are not about how the
 attribute manager counts failures, which `--cleanup` and `--refresh` also reset.
 
 The properties are the definitions with the prefix `expect`.

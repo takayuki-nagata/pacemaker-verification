@@ -339,7 +339,7 @@ def guides : List (GuideCheck Cluster Kind Config) :=
 -- explorations only).
 #guard PcmkVerif.Cli.ControldTrace.everyKind.all fun k =>
   (k matches .tick _ | .change _ | .operationEnds _ | .metadata .. | .restartScheduler _ | .looseEnds .. |
-    .erase _) ||
+    .erase _ | .standby ..) ||
   guides.any (·.allowed.any (·.ctorIdx == k.ctorIdx))
 -- What the environment gives is read as it is written.
 #guard [Given.cpu 7, .version ⟨1, 2, 3⟩, .table [1, 0], .downs [2], .fenced 1].all fun g =>
