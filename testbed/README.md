@@ -330,7 +330,7 @@ who wins an election and a change of the `status` section with `cibadmin` to sta
 
 Five scenarios are about the operations that the DC orders. All have three nodes, and fencing stays
 enabled. `p1` prefers node2 and is started there while node1 is the DC, which `controld-busy` and a change
-of the `status` section bring about. The agent of `p1` on node2 is slow. The first four are meant to
+of the `status` section bring about. The agent of `p1` on node2 is slow. The first four
 reproduce findings and are expected to fail `exclusive`, as `p1` is active on two nodes. A run that passes did
 not reproduce the finding, and one that ends in an error shows nothing either way.
 

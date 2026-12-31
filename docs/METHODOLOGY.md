@@ -701,9 +701,11 @@ checks, and this document claims no result of them. The logs show less than the 
 docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
 the log does not tell is counted apart from the violations. Most inputs that the test bed does not
 bring about, such as a node with another feature set or a request without a version, are covered by
-tests of the checks on made-up logs only. So are, of the transitions, an action whose time is up, a
-result that comes after its node was lost, and the other situations that the script lists, which did
-not come about in the runs that we looked at.
+tests of the checks on made-up logs only. So are, of the transitions, a result that comes after its
+node was lost and most of the other situations that the script lists, which did not come about in the
+runs that we looked at. The scenarios of `C-0196` to `C-0200` (see "The cluster on the test bed") bring
+about three others: an action whose time is up, an operation that is under way as its node joins, and
+one that begins for an earlier DC.
 
 ## Expected properties
 
@@ -1443,8 +1445,9 @@ A campaign with violations is credited only to the targets of the properties tha
 others held in it too. The depth of `C-0194` was chosen because the first violation is there.
 
 The shortest run of each violation was read. But for that of `LongestRunning`, they come from three causes,
-which are findings (F-0023 to F-0025, below); whether Pacemaker itself does the same has not been tested. What
-the table does not show:
+which are findings (F-0023 to F-0025, below). In the cases that were tried, Pacemaker
+itself does the same on the test bed, where the conditions of each were provoked (`C-0196` to `C-0199`, see
+"The cluster on the test bed"). What the table does not show:
 
 - `expectResultOwn`, `ProbedFirst` and what is asked of `expectTransitionEnds` (that some run ends the
   transition) were violated nowhere. But a replayed run outside of these bounds violates the first: once the
@@ -1554,10 +1557,11 @@ with which the validator was made: the runs with seed 0 of the three scenarios `
 The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names
 the same DC. It does not look at which controller acts as the DC.
 
-Suspected bugs of Pacemaker. F-0019 and F-0020 were reproduced on the test bed, where each of their
-conditions was provoked (`C-0157` to `C-0159`, see "The cluster on the test bed"). F-0021 was seen on
-a real cluster for controllers that were started within about a second of each other. F-0022 to F-0025
-were not reproduced on one:
+Suspected bugs of Pacemaker. F-0019, F-0020 and F-0023 to F-0025 were reproduced on the test bed, where
+each of their conditions was provoked (`C-0157` to `C-0159` and `C-0196` to `C-0199`, see "The cluster on
+the test bed"); of F-0023 the third case that it describes, and of F-0025 the case of a stop, were not tried
+there. F-0021 was seen on a real cluster for controllers that were started within about a second of each
+other. F-0022 was not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1801,9 +1805,9 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164` and `C-0170` to `C-0177` in
-`coverage/campaigns/`). No model is involved: these runs are judged only by the external
-checks, as they were at the campaigns' commits.
+`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164`, `C-0170` to `C-0177`
+and `C-0196` to `C-0200` in `coverage/campaigns/`). No model is involved: these runs are judged only
+by the external checks, as they were at the campaigns' commits.
 
 Up to `C-0140`, the check `sanitizer` saw the reports of AddressSanitizer only. In a program
 built with both sanitizers UBSan wrote its reports to standard error, which Pacemaker's
@@ -2125,7 +2129,34 @@ which the validator of the controllers' traces was tested ("The DC of a cluster"
     in seed 5961, in a variant that the finding describes.
   - 1 failed `wait-local` (seed 5964; F-0004).
 
-The failures were triaged, and every failure in these 48 campaigns is accounted for:
+Campaigns `C-0196` to `C-0200` (commit `cbfab0d`, same image) are the external checks of 10 runs each of
+five scenarios about the operations that the DC orders, with three nodes and fencing enabled. The first four
+provoke what the explorations of the transitions found, by a slow agent and, but for the first, a client that
+bans the resource from its node and a DC that dies meanwhile. They show that Pacemaker 2.1.11 can behave so,
+not how likely that is:
+
+- `controld-start-overtaken`: all 10 failed, each only `exclusive` (F-0023). The start had a
+  timeout of 5 s and `cluster-delay` was 5 s, far less than the defaults. In every run the DC gave up a
+  start that waited for the agent's metadata, and had the resource stopped there and started on another
+  node. Then the first node began the start that had been given up.
+  <!-- inv {"C-0196": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-start-earlier-dc`: all 10 failed, each only `exclusive` (F-0023). In every run a node began a
+  start that the DC before had ordered, after the new one had started the resource on another node.
+  <!-- inv {"C-0197": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-start-unreported`: all 10 failed, each only `exclusive` (F-0024). In every run the new DC started
+  the resource on another node while the start that the DC before had ordered was under way.
+  <!-- inv {"C-0198": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-join-stale-history`: all 10 failed, each only `exclusive` (F-0025). The new DC's controller was
+  stopped for some seconds as it began to process the confirmations of the join. In every run the result of
+  a start was in the CIB and was replaced by the older history once that controller went on, and the
+  resource was started on another node. It was active on both to the end of the run, when the CIB and
+  `crm_mon` showed it on one. In the three scenarios above, the cluster noticed and recovered the resource.
+  <!-- inv {"C-0199": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-node-lost`: all 10 passed. In every run a node crashed after its controller had begun to carry
+  out a start, and the DC had it fenced and started the resource on another node after that.
+  <!-- inv {"C-0200": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
+
+The failures were triaged, and every failure in these 53 campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -2168,6 +2199,12 @@ The failures were triaged, and every failure in these 48 campaigns is accounted 
   - `findings/F-0020.md`: a DC whose synchronization of the CIB from itself fails once rejects itself
     in the next round of the join. Pacemaker then stops on its node, or, when there is no other
     node, the DC stays and does not count itself as a member.
+  - `findings/F-0023.md`: a start that waits for the metadata of the agent begins although a later stop or a
+    new DC has overtaken it, so the resource can be active on two nodes.
+  - `findings/F-0024.md`: an operation that is under way as a node joins is missing in the history that the
+    DC gets, so the DC may have a resource started on a second node meanwhile.
+  - `findings/F-0025.md`: the confirmation of a join replaces a newer result of an operation by an older
+    history, so a resource can stay active on two nodes without the cluster noticing.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -2185,16 +2222,17 @@ and F-0010 (`C-0074`), and `cluster/attrd-election-sync` on F-0007 (`C-0063`, `C
 `cluster/cib-merge-sync-stop` fails on F-0010 (`C-0080`), `cluster/cib-transaction-invalid`
 on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
 `cluster/cib-version-overflow` on F-0011 (`C-0145`), `cluster/controld-finalize-vote` on F-0019
-(`C-0157`, `C-0160`, `C-0173`), and `cluster/controld-sync-timeout` and
+(`C-0157`, `C-0160`, `C-0173`), `cluster/controld-sync-timeout` and
 `cluster/controld-sync-timeout-alone` on F-0020 (`C-0158`, `C-0159`, `C-0161`, `C-0162`, `C-0174`,
-`C-0175`). `cluster/controld-voter-leaves`,
-`cluster/controld-integration-timeout` and `cluster/controld-vote-damped` have reached their goals of 10
-runs without failures (`C-0170` to `C-0172`). Among the test bed's campaigns, the faults `hang`,
-`fence-failure`, `agent-failure`, `delay` (`C-0170` to `C-0172`), `partition` (`C-0172`) and
-`daemon-crash` (`C-0170`) have a campaign without failures. For the last three these are only the
-scenarios just named: every other campaign that used them failed on a finding. `crash-reboot` has none,
-as all of its campaigns failed on a finding (`C-0004`, `C-0006`, `C-0008`, `C-0040`, `C-0068`, `C-0075`,
-`C-0076`, `C-0098`, `C-0099`, `C-0104`, `C-0140`, `C-0164` and `C-0177`).
+`C-0175`), `cluster/controld-start-overtaken` and `cluster/controld-start-earlier-dc` on F-0023 (`C-0196`,
+`C-0197`), `cluster/controld-start-unreported` on F-0024 (`C-0198`), and
+`cluster/controld-join-stale-history` on F-0025 (`C-0199`). `cluster/controld-voter-leaves`,
+`cluster/controld-integration-timeout`, `cluster/controld-vote-damped` and `cluster/controld-node-lost` have
+reached their goals of 10 runs without failures (`C-0170` to `C-0172`, `C-0200`). Among the test bed's
+campaigns, the faults `hang`, `fence-failure`, `agent-failure`, `delay` (`C-0170` to `C-0172`),
+`partition` (`C-0172`), `daemon-crash` (`C-0170`) and `crash-reboot` (`C-0200`) have a campaign without
+failures. For the last four these are only the scenarios just named: every other campaign that used them
+failed on a finding.
 
 ## What is not covered
 

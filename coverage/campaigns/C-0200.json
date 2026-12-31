@@ -1,0 +1,43 @@
+{
+  "id": "C-0200",
+  "date": "2026-12-31",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-node-lost"
+  ],
+  "commit": "cbfab0deaf5f91d4f5d636349a18117da22a1f20",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-node-lost",
+    "faults": [
+      "agent-failure",
+      "crash-reboot"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_resource",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  "result": {
+    "events": 153218,
+    "passed": 10,
+    "failed": 0
+  },
+  "image": "c3b9afde49ea"
+}
