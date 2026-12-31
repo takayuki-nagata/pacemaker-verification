@@ -1,0 +1,57 @@
+{
+  "id": "C-0206",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-record-current",
+    "controld/history-tells-last"
+  ],
+  "commit": "73aaa0eb013c299620723e63360163c85917c11b",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "expect-not-active-twice",
+      "expect-record-current",
+      "history-tells-last"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 1,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 339528,
+    "complete": true,
+    "exhausted": true,
+    "violations": 80,
+    "applicable": {
+      "expect-not-active-twice": 339528,
+      "expect-record-current": 408,
+      "history-tells-last": 408
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0025"
+    }
+  ]
+}

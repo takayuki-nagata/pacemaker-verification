@@ -1,0 +1,99 @@
+{
+  "id": "C-0207",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-orders-current",
+    "controld/expect-record-current",
+    "controld/expect-record-matches",
+    "controld/history-tells-last",
+    "controld/longest-running"
+  ],
+  "commit": "73aaa0eb013c299620723e63360163c85917c11b",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "delay": 1,
+        "partition": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 509370,
+    "complete": true,
+    "exhausted": true,
+    "violations": 467,
+    "applicable": {
+      "all-counted": 432,
+      "dc-recorded": 432,
+      "expect-not-active-twice": 509370,
+      "expect-one-dc": 432,
+      "expect-orders-current": 6856,
+      "expect-record-current": 432,
+      "expect-record-matches": 930,
+      "expect-result-own": 133587,
+      "expect-transition-ends": 198,
+      "failed-stop-holds": 0,
+      "graph-present": 1169169,
+      "history-tells-last": 432,
+      "in-fuel": 1169169,
+      "longest-running": 432,
+      "one-dc": 432,
+      "probed-first": 6856,
+      "settles": 1506,
+      "silence-fails": 0
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0021"
+    },
+    {
+      "finding": "F-0023"
+    },
+    {
+      "finding": "F-0024"
+    },
+    {
+      "finding": "F-0025"
+    }
+  ]
+}

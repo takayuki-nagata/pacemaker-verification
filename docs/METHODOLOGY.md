@@ -1433,35 +1433,35 @@ timer: 5,190,482 states (all), and it is violated (45 steps).
 Nothing was explored of two faults of the environment in one run, or with the membership and the
 process group apart.
 
-**Explored with a resource** at commit `2194b5b`: the statements on the transitions above, and the expected
+**Explored with a resource** at commit `73aaa0e`: the statements on the transitions above, and the expected
 properties on the records and the transitions ("Expected properties"), with two nodes, `joint_views`, and one
 resource that runs on one of them at the start. This holds only for the scheduler that the model assumes,
 which is a small function of ours, and with no fencing ever ending, so that nothing starts while a node that
 was lost has not joined again. A "move" is a client that has the resource moved, "another transition" one
 that is asked for without a reason, and an "early timer" one that runs out, that of an operation included,
 though the nodes have something to do. The properties of the election and the join were asked as well.
-**The model had an error then**, corrected since (`designRecordSpread`): what a controller writes while it
-elects or joins, and what the DC writes of a node that joined or of a result that did not come, reached
-only its own CIB, not those of all nodes of its part. The explorations have to be repeated, and until then
-the table says nothing of the model as it is now:
+They repeat `C-0186` to `C-0195`, made when the model had an error (`designRecordSpread`): what a controller
+writes while it elects or joins, and what the DC writes of a node that joined or of a result that did not
+come, reached only its own CIB, not those of all nodes of its part. The numbers of states differ in most,
+but the same properties are violated, and the shortest run that violates each is the same, step by step:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|
-| `C-0186` | 2 moves, 2 other transitions | 396 (all) | 96 | none |
-| `C-0187` | the same and 1 early timer | 7,728 (all) | 534 | `expectNotActiveTwice` (10) |
-| `C-0188` | 1 controller dies | 223,892 (all) | 148 | none |
-| `C-0189` | 1 controller dies, 1 other transition | 471,812 (all) | 328 | none |
-| `C-0190`, `C-0191` | 1 controller dies, 1 move | 399,440 (all) | 572 | `expectNotActiveTwice`, `expectRecordCurrent`, `HistoryTellsLast` (56 each); `FailedStopHolds` was not asked |
-| `C-0192` | 1 partition | 561,331 (all) | 432 | `LongestRunning` (41), `expectRecordCurrent`, `HistoryTellsLast` (42 each), `expectOrdersCurrent` (50), `expectRecordMatches` (55), `expectNotActiveTwice` (56) |
-| `C-0193` | 1 controller dies, 1 move, 1 other transition | 629,072 (to a depth of 38 steps) | 158 | `expectOrdersCurrent` (16), `expectRecordMatches` (35), `expectNotActiveTwice` (37) |
-| `C-0194` | 1 controller dies, 1 move, 1 early timer | 1,025,168 (to a depth of 39 steps) | 128 | `expectNotActiveTwice` (39) |
-| `C-0195` | 1 node crashes and boots | 868,336 (to a depth of 28 steps) | 440 | none |
+| `C-0201` | 2 moves, 2 other transitions | 396 (all) | 96 | none |
+| `C-0202` | the same and 1 early timer | 7,728 (all) | 534 | `expectNotActiveTwice` (10) |
+| `C-0203` | 1 controller dies | 198,024 (all) | 92 | none |
+| `C-0204` | 1 controller dies, 1 other transition | 417,420 (all) | 184 | none |
+| `C-0205`, `C-0206` | 1 controller dies, 1 move | 339,528 (all) | 408 | `expectNotActiveTwice`, `expectRecordCurrent`, `HistoryTellsLast` (56 each); `FailedStopHolds` was not asked |
+| `C-0207` | 1 partition | 509,370 (all) | 432 | `LongestRunning` (41), `expectRecordCurrent`, `HistoryTellsLast` (42 each), `expectOrdersCurrent` (50), `expectRecordMatches` (55), `expectNotActiveTwice` (56) |
+| `C-0208` | 1 controller dies, 1 move, 1 other transition | 621,260 (to a depth of 38 steps) | 158 | `expectOrdersCurrent` (16), `expectRecordMatches` (35), `expectNotActiveTwice` (37) |
+| `C-0209` | 1 controller dies, 1 move, 1 early timer | 1,019,080 (to a depth of 39 steps) | 128 | `expectNotActiveTwice` (39) |
+| `C-0210` | 1 node crashes and boots | 883,272 (to a depth of 28 steps) | 440 | none |
 
-<!-- inv {"C-0186": {"result.states": 396, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 96}, "C-0187": {"result.states": 7728, "result.complete": true, "result.violations": 870, "result.exhausted": true, "result.applicable.one-dc": 534}, "C-0188": {"result.states": 223892, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 148}, "C-0189": {"result.states": 471812, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 328}, "C-0190": {"result.states": 399440, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 572}} -->
-<!-- inv {"C-0191": {"result.states": 399440, "result.complete": true, "result.violations": 88, "result.exhausted": true}, "C-0192": {"result.states": 561331, "result.complete": true, "result.violations": 467, "result.exhausted": true, "result.applicable.one-dc": 432}, "C-0193": {"result.states": 629072, "result.complete": true, "result.violations": 1132, "params.bounds.depth": 38, "result.applicable.one-dc": 158}, "C-0194": {"result.states": 1025168, "result.complete": true, "result.violations": 16, "params.bounds.depth": 39, "result.applicable.one-dc": 128}, "C-0195": {"result.states": 868336, "result.complete": true, "result.violations": 0, "params.bounds.depth": 28, "result.applicable.one-dc": 440}} -->
+<!-- inv {"C-0201": {"result.states": 396, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 96}, "C-0202": {"result.states": 7728, "result.complete": true, "result.violations": 870, "result.exhausted": true, "result.applicable.one-dc": 534}, "C-0203": {"result.states": 198024, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 92}, "C-0204": {"result.states": 417420, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 184}, "C-0205": {"result.states": 339528, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 408}} -->
+<!-- inv {"C-0206": {"result.states": 339528, "result.complete": true, "result.violations": 80, "result.exhausted": true}, "C-0207": {"result.states": 509370, "result.complete": true, "result.violations": 467, "result.exhausted": true, "result.applicable.one-dc": 432}, "C-0208": {"result.states": 621260, "result.complete": true, "result.violations": 1132, "params.bounds.depth": 38, "result.applicable.one-dc": 158}, "C-0209": {"result.states": 1019080, "result.complete": true, "result.violations": 16, "params.bounds.depth": 39, "result.applicable.one-dc": 128}, "C-0210": {"result.states": 883272, "result.complete": true, "result.violations": 0, "params.bounds.depth": 28, "result.applicable.one-dc": 440}} -->
 
 A campaign with violations is credited only to the targets of the properties that were violated, though the
-others held in it too. The depth of `C-0194` was chosen because the first violation is there.
+others held in it too. The depth of `C-0209` was chosen because the first violation is there.
 
 The shortest run of each violation was read. But for that of `LongestRunning`, they come from three causes,
 which are findings (F-0023 to F-0025, below). In the cases that were tried, Pacemaker
@@ -1474,7 +1474,10 @@ itself does the same on the test bed, where the conditions of each were provoked
   result ends another action that has the same name (`sameNames` in `tests/lean/ControldClusterCheck.lean`).
 - `FailedStopHolds` applied only with early timers, and only to answers of the scheduler after a stop that
   failed, which had nothing started. So nothing was put to the test but our own scheduler.
-- `SilenceFails` was asked of the steps in which the timer of an action runs out, not of whether it does in time.
+- `SilenceFails` was asked of the steps in which the timer of an action runs out, not of whether it does in
+  time, and there were such steps only with early timers (`C-0202` and `C-0209`). Nor was there anything to
+  ask `ProbedFirst` of in `C-0203` and `C-0204`, or `expectTransitionEnds` in `C-0203`.
+  <!-- inv {"C-0202": {"result.applicable.silence-fails": 252}, "C-0203": {"result.applicable.silence-fails": 0, "result.applicable.probed-first": 0, "result.applicable.expect-transition-ends": 0}, "C-0204": {"result.applicable.silence-fails": 0, "result.applicable.probed-first": 0}, "C-0205": {"result.applicable.silence-fails": 0}, "C-0209": {"result.applicable.silence-fails": 20636}} -->
 - 28 steps are few after the crash of a node: the violations after other faults took 35 steps and more, but
   for one.
 
