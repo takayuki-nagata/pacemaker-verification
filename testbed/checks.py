@@ -30,6 +30,11 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     other command than queries of the CIB in between. That a failed change has
                     no effect is this project's expectation (it holds for the sections other
                     than status), not something Pacemaker's documentation is known to promise
+    removed-gone    a node that `crm_node --remove` removed with success is gone: until it is
+                    booted again, or removed once more, no query of the nodes in the CIB finds it
+                    (findings F-0028 and F-0029), and no `crm_node --list`, which gives what the
+                    controller of its node knows, names it. Judged only by such queries of the driver.
+                    That the node also stays away is this project's expectation
     attrd-converge  at the end every node gives the same value of every attribute used
     wait-local      a client of attrd_updater --wait=local is answered only while its node
                     applies an update of its own, never one that came from another node:
@@ -433,6 +438,62 @@ def cib_failed_create(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     return not found, found[:50]
 
 
+def _removal(c: Command) -> str | None:
+    """The node that a `crm_node --remove` is to remove, also if another program runs it. Only a name is
+    understood, given as `-R NAME`, `--remove NAME` or `--remove=NAME`."""
+    words = c.argv[c.argv.index("crm_node") + 1:] if "crm_node" in c.argv else []
+    for i, word in enumerate(words):
+        if word in ("-R", "--remove"):
+            return words[i + 1] if i + 1 < len(words) else None
+        if word.startswith("--remove="):
+            return word.partition("=")[2]
+    return None
+
+
+def _shows_node(c: Command, node: str) -> tuple[str, bool] | None:
+    """For a query that tells whether the cluster has the node: what it asks, and whether it does."""
+    if _cibadmin(c, "-Q", "--query") and f"//nodes/node[@uname='{node}']" in c.argv and c.rc in (FOUND, NO_SUCH):
+        return "the nodes of the CIB", c.rc == FOUND
+    if c.argv[0] == "crm_node" and ("-l" in c.argv or "--list" in c.argv) and c.rc == 0:
+        return "the nodes that the controller knows", any(node in line.split()[1:2] for line in c.stdout.splitlines())
+    return None
+
+
+def removed_gone(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Nodes that are still there, or there again, after `crm_node --remove` succeeded.
+
+    Judged are the queries by the driver that began after the command had ended, on any node, and ended
+    before the driver boots the node or another command begins to remove it, whatever comes of that:
+    `cibadmin --query --xpath "//nodes/node[@uname='NODE']"` and `crm_node --list`. The messages that
+    the command sends may be handled later than it ends, so the driver has to leave time for that
+    before it asks for what a controller knows. For each query and node, the first answer that has the
+    removed node is reported, with whether an earlier one had not."""
+    commands, found = _commands(events), []
+    boots = [(ev["node"], ev.get("begun", ev["t"])) for ev in events if ev.get("src") == "driver"
+             and ((ev.get("type") == "power" and ev.get("state") == "on")
+                  or (ev.get("type") == "heal" and ev.get("id") == "crash-reboot"))]
+    for i, c in enumerate(commands):
+        node = _removal(c)
+        if node is None or c.rc != 0 or c.end is None:
+            continue
+        until = min([t for n, t in boots if n == node and t > c.end]
+                    + [d.start for d in commands[i + 1:] if _removal(d) == node], default=float("inf"))
+        gone: set[tuple[str, str]] = set()
+        told: set[tuple[str, str]] = set()
+        for q in commands[i + 1:]:
+            shown = _shows_node(q, node)
+            if shown is None or q.end is None or q.start <= c.end or q.end >= until:
+                continue
+            what, there = shown
+            if not there:
+                gone.add((what, q.node))
+            elif (what, q.node) not in told:
+                told.add((what, q.node))
+                found.append(f"{node}, removed on {c.node}, is {'again' if (what, q.node) in gone else 'still'} "
+                             f"among {what} on {q.node}")
+    return not found, found[:50]
+
+
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Clients waiting for the local sync point answered while their node applied an update
     from another node. The attribute manager logs each value it applies (`Setting ...` or,
@@ -668,6 +729,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
     results["cib-replace-split"] = {"ok": ok, "details": d}
     ok, d = cib_failed_create(events)
     results["cib-failed-create"] = {"ok": ok, "details": d}
+    ok, d = removed_gone(events)
+    results["removed-gone"] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
     ok, d = wait_cluster(events)

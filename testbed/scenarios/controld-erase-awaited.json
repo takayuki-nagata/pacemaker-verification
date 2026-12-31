@@ -1,0 +1,25 @@
+{
+  "name": "controld-erase-awaited",
+  "description": "The controller of node1 is made to use 15 s of processor time, so that it wins the election that a change of the status section starts and is the DC. p1, which prefers node2, is started there, where its agent takes 10 s to give its metadata, for which the controller waits before it begins the start. Meanwhile a client has the history of p1 on node2 erased (crm_resource --refresh), which takes p1 out of the executor's list. Finding F-0026 expects the start to fail once the metadata is there, and node2's controller to exit: the run then fails the check crash (fencing enabled)",
+  "target": "cluster/controld-erase-awaited",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node2"], "rules": {"meta-data": "delay 10"}}},
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Started"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Retrieving metadata for p1", "timeout": 20},
+    {"command": ["sleep", "2"], "node": "node1"},
+    {"command": ["sh", "-c", "timeout 3 crm_resource --refresh -r p1 -N node2 || true"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Could not initiate start action for resource p1", "timeout": 20},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

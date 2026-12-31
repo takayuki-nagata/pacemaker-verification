@@ -87,14 +87,19 @@ shares:
 
 The driver also copies the client helpers in `testbed/clients/` into `/testbed-ctl/clients`,
 so that a scenario step can build and run one on a node, against the same Pacemaker prefix
-the daemons use. Each is built and run by the script of the same name:
+the daemons use. The two C programs are each built and run by the script of the same name:
 
 - `cib-txn-invalid.c` uses libcib's transaction API to reproduce finding F-0015 (CIB
   transactions have no `cibadmin` interface).
 - `controld-busy.c` asks the node's controller for the list of nodes over and over until the
   controller has used a given number of seconds of processor time (user time), which is what
-  controllers with the same feature set compare in an election (used by the scenarios
-  `controld-*`, but not `controld-sync-timeout-alone`).
+  controllers with the same feature set compare in an election (used by most of the scenarios
+  `controld-*`).
+- `node-stop.sh` stops Pacemaker and then corosync in good order. The node counts as running until a
+  `crash-reboot` fault ends it, whose heal boots it again.
+- `corosync-nodelist.sh` takes a node out of the node's `corosync.conf`, puts it back, or has corosync on
+  all nodes that are up read their files again.
+- `as-reader.sh` runs a command as a user who may connect to Pacemaker and is subject to its ACLs.
 
 Pacemaker is configured with:
 
@@ -363,6 +368,34 @@ not reproduce the finding, and one that ends in an error shows nothing either wa
 
 Without the ban, the new DC might choose node2 again, which `p1` prefers.
 
+Four scenarios reproduce findings about what clients ask for. They have three nodes and fencing enabled,
+and need no `host-probe.sh`. Again, a run that passes did not reproduce the finding.
+
+- `controld-erase-awaited` (target `cluster/controld-erase-awaited`, `findings/F-0026.md`): node1 is the DC,
+  and `p1` is started on node2, where the action `meta-data` takes 10 s. While the controller waits for it,
+  the history of `p1` there is refreshed. The start fails once the metadata is there, and node2's controller
+  exits: the run is expected to fail `crash`.
+- `controld-erase-stop-waits` (target `cluster/controld-erase-stop-waits`, `findings/F-0027.md`): `meta-data`
+  takes 12 s and the start 9 s, with a timeout of 10 s and a `cluster-delay` of 5 s. So the DC gives the start
+  up after 15 s, 3 s after it has begun, and orders a stop, which waits in the executor. Then the history is
+  refreshed. The run is expected to fail `exclusive`, as the stop counts as done and `p1` is started
+  elsewhere. Two things are arranged for that: `p1` is banned from node2 during the start, and the two
+  attributes that record the failure have a write delay of 10 s, since a change of them in the CIB ends
+  the transition of the DC, which then starts nothing.
+- `controld-remove-refused` (target `cluster/controld-remove-refused`, `findings/F-0028.md`): node3 is stopped,
+  powered off and taken out of `corosync.conf` on the others. A user whom the ACLs let read only removes it
+  with `crm_node --remove`, which exits with 0 although the CIB manager refuses the change: the run is
+  expected to fail `removed-gone`. Then root removes it, for comparison.
+- `controld-remove-returns` (target `cluster/controld-remove-returns`, `findings/F-0029.md`): node3 is taken out
+  in the same way, node2 is the DC, and node1 and node2 are parted. Root removes node3 on node1. As the two
+  meet again, node2's controller, which the request did not reach, still knows node3 and writes it into the
+  CIB: the run is expected to fail `removed-gone`. What shows the finding is that node3 is "again among the
+  nodes of the CIB on node1"; that node2 still knows it is only what the partition brings about. Neither part
+  has quorum meanwhile, so no node is fenced.
+
+In the last two, node3 is put back into `corosync.conf` and booted before the run is judged, since the
+other checks expect all nodes. While it is away, no step can wait for the cluster to settle.
+
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists
 already.
@@ -556,6 +589,16 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
     it may still be carried out.
   - That a failed change has no effect is this project's expectation, which the sections
     other than `status` meet. Pacemaker's documentation is not known to promise it.
+- **`removed-gone`:** a node that `crm_node --remove` removed with success is gone (findings F-0028 and
+  F-0029): until it is booted again or another command begins to remove it, no query for it among the nodes
+  of the CIB (`cibadmin -Q -A "//nodes/node[@uname='NODE']"`) finds it, and no `crm_node -l`, which gives what
+  the controller of its node knows, names it.
+  - It is judged only by such commands of the driver, so it says something only of scenarios written for it
+    (`controld-remove-*`). They have to leave the messages of the removal time to be handled, and to remove
+    only a node that is stopped and out of Corosync's configuration, as the help of `crm_node` asks.
+  - By that help, `--remove` removes the node "from Pacemaker's configuration and caches". That it also stays
+    away is our expectation. The help of `--list` speaks of "all known members (past and present)", which we
+    do not take to include a node that was removed.
 - **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
   applies an update of its own. The attribute manager logs each value it applies with the
   node the update came from, then answers the waiting client, then `Processed <operation>
@@ -791,7 +834,7 @@ estimates nothing about errors that nobody thought of.
   there).
 - `agents/`: `fence_testbed` and `ocf/Probe`.
 - `clients/`: client helpers a scenario step builds and runs on a node (see "How a node is
-  built"): `cib-txn-invalid` for finding F-0015, `controld-busy` for scenarios of the controllers.
+  built"): `cib-txn-invalid` for finding F-0015, the others for scenarios of the controllers.
 - `scenarios/`: the scenarios.
 - `corpus/`: records of failed runs that were triaged as problems of the test bed itself
   (the scenario, the seed, the commit and why), named by campaign triage. Each record has a

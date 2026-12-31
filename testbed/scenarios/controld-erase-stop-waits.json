@@ -1,0 +1,30 @@
+{
+  "name": "controld-erase-stop-waits",
+  "description": "The controller of node1 is made to use 15 s of processor time, so that it wins the election that a change of the status section starts and is the DC. The start of p1 has a timeout of 10 s and cluster-delay is 5 s, and the two attributes that record its failure on node2 get a write delay of 10 s: a change of them in the CIB would end the DC's transition too early. p1, which prefers node2, is started there, where its agent takes 12 s to give its metadata, for which the controller waits, and then 9 s to start. A client bans p1 from node2. The DC gives the start up after 15 s and orders a stop, which waits in the executor behind the start. Then a client has the history of p1 on node2 erased (crm_resource --refresh). Finding F-0027 expects the executor to drop the stop, the DC to take it for done and to start p1 elsewhere while the first start is under way: the run then fails the check exclusive (fencing enabled)",
+  "target": "cluster/controld-erase-stop-waits",
+  "nodes": 3,
+  "properties": {"cluster-delay": "5s"},
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-c", "-o", "resources", "-X", "<primitive id=\"p1\"><operations><op id=\"p1-start\" name=\"start\" interval=\"0\" timeout=\"10s\"/></operations></primitive>"], "node": "node1"},
+    {"command": ["attrd_updater", "-n", "fail-count-p1#start_0", "-N", "node2", "-B", "0", "-d", "10"], "node": "node1"},
+    {"command": ["attrd_updater", "-n", "last-failure-p1#start_0", "-N", "node2", "-B", "0", "-d", "10"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node2"], "rules": {"meta-data": "delay 12", "start": "delay 9"}}},
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Started"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Requesting local execution of start operation for p1", "timeout": 40},
+    {"command": ["crm_resource", "--ban", "-r", "p1", "-N", "node2"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Requesting local execution of stop operation for p1", "timeout": 40},
+    {"command": ["sh", "-c", "timeout 3 crm_resource --refresh -r p1 -N node2 || true"], "node": "node1"},
+    {"command": ["sleep", "10"], "node": "node1"},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

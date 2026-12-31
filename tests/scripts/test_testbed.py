@@ -13,6 +13,7 @@ import datetime
 import io
 import itertools
 import json
+import os
 import random
 import subprocess
 import tempfile
@@ -842,6 +843,120 @@ class ChecksTest(unittest.TestCase):
                 cmds.append((s["node"], s["command"], rc, "<x/>" if there else ""))
             ok, d = self.failed_create(*cmds)
             self.assertEqual((ok, len(d)), (not left, 3 * len(left)))
+
+    REMOVE = ("crm_node", "--remove", "x", "--force")
+    ASK = ("cibadmin", "-Q", "-l", "-A", "//nodes/node[@uname='x']")
+    LIST = ("crm_node", "-l")
+
+    def removed(self, *cmds: tuple[Any, ...], more: tuple[dict[str, Any], ...] = ()) -> tuple[bool, list[str]]:
+        return checks.removed_gone([*more, *self.commands(*cmds)])
+
+    def test_removed_gone(self) -> None:
+        r, there, gone = ("n1", self.REMOVE, 0, ""), ("n2", self.ASK, 0, "<node/>"), ("n2", self.ASK, 105, "")
+        self.assertEqual(self.removed(there, r, gone, gone), (True, []))
+        self.assertEqual(self.removed(r, there, there, gone),
+                         (False, ["x, removed on n1, is still among the nodes of the CIB on n2"]))
+        self.assertEqual(self.removed(r, gone, there, there),
+                         (False, ["x, removed on n1, is again among the nodes of the CIB on n2"]))
+        # a query that failed does not tell that the node was gone
+        self.assertEqual(self.removed(r, ("n2", self.ASK, 1, ""), there)[1],
+                         ["x, removed on n1, is still among the nodes of the CIB on n2"])
+        # what one node answers says nothing of another
+        self.assertEqual(self.removed(r, ("n3", *gone[1:]), there)[1],
+                         ["x, removed on n1, is still among the nodes of the CIB on n2"])
+        # the list of what the controller knows; a name is a whole word of it
+        listed = self.removed(r, ("n2", self.LIST, 0, "1 n1 member\n3 x lost\n"))
+        self.assertEqual(listed, (False, ["x, removed on n1, is still among the nodes that the controller knows "
+                                          "on n2"]))
+        self.assertTrue(self.removed(r, ("n2", self.LIST, 0, "1 xx member\n\n2 n2 x\n"))[0])
+        # other spellings, and another program that runs the command
+        for argv in (("crm_node", "-R", "x"), ("crm_node", "--force", "--remove=x"), ("sh", "as.sh", *self.REMOVE)):
+            with self.subTest(argv=argv):
+                self.assertFalse(self.removed(("n1", argv, 0, ""), there)[0])
+        long = ("n2", ("cibadmin", "--query", "--xpath", self.ASK[-1]), 0, "")
+        self.assertFalse(self.removed(r, long)[0])
+        self.assertFalse(self.removed(r, ("n2", ("crm_node", "--list"), 0, "3 x lost"))[0])
+        # at most 50 problems
+        ok, d = self.removed(r, *((f"m{i}", self.ASK, 0, "") for i in range(60)))
+        self.assertEqual((ok, len(d)), (False, 50))
+
+    def test_removed_gone_judges_only_what_it_can(self) -> None:
+        r, there = ("n1", self.REMOVE, 0, ""), ("n2", self.ASK, 0, "<node/>")
+        not_judged: dict[str, list[tuple[Any, ...]]] = {
+            "a removal that failed": [("n1", self.REMOVE, 1, ""), there],
+            "a removal without an end": [("n1", self.REMOVE, None, ""), there],
+            "a query before the removal": [there, r],
+            "a query during the removal": [("n1", self.REMOVE, 0, "", 0, 20), ("n2", self.ASK, 0, "", 10, 15)],
+            "a query as another removal runs": [r, ("n1", self.REMOVE, 1, "", 10, 30), ("n2", self.ASK, 0, "", 20, 25)],
+            "a query without an end": [r, ("n2", self.ASK, None, "")],
+            "a query for another node": [r, ("n2", (*self.ASK[:-1], "//nodes/node[@uname='y']"), 0, "")],
+            "a query that failed": [r, ("n2", self.ASK, 1, "")],
+            "a list that failed": [r, ("n2", self.LIST, 1, "3 x lost")],
+            "another question to the controller": [r, ("n2", ("crm_node", "-p"), 0, "3 x")],
+            "a command that removes nothing": [("n1", ("crm_node", "-l"), 0, ""), there],
+            "a removal without a node": [("n1", ("crm_node", "--remove"), 0, ""), there],
+        }
+        for what, cmds in not_judged.items():
+            with self.subTest(what):
+                self.assertEqual(self.removed(*cmds), (True, []))
+        # the removal of another node ends nothing
+        self.assertFalse(self.removed(r, ("n1", ("crm_node", "-R", "y"), 0, ""), there)[0])
+
+    def test_removed_gone_until_the_node_boots(self) -> None:
+        r, there = ("n1", self.REMOVE, 0, ""), ("n2", self.ASK, 0, "<node/>")  # 0 to 5, 10 to 15
+        on = {"src": "driver", "type": "power", "state": "on", "node": "x", "t": 7}
+        heal = {"src": "driver", "type": "heal", "id": "crash-reboot", "node": "x", "begun": 7, "t": 12}
+        for ends in (on, heal, {**on, "t": 12}):  # the last as the query runs
+            self.assertTrue(self.removed(r, there, more=(ends,))[0])
+        for other in ({**on, "node": "n2"}, {**on, "state": "off"}, {**on, "t": 1}, {**on, "t": 16}, {**on, "src": "x"},
+                      {**heal, "type": "fault"}, {**heal, "id": "partition"}, {**heal, "begun": 16}):
+            with self.subTest(other=other):
+                self.assertFalse(self.removed(r, there, more=(other,))[0])
+
+    def test_the_scenarios_of_removals_are_judged(self) -> None:
+        """The queries of controld-remove-* find the node wherever it could be left or come back."""
+        for name, marks in (("controld-remove-refused", ("still",)), ("controld-remove-returns", ("again", "still"))):
+            steps = [s for s in workload.load(name)["steps"] if "command" in s]
+            at = next(i for i, s in enumerate(steps) if "--remove" in s["command"])
+            xpath = "//nodes/node[@uname='node3']"
+            asked = [i for i, s in enumerate(steps) if xpath in s["command"] and i > at]
+            back = asked[-2:] if name.endswith("returns") else asked[:2]
+            lists = [i for i, s in enumerate(steps) if s["command"] == ["crm_node", "-l"]]
+            known = "1 node1 member\n2 node2 member\n"
+            cmds = [(s["node"], s["command"], (0 if i in back else 105) if xpath in s["command"] else 0,
+                     known if i in lists else "") for i, s in enumerate(steps)]
+            ok, d = checks.removed_gone(self.commands(*cmds))
+            self.assertEqual((ok, len(d)), (False, 2), name)
+            for mark in marks:
+                self.assertTrue(any(f"is {mark} among" in x for x in d), (name, d))
+            clean = [(n, c, 105 if xpath in c else rc, o) for n, c, rc, o in cmds]
+            self.assertEqual(checks.removed_gone(self.commands(*clean)), (True, []))
+            for i in lists:  # each list is judged, too
+                n, c, rc, _ = clean[i]
+                one = [*clean[:i], (n, c, rc, known + "3 node3 lost\n"), *clean[i + 1:]]
+                self.assertFalse(checks.removed_gone(self.commands(*one))[0])
+
+    def test_the_nodelist_helper(self) -> None:
+        """corosync-nodelist.sh takes a node out of the file that the test bed writes, and puts it back."""
+        with tempfile.TemporaryDirectory() as d:
+            conf = Path(d) / "corosync.conf"
+            conf.write_text(lab.corosync_conf(3))
+
+            def helper(*args: str) -> int:
+                return subprocess.run(["sh", str(ROOT / "testbed" / "clients" / "corosync-nodelist.sh"), *args],
+                                      env={**os.environ, "COROSYNC_CONF": str(conf)}, capture_output=True,
+                                      check=False).returncode
+            self.assertEqual(helper("remove", "node3"), 0)
+            self.assertEqual(conf.read_text(), lab.corosync_conf(2))
+            self.assertEqual(helper("restore"), 0)
+            self.assertEqual(conf.read_text(), lab.corosync_conf(3))
+            self.assertEqual(helper("remove", "node9"), 1)
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["corosync.conf"])
+            self.assertEqual(conf.read_text(), lab.corosync_conf(3))
+            self.assertEqual((helper("remove", "node3"), helper("remove", "node2")), (0, 1))
+            self.assertEqual((helper("restore"), conf.read_text()), (0, lab.corosync_conf(3)))
+            self.assertEqual((helper("restore"), conf.read_text()), (1, lab.corosync_conf(3)))
+            self.assertEqual(helper("other"), 2)
 
     def test_attrd_converge(self) -> None:
         snap = {"n1": {"attrs": {"a1": [["n1", "v1"]]}}, "n2": {"attrs": {"a1": [["n1", "v1"]]}}}

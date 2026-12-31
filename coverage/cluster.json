@@ -249,6 +249,56 @@
       }
     },
     {
+      "id": "cluster/controld-erase-awaited",
+      "kind": "testbed",
+      "description": "A start that waits for the metadata of its agent fails when a client has the history of the resource erased meanwhile, and the controller of its node exits (testbed/scenarios/controld-erase-awaited.json: slow metadata, a refresh and no other fault, fencing enabled; finding F-0026). Runs fail the crash check",
+      "upstream": [
+        {"path": "daemons/controld/controld_execd.c", "function": "delete_resource"},
+        {"path": "daemons/controld/controld_execd.c", "function": "metadata_complete"},
+        {"path": "daemons/controld/controld_execd.c", "function": "do_lrm_rsc_op"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-erase-stop-waits",
+      "kind": "testbed",
+      "description": "A stop that waits in the executor behind a late start counts as done when a client has the history of the resource erased, and the resource is started on another node (testbed/scenarios/controld-erase-stop-waits.json: slow metadata, a slow start, short timeouts, a ban and a refresh, fencing enabled; finding F-0027). Runs fail the exclusive check",
+      "upstream": [
+        {"path": "daemons/execd/execd_commands.c", "function": "free_rsc"},
+        {"path": "daemons/controld/controld_execd.c", "function": "process_lrm_event"},
+        {"path": "daemons/controld/controld_te_events.c", "function": "process_graph_event"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-remove-refused",
+      "kind": "testbed",
+      "description": "crm_node --remove reports success although the CIB manager refused its change, so the node stays in the CIB (testbed/scenarios/controld-remove-refused.json: ACLs that let the client read only, fencing enabled; finding F-0028). Runs fail the removed-gone check",
+      "upstream": [
+        {"path": "tools/crm_node.c", "function": "purge_node_from_cib"},
+        {"path": "tools/crm_node.c", "function": "remove_node"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
+      "id": "cluster/controld-remove-returns",
+      "kind": "testbed",
+      "description": "A node that was removed while the DC was parted from the client's node is written into the CIB again by the DC when the two meet (testbed/scenarios/controld-remove-returns.json: a partition, fencing enabled; finding F-0029). Runs fail the removed-gone check",
+      "upstream": [
+        {"path": "daemons/controld/controld_membership.c", "function": "post_cache_update"},
+        {"path": "daemons/controld/controld_membership.c", "function": "populate_cib_nodes"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

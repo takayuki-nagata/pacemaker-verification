@@ -416,6 +416,8 @@ A run is judged by these checks:
   newer (`cib-replace-split`);
 - a `cibadmin --create` that failed leaves nothing behind, judged only where the scenario
   makes the same query before and after it (`cib-failed-create`);
+- a node that `crm_node --remove` removed with success is gone from the CIB and unknown to the
+  controllers until it is booted again, judged only where the scenario asks (`removed-gone`);
 - an `attrd_updater --wait=local` client is answered only while its node applies an update
   of its own (`wait-local`);
 - an `attrd_updater --wait=cluster` client is answered successfully only after every peer
