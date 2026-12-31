@@ -132,7 +132,7 @@ def Msg.op : Msg → String
   | .election (.vote ..) => "vote" | .election (.noVote ..) => "no-vote"
   | .announce => "join_announce" | .offer _ => "join_offer" | .request .. => "join_request"
   | .ack .. => "join_ack_nack" | .confirm .. => "join_confirm" | .noop _ => "noop"
-  | .order _ | .result _ => "lrm_invoke"
+  | .order _ | .result _ => "lrm_invoke" | .forget _ => "rm_node_cache"
 
 /-! ## Aborting the transition -/
 
@@ -444,6 +444,35 @@ def Node.ids (n : Node) : List NodeId :=
   if n.table.isEmpty then all
   else n.table.eraseDups.filter (· < n.peers.length) ++ all.filter (!n.table.contains ·)
 
+/-! ## The nodes of the cluster -/
+
+/-- Whether the controller knows the node `p`: it has it in its cache.
+
+upstream: lib/cluster/membership.c:crm_peer_cache @ Pacemaker-2.1.11 -/
+def Node.knows (n : Node) (p : NodeId) : Bool := (n.peers[p]?.map Peer.known).getD false
+
+/-- The nodes that a controller writes into the CIB, if it does: those that Corosync's list has
+(`configured`) as it starts, and all that it knows as the DC. (Upstream it writes those it knows also as it
+starts, if that list cannot be read.) A client that edits the CIB is left out.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 (and its callers) -/
+def Node.nodesWritten (n : Node) (occasion : Design.NodesOccasion) (configured : List NodeId) :
+    Option (List NodeId) :=
+  if occasion = .started then some configured
+  else if n.dc then some (n.ids.filter n.knows) else none
+
+/-- The controller writes the nodes that it knows into the CIB, if it is the DC.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 -/
+def Node.writeNodes (n : Node) (occasion : Design.NodesOccasion) : Node :=
+  { n with writes := (n.nodesWritten occasion []).or n.writes }
+
+/-- Forget the node `p`, unless it is active.
+
+upstream: lib/cluster/membership.c:pcmk__cluster_forget_cluster_node @ Pacemaker-2.1.11 (and
+`should_forget_cluster_node`) -/
+def Node.forgetNode (n : Node) (p : NodeId) : Node := if n.active p then n else n.setPeer p fun _ => {}
+
 /-- Begin a new round: every node starts over, and there is no best offer.
 
 upstream: daemons/controld/controld_join_dc.c:start_join_round @ Pacemaker-2.1.11 (and the new
@@ -701,6 +730,7 @@ def Node.enter (n : Node) (last : State) : Node :=
   let n := n.say "fsa-transition" [.word (stateName last), .word (stateName next)]
   let n := if next ≠ .election && last ≠ .releaseDc then
     { n with election := Election.timeoutStop n.election } else n
+  let n := if last = .finalizeJoin && next = .policyEngine then n.writeNodes .joined else n
   let n := n.want (if next = .integration then .integrationStart else .integrationStop)
   let n := n.want (if next = .finalizeJoin then .finalizationStart else .finalizationStop)
   let n := if next ≠ .pending then n.want (.table .dcTimerStop) else n
@@ -855,6 +885,7 @@ def receive (src : NodeId) (m : Msg) (n : Node) : Node :=
     | .offer _ => n.raise .joinOffer (some (src, m))
     | .request .. => n.raise .joinRequest (some (src, m))
     | .ack .. | .confirm .. => n.raise .joinResult (some (src, m))
+    | .forget p => n.forgetNode p
     | .noop _ | .order _ | .result _ => n
 
 /-- A node left the membership or the process group: its vote and the failure to get its CIB are
@@ -947,7 +978,7 @@ def membershipChanged (r : Reading) (seq : Nat) (members : List NodeId) (quorum 
       (n.ids.filter (!members.contains ·)).foldl (·.memberChanged · false) n
     let s := updateQuorum quorum false s
     let s := s.map fun n => { n.say "membership-changed" with peerSeq := seq }
-    let s := s.map fun n => ((n.ids.foldl Node.reap n).want .check).wake
+    let s := s.map fun n => ((n.ids.foldl Node.reap n).writeNodes .membership |>.want .check).wake
     s.emit (.send none (.noop s.n.dc))
 
 /-- The timers of a controller; `action`: that for the result of an action of the transition.

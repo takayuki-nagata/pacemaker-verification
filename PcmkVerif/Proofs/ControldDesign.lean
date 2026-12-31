@@ -51,6 +51,7 @@ variable (n : Node) (l : List Note)
 @[simp] theorem log_queue : (n.log l).queue = n.queue := rfl
 @[simp] theorem log_acts : (n.log l).acts = n.acts := rfl
 @[simp] theorem log_te : (n.log l).te = n.te := rfl
+@[simp] theorem log_writes : (n.log l).writes = n.writes := rfl
 @[simp] theorem log_woken : (n.log l).woken = n.woken := rfl
 @[simp] theorem log_deferred : (n.log l).deferred = n.deferred := rfl
 @[simp] theorem log_table : (n.log l).table = n.table := rfl
@@ -128,8 +129,8 @@ theorem enter_keeps (n : Node) (last : State) :
        if next = .recovery then addAct (.table .recover) l
        else if next ≠ .pending then l.filter (· ≠ .table .recover) else l) := by
   have hc := checkCounts_keeps
-  cases h : n.state <;> by_cases hl : last = .releaseDc <;>
-    simp [Node.enter, Node.want, Node.unwant, Node.forgetDc, Election.timeoutStop, h, hl, hc]
+  cases h : n.state <;> by_cases hl : last = .releaseDc <;> by_cases hj : last = .finalizeJoin <;>
+    simp [Node.enter, Node.writeNodes, Node.want, Node.unwant, Node.forgetDc, Election.timeoutStop, h, hl, hj, hc]
 
 /-- The first timer actions of a set, done: whether a timer runs that ran or not (`runs`). -/
 def after (acts : List Act) (stop begins : Act) (runs : Bool) : Bool :=

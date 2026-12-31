@@ -24,7 +24,7 @@ deriving instance ReflBEq, LawfulBEq for Election.Standing, Election.State, Elec
 deriving instance ReflBEq, LawfulBEq for Design.Task, Design.ActionName, Term, Order, Controld.Outcome, Done,
   Record, GraphAction, Engine, Exec
 deriving instance ReflBEq, LawfulBEq for Controld.Msg, Act, Queued, Entry, Arg, Note, Peer, Node,
-  SyncEnd, Budget, View, Delivery, Member, Cluster, Given, Kind, Config
+  SyncEnd, Budget, View, Delivery, Member, Removal, Cluster, Given, Kind, Config
 
 /-- The transitions that the validator of a trace replays are those of the kinds of a loose run, and
 of what the trace says that the environment gives the nodes. -/

@@ -559,6 +559,50 @@ def spared : Option (List Event × Cluster) := playNth (with_ { standbys := 2 })
     (changed 0 fun m => { m with ctl := { m.ctl with te := m.ctl.te.map ({ · with standby := [1] }) } }) &&
   noStartInStandbyB { action := .tick 0, ordered := [by1 .start 1, by1 .stop 0] } still
 
+/-! ## The removal of a node -/
+
+/-- Two nodes, of which node 0 is the DC, and node 2, which is down and out of Corosync's configuration. -/
+def without (b : Budget) : Cluster :=
+  (initial { nodes := 3, jointViews := true, removed := true, budget := b }).getD 0 (warm b)
+/-- Whether each controller knows node 2, and whether each CIB has it. -/
+def traces (s : Cluster) : List Bool × List Bool :=
+  ([0, 1].map (s.knows · 2), [0, 1].map fun n => (s.member n).nodes.contains 2)
+#guard traces (without {}) == ([true, true], [true, true]) && (without {}).quorate [0, 1] &&
+  !(without {}).quorate [0] && (kinds (without {})).all (!· matches .boot .. | .remove _ | .purge _)
+-- A client on node 1 removes it: the controllers forget it, and no CIB has it any more.
+def removedWell : Option (List Event × Cluster) := playNth (without { removals := 1 }) [(.remove 1, 0), (.purge true, 0)]
+#guard removedWell.any fun (_, s) => traces s == ([true, true], [false, false]) && s.forgetting &&
+  s.removal.any (·.told) && traces (rest s) == ([false, false], [false, false]) && fine (rest s)
+-- The change of the CIB fails, but the client is told that the removal succeeded.
+#guard (wrong (without { removals := 1, cibFailures := 1 }) [.remove 1, .purge false]).any fun (l, s) =>
+  l == ["removed-gone"] && traces (rest s) == ([false, false], [true, true]) &&
+    wrongIn (rest s) == ["expect-removed-stays-out"]
+/-- The nodes are parted, and a client on node `n` removes node 2. The other node does not learn of it. The parts
+meet again. -/
+def parted (n : Nat := 0) : Option Cluster := do
+  let (_, s) ← playNth (without { removals := 1, partition := 1, daemonCrash := 1 }) [(.partition [0, 1] [1], 0)]
+  let (_, s) ← playNth (rest s) [(.remove n, 0), (.purge true, 0)]
+  let s := rest s
+  guard (traces s == ([n != 0, n != 1], [n != 0, n != 1]) && fine s)
+  pure (rest (← playNth s [(.merge [0] [1], 0)]).2)
+-- Node 1 was the DC of its part, and writes the nodes that it knows into the CIB as the membership changes. So
+-- node 2 is back in both CIBs, though the client had been told that it was removed.
+#guard parted.any fun s => s.parts == [[0, 1]] && s.settled [0, 1] && traces s == ([false, true], [true, true]) &&
+  s.removal.any (·.told) && wrongIn s == ["expect-removed-stays-out"]
+-- The same the other way round. Later a CIB with node 2 is copied that never lacked it, which changes nothing.
+#guard (parted 1).any fun s => s.parts == [[0, 1]] && s.settled [0, 1] && traces s == ([true, false], [true, true]) &&
+  s.removal.any (·.told) && wrongIn s == ["expect-removed-stays-out"]
+-- What was sent before the CIB was changed is not lost once that has come.
+#guard (playNth (without { removals := 1, partition := 1 }) [(.remove 1, 0)]).any fun (_, s) =>
+  (s.cuts [0] [1]).length == 2 && (playNth s [(.purge true, 0)]).any fun (_, s) => (s.cuts [0] [1]).length == 1
+
+-- If the CIB in which it was deleted is replaced by one in which it was not, that is not counted.
+#guard removedWell.any fun (_, s) =>
+  let t := (rest s).modify 1 fun m => { m with nodes := [0, 1, 2], purged := false, version := ⟨9, 0, 0⟩ }
+  let t := t.modify 0 fun m => { m with ctl := { m.ctl with syncs := [1] } }
+  (playNth t [(.sync 0 0 none, 0)]).any fun (_, s) => traces s == ([false, false], [true, true]) &&
+    s.removal.any (!·.told)
+
 /-! ## Numbers -/
 
 -- To keep the order, and whether one follows right on another.

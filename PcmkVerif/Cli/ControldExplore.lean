@@ -12,6 +12,7 @@ The bounds (`coverage/README.md`) of an exploration of a cluster of controllers
     {"nodes": n, "depth": d, "cold": 0, "joint_views": 0, "early_timers": t,
      "cib_failures": f, "transitions": r, "cpu_ticks": c, "changes": m,
      "resource": 0, "moves": v, "scheduler_restarts": w, "erases": e, "standbys": y,
+     "removed": 0, "removals": q,
      "faults": {"partition": k, "crash-reboot": k, "daemon-crash": k, "delay": 1}}
 
 `nodes` (default 2) is the number of nodes, and `depth` (12) that of steps. The others are 0 by
@@ -62,7 +63,10 @@ def memberJson (m : Member) : Json :=
 
 instance : ToJson Cluster where
   toJson s := Json.mkObj [("nodes", Json.arr (s.members.map memberJson).toArray),
-    ("parts", toJson s.parts)] |>.mergeObj <| if !s.resource then Json.mkObj [] else
+    ("parts", toJson s.parts)] |>.mergeObj (match s.removal with
+      | none => Json.mkObj []
+      | some r => Json.mkObj [("removal", toJson (shown r)), ("listed", toJson (s.members.map (·.nodes))),
+          ("known", toJson (s.members.map fun m => m.ctl.peers.map (·.known)))]) |>.mergeObj <| if !s.resource then Json.mkObj [] else
       Json.mkObj [("resource", Json.arr (s.members.map fun m => Json.mkObj
         [("engine", toJson (shown m.ctl.te)), ("executor", toJson (shown m.exec)),
          ("records", toJson (m.records.map shown)), ("graphs", toJson m.graphs)]).toArray)]
@@ -77,7 +81,8 @@ def budgetKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget)
    ("moves", (·.moves), fun b n => { b with moves := n }),
    ("scheduler_restarts", (·.schedulerRestarts), fun b n => { b with schedulerRestarts := n }),
    ("erases", (·.erases), fun b n => { b with erases := n }),
-   ("standbys", (·.standbys), fun b n => { b with standbys := n })]
+   ("standbys", (·.standbys), fun b n => { b with standbys := n }),
+   ("removals", (·.removals), fun b n => { b with removals := n })]
 
 /-- The faults the model knows, with their setters. -/
 def faultKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget)) :=
@@ -89,7 +94,7 @@ def faultKeys : List (String × (Budget → Nat) × (Budget → Nat → Budget))
 def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   let .obj kvs := j | throw "bounds: an object is required"
   for (k, _) in kvs.toArray do
-    unless k ∈ ["nodes", "depth", "cold", "joint_views", "resource", "faults"] || (budgetKeys.lookup k).isSome do
+    unless k ∈ ["nodes", "depth", "cold", "joint_views", "resource", "removed", "faults"] || (budgetKeys.lookup k).isSome do
       throw s!"bounds: unknown key {k}"
   let nodes ← Explore.boundNat j "nodes" 2
   let depth ← Explore.boundNat j "depth" 12
@@ -99,6 +104,10 @@ def parseBounds (j : Json) : Except String (Bounds × Nat) := do
   unless joint ≤ 1 do throw "bounds: joint_views must be 0 or 1"
   let resource ← Explore.boundNat j "resource" 0
   unless resource ≤ 1 do throw "bounds: resource must be 0 or 1"
+  let removed ← Explore.boundNat j "removed" 0
+  unless removed ≤ 1 do throw "bounds: removed must be 0 or 1"
+  unless removed = 0 || (2 ≤ nodes && cold = 0 && resource = 0) do
+    throw "bounds: removed needs two nodes, and neither cold nor resource"
   let mut b : Budget := {}
   for (k, _, set) in budgetKeys do
     b := set b (← Explore.boundNat j k 0)
@@ -113,7 +122,8 @@ def parseBounds (j : Json) : Except String (Bounds × Nat) := do
         | some (_, set) => b := set b n
         | none => throw s!"bounds: unknown fault {k}"
   | .ok _ => throw "bounds: faults must be an object"
-  pure ({ nodes, cold := cold = 1, jointViews := joint = 1, resource := resource = 1, budget := b }, depth)
+  pure ({ nodes, cold := cold = 1, jointViews := joint = 1, resource := resource = 1,
+          removed := removed = 1, budget := b }, depth)
 
 /-- The model of the controllers for `pcmk-model explore`. -/
 def model : Explore.Model where
@@ -125,6 +135,7 @@ def model : Explore.Model where
     let used := Json.mkObj ([("nodes", toJson b.nodes), ("depth", toJson depth),
       ("cold", toJson b.cold.toNat),
       ("joint_views", toJson b.jointViews.toNat), ("resource", toJson b.resource.toNat),
+      ("removed", toJson b.removed.toNat),
       ("faults", Json.mkObj (faults.map fun (k, n) => (k, toJson n)))] ++
       budgetKeys.map fun (k, get, _) => (k, toJson (get b.budget)))
     pure (Json.mkObj [("bounds", used)] |>.mergeObj

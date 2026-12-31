@@ -255,6 +255,14 @@ upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.
 `te_update_diff_element_v2`) -/
 def seesChange (r : Reading) (n : Node) : Step := step r n lookAnew
 
+/-! ## The removal of a node -/
+
+/-- A client asks the controller to have the node `p` forgotten: it tells all controllers of its part, itself
+too.
+
+upstream: daemons/controld/controld_messages.c:relay_message @ Pacemaker-2.1.11 -/
+def relayForget (p : NodeId) (n : Node) : Step := ({ n } : Step).emit (.send none (.forget p))
+
 /-! ## The erasure of the history -/
 
 /-- How an operation ends that the executor drops with the resource before it has begun it: with the exit

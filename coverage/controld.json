@@ -687,6 +687,63 @@
       }
     },
     {
+      "id": "controld/removed-gone",
+      "kind": "explore",
+      "description": "as a client is told that the removal of a node succeeded, the CIB has it no more, and once the messages about it are handled, no controller that they reached knows it (Spec.Controld.RemovedGone), in the model of PcmkVerif.Model.Controld.Cluster with a node that was taken out of Corosync's configuration",
+      "upstream": [
+        {
+          "path": "lib/cluster/membership.c",
+          "function": "pcmk__cluster_forget_cluster_node"
+        },
+        {
+          "path": "daemons/controld/controld_membership.c",
+          "function": "populate_cib_nodes"
+        },
+        {
+          "path": "tools/crm_node.c",
+          "function": "remove_node"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 600,
+        "joint_views": 1,
+        "removed": 1,
+        "removals": 1,
+        "cib_failures": 1,
+        "faults": {}
+      }
+    },
+    {
+      "id": "controld/expect-removed-stays-out",
+      "kind": "explore",
+      "description": "in a settled cluster in which no nodes are parted, no controller knows a node that was removed, and no CIB has it (Expect.expectRemovedStaysOut), in the model of PcmkVerif.Model.Controld.Cluster with a node that was taken out of Corosync's configuration",
+      "upstream": [
+        {
+          "path": "lib/cluster/membership.c",
+          "function": "pcmk__cluster_forget_cluster_node"
+        },
+        {
+          "path": "daemons/controld/controld_membership.c",
+          "function": "populate_cib_nodes"
+        },
+        {
+          "path": "tools/crm_node.c",
+          "function": "remove_node"
+        }
+      ],
+      "goal": {
+        "nodes": 3,
+        "depth": 600,
+        "joint_views": 1,
+        "removed": 1,
+        "removals": 1,
+        "faults": {
+          "partition": 1
+        }
+      }
+    },
+    {
       "id": "controld/trace-cib-partitions",
       "kind": "trace",
       "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",

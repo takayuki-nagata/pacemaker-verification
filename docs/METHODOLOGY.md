@@ -620,6 +620,9 @@ has with `Bounds.resource`, and no loose run:
 | `pacemakerd` does not kill a controller that does not answer it | more | more, and fewer: a kill that the driver did not make is rejected | `Controld.Cluster` |
 | No node hangs, and all controllers have the same feature set | fewer | fewer; a hang is a partition that leaves the node alone | `Controld.Cluster` |
 | A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | - (the trace gives the versions) | `Controld.Cluster` (`gen`) |
+| A node is removed only that was down and out of Corosync's configuration from the start; how it is taken out, with the quorum counted anew, is left out. It does not come back, and Corosync's list can always be read | fewer | - | `Controld.Cluster` (`Removal`) |
+| `crm_node --remove` has the controllers of the part told, and changes the CIB some time later without waiting for them, in one step with telling the client, so nothing comes between these two; what it asks of the attribute manager and the fencer in between is left out, and that the first controller may refuse it | fewer | - | `Controld.Cluster` (`gen`) |
+| Of the nodes in the CIB there is one list, for the entries among the nodes and in the status, kept only where a node is to be removed. It changes as a controller starts, and as a DC ends a join or learns of a membership; what is written of a single node, as after its fencing, is left out. A change gives all copies of the part one version, newer than any other, also where they had not been synchronized yet | more, and fewer | - | `Controld.Cluster` (`Cluster.addNodes`) |
 
 | Approximation (with `Bounds.resource`) | Exploration | Where |
 |---|---|---|
@@ -687,14 +690,14 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
-but three of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
+but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
 `PcmkVerif.Proofs.ControldClients` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
 a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
 cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread`, `designHistory` and
 `designEndTold`, which are on whose CIB gets what a controller writes, what the DC's then has, and which
-controller learns how an operation ended. Two of those left out are on the removal of a node, below. The other
+controller learns how an operation ended. The one left out
 is the table of the states and of 15 of the inputs, `designTable`, which the model
 uses itself, so that no theorem about the model can find an error in it. It is compared with upstream's:
 a test (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are
@@ -712,12 +715,11 @@ follows from it: what the node does with the request and with the operations of 
 makes of an operation that was dropped before it began and of the erasure, and what a controller does if a
 start fails as its resource is gone. Four of them were written before the model of that; `designDroppedTaken`
 and `designReconnect` were added while the model was written, as the code was read again for it. Two are on
-the removal of a node: which controllers forget it, and which nodes a controller writes into the CIB. No model
-has that request, so no theorem compares them with anything yet.
+the removal of a node: which controllers forget it, and which nodes a controller writes into the CIB.
 
 But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken` and
-`designReconnect`, all are also compared with Pacemaker, by checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the
-CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
+`designReconnect`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
+(`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
 `limits` in the record what it leaves out. What the log does not tell is counted apart from the
 violations. Most inputs that the test bed does not bring about, such as a node with another feature set
@@ -839,8 +841,17 @@ One that counts is in every copy of the CIB, so it cannot be lost in the model, 
 ours, starts nothing on such a node. So `expectNoStartInStandby` cannot be violated in the model, and that it
 holds there says nothing of Pacemaker. An exploration of the other two can show only whether the DC decides
 anew after the request, whether its record is right about where the resource runs, and whether a start that was
-ordered before the request is made good. The two on the removal of a node are not decided by anything yet, as
-the model has no such request. No check of the logs looks for violations of the seven. Their docstrings quote what
+ordered before the request is made good.
+
+The two on the removal of a node are about a cluster without a resource (`Bounds.removed`, `Budget.removals`):
+its last node was stopped and taken out of Corosync's configuration before the start, and a client removes it
+with `crm_node`. `expectRemovedStaysOut` is decided in explorations, and a theorem relates that to the
+statement. It counts from the moment when the client is told, while no nodes are parted, and no more once a copy of the CIB from which the
+node had been deleted, and to which no DC had added it again, was replaced by one in which it was not deleted.
+`expectRemovesOnlyNamed` is no property of an
+exploration: a theorem shows it of the two functions that remove a node from what a controller knows and from
+the list in the CIB. No such exploration has been recorded yet either, but runs of the model that violate
+`RemovedGone` and `expectRemovedStaysOut` are replayed in the same file. No check of the logs looks for violations of the seven. Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
@@ -1432,8 +1443,8 @@ ours, so it says nothing of Pacemaker's. They were written after the C code of t
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
 had been read for these requests. Functions decide `ErasedRechecked` and `StandbyEmpty` on the states of the
-model with a resource, and theorems relate them to the statements, but no exploration of them has been
-recorded yet. No model has the request that `RemovedGone` is about. So nothing is proved, explored or tested of these three:
+model with a resource, and `RemovedGone` on those without one, and theorems relate them to the statements, but
+no exploration of them has been recorded yet. So nothing is proved, explored or tested of these three:
 
 - `StandbyEmpty`: once the cluster has nothing left to do, the only resources that are active on a node in
   standby, as far as the DC knows, are those that are unmanaged, failed to stop or have to wait for another one, unless the node still
@@ -1444,7 +1455,9 @@ recorded yet. No model has the request that `RemovedGone` is about. So nothing i
   (including failures) so its current state is rechecked"), but not that nothing is started before that;
 - `RemovedGone`: a stopped node that was taken out of Corosync's configuration, and of whose removal a client
   was told that it succeeded, is neither among the nodes of the CIB nor known to a controller of the part (`crm_node`,
-  `--remove`), but not that it stays away.
+  `--remove`), but not that it stays away. In the model, only a change of the CIB that fails can violate it: one
+  that does not fail is the same step as the client being told, and every controller that handles the message
+  forgets the node, which is down, and does not learn of it again.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
 though that the election compares processor time was known from the attribute manager, which uses
@@ -1502,7 +1515,8 @@ was lost if the controller that had begun it was gone, though another one ran on
 now that is under way by the record, as Pacemaker's does. Of the numbers of states, the last two changes alter
 only those of the explorations with a partition and with all of a dying controller, a move and another
 transition. Each time the same properties are violated within the same bounds, by shortest runs of the same
-length. Requests of clients for standby were added to the model since; these explorations have none:
+length. Requests of clients for standby and for the removal of a node were added to the model since; these explorations
+have none:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|

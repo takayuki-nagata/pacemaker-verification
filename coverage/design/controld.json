@@ -1100,10 +1100,14 @@
       "lean": "PcmkVerif.Model.Controld.Design.designForget",
       "statement": "a controller that gets the request forgets a node that is removed, unless it takes it for active",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_forget"
+        ]
       },
       "happens": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_forget"
+        ]
       },
       "logs": {
         "checks": [
@@ -1112,6 +1116,7 @@
       },
       "limits": [
         "Pacemaker Remote nodes",
+        "that a controller which the request does not reach goes on knowing the node is shown only in replayed runs (tests/lean/ControldClusterCheck.lean)",
         "that the node may become known again is said only in the docstring",
         "in the logs, only that a node that is forgotten by its name was not active"
       ]
@@ -1121,7 +1126,10 @@
       "lean": "PcmkVerif.Model.Controld.Design.designNodesWritten",
       "statement": "the nodes that a controller writes into the CIB as it starts and, as the DC, at the end of a join, on a new membership and after a client's edit",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_nodesWritten",
+          "PcmkVerif.Proofs.Controld.enter_writes"
+        ]
       },
       "happens": {
         "gap": "the statement decides every case and names no step that must be possible"
@@ -1131,6 +1139,9 @@
       },
       "limits": [
         "Pacemaker Remote nodes",
+        "shown of the function that gives what is written, and that it is used at the end of a join; that it is used on a new membership and at the start is how the model defines these steps",
+        "in the model, one entry of a node stands for that among the nodes and that in the status, and Corosync's list can always be read",
+        "in the model, not after a client's edit",
         "which attributes of the state of a node are written",
         "an entry that is deleted as its name conflicts is only in the docstring",
         "what is written of a single node, as after its fencing, is only in the docstring"

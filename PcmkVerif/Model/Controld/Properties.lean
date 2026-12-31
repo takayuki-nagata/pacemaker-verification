@@ -335,6 +335,12 @@ def failureErasedB (s : Cluster) (part : List NodeId) : Bool :=
   !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
     (s.member n).exec.forgiven.all fun f => (recordOf (s.member d).records n).gaveUp ≠ some f
 
+/-- Whether the controller of `n` runs and knows the node `p`.
+
+upstream: include/crm/cluster.h:crm_node_t @ Pacemaker-2.1.11 (in its cache) -/
+def Cluster.knows (s : Cluster) (n p : NodeId) : Bool :=
+  s.running n && (s.member n).ctl.knows p
+
 /-- `Spec.Controld.StandbyEmpty`, decided for a part: on a node that is in standby by the CIB of the DC, the
 record there tells of no resource that is active, unless a stop failed, so that the node is to be fenced.
 
@@ -361,6 +367,29 @@ def noStartInStandbyB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
   o.task ≠ .start || (List.range t.members.length).all fun d =>
     !t.isDc d || (t.member d).ctl.te.all fun x =>
       x.uuid ≠ o.name.controller || !x.standby.contains o.node
+
+/-- `Spec.Controld.RemovedGone`, decided for a step to `t`: as the client is told that the removal succeeded, the
+CIB of its node has the node no more.
+
+upstream: none (the decision of a property of the specification) -/
+def removedConfiguredB (e : Event) (t : Cluster) : Bool := match e.action, t.removal with
+  | .purge n _, some r => !(t.member n).nodes.contains r.node
+  | _, _ => true
+
+/-- `Spec.Controld.RemovedGone`, decided for a state: once the client was told and all messages about it have been
+handled, no controller that the request reached knows the node.
+
+upstream: none (the decision of a property of the specification) -/
+def removedCachedB (s : Cluster) : Bool := s.removal.all fun r =>
+  !r.told || s.forgetting || r.reach.all fun n => !s.knows n r.node
+
+/-- `Expect.expectRemovedStaysOut`, decided for a part, once no nodes are parted any more: until then a node may
+not have been reached, and the faults are not over.
+
+upstream: none (the decision of an expected property) -/
+def removedOutB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || s.parts.length ≠ 1 || s.removal.all fun r =>
+  !r.told || part.all fun n => !s.knows n r.node && !(s.member n).nodes.contains r.node
 
 /-- Whether a transition runs in the state.
 
@@ -443,6 +472,11 @@ def properties : List (Explore.Property Cluster Event) :=
    { name := "graph-present", step := fun _ e _ => !e.undefined, applies := fun _ => false,
      stepApplies := fun _ _ _ => true },
    { name := "in-fuel", step := fun _ e _ => !e.outOfFuel, applies := fun _ => false,
-     stepApplies := fun _ _ _ => true }] ++ resourceProperties
+     stepApplies := fun _ _ _ => true }] ++ resourceProperties ++
+  [{ name := "removed-gone", state := removedCachedB, step := fun _ e t => removedConfiguredB e t,
+     applies := fun s => s.removal.any (·.told) && !s.forgetting,
+     stepApplies := fun _ e _ => e.action matches .purge .. },
+   { name := "expect-removed-stays-out", state := fun s => s.parts.all (removedOutB s),
+     applies := fun s => s.removal.any (·.told) && s.parts.length = 1 && s.parts.any s.settled }]
 
 end PcmkVerif.Model.Controld

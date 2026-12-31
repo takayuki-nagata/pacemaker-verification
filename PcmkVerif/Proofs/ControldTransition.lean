@@ -376,7 +376,8 @@ theorem restart_unnoticed (s : Cluster) (n : NodeId) (h : Kind.restartScheduler 
     all_goals simp at h
   · simp at h
   · simp at h; exact h.2.1.1
-  · rcases h with ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ <;> simp at h
+  · rcases h with ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ |
+      ⟨_, _, ⟨a, _, rfl⟩, h⟩ <;> simp at h
 
 theorem foldl_max_ge (l : List Nat) (k : Nat) : k ≤ l.foldl max k ∧ ∀ x ∈ l, x ≤ l.foldl max k := by
   induction l generalizing k with
@@ -405,6 +406,14 @@ theorem map_modifyAll {α : Type} (k : Member → α) (ns : List NodeId) (s : Cl
   | nil => rfl
   | cons n ns ih => rw [List.foldl_cons, ih, map_modify _ _ _ _ h]
 
+theorem map_addNodes {α : Type} (k : Member → α) (s : Cluster) (n : NodeId) (ps : List NodeId)
+    (h : ∀ m v l, k { m with version := v, nodes := l } = k m) :
+    (s.addNodes n ps).members.map k = s.members.map k := by
+  unfold Cluster.addNodes
+  dsimp only
+  repeat' split
+  all_goals first | rfl | exact map_modifyAll k _ _ _ fun m => h m _ _
+
 def numbers (s : Cluster) : List Nat := s.members.map (·.graphs)
 
 theorem numbers_modify (s : Cluster) (n : NodeId) (f : Member → Member)
@@ -420,11 +429,14 @@ theorem numbers_order (s : Cluster) (n : NodeId) : numbers (s.order n) = numbers
   all_goals simp only [numbers_modifyAll, numbers_modify, implies_true]
   split <;> simp only [numbers_modifyAll, numbers_modify, implies_true]
 
+theorem numbers_addNodes (s : Cluster) (n : NodeId) (ps : List NodeId) :
+    numbers (s.addNodes n ps) = numbers s := map_addNodes _ s n ps fun _ _ _ => rfl
+
 theorem numbers_apply (s : Cluster) (n : NodeId) (st : Step) : numbers (s.apply n st) = numbers s := by
   unfold Cluster.apply
   dsimp only
   repeat' split
-  all_goals simp only [numbers_order, numbers_modifyAll, numbers_modify, implies_true]
+  all_goals simp only [numbers_order, numbers_addNodes, numbers_modifyAll, numbers_modify, implies_true]
 
 theorem foldl_keeps {α β : Type} (P : α → Prop) (f : α → β → α) (h : ∀ a b, P a → P (f a b))
     (l : List β) (a : α) (ha : P a) : P (l.foldl f a) := by
@@ -542,7 +554,9 @@ theorem spawn_numbered (s : Cluster) (n : NodeId) (hr : s.resource = true) (hn :
   have h2 (c : Prop) [Decidable c] (t : Cluster) (ns : List NodeId) (d : Delivery) :
       (if c then t else t.enqueue ns d).members.map k = t.members.map k := by split <;> simp [hq]
   have h3 (f : Member → Member) : (s.modify n f).resource = true := hr
-  simp only [h1, h2, h3, ite_true]
+  have h4 (t : Cluster) (ps : List NodeId) : (t.addNodes n ps).members.map k = t.members.map k :=
+    map_addNodes k t n ps fun _ _ _ => rfl
+  simp only [h1, h2, h3, h4, ite_true]
   simp [Cluster.modify, hn, k, Member.nextGraph]
 
 /-- The name of a controller that is started is one that nothing in the cluster has. -/

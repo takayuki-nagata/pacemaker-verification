@@ -538,6 +538,53 @@ theorem noStartInStandbyB_sound (e : Event) (t : Cluster) (h : noStartInStandbyB
   simp only [startOrdered] at hn
   simp [hdc, hx, hu, hn] at this
 
+/-- What is seen of the removal as the client on node `n` is told that it succeeded (`purge`), which leads to `t`. That
+the node was stopped and out of Corosync's configuration holds in every state of the model that has a removal. -/
+def toldRemoved (t : Cluster) (n : NodeId) (r : Removal) : Spec.Controld.NodeRemoved where
+  due := r.told = true
+  configured := r.node ∈ (t.member n).nodes
+  cached := False
+
+/-- Where `removedConfiguredB` holds of a step in which the client is told, `RemovedGone` does of the CIB. -/
+theorem removedConfiguredB_sound (e : Event) (t : Cluster) (n : NodeId) (ok : Bool) (r : Removal)
+    (h : removedConfiguredB e t = true) (he : e.action = .purge n ok) (hr : t.removal = some r) :
+    Spec.Controld.RemovedGone (toldRemoved t n r) := by
+  intro _
+  simpa [removedConfiguredB, he, hr, toldRemoved] using h
+
+/-- What is seen of the removal once no message about it is left, by the controllers `r.reach`: those of the part in
+which the client asked, but for nodes that were parted from it or went down since. -/
+def handledRemoved (s : Cluster) (r : Removal) : Spec.Controld.NodeRemoved where
+  due := r.told = true ∧ s.forgetting = false
+  configured := False
+  cached := ∃ n ∈ r.reach, s.knows n r.node = true
+
+/-- Where `removedCachedB` holds of a state, `RemovedGone` does of what the controllers know. -/
+theorem removedCachedB_sound (s : Cluster) (r : Removal) (h : removedCachedB s = true)
+    (hr : s.removal = some r) : Spec.Controld.RemovedGone (handledRemoved s r) := by
+  intro ⟨ht, hf⟩
+  simp only [removedCachedB, hr, Option.all_some, ht, hf, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  refine ⟨id, fun ⟨n, hn, hk⟩ => ?_⟩
+  have := h n hn
+  simp [hk] at this
+
+/-- The nodes of a part and the node that a client removed. The part counts as settled only when no nodes are parted. -/
+def removed (s : Cluster) (part : List NodeId) : Expect.Removed NodeId where
+  members := part
+  settled := s.settled part = true ∧ s.parts.length = 1
+  removed p := ∃ r, s.removal = some r ∧ r.told = true ∧ p = r.node
+  takes n p := s.knows n p = true
+  recorded n p := p ∈ (s.member n).nodes
+
+/-- Where `removedOutB` holds of a part, `expectRemovedStaysOut` does. -/
+theorem removedOutB_sound (s : Cluster) (part : List NodeId) (h : removedOutB s part = true) :
+    Expect.expectRemovedStaysOut (removed s part) := by
+  intro ⟨hs, hl⟩ p ⟨r, hr, ht, hp⟩ n hn
+  subst hp
+  simp only [removed] at hn ⊢
+  simp only [removedOutB, hs, hl, hr, ne_eq, not_true, decide_false, Option.all_some, ht, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  simpa using h n hn
+
 /-- A fair run that is followed until no transition runs is a run of the model. -/
 theorem fairUntilOver_runs (a : Bool) : ∀ (fuel : Nat) (s : Cluster), Runs s (fairUntilOver a fuel s)
   | 0, s => .refl s

@@ -28,7 +28,8 @@ a step of the CIB between a step and its first message: a DC that wrote its name
 crashed, or was cut off, before anything that it sent was delivered. Nor does a controller that dies
 alone (`kill`) take messages with it that it has not sent yet.
 
-**The CIB** is only its version and the DC that it names (`dc-uuid`). What a DC writes reaches the
+**The CIB** is only its version, the DC that it names (`dc-uuid`), and what is said below of a resource, of
+standby and of a node that is gone. What a DC writes reaches the
 copies of its part at once, and a synchronization copies the CIB of the node asked to its part, but
 for copies that are newer, in the step in which the DC learns that it ended. Versions change only by
 a client (`change`, within its budget): upstream almost every write of the DC counts one, which would
@@ -77,6 +78,10 @@ was dropped goes to the DC as a message, which it may also take before it sees t
 Or a client puts a node in standby, or takes it out again (`Budget.standbys`): that is a change of the CIBs
 of a part, which a synchronization of the CIB copies. Loose runs have no resource.
 
+**A node that is gone** (`Bounds.removed`): without a resource, the last node may be down and out of Corosync's
+configuration from the start. A client removes it (`Budget.removals`) in two steps: the controllers of the part
+are told to forget it, and then it is deleted from the CIBs of the part (`Removal`).
+
 Left out: nodes that hang (a message may wait as long as one likes, but no timer runs out meanwhile,
 unless early), an orderly shutdown, and nodes with different feature sets.
 -/
@@ -99,7 +104,8 @@ deriving instance ReflBEq, LawfulBEq for Timer
 * `moves`: how often a client has the resource moved to another node;
 * `schedulerRestarts`: how often the scheduler of a node that is not the DC is started again;
 * `erases`: how often a client has the history of the resource on a node erased;
-* `standbys`: how often a client puts a node in standby, or takes it out.
+* `standbys`: how often a client puts a node in standby, or takes it out;
+* `removals`: how often a client removes the node that is out of Corosync's configuration (`Bounds.removed`).
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Budget where
@@ -115,12 +121,14 @@ structure Budget where
   schedulerRestarts : Nat := 0
   erases : Nat := 0
   standbys : Nat := 0
+  removals : Nat := 0
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The bounds of an exploration: the number of nodes, whether it begins before any controller was
 started (`cold`) or in a cluster that has settled, whether a change of the membership comes to a
 controller right after that of the process group (`jointViews`) or on its own, whether there is a
-resource, and the budgets.
+resource, whether the last node was stopped and taken out of Corosync's configuration before (`removed`, only
+in a cluster that has settled, without a resource), and the budgets.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Bounds where
@@ -128,6 +136,7 @@ structure Bounds where
   cold : Bool := false
   jointViews : Bool := false
   resource : Bool := false
+  removed : Bool := false
   budget : Budget := {}
   deriving BEq, Repr, DecidableEq
 
@@ -209,7 +218,10 @@ structure Exec where
 * `cpu`: the processor time that it used;
 * `exec`: the resource on the node; `records`: the record of it, by node, in the node's CIB;
 * `graphs`: how many transitions the scheduler of the node has made since it was started;
-* `standby`: the nodes that are in standby by the node's CIB.
+* `standby`: the nodes that are in standby by the node's CIB;
+* `nodes`: the nodes that the node's CIB has, among the nodes or with a state, kept only if a node was taken out
+  of Corosync's configuration (`Cluster.removal`); `purged`, for the properties only: a client has deleted that
+  node from this CIB, or from the one that it is a copy of.
 
 upstream: none (one node of the transition system) -/
 structure Member where
@@ -226,6 +238,31 @@ structure Member where
   records : List Record := []
   graphs : Nat := 0
   standby : List NodeId := []
+  nodes : List NodeId := []
+  purged : Bool := false
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- A node that is down, and was taken out of Corosync's configuration on all nodes. It does not come back. A
+client removes it with `crm_node --remove`: it has the controllers forget the node, and then, without
+waiting for them, deletes it from the CIB.
+
+* `node`: the node; `asker`: where the client runs, or ran last;
+* `pending`: the client has yet to delete it from the CIB.
+
+The rest is for the properties only:
+
+* `told`: the client was told that the removal succeeded, and no copy of the CIB from which the node had been
+  deleted, and to which no DC had added it again, has been replaced since by one in which it was not deleted;
+* `reach`: the nodes to which the request went, but for those that have been parted from the client or have gone
+  down since.
+
+upstream: none (the global state of the transition system; tools/crm_node.c, `remove_node`) -/
+structure Removal where
+  node : NodeId
+  asker : NodeId := 0
+  pending : Bool := false
+  told : Bool := false
+  reach : List NodeId := []
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The global state: the nodes by index, the parts of the membership (each sorted, and sorted by
@@ -235,6 +272,7 @@ node), the number of the latest one, `Bounds.jointViews`, whether the runs are l
 standby, by the last request for each. A request counts only if all nodes were up and in one part as it was
 made, so that it reached every CIB. One that did not takes its node off the list: it may be lost as parts meet,
 and is left out also where a node was only down, which the expected properties would count.
+`removal` is the node that was taken out of Corosync's configuration, if one was.
 
 upstream: none (the global state of the transition system) -/
 structure Cluster where
@@ -246,6 +284,7 @@ structure Cluster where
   loose : Bool := false
   resource : Bool := false
   asked : List NodeId := []
+  removal : Option Removal := none
   budget : Budget
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -296,6 +335,8 @@ inductive Move where
   | looseEnds (node : NodeId) (d : Done) (early : Bool)
   | erase (node : NodeId) (early : Bool)
   | standby (part : List NodeId) (node : NodeId) (on : Bool)
+  | remove (node : NodeId)
+  | purge (node : NodeId) (ok : Bool)
   | metadata (node : NodeId) (index : Nat)
   | restartScheduler (node : NodeId)
   | plan (node : NodeId) (actions : List Planned) (moved : Bool)
@@ -371,10 +412,28 @@ def Cluster.enqueue (s : Cluster) (ns : List NodeId) (d : Delivery) : Cluster :=
   s.modifyAll (ns.filter fun n => s.running n && (s.member n).joined)
     fun m => { m with inbox := m.inbox ++ [d] }
 
-/-- Whether a part has quorum: more than half of the nodes.
+/-- The nodes that Corosync's configuration has.
+
+upstream: lib/cluster/corosync.c:pcmk__corosync_add_nodes @ Pacemaker-2.1.11 (what it reads) -/
+def Cluster.configured (s : Cluster) : List NodeId :=
+  (List.range s.members.length).filter fun p => !s.removal.any (·.node = p)
+
+/-- Whether a part has quorum: more than half of the nodes that Corosync's configuration has.
 
 upstream: none (corosync's quorum, assumed correct) -/
-def Cluster.quorate (s : Cluster) (part : List NodeId) : Bool := s.members.length < 2 * part.length
+def Cluster.quorate (s : Cluster) (part : List NodeId) : Bool :=
+  s.members.length - s.removal.toList.length < 2 * part.length
+
+/-- The nodes `ps` are written into the CIBs of the part of `n`, if they are to be kept there. An entry that is
+new makes the CIB a newer one.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 -/
+def Cluster.addNodes (s : Cluster) (n : NodeId) (ps : List NodeId) : Cluster :=
+  if s.removal.isNone then s else
+    let part := s.partOf n
+    if part.all fun q => ps.all (s.member q).nodes.contains then s else
+      let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
+      s.modifyAll part fun m => { m with version := ⟨0, epoch, 0⟩, nodes := ps.foldl (fun l p => insertNode p l) m.nodes }
 
 /-- The nodes of `part` get a new membership, numbered anew.
 
@@ -440,7 +499,10 @@ upstream: none (the effects of a step on the others) -/
 def Cluster.apply (s : Cluster) (n : NodeId) (st : Step) : Cluster :=
   let sends := st.out.filterMap fun | .send to m => some (to, m) | _ => none
   let s := s.modify n fun m =>
-    { m with ctl := { st.n with notes := [] }, outbox := m.outbox ++ sends }
+    { m with ctl := { st.n with notes := [], writes := none }, outbox := m.outbox ++ sends }
+  let s := match st.n.writes with
+    | some ps => s.addNodes n ps
+    | none => s
   let s := if st.out.contains .writeDc then
     s.modifyAll (s.partOf n) ({ · with dcUuid := some n }) else s
   if s.loose then s else s.order n
@@ -663,11 +725,13 @@ def dropLast (p : Delivery → Bool) (j : Nat) (inbox : List Delivery) : List De
 
 /-- The broadcasts from the nodes `src` that `inbox` may miss at a change of the membership: those
 after the last change of the group and after the last message from `src` to this node only, which
-would follow them in the total order and is kept.
+would follow them in the total order and is kept. With `purged`, also only those after a message that has a node
+forgotten: the change of the CIB that the client made after it has come, and would follow it. (This is so too
+if that change failed or was never made, which leaves out a few losses.)
 
 upstream: none (corosync's delivery at a membership change) -/
-def droppable (src : List NodeId) (inbox : List Delivery) : Nat :=
-  inbox.foldl (fun k d => match d with
+def droppable (src : List NodeId) (inbox : List Delivery) (purged : Bool := false) : Nat :=
+  inbox.foldl (fun k d => if purged && d matches .msg _ (.forget _) _ then 0 else match d with
     | .msg p _ false => if src.contains p then k + 1 else k
     | .msg p _ true => if src.contains p then 0 else k
     | _ => 0) 0
@@ -681,7 +745,8 @@ def Cluster.cuts (s : Cluster) (group src : List NodeId) : List (Cluster × List
     | .msg p _ false => src.contains p
     | _ => false
   let group := (s.group group).filter s.running
-  let k := (group.map fun n => droppable src (s.member n).inbox).min?.getD 0
+  let purged := s.removal.any (!·.pending)
+  let k := (group.map fun n => droppable src (s.member n).inbox purged).min?.getD 0
   (List.range (k + 1)).map fun j =>
     (s.modifyAll group fun m => { m with inbox := dropLast isFrom j m.inbox },
      if j = 0 then [] else group.map (·, j))
@@ -888,6 +953,8 @@ inductive Kind where
   | looseEnds (node : NodeId) (index : Nat)
   | erase (node : NodeId)
   | standby (part : List NodeId) (node : NodeId)
+  | remove (node : NodeId)
+  | purge (ok : Bool)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- How a synchronization that `n` asked `from_` for ends if nothing else goes wrong: it fails if
@@ -920,7 +987,14 @@ def Member.work (m : Member) (n : NodeId) : List Kind :=
     when (m.ctl.graph = .running && m.ctl.te.isNone) (.graphEnds n false) ++
     (List.range ((m.ctl.te.map (·.asking.length)).getD 0)).map (.metadata n)
 
-/-- The kinds of events that are enabled in `s`.
+/-- Whether a message that has a node forgotten waits somewhere.
+
+upstream: none (access to the messages) -/
+def Cluster.forgetting (s : Cluster) : Bool :=
+  (List.range s.members.length).any fun n => ((s.member n).messages n).any (·.2 matches .forget _)
+
+/-- The kinds of events that are enabled in `s`. A client removes a node again only once the messages about the
+first time have been handled.
 
 upstream: none (the transition relation of the model) -/
 def kinds (s : Cluster) : List Kind :=
@@ -952,9 +1026,12 @@ def kinds (s : Cluster) : List Kind :=
   within b.erases ((free.filter fun n => (s.member n).joined && (s.member n).ctl.te.isSome).map .erase) ++
   within b.standbys ((s.parts.filter fun p => p.all fun n => dcs.contains n || !s.running n ||
     !(s.member n).ctl.dc).flatMap fun p => ids.map (.standby p)) ++
+  within b.removals (if s.removal.any (!·.pending) && !s.forgetting then (free.filter fun n => (s.member n).joined).map .remove
+    else []) ++
+  (if s.removal.any (·.pending) then .purge true :: within b.cibFailures [.purge false] else []) ++
   within b.daemonCrash (run.map .kill) ++
   within b.crashReboot (up.map .crash) ++
-  (ids.filter (!up.contains ·)).flatMap (fun n => .boot n [] :: s.parts.map (.boot n)) ++
+  (s.configured.filter (!up.contains ·)).flatMap (fun n => .boot n [] :: s.parts.map (.boot n)) ++
   within b.partition (s.parts.flatMap fun p => (splits p).map (.partition p)) ++
   s.parts.flatMap fun p => (s.parts.filter fun q => p.head! < q.head!).map (.merge p)
 
@@ -1044,7 +1121,7 @@ def Cluster.ways (s : Cluster) (n : NodeId) (results : Bool) : List Bool :=
 upstream: none (the events of the transition system) -/
 def Move.disturbs : Move → Bool
   | .partition .. | .merge .. | .crash _ | .boot .. | .kill _ | .change _ | .tick _
-  | .recalculate _ | .restartScheduler _ | .erase .. | .standby .. => true
+  | .recalculate _ | .restartScheduler _ | .erase .. | .standby .. | .remove _ | .purge .. => true
   | .plan _ _ moved => moved
   | .timer _ _ early => early
   | .graphEnds _ again => again
@@ -1061,6 +1138,12 @@ the two stays unsure although the node was checked, so with two erasures and a n
 
 upstream: none (what the expected properties are about) -/
 def Cluster.mark (e : Event) (s : Cluster) : Cluster :=
+  let s := match s.removal with
+    | none => s
+    | some r =>
+      let part := s.partOf r.asker
+      { s with removal := some { r with
+          pending := r.pending && !part.isEmpty, reach := r.reach.filter part.contains } }
   if !s.resource then s else
   let checks (x : Engine) (n : NodeId) : Bool := match e.action with
     | .looseEnds p d _ => p = n && d.order.name.controller = x.uuid && d.order.name.graph = x.graph
@@ -1112,9 +1195,16 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       -- In a loose run, the versions come from the trace.
       -- Each CIB manager refuses a copy that is older than its own CIB (`cib_process_replace`).
       let s := if result = .ok && !s.loose then
-        s.modifyAll (s.partOf n) fun m =>
-          if Cib.compareVersions host.version m.version == .lt then m
-          else { m with version := host.version, dcUuid := host.dcUuid, standby := host.standby } else s
+        let older (m : Member) := Cib.compareVersions host.version m.version ≠ .lt
+        -- A deletion that is lost as the CIB is replaced is not meant by the properties.
+        let has (m : Member) := s.removal.any fun r => m.nodes.contains r.node
+        let lost := !host.purged && has host &&
+          (s.partOf n).any fun p => older (s.member p) && (s.member p).purged && !has (s.member p)
+        let s := { s with removal := s.removal.map fun r : Removal => { r with told := r.told && !lost } }
+        s.modifyAll (s.partOf n) fun m => if older m then
+          { m with version := host.version, dcUuid := host.dcUuid, standby := host.standby,
+                   nodes := host.nodes, purged := host.purged } else m
+        else s
       s.steps n (.sync n i result) (syncDone · i result)
   | .record n ok =>
     let s := if ok then s else
@@ -1168,6 +1258,20 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
         let (t, b, o) := t.applyAll d (seesChange { cpu := m.cpu } m.ctl)
         (t, began ++ b, out ++ o)
     [(Event.ofEffects (.standby p n on) false began out, t)]
+  | .remove n =>
+    let s := { s with
+      removal := s.removal.map fun r : Removal => { r with asker := n, pending := true, reach := s.group (s.partOf n) }
+      budget := { s.budget with removals := s.budget.removals - 1 } }
+    s.steps n (.remove n) fun _ c => relayForget ((s.removal.map (·.node)).getD 0) c
+  | .purge ok => match s.removal with
+    | none => []
+    | some r =>
+      let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
+      let t := if ok then s.modifyAll (s.partOf r.asker) fun m =>
+          { m with version := ⟨0, epoch, 0⟩, nodes := m.nodes.erase r.node, purged := true }
+        else { s with budget := { s.budget with cibFailures := s.budget.cibFailures - 1 } }
+      -- The tool does not say that the change of the CIB failed as it was to be committed.
+      [({ action := .purge r.asker ok }, { t with removal := some { r with pending := false, told := true } })]
   | .leave n =>
     let rest := (s.partOf n).erase n
     [({ action := .leave n }, ((s.lose rest [n]).modify n Member.gone).normRanks)]
@@ -1185,6 +1289,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let s := if s.resource then
       s.modify n fun m => { m with ctl := { m.ctl with te := some { uuid } }, graphs := 0 } else s
     let s := if s.loose then s else s.enqueue members (.group [] members)
+    let s := s.addNodes n (((s.member n).ctl.nodesWritten .started s.configured).getD [])
     [({ action := .spawn n, notes := if s.loose then [{ kind := "start" }] else [] },
       (if s.jointViews then s.enqueue [n] (.view view) else s).normRanks)]
   | .kill n =>
@@ -1326,7 +1431,16 @@ def initial (b : Bounds) : List Cluster :=
   let state (members : List Member) : Cluster :=
     { members, parts := if ids.isEmpty then [] else [ids], rings := ids.map fun _ => 1,
       jointViews := b.jointViews, budget := b.budget }
-  (cpuOrders b.nodes).flatMap fun cpus =>
+  if b.removed then
+    let last := b.nodes - 1
+    (cpuOrders last).flatMap fun cpus => (List.range last).map fun d =>
+      let peers (l : List Peer) := l ++ [{ known := true }]
+      { members := ((List.range last).map fun n =>
+          let m := settledMember last d n (cpus.getD n 0)
+          { m with ctl := { m.ctl with peers := peers m.ctl.peers }, nodes := ids }) ++ [Member.idle last b.nodes],
+        parts := [List.range last], rings := ids.map fun _ => 1,
+        jointViews := b.jointViews, budget := b.budget, removal := some { node := last } }
+  else (cpuOrders b.nodes).flatMap fun cpus =>
     let cpu n := cpus.getD n 0
     if b.cold then
       [{ state (ids.map fun n => { Member.idle n b.nodes with cpu := cpu n }) with

@@ -66,7 +66,8 @@ def featureNacked : Nat := 3017000
   that is modelled (`join_confirm`);
 * `noop`: what every controller sends after a change of the membership, `dc` when it is the DC;
 * `order`: an operation that a DC orders; `result`: how one ended, where the node does not write that into
-  the CIB, as when it refuses it (both `lrm_invoke`).
+  the CIB, as when it refuses it (both `lrm_invoke`);
+* `forget`: a client removes that node, and every controller is to forget it (`rm_node_cache`).
 
 upstream: include/crm/crm.h:CRM_OP_JOIN_OFFER @ Pacemaker-2.1.11 (and the other `CRM_OP_*`) -/
 inductive Msg where
@@ -79,6 +80,7 @@ inductive Msg where
   | noop (dc : Bool)
   | order (o : Order)
   | result (d : Done)
+  | forget (p : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- Whether the sender sends the message in the role of the DC (`PCMK__XA_CRM_SYS_FROM`).
@@ -276,7 +278,8 @@ def Peer.active (p : Peer) : Bool := p.member && p.online
 * `query`: the round of the offer for which it waits for the version of its CIB;
 * `syncs`: the synchronizations it asked for that have not ended, by the node asked;
 * `records`: how many of its updates of the record of a node that joined have not ended;
-* `te`: its transition and what it knows of the resource, if that is modelled (`Engine`).
+* `te`: its transition and what it knows of the resource, if that is modelled (`Engine`);
+* `writes`: the nodes that it wrote into the CIB in this step, if it did, only within a step.
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11 (and the static
 variables of controld_join_dc.c, controld_join_client.c and controld_timers.c) -/
@@ -315,6 +318,7 @@ structure Node where
   syncs : List NodeId := []
   records : Nat := 0
   te : Option Engine := none
+  writes : Option (List NodeId) := none
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a controller does to others in a step.

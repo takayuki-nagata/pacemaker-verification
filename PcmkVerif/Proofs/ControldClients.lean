@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
+import PcmkVerif.Model.Controld.Expect
 import PcmkVerif.Proofs.ControldTransition
 
 /-!
 # The model of what clients ask for against the design properties
 
-The model of a request to erase the history of the resource has the design properties of it (`design_*`), and
-steps for what they say can happen (`can_*`, each by an example). As in `PcmkVerif.Proofs.ControldTransition`,
-the theorems are about the function of the model for one event, and a `seen*` definition says what the function
-shows in the words of a property. The model has a client that asks a node whose CIB manager lets the entry be
+The model of a request to erase the history of the resource, and of one to remove a node, has the design
+properties of them (`design_*`), and steps for what they say can happen (`can_*`, each by an example). As in
+`PcmkVerif.Proofs.ControldTransition`, the theorems are about the function of the model for one event, and a
+`seen*` definition says what the function shows in the words of a property. The model has a client that asks a node whose CIB manager lets the entry be
 deleted, and only operations that are recorded.
 -/
 
@@ -259,5 +260,87 @@ def seenErasure (n : Node) (entry : Bool) : Design.EraseSeen :=
 theorem design_eraseSeen (n : Node) (e : Engine) (entry : Bool) (he : n.te = some e) (hg : n.graph ≠ .gone)
     (hs : n.state.leavesGraph = false) (hw : n.watches = true) : Design.designEraseSeen (seenErasure n entry) := by
   simp [Design.designEraseSeen, seenErasure, erasureShows, lookAnew, hw, Step.map, abort_shows n e he hg hs]
+
+/-! ## The removal of a node -/
+
+/-- What the controller `n` shows of the node `p` as the message comes that has the node `q` forgotten. -/
+def seenForget (n : Node) (src p q : NodeId) : Design.Forgotten :=
+  { reached := true, named := p = q, active := n.active p, before := n.knows p,
+    after := (receive src (.forget q) n).knows p }
+
+theorem receive_forget (n : Node) (src q : NodeId) : receive src (.forget q) n = n.wake.forgetNode q := by
+  simp [receive, Msg.fromDc, Msg.toDc]
+
+/-- What a controller knows of a node after it forgot another, or this one. -/
+theorem forgetNode_peers (n : Node) (p q : NodeId) : (n.forgetNode q).peers[p]? =
+    if p = q ∧ n.active q = false then n.peers[p]?.map fun _ => {} else n.peers[p]? := by
+  unfold Node.forgetNode Node.setPeer
+  by_cases ha : n.active q = true
+  · simp [ha]
+  · rw [ite_eq_right ha]
+    by_cases h : p = q
+    · subst h; simp [ha]
+    · simp [h, Ne.symm h]
+
+theorem design_forget (n : Node) (src p q : NodeId) : Design.designForget (seenForget n src p q) := by
+  have hw : n.wake.peers = n.peers := rfl
+  have ha : n.wake.active q = n.active q := rfl
+  simp only [Design.designForget, seenForget, receive_forget, Node.knows, forgetNode_peers, hw, ha]
+  by_cases h : p = q
+  · subst h
+    cases n.peers[p]? <;> cases n.active p <;> simp
+  · simp [h]
+
+/-- A controller forgets a node that is down, and keeps one that is active. -/
+theorem can_forget :
+    let n := { leading with peers := leading.peers ++ [{ known := true }] }
+    n.knows 2 = true ∧ (receive 1 (.forget 2) n).knows 2 = false ∧
+      n.active 1 = true ∧ (receive 1 (.forget 1) n).knows 1 = true := by decide +kernel
+
+/-- To remove the node `named` leaves what a controller knows of the others as it was, active or not, and also
+their entries in the CIB. -/
+theorem removes_only_named (n : Node) (src named : NodeId) (nodes : List NodeId) :
+    Expect.expectRemovesOnlyNamed (Node := NodeId) (Standing := Option Peer × Bool)
+      { named, changed := fun _ => False, before := fun q => (n.peers[q]?, nodes.contains q),
+        after := fun q => ((receive src (.forget named) n).peers[q]?, (nodes.erase named).contains q) } := by
+  intro q hq _
+  have hw : n.wake.peers = n.peers := rfl
+  have hc : (nodes.erase named).contains q = nodes.contains q := by
+    rw [Bool.eq_iff_iff]; simp [List.mem_erase_of_ne hq]
+  simp only at hq ⊢
+  simp [receive_forget, forgetNode_peers, hw, hq]
+
+/-- What the controller `n` writes of all nodes on an occasion. The model keeps one entry of a node for the two
+that the CIB has, among the nodes and in the status, and Corosync's list can always be read. -/
+def seenNodes (n : Node) (occasion : Design.NodesOccasion) (configured : List NodeId) :
+    Design.NodesWritten NodeId :=
+  let w := n.nodesWritten occasion configured
+  { occasion, isDc := n.dc, usable := true, configured := fun p => p ∈ configured,
+    known := fun p => p ∈ n.ids ∧ n.knows p = true, seen := fun p => p ∈ n.ids ∧ n.knows p = true,
+    writes := w.isSome, node := fun p => p ∈ w.getD [], state := fun p => n.dc = true ∧ p ∈ w.getD [] }
+
+theorem design_nodesWritten (n : Node) (occasion : Design.NodesOccasion) (configured : List NodeId)
+    (h : occasion = .started → n.dc = false) :
+    Design.designNodesWritten (seenNodes n occasion configured) := by
+  by_cases ho : occasion = .started
+  · simp [Design.designNodesWritten, seenNodes, Node.nodesWritten, ho, h ho]
+  · cases hd : n.dc <;> simp [Design.designNodesWritten, seenNodes, Node.nodesWritten, ho, hd]
+
+/-- As a join is over, the controller writes the nodes. -/
+theorem enter_writes (n : Node) (h : n.state = .policyEngine) (hw : n.writes = none) :
+    (n.enter .finalizeJoin).writes = n.nodesWritten .joined [] := by
+  have hc (m : Node) : m.checkCounts.writes = m.writes := by
+    unfold Node.checkCounts Node.raise Node.push Node.raiseFirst
+    repeat' split
+    all_goals simp [Node.say]
+  simp only [Node.enter, Node.writeNodes, Node.want, Node.unwant, h, hc]
+  simp [Node.say, Node.log, hw]
+  rfl
+
+/-- A DC that did not get the message writes the removed node into the CIB again as the membership changes. -/
+theorem can_write_back :
+    let n := { leading with peers := leading.peers ++ [{ known := true }] }
+    (membershipChanged {} 2 [0, 1] true n).n.writes = some [0, 1, 2] ∧
+      (membershipChanged {} 2 [0, 1] true (receive 1 (.forget 2) n)).n.writes = some [0, 1] := by decide +kernel
 
 end PcmkVerif.Proofs.Controld
