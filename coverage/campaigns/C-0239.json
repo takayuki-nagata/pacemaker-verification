@@ -1,0 +1,43 @@
+{
+  "id": "C-0239",
+  "date": "2026-12-31",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-client-ops"
+  ],
+  "commit": "0277ac9546ceec52b94fa8dc539b6965010e636c",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-client-ops",
+    "faults": [
+      "agent-failure"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_resource",
+      "crm_standby",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 115406,
+    "passed": 10,
+    "failed": 0
+  },
+  "image": "c3b9afde49ea"
+}

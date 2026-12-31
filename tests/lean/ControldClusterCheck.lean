@@ -514,7 +514,8 @@ def wrongEarly (ks : List Kind) (i : Nat) : Option (List String × Cluster) := w
 #guard (wrong erasable (stopWanted ++ [.deliver 1, .erase 1]) [1]).any fun (l, s) =>
   l == [] && (s.member 0).inbox.length == 1 && (s.member 0).ctl.te.any (·.aborted ≠ 0)
 -- If the stop comes after the erasure, the resource is registered again, and the stop is carried out next to the
--- start. It ends first, and the resource is started on node 0 while the start on node 1 goes on.
+-- start. It ends first, and the resource is started on node 0 while the start on node 1 goes on. Here the model
+-- is wrong, which is still to be corrected: upstream the stop waits until the start has ended.
 #guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1]) [1]).any fun (_, s) =>
   (s.member 1).exec.loose.map (·.task) == [.start] && (s.member 1).exec.queue.map (·.task) == [.stop]
 #guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1, .operationEnds 1, .metadata 0 0, .looseEnds 1 0])

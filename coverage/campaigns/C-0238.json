@@ -1,0 +1,52 @@
+{
+  "id": "C-0238",
+  "date": "2026-12-31",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-remove-returns"
+  ],
+  "commit": "0277ac9546ceec52b94fa8dc539b6965010e636c",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-remove-returns",
+    "faults": [
+      "crash-reboot",
+      "partition"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_node",
+      "crmadmin",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 194044,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0010"
+    },
+    {
+      "finding": "F-0029"
+    }
+  ]
+}

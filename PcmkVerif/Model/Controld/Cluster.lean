@@ -73,10 +73,11 @@ recorded as it is given to the executor. The time for a result is a timer like t
 As the scheduler runs, a client may have the resource moved, within a budget (`Budget.moves`). A client may
 also have the history of the resource on a node erased (`Budget.erases`). The executor then drops the
 resource, but goes on with an operation that is under way (`Exec.loose`), also next to what is ordered after
-that. The deletion of the record is one step with what the controller does. The result of an operation that
-was dropped goes to the DC as a message, which it may also take before it sees the deletion (`early`).
-Or a client puts a node in standby, or takes it out again (`Budget.standbys`): that is a change of the CIBs
-of a part, which a synchronization of the CIB copies. Loose runs have no resource.
+that (an error that is still to be corrected: upstream that waits until the operation has ended,
+`services_action_async_fork_notify`). The deletion of the record is one step with what the controller does.
+The result of an operation that was dropped goes to the DC as a message, which it may also take before it sees
+the deletion (`early`). Or a client puts a node in standby, or takes it out again (`Budget.standbys`): that is
+a change of the CIBs of a part, which a synchronization of the CIB copies. Loose runs have no resource.
 
 **A node that is gone** (`Bounds.removed`): without a resource, the last node may be down and out of Corosync's
 configuration from the start. A client removes it (`Budget.removals`) in two steps: the controllers of the part

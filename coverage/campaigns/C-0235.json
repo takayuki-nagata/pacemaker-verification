@@ -1,0 +1,48 @@
+{
+  "id": "C-0235",
+  "date": "2026-12-31",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-erase-awaited"
+  ],
+  "commit": "0277ac9546ceec52b94fa8dc539b6965010e636c",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-erase-awaited",
+    "faults": [
+      "agent-failure"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_resource",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 149442,
+    "passed": 0,
+    "failed": 10,
+    "errors": 1
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0026"
+    }
+  ]
+}

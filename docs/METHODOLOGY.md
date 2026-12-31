@@ -646,6 +646,7 @@ has with `Bounds.resource`, and no loose run:
 | Every erasure on the request of a client has the DC decide anew, where upstream one that deletes no entry does not if another one was asked for in the same second; that the client has the failures counted anew too, which is another change that the DC may see, is left out | more, and fewer | `Controld.Cluster` (`erasureShows`) |
 | An operation that has been given to the executor is under way at once if no other is, where upstream there is a moment in which the resource can be dropped with that operation, the client being told first | fewer | `Controld.Cluster` (`Exec.unregister`) |
 | Of what the configuration says, there are only the nodes in standby (`Budget.standbys`), which a client such as `crm_standby` changes in the CIBs of a whole part in one step, and every DC of the part sees in it, if it looks at the changes. A client such as `cibadmin`, after which the DC would call for an election too, and standby until the node starts again are left out. Two copies that differ in this may have the same version, if a client changes a part whose copies had not been synchronized yet | more, and fewer | `Controld.Cluster` (`gen`) |
+| An operation that is ordered after the history was erased goes on next to one that was still under way then, where upstream it waits until that one has ended (`services_action_async_fork_notify`). This is an error of the model that is still to be corrected: a violation that shows only in such a run is no finding (`findings/F-0027.md`) | more | `Controld.Cluster` (`Exec.loose`) |
 | A DC that connects to its executor anew after a failure does not take the operations under way for failed at once | fewer | `Controld.Node` (`doReconnect`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
@@ -730,10 +731,11 @@ transitions, a result that comes after its node was lost and most of the other s
 lists, which did not come about in the runs that we looked at. The scenarios of `C-0196` to `C-0200` (see
 "The cluster on the test bed") bring about three others: an action whose time is up, an operation that is
 under way as its node joins, and one that begins for an earlier DC. Of what clients ask for, the scenario
-`controld-client-ops` brings about that the history of one resource is erased, also during an operation.
-The rest is covered by tests on made-up logs only, such as an operation that begins on a resource that is
-gone, one that is ordered while an erasure waits, the erasure of all that a node has, and the removal of
-a node.
+`controld-client-ops` brings about that the history of one resource is erased, also during an operation,
+`controld-erase-awaited` that an operation begins on a resource that is gone, and `controld-remove-refused` and
+`controld-remove-returns` that a node is removed (when a node is removed a second time, the controllers no longer
+know it, and the check leaves that open). The rest is covered by tests on made-up logs only, such as an operation
+that is ordered while an erasure waits, and the erasure of all that a node has.
 
 ## Expected properties
 
@@ -832,7 +834,9 @@ Of the seven on the clients, the last in the table, the first three are on the e
 resource. They are decided in explorations with a resource in which clients ask for that (`Budget.erases`),
 and theorems relate what is decided to the statements, as for the five. `expectCheckedAfterErase` is violated
 ("The DC of a cluster" below), and runs of the model that violate it and `expectNotActiveTwice` are replayed in
-`tests/lean/ControldClusterCheck.lean`; whether Pacemaker does the same has not been tried. Of the failures
+`tests/lean/ControldClusterCheck.lean`. Pacemaker was not seen to violate it: in 9 of the 10 runs of the test bed
+that provoke F-0026 (`C-0235`), the node joined anew, and Pacemaker's scheduler had the resource checked there
+before it was started again; in the other the node was fenced. Of the failures
 that `expectFailureErased` is about, the model has only that a DC gave up waiting for an operation, which no
 result and no report of a node brings back into the record; so that nothing violates it there would say little.
 
@@ -853,7 +857,9 @@ node had been deleted, and to which no DC had added it again, was replaced by on
 `expectRemovesOnlyNamed` is no property of an
 exploration: a theorem shows it of the two functions that remove a node from what a controller knows and from
 the list in the CIB. `RemovedGone` and `expectRemovedStaysOut` are violated in the explorations, and runs that
-violate them are replayed in the same file. No check of the logs looks for violations of the seven. Their docstrings quote what
+violate them are replayed in the same file. (The check `removed-gone` of the test bed comes near `RemovedGone` and
+`expectRemovedStaysOut`, but also counts nodes that were parted.) No check of the logs looks for violations of the seven.
+Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
@@ -1585,7 +1591,11 @@ The shortest run of each violation was read. That of `expectCheckedAfterErase` i
 `expectNotActiveTwice` with an early timer F-0027, that of `RemovedGone` and of `expectRemovedStaysOut` with a
 change that fails F-0028, and the other two of `expectRemovedStaysOut` F-0029. All others come from F-0023 to
 F-0025; in `C-0222` and `C-0230` they need no fault, as the controller that the erasure makes exit (F-0026) is
-started again and joins. None of the four new findings was tried on Pacemaker. What the table does not show:
+started again and joins. In the cases that were tried, Pacemaker itself does the same as in F-0026 to F-0029 on the
+test bed, where the conditions of each were provoked (`C-0235` to `C-0238`, see "The cluster on the test bed"). Of
+F-0026 that is the start that fails and the controller that exits, not the start without a check, which is the
+choice of our scheduler. The model lets a stop that is ordered after an erasure run next to an operation that is
+still under way, which Pacemaker does not; the run of F-0027 does not need that. What the table does not show:
 
 - `StandbyEmpty`, `ErasedRechecked`, `expectStandbyEmpty` and `expectEraseHarmless` were violated nowhere. For
   standby that says little, as the scheduler that heeds it is ours ("Expected properties").
@@ -1694,11 +1704,12 @@ with which the validator was made: the runs with seed 0 of the three scenarios `
 The check `single-dc` of the test bed is related but weaker than `OneDc`: `crm_mon` on every node names
 the same DC. It does not look at which controller acts as the DC.
 
-Suspected bugs of Pacemaker. F-0019, F-0020 and F-0023 to F-0025 were reproduced on the test bed, where
-each of their conditions was provoked (`C-0157` to `C-0159` and `C-0196` to `C-0199`, see "The cluster on
-the test bed"); of F-0023 the third case that it describes, and of F-0025 the case of a stop, were not tried
-there. F-0021 was seen on a real cluster for controllers that were started within about a second of each
-other. F-0022 and F-0026 to F-0029 were not reproduced on one:
+Suspected bugs of Pacemaker. F-0019, F-0020 and F-0023 to F-0029 were reproduced on the test bed, where
+each of their conditions was provoked (`C-0157` to `C-0159`, `C-0196` to `C-0199` and `C-0235` to `C-0238`, see
+"The cluster on the test bed"); of F-0023 the third case that it describes, of F-0025 the case of a stop, of F-0026
+that of the DC, and of F-0029 that of a DC which writes before it handles the message were not tried there, or not
+in a campaign. F-0021 was seen on a real cluster for controllers that were started within about a second of each
+other. F-0022 was not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1950,8 +1961,8 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
-`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164`, `C-0170` to `C-0177`
-and `C-0196` to `C-0200` in `coverage/campaigns/`). No model is involved: these runs are judged only
+`C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164`, `C-0170` to `C-0177`,
+`C-0196` to `C-0200` and `C-0235` to `C-0239` in `coverage/campaigns/`). No model is involved: these runs are judged only
 by the external checks, as they were at the campaigns' commits.
 
 Up to `C-0140`, the check `sanitizer` saw the reports of AddressSanitizer only. In a program
@@ -2301,7 +2312,34 @@ not how likely that is:
   out a start, and the DC had it fenced and started the resource on another node after that.
   <!-- inv {"C-0200": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
 
-The failures were triaged, and every failure in these 53 campaigns is accounted for:
+Campaigns `C-0235` to `C-0239` (commit `0277ac9`, same image) are the external checks of 10 runs each of five
+scenarios about what clients ask of the controllers (seeds 10 to 19), with three nodes and fencing enabled. The
+first four provoke what the explorations with requests of clients found. They, too, show that Pacemaker 2.1.11 can
+behave so, not how likely that is:
+
+- `controld-erase-awaited`: all 10 failed (F-0026). In every run the start of a resource failed whose history was
+  erased while the start waited for the agent's metadata, and the controller of its node exited. In 9 runs the
+  check `crash` failed, and no other. In seed 17 the DC had the node fenced meanwhile. That run ended in an error, as
+  the cluster did not settle: the test bed boots a node so fast that its controller was still told of its own
+  fencing, upon which Pacemaker stays down by design.
+  <!-- inv {"C-0235": {"params.runs": 10, "result.passed": 0, "result.failed": 10, "result.errors": 1}} -->
+- `controld-erase-stop-waits`: all 10 failed, each only `exclusive` (F-0027). The start had a timeout of 10 s and
+  `cluster-delay` was 5 s, far less than the defaults. In every run a stop that waited behind a start was dropped
+  as the history was erased, the DC took it for done, and the resource was started on another node while the start
+  on the first was under way. The cluster then noticed and recovered the resource.
+  <!-- inv {"C-0236": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-remove-refused`: all 10 failed, each only `removed-gone` (F-0028). In every run the CIB managers refused
+  the change of a user who may only read the CIB, `crm_node` reported success, and the node stayed in the CIB.
+  <!-- inv {"C-0237": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-remove-returns`: all 10 failed `removed-gone` (F-0029). In every run a node that was removed during a
+  partition was in the CIB of the client's node again once the parts had met. Seed 15 also failed `cib-agree` and
+  `cib-replace-split` (F-0010).
+  <!-- inv {"C-0238": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-client-ops`: all 10 passed. In every run clients had the history of a resource erased, also during a
+  start, and put a node in standby and took it out again.
+  <!-- inv {"C-0239": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
+
+The failures were triaged, and every failure in these 58 campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -2323,7 +2361,8 @@ The failures were triaged, and every failure in these 53 campaigns is accounted 
   - `findings/F-0010.md`: after a merge, the DC can apply a CIB sync that lacks updates
     ordered before it, as the sync is a snapshot taken before its place in corosync's
     order. Its peers then reject the CIB it sends back, as their version is greater, so
-    the DC's CIB differs from theirs until a later join or configuration change.
+    the DC's CIB differs from theirs until a later join that is offered to them too, or a configuration
+    change.
   - `findings/F-0011.md`: a version field of the CIB at its documented maximum overflows when it is
     incremented. After a client's change of the status left `num_updates` negative, controllers
     failed until the configuration was changed; at the largest `epoch` the configuration
@@ -2350,6 +2389,13 @@ The failures were triaged, and every failure in these 53 campaigns is accounted 
     DC gets, so the DC may have a resource started on a second node meanwhile.
   - `findings/F-0025.md`: the confirmation of a join replaces a newer result of an operation by an older
     history, so a resource can stay active on two nodes without the cluster noticing.
+  - `findings/F-0026.md`: to erase the history of a resource while its start waits for the metadata of the
+    agent makes the start fail and the controller of the node exit, and the node may be fenced for that.
+  - `findings/F-0027.md`: a stop that waits behind another operation counts as done when the history of the
+    resource is erased, so the resource can be active on two nodes.
+  - `findings/F-0028.md`: `crm_node --remove` reports success although the CIB manager refused the change.
+  - `findings/F-0029.md`: a node that was removed while the DC was parted from the client's node is written into
+    the CIB again by the DC.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -2370,11 +2416,14 @@ on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
 (`C-0157`, `C-0160`, `C-0173`), `cluster/controld-sync-timeout` and
 `cluster/controld-sync-timeout-alone` on F-0020 (`C-0158`, `C-0159`, `C-0161`, `C-0162`, `C-0174`,
 `C-0175`), `cluster/controld-start-overtaken` and `cluster/controld-start-earlier-dc` on F-0023 (`C-0196`,
-`C-0197`), `cluster/controld-start-unreported` on F-0024 (`C-0198`), and
-`cluster/controld-join-stale-history` on F-0025 (`C-0199`). `cluster/controld-voter-leaves`,
-`cluster/controld-integration-timeout`, `cluster/controld-vote-damped` and `cluster/controld-node-lost` have
-reached their goals of 10 runs without failures (`C-0170` to `C-0172`, `C-0200`). Among the test bed's
-campaigns, the faults `hang`, `fence-failure`, `agent-failure`, `delay` (`C-0170` to `C-0172`),
+`C-0197`), `cluster/controld-start-unreported` on F-0024 (`C-0198`),
+`cluster/controld-join-stale-history` on F-0025 (`C-0199`), `cluster/controld-erase-awaited` on F-0026 (`C-0235`),
+`cluster/controld-erase-stop-waits` on F-0027 (`C-0236`), `cluster/controld-remove-refused` on F-0028 (`C-0237`),
+and `cluster/controld-remove-returns` on F-0029 and F-0010 (`C-0238`). `cluster/controld-voter-leaves`,
+`cluster/controld-integration-timeout`, `cluster/controld-vote-damped`, `cluster/controld-node-lost` and
+`cluster/controld-client-ops` have
+reached their goals of 10 runs without failures (`C-0170` to `C-0172`, `C-0200`, `C-0239`). Among the test bed's
+campaigns, the faults `hang`, `fence-failure`, `agent-failure` (also `C-0239`), `delay` (`C-0170` to `C-0172`),
 `partition` (`C-0172`), `daemon-crash` (`C-0170`) and `crash-reboot` (`C-0200`) have a campaign without
 failures. For the last four these are only the scenarios just named: every other campaign that used them
 failed on a finding.

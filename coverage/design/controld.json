@@ -1116,7 +1116,7 @@
       },
       "limits": [
         "Pacemaker Remote nodes",
-        "that a controller which the request does not reach goes on knowing the node is shown only in replayed runs (tests/lean/ControldClusterCheck.lean)",
+        "that a controller which the request does not reach goes on knowing the node is shown of the model only in replayed runs (tests/lean/ControldClusterCheck.lean), and is seen on the test bed (C-0238), but not checked in the logs",
         "that the node may become known again is said only in the docstring",
         "in the logs, only that a node that is forgotten by its name was not active"
       ]

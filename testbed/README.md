@@ -146,7 +146,10 @@ nodes that are off are booted, and the driver waits until the cluster settles.
 A scenario can give `steps` instead of `ops` and `faults`. The driver then carries out a
 fixed sequence, one step after another, so that a reproduction depends on timing only where
 the steps leave it to the cluster (for example, with fencing enabled, the fence service
-boots a fenced node again 5 s after the fencing, whatever the steps do).
+boots a fenced node again 5 s after the fencing, whatever the steps do). That may be before Corosync on the
+other nodes has formed a membership without the node. Its new controller can then still be told of its own
+fencing, upon which Pacemaker stays down there by design, and the run ends in an error, as the cluster does not
+settle (seed 17 of `C-0235`).
 The forms are in `workload.py`:
 
 - `command`: runs a command on a node. An exit status other than the step's `rc` (0 by
