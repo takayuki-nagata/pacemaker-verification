@@ -586,7 +586,8 @@ trace validation allow what explorations leave out:
 
 Of the controllers (`PcmkVerif.Model.Controld`). Trace validation takes the loose runs of the model
 (`Cluster.loose`), which have more steps than those that are explored. The first group is of one
-controller, the second of the cluster:
+controller, the second of the cluster, the third of the transitions and the resource that an exploration
+has with `Bounds.resource`, and no loose run:
 
 | Approximation | Exploration | Trace validation | Where |
 |---|---|---|---|
@@ -597,7 +598,7 @@ controller, the second of the cluster:
 | No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | fewer, but for the nodes that the DC is having fenced and those that were, which the trace gives (`downs`, `fenced`) | `Controld.Node` |
 | A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | more, but for the exit | `Controld.Node` |
 | A node of the process group that was lost for a minute does not count as a member again | fewer | fewer | `Controld.Node` (`groupChanged`) |
-| The scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | more: a transition may end, the scheduler may be asked again and the state machine may be woken whenever the trace has lines for it (`wake`); and fewer: as the scheduler answers or is asked to run again the state machine runs at once (`atOnce`), where upstream something else may come before it | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
+| Without `Bounds.resource`, the scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | more: a transition may end, the scheduler may be asked again and the state machine may be woken whenever the trace has lines for it (`wake`); and fewer: as the scheduler answers or is asked to run again the state machine runs at once (`atOnce`), where upstream something else may come before it | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
 | No failure of the CIB manager but of a synchronization and of the record of a node that joined, none of the executor, and no change of the CIB by a client that calls for an election | fewer | fewer, without the failure of the record too, but for a client's change, which the trace shows (`edited`) | `Controld.Node` |
 | Election storms are not detected, which upstream only logs | - | - | `Election` |
 
@@ -620,6 +621,19 @@ controller, the second of the cluster:
 | No node hangs, and all controllers have the same feature set | fewer | fewer; a hang is a partition that leaves the node alone | `Controld.Cluster` |
 | A node that crashes keeps its copy of the CIB, as if it had all been written to disk | fewer | - (the trace gives the versions) | `Controld.Cluster` (`gen`) |
 
+| Approximation (with `Bounds.resource`) | Exploration | Where |
+|---|---|---|
+| The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, and stops it where it runs twice, where an operation failed, or without quorum. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
+| No fencing ends: the resource is started nowhere while a node of the cluster has not joined, or after a stop that failed | fewer | `Controld.Graph` (`plans`) |
+| There is one resource, which runs on one node at a time, without repeated checks, notifications, promotion, migration, a limit on how many actions are under way, or a client that cleans up its record | fewer | `Controld.Graph` |
+| A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it | fewer | `Controld.Cluster` (`Exec.pop`) |
+| The scheduler reads the CIB and answers in one step, so no answer is outdated as it comes | fewer | `Controld.Cluster` (`gen`) |
+| That an operation begins or ends, its record in the CIBs of the part and what the DC makes of that are one step, and no write to the record is lost | fewer | `Controld.Cluster` (`Cluster.applyAll`) |
+| The DC goes on with its transition at once after each step, where upstream something else may come before it | fewer | `Controld.Transition` (`drive`) |
+| Only the DC's copy of the record is kept, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own | fewer | `Controld.Cluster` (`Member.tidy`) |
+| The numbers of the controllers, their terms, the transitions, the rounds of the join and the votes are lowered after each step, so one that starts from the beginning again, or falls behind another, may come to a number that is in use sooner than upstream | more, and fewer | `Controld.Cluster` (`Cluster.tidy`) |
+| The scheduler is started again only on a node that is not the DC (`Budget.schedulerRestarts`) | fewer | `Controld.Cluster` (`kinds`) |
+
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
 the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
 in order, an update by a daemon, a removal, or a controller that starts later than its CIB manager.
@@ -637,8 +651,7 @@ properties*, which say what the C code does, read from it and written without a 
 about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, and the controllers (`PcmkVerif.Model.Controld.Design`): the election
-of the DC and the join, of which a model was written afterwards, and the transitions, of which there is
-none yet. They differ
+of the DC and the join, and the transitions, both written before the model of them. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -665,25 +678,22 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with
-all but two of those of the election and the join by theorems (`PcmkVerif.Proofs.ControldDesign` and
-`PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its function for one action or event,
+all but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`,
+`PcmkVerif.Proofs.ControldTransition` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its function for one action or event,
 mostly for a node with nothing else to do; the record gives the conditions. For the properties that
 name something that can happen, examples show that the model has such a step; they start in one state
 that we chose, and most run a whole step. Neither says anything of the cluster
-(`PcmkVerif.Model.Controld.Cluster`), which has no design properties of its own. The two left out are
+(`PcmkVerif.Model.Controld.Cluster`), which has no design properties of its own. The one left out is the
+table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
+no theorem about the model can find an error in it. It is compared with upstream's: a test
+(`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are the
+same, with the actions of the election and the join in the order in which the controller does them.
 
-- the table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
-  no theorem about the model can find an error in it. It is compared with upstream's: a test
-  (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are the
-  same, with the actions of the election and the join in the order in which the controller does them;
-- what the DC records of the resources of a node that joined (`designHistory`), which the model leaves
-  out.
-
-The eleven on the transitions are compared with the logs only, as no model has transitions yet: when
-the DC orders an action and when a transition is over, what an abort does, which answer of the
-scheduler the DC carries out, which orders a node carries out, how a result reaches the DC and which
-action it ends, how long the names of the actions last, and what becomes of an action whose result does
-not come, whose node is lost or whose DC stops being it.
+Eleven are on the transitions: when the DC orders an action and when a transition is over, what an
+abort does, which answer of the scheduler the DC carries out, which orders a node carries out, how a
+result reaches the DC and which action it ends, how long the names of the actions last, and what becomes
+of an action whose result does not come, whose node is lost or whose DC stops being it. The theorems on
+them do not depend on the scheduler, for which the model has only a stand-in.
 
 All but `designHistory` are also compared with Pacemaker, by checking the logs of runs of the test bed
 (`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the
@@ -777,7 +787,8 @@ that there is a run of the model that settles, as two fair runs are followed fro
 of them. `expectRecordMatches` is left out, like the records it is about. The documentation supports
 part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the others it says less than
 they do, as their docstrings record. The five on the transitions, the last in the table, are statements
-only: no model has the operations on resources that they are about, and nothing is claimed of them.
+only: the model has the operations on a resource that they are about (`Bounds.resource`), but no function
+decides them yet, and nothing is claimed of them.
 Their docstrings say what the documentation supports, and four statements of `PcmkVerif.Spec.Controld`
 give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
@@ -1356,7 +1367,7 @@ Explained*, and their docstrings say what they read into it:
   before the node is fenced or the resource is known to be stopped there; with fencing disabled, also
   once the node has left the cluster or does not respond.
 
-Nothing is proved, explored or tested of these four: no model has transitions with contents yet. They
+Nothing is proved, explored or tested of these four: no function decides them on the model yet. They
 were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,

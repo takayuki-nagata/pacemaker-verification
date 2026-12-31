@@ -31,8 +31,8 @@ because nothing goes wrong in it, the cluster cannot know better, or something e
 (fencing, the administrator, the configuration): among them clones and live migration, nodes that were
 parted, a resource that somebody starts by hand, and a check that is repeated without a new result. The
 documentation was searched for them last: each docstring says what the documentation supports, and what
-is definite enough is in four statements of `PcmkVerif.Spec.Controld`. No model has transitions with
-contents yet, so nothing decides them.
+is definite enough is in four statements of `PcmkVerif.Spec.Controld`. No function
+decides them on the model yet.
 
 The properties are the definitions with the prefix `expect`.
 -/

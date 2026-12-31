@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import PcmkVerif.Model.Cib.Cluster
-import PcmkVerif.Model.Controld.Node
+import PcmkVerif.Model.Controld.Transition
 
 /-!
 # The controllers: the cluster
@@ -58,8 +58,17 @@ in between.
 fails though nothing is in its way (`Budget.cibFailures`). Parts may always merge, and a controller
 that is gone is always started again, unless it asked not to be (`Node.staysDown`).
 
-**The transitions** of the DC start as the scheduler answers and may end at any time; that something
-has the scheduler run again is within a budget (`Budget.transitions`).
+**The transitions** of the DC start as the scheduler answers. That something has the scheduler run again
+is within a budget (`Budget.transitions`). Without a resource, they have no contents and may end at any
+time.
+
+**A resource** (`Bounds.resource`) gives them contents (`PcmkVerif.Model.Controld.Graph`): it is meant to
+run on one node at a time, and in a settled cluster it runs on one at the start. A node carries out the
+operations on it one after another (`Exec.queue`), also when its controller is gone, which then does not
+learn how they end. An operation ends in one step with the record of it in the CIBs of the part and with
+what the DC makes of that; its beginning is recorded as it is given to the executor. A client may
+have the resource moved, within a budget (`Budget.moves`), as the scheduler runs. The time for a result is
+a timer like the others. Loose runs have no resource.
 
 Left out: nodes that hang (a message may wait as long as one likes, but no timer runs out meanwhile,
 unless early), an orderly shutdown, and nodes with different feature sets.
@@ -79,7 +88,9 @@ deriving instance ReflBEq, LawfulBEq for Timer
 * `cibFailures`: synchronizations and updates of records that fail for no reason in the model;
 * `transitions`: how often the scheduler of a DC is to run again;
 * `cpuTicks`: how often a controller uses more processor time;
-* `changes`: how often a client changes the CIB of a part.
+* `changes`: how often a client changes the CIB of a part;
+* `moves`: how often a client has the resource moved to another node;
+* `schedulerRestarts`: how often the scheduler of a node that is not the DC is started again.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Budget where
@@ -91,17 +102,21 @@ structure Budget where
   transitions : Nat := 0
   cpuTicks : Nat := 0
   changes : Nat := 0
+  moves : Nat := 0
+  schedulerRestarts : Nat := 0
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The bounds of an exploration: the number of nodes, whether it begins before any controller was
 started (`cold`) or in a cluster that has settled, whether a change of the membership comes to a
-controller right after that of the process group (`jointViews`) or on its own, and the budgets.
+controller right after that of the process group (`jointViews`) or on its own, whether there is a
+resource, and the budgets.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Bounds where
   nodes : Nat := 2
   cold : Bool := false
   jointViews : Bool := false
+  resource : Bool := false
   budget : Budget := {}
   deriving BEq, Repr, DecidableEq
 
@@ -125,6 +140,35 @@ inductive Delivery where
   | view (v : View)
   deriving BEq, Hashable, Repr, DecidableEq
 
+/-- What there is of the resource on a node, whatever its controller knows.
+
+* `queue`: the operations that the executor has yet to end, the one that it carries out first, with
+  whether the controller that gave it each is still there to learn how it ends;
+* `active`: the resource is active: from when a start begins until a stop has ended;
+* `last`: the operation that ended last since the node booted.
+
+The rest is for the properties only:
+
+* `parted`: the resource was active here as nodes that ran it, or were to run it, parted or met again,
+  and has not stopped since;
+* `unchanged`: nothing began or ended here since the node reported what it knows as it joined;
+* `probed`: a check has ended here since the node booted;
+* `stopFailed`: a DC gave up waiting for a stop here, and nothing showed since that the resource stopped;
+* `joined`: the term of the DC that took the node into the cluster last, since its controller was
+  started.
+
+upstream: daemons/execd/pacemaker-execd.h:lrmd_rsc_t @ Pacemaker-2.1.11 (`queue`) -/
+structure Exec where
+  queue : List (Order × Bool) := []
+  active : Bool := false
+  last : Option Done := none
+  parted : Bool := false
+  unchanged : Bool := false
+  probed : Bool := false
+  stopFailed : Bool := false
+  joined : Option Term := none
+  deriving BEq, Hashable, Repr, DecidableEq
+
 /-- A node with its controller.
 
 * `ctl`: the controller; `ctl.exited` also before it is started first;
@@ -133,7 +177,9 @@ inductive Delivery where
 * `version`, `dcUuid`: the version of the node's CIB, and the DC that this names;
 * `rank`: its place in the order in which the running controllers were started, from 1; 0 if it is
   gone;
-* `cpu`: the processor time that it used.
+* `cpu`: the processor time that it used;
+* `exec`: the resource on the node; `records`: the record of it, by node, in the node's CIB;
+* `graphs`: how many transitions the scheduler of the node has made since it was started.
 
 upstream: none (one node of the transition system) -/
 structure Member where
@@ -146,12 +192,15 @@ structure Member where
   dcUuid : Option NodeId := none
   rank : Nat := 0
   cpu : Nat := 0
+  exec : Exec := {}
+  records : List Record := []
+  graphs : Nat := 0
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The global state: the nodes by index, the parts of the membership (each sorted, and sorted by
 their least node; a node that is down is in none), the membership that each part has (`rings`, by
-node), the number of the latest one, `Bounds.jointViews`, whether the runs are loose (see above), and
-the budgets left.
+node), the number of the latest one, `Bounds.jointViews`, whether the runs are loose (see above),
+`Bounds.resource`, and the budgets left.
 
 upstream: none (the global state of the transition system) -/
 structure Cluster where
@@ -161,6 +210,7 @@ structure Cluster where
   ring : Nat := 1
   jointViews : Bool := false
   loose : Bool := false
+  resource : Bool := false
   budget : Budget
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -207,12 +257,19 @@ inductive Move where
   | given (node : NodeId) (g : Given)
   | reform (part : List NodeId)
   | skipView (node : NodeId)
+  | operationEnds (node : NodeId) (d : Done)
+  | metadata (node : NodeId) (index : Nat)
+  | restartScheduler (node : NodeId)
+  | plan (node : NodeId) (actions : List Planned) (moved : Bool)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- An event with what the exploration is to see of its step: whether the last loss of the node was
 recent, where that made a difference; the nodes that missed the latest messages of those they parted
 from, and how many; and whether the controller read a graph that is not there, or did not finish. In a
 loose run, also the lines that the node logs (`notes`).
+
+Of the resource: the operations that nodes began, those that the DC ordered, and the results that it
+took, each with the operation that it took it for.
 
 upstream: none (the events of the transition system) -/
 structure Event where
@@ -222,6 +279,9 @@ structure Event where
   undefined : Bool := false
   outOfFuel : Bool := false
   notes : List Note := []
+  began : List Order := []
+  ordered : List Order := []
+  counted : List (Done × Order) := []
   deriving BEq, Repr, DecidableEq
 
 /-! ## Access to the state -/
@@ -347,6 +407,112 @@ def Cluster.apply (s : Cluster) (n : NodeId) (st : Step) : Cluster :=
     s.modifyAll (s.partOf n) ({ · with dcUuid := some n }) else s
   if s.loose then s else s.order n
 
+/-! ## The resource -/
+
+/-- The number that the scheduler of a node gives its next transition: it counts from 1.
+
+upstream: lib/pacemaker/pcmk_graph_producer.c:pcmk__create_graph @ Pacemaker-2.1.11 (`transition_id`) -/
+def Member.nextGraph (m : Member) : Nat := m.graphs + 1
+
+/-- A name for a controller that is started, which nothing in the cluster has.
+
+upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 (`te_uuid`) -/
+def freshName (names : List Nat) : Nat := 1 + names.foldl max 0
+
+/-- The executor of a node begins with the first operation in its queue: a start makes the resource
+active, whatever comes of it.
+
+upstream: daemons/execd/execd_commands.c:execute_resource_action @ Pacemaker-2.1.11 -/
+def Exec.beginNext (e : Exec) : Exec × List Order :=
+  match e.queue with
+  | [] => (e, [])
+  | (o, _) :: _ => ({ e with active := e.active || o.task = .start, unchanged := false }, [o])
+
+/-- The executor gets an operation, and begins it if it has no other.
+
+upstream: daemons/execd/execd_commands.c:schedule_lrmd_cmd @ Pacemaker-2.1.11 -/
+def Exec.push (e : Exec) (o : Order) : Exec × List Order :=
+  let e' := { e with queue := e.queue ++ [(o, true)] }
+  if e.queue.isEmpty then e'.beginNext else (e', [])
+
+/-- The operation that the executor carries out ends, and the next begins. Returns also how it ended,
+if the controller that gave it is there to learn it.
+
+upstream: daemons/execd/execd_commands.c:action_complete @ Pacemaker-2.1.11 -/
+def Exec.pop (e : Exec) : Exec × Option (Done × Bool) × List Order :=
+  match e.queue with
+  | [] => (e, none, [])
+  | (o, known) :: queue =>
+    let active := match o.task with
+      | .start => true
+      | .stop => false
+      | .other => e.active
+    let d : Done := ⟨o, if active then .running else .stopped⟩
+    let e := { e with
+      queue, active, last := some d, unchanged := false,
+      parted := e.parted && active, probed := e.probed || o.task == Design.Task.other,
+      stopFailed := e.stopFailed && active }
+    let (e, began) := e.beginNext
+    (e, some (d, known), began)
+
+/-- Change the record of node `p` in the CIBs of the nodes `ns`.
+
+upstream: none (access to the record) -/
+def Cluster.setRecord (s : Cluster) (ns : List NodeId) (p : NodeId) (f : Record → Record) : Cluster :=
+  s.modifyAll ns fun m =>
+    let records := (List.range s.members.length).map fun q =>
+      let r := recordOf m.records q
+      if q = p then f r else r
+    { m with records }
+
+/-- What a step of the controller of `n` does to the resource and its record. The record of a node that
+joined, and that a result did not come, are written only to the CIB of the DC (`cib_scope_local`).
+Returns also the operations that began, and those that ended, each with the nodes whose CIB
+says so.
+
+upstream: none (the effects of a step on the others) -/
+def Cluster.perform (s : Cluster) (n : NodeId) (out : List Effect) :
+    Cluster × List Order × List (Done × List NodeId) :=
+  let copies (everywhere : Bool) : List NodeId := if everywhere then s.partOf n else [n]
+  out.foldl (init := (s, [], [])) fun (s, began, ended) e => match e with
+    | .begin o everywhere =>
+      let (x, b) := (s.member n).exec.push o
+      let s := s.modify n ({ · with exec := x })
+      (s.setRecord (copies everywhere) n ({ · with last := some (o, none) }), began ++ b, ended)
+    | .wrote d everywhere =>
+      (s.setRecord (copies everywhere) n ({ · with last := some (d.order, some d.outcome) }), began,
+        ended ++ [(d, copies everywhere)])
+    | .gaveUp o =>
+      let s := if o.task = .stop then
+        s.modify o.node fun m => { m with exec := { m.exec with stopFailed := m.exec.active } } else s
+      (s.setRecord [n] o.node fun _ => { last := some (o, some .lost), gaveUp := some o }, began, ended)
+    | .replaced p held =>
+      let term := (s.member n).ctl.te.map Engine.term
+      let s := s.modify p fun m => { m with exec := { m.exec with
+        joined := term, unchanged := m.exec.unchanged || p = n } }
+      (s.setRecord [n] p fun _ => { last := held.map fun d => (d.order, some d.outcome) }, began, ended)
+    | .send _ (.confirm ..) =>
+      (s.modify n fun m => { m with exec := { m.exec with unchanged := true } }, began, ended)
+    | _ => (s, began, ended)
+
+/-- Carry out a step of the controller of `n` with the transition that follows it, what it does to the
+resource, and, where the CIB of a DC tells that an operation ended, what that DC makes of it. Returns also
+the operations that began, and all effects.
+
+upstream: none (the effects of a step on the others) -/
+def Cluster.applyAll (s : Cluster) (n : NodeId) (st : Step) : Cluster × List Order × List Effect :=
+  let one (s : Cluster) (n : NodeId) (st : Step) :=
+    let st := drive {} driveFuel st
+    let (s, began, ended) := (s.apply n st).perform n st.out
+    (s, began, st.out, ended)
+  let (s, began, out, ended) := one s n st
+  ended.foldl (init := (s, began, out)) fun acc (d, ns) =>
+    (ns.filter fun p => s.running p && (s.member p).ctl.dc).foldl (init := acc)
+      fun (s, began, out) p =>
+        let m := s.member p
+        let (s, b, o, _) := one s p (sees { cpu := m.cpu } d m.ctl)
+        (s, began ++ b, out ++ o)
+
 /-- The transitions of a step `f` of the controller of `n` in `s`, after which the state is changed
 by `g`: one for each answer to whether its last loss is recent, where that matters.
 
@@ -356,6 +522,13 @@ def Cluster.steps (s : Cluster) (n : NodeId) (a : Move) (f : Reading → Node �
   let m := s.member n
   let one (recent : Bool) : Event × Cluster :=
     let st := f { cpu := m.cpu, lossRecent := recent } m.ctl
+    if s.resource then
+      let (t, began, out) := s.applyAll n st
+      ({ action := a, lossRecent := recent, undefined := out.contains .undefined,
+         outOfFuel := out.contains .outOfFuel, began,
+         ordered := out.filterMap fun | .ordered o => some o | _ => none,
+         counted := out.filterMap fun | .counted d o => some (d, o) | _ => none }, g t)
+    else
     ({ action := a, lossRecent := recent, undefined := st.out.contains .undefined,
        outOfFuel := st.out.contains .outOfFuel,
        notes := if s.loose then a.taken ++ st.lines else [] }, g (s.apply n st))
@@ -409,7 +582,15 @@ upstream: none (the end of a process) -/
 def Member.gone (m : Member) : Member :=
   { m with ctl := { (Member.idle m.ctl.self m.ctl.peers.length).ctl with
                       staysDown := m.ctl.staysDown, deferred := m.ctl.deferred },
-           joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0 }
+           joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0,
+           exec := { m.exec with queue := m.exec.queue.map fun (o, _) => (o, false), joined := none } }
+
+/-- The nodes `ns` part, or meet again: what is active there may be active elsewhere by no fault of the
+cluster's.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.markParted (s : Cluster) (ns : List NodeId) : Cluster :=
+  s.modifyAll ns fun m => { m with exec := { m.exec with parted := m.exec.parted || m.exec.active } }
 
 /-! ## What is left to do -/
 
@@ -417,10 +598,12 @@ def Member.gone (m : Member) : Member :=
 
 upstream: none (the model's notion of a node at rest) -/
 def Member.busy (m : Member) : Bool :=
-  if m.ctl.exited then m.joined || !m.ctl.staysDown
+  !m.exec.queue.isEmpty || if m.ctl.exited then m.joined || !m.ctl.staysDown
   else !m.inbox.isEmpty || !m.views.isEmpty || !m.outbox.isEmpty || m.ctl.state = .starting ||
-    m.ctl.query.isSome || !m.ctl.syncs.isEmpty || m.ctl.records ≠ 0 || m.ctl.graph = .running ||
-    (m.ctl.dc && m.ctl.state = .policyEngine) ||
+    m.ctl.query.isSome || !m.ctl.syncs.isEmpty || m.ctl.records ≠ 0 ||
+    -- With a resource, a transition that runs only waits for what others do, or a timer.
+    (m.ctl.graph = .running && m.ctl.te.isNone) || (m.ctl.te.any fun e => !e.asking.isEmpty) ||
+    (m.ctl.dc && m.ctl.state = .policyEngine && (m.ctl.te.isNone || m.ctl.graph ≠ .running)) ||
     -- In a loose run: it has not joined the process group yet, or the state machine is to run or stopped.
     (m.ctl.deferred && (!m.joined || m.ctl.woken || !m.ctl.queue.isEmpty || !m.ctl.acts.isEmpty))
 
@@ -438,7 +621,103 @@ def timers : List Timer := [.dc, .election, .integration, .finalization]
 
 upstream: none (access to the timers) -/
 def Member.timers (m : Member) : List Timer :=
-  if m.ctl.exited then [] else Controld.timers.filter m.ctl.runs
+  if m.ctl.exited then [] else (Controld.timers ++ match m.ctl.te with
+    | none => []
+    | some e => (List.range e.actions.length).map .action).filter m.ctl.runs
+
+/-! ## States that differ in nothing that matters -/
+
+/-- The messages in the state of node `n`, each with its sender.
+
+upstream: none (the names of the model's states) -/
+def Member.messages (n : NodeId) (m : Member) : List (NodeId × Msg) :=
+  m.outbox.map (fun (_, x) => (n, x)) ++
+    (m.inbox.filterMap fun | .msg src x _ => some (src, x) | _ => none) ++
+    m.ctl.queue.filterMap (·.data)
+
+/-- The orders that the state of a node names.
+
+upstream: none (the names of the model's states) -/
+def Member.orders (m : Member) : List Order :=
+  ((m.ctl.te.map (·.orders)).getD []) ++ m.exec.queue.map (·.1) ++
+    (m.exec.last.map (·.order)).toList ++ m.records.flatMap (·.orders) ++
+    (m.messages 0).flatMap (·.2.orders)
+
+/-- The terms that the state of a node names.
+
+upstream: none (the names of the model's states) -/
+def Member.terms (m : Member) : List Term :=
+  (m.ctl.te.map Engine.term).toList ++ m.exec.joined.toList ++ m.orders.map (·.term)
+
+/-- The numbers of the controllers that a state names, first of those that are there.
+
+upstream: none (the names of the model's states) -/
+def Cluster.controllers (s : Cluster) : List Nat :=
+  (s.members.filterMap (·.ctl.te.map (·.uuid)) ++ s.members.flatMap fun m =>
+    (m.exec.joined.map (·.controller)).toList ++
+      m.orders.flatMap fun o => [o.name.controller, o.term.controller]).eraseDups
+
+/-- Rename in the state of node `n`.
+
+upstream: none (the names of the model's states) -/
+def Member.rename (r : Renaming) (n : NodeId) (m : Member) : Member :=
+  { m with
+    ctl := { m.ctl with
+      te := m.ctl.te.map (·.rename r),
+      joinId := r.round m.ctl.joinId, query := m.ctl.query.map r.round,
+      election := { m.ctl.election with count := r.vote n m.ctl.election.count },
+      queue := m.ctl.queue.map fun e =>
+        { e with data := e.data.map fun (p, x) => (p, x.rename r p) } },
+    exec := { m.exec with
+      queue := m.exec.queue.map fun (o, known) => (o.rename r, known),
+      last := m.exec.last.map (·.rename r), joined := m.exec.joined.map (·.rename r) },
+    records := m.records.map (·.rename r),
+    graphs := (m.ctl.te.map fun e => r.graph e.uuid m.graphs).getD 0,
+    inbox := m.inbox.map fun
+      | .msg src x direct => .msg src (x.rename r src) direct
+      | d => d,
+    outbox := m.outbox.map fun (to, x) => (to, x.rename r n) }
+
+/-- Leave out of the state of a node what nothing reads any more: what a controller had that is gone,
+the actions of a transition that is over, and the record in the CIB of a node that is not the DC: when it
+becomes the DC, every node joins, which replaces its record there.
+
+upstream: none (the states of the exploration) -/
+def Member.tidy (m : Member) : Member :=
+  let te := if m.ctl.exited then none else m.ctl.te.map fun e =>
+    if m.ctl.graph = .running then e else e.blank
+  { m with ctl := { m.ctl with te }, records := if m.ctl.dc && !m.ctl.exited then m.records else [] }
+
+/-- A state in which the numbers are as low as they can be: those of the controllers, those of the
+transitions of each, those of its terms, those of the rounds of the join, and those of the votes of each
+node, all but the first in the same order as before. So there may have been more of each than the numbers
+say, and one that starts from the beginning again, or falls behind another, may come to a number that
+is still in use sooner than upstream. (Of the rounds and the votes, it is kept whether a number is the
+next after another, so that it may also pass by it.)
+
+upstream: none (the states of the exploration) -/
+def Cluster.tidy (s : Cluster) : Cluster :=
+  let ms := s.members.map (·.tidy)
+  let controllers := ({ s with members := ms } : Cluster).controllers
+  let orders := ms.flatMap (·.orders)
+  let graphs := (orders.map fun o => (o.name.controller, o.name.graph)).eraseDups
+  let takes := ((ms.flatMap (·.terms)).map fun t => (t.controller, t.takes)).eraseDups
+  let msgs := (ms.mapIdx fun n m => m.messages n).flatten
+  let rounds := (ms.flatMap fun m => m.ctl.joinId :: m.ctl.query.toList) ++
+    msgs.flatMap (·.2.rounds)
+  let votes := (ms.mapIdx fun n m => (n, m.ctl.election.count)) ++
+    msgs.flatMap fun (src, x) => x.votes src
+  let rank (l : List (Nat × Nat)) (c k : Nat) : Nat :=
+    l.countP fun (d, j) => d == c && 0 < j && j ≤ k
+  let r : Renaming :=
+    { controller := fun c => controllers.idxOf c + 1, graph := rank graphs, takes := rank takes,
+      round := squeeze rounds, vote := fun p => squeeze ((votes.filter (·.1 == p)).map (·.2)) }
+  { s with members := ms.mapIdx fun n m => m.rename r n }
+
+/-- The state as the exploration keeps it: tidy where there is a resource, as only then it has numbers.
+
+upstream: none (the states of the exploration) -/
+def Cluster.tidied (s : Cluster) : Cluster := if s.resource then s.tidy else s
 
 /-! ## The transition system -/
 
@@ -474,6 +753,9 @@ inductive Kind where
   | given (node : NodeId) (g : Given)
   | reform (part : List NodeId)
   | skipView (node : NodeId)
+  | operationEnds (node : NodeId)
+  | metadata (node : NodeId) (index : Nat)
+  | restartScheduler (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- How a synchronization that `n` asked `from_` for ends if nothing else goes wrong: it fails if
@@ -490,6 +772,7 @@ def Cluster.syncEnd (s : Cluster) (n from_ : NodeId) : SyncEnd :=
 upstream: none (the transition relation of the model) -/
 def Member.work (m : Member) (n : NodeId) : List Kind :=
   let when (b : Bool) (k : Kind) : List Kind := if b then [k] else []
+  when (!m.exec.queue.isEmpty) (.operationEnds n) ++
   if m.joined && !m.outbox.isEmpty then [.order n]
   else if m.ctl.exited then when m.joined (.leave n) ++ when (!m.joined && !m.ctl.staysDown) (.spawn n)
   else
@@ -499,8 +782,10 @@ def Member.work (m : Member) (n : NodeId) : List Kind :=
     when m.ctl.query.isSome (.query n) ++
     (List.range m.ctl.syncs.length).map (.sync n · none) ++
     when (m.ctl.records ≠ 0) (.record n true) ++
-    when (m.ctl.dc && m.ctl.state = .policyEngine) (.graphStarts n) ++
-    when (m.ctl.graph = .running) (.graphEnds n false)
+    when (m.ctl.dc && m.ctl.state = .policyEngine && (m.ctl.te.isNone || m.ctl.graph ≠ .running))
+      (.graphStarts n) ++
+    when (m.ctl.graph = .running && m.ctl.te.isNone) (.graphEnds n false) ++
+    (List.range ((m.ctl.te.map (·.asking.length)).getD 0)).map (.metadata n)
 
 /-- The kinds of events that are enabled in `s`.
 
@@ -524,11 +809,13 @@ def kinds (s : Cluster) : List Kind :=
     (List.range c.syncs.length).flatMap (fun i => [.sync n i (some .old), .sync n i (some .failed)]) ++
     if c.records = 0 then [] else [.record n false]) ++
   within b.transitions (dcs.flatMap fun n => match (s.member n).ctl.graph with
-    | .running => [.graphEnds n true]
+    | .running => if s.resource then [.recalculate n] else [.graphEnds n true]
     | .done => [.recalculate n]
     | .gone => []) ++
   within b.cpuTicks (run.map .tick) ++
   within b.changes (s.parts.map .change) ++
+  within b.schedulerRestarts ((run.filter fun n =>
+    !(s.member n).ctl.dc && (s.member n).graphs ≠ 0).map .restartScheduler) ++
   within b.daemonCrash (run.map .kill) ++
   within b.crashReboot (up.map .crash) ++
   (ids.filter (!up.contains ·)).flatMap (fun n => .boot n [] :: s.parts.map (.boot n)) ++
@@ -593,7 +880,9 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     | [] => []
     | d :: rest =>
       (s.modify n ({ · with inbox := rest })).steps n (.deliver n d) fun r c => match d with
-        | .msg src m _ => deliver r src m c
+        | .msg src m _ => match m with
+          | .order _ | .refusal _ => handed r src m c
+          | _ => deliver r src m c
         | .group left members => groupChanged r left members c
         | .view v => membershipChanged r v.seq v.members v.quorum c
   | .view n => match (s.member n).views with
@@ -604,7 +893,9 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
   | .timer n t early =>
     let s := if early then
       { s with budget := { s.budget with earlyTimers := s.budget.earlyTimers - 1 } } else s
-    s.steps n (.timer n t early) (timer · t)
+    s.steps n (.timer n t early) fun r => match t with
+      | .action i => timeUp r i
+      | _ => timer r t
   | .query n =>
     let version := (s.member n).version
     -- In a loose run, the trace gives the version for each answer, and nothing else reads it: without it
@@ -630,7 +921,18 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       { s with budget := { s.budget with cibFailures := s.budget.cibFailures - 1 } }
     s.steps n (.record n ok) (recordDone · ok)
   | .start n => s.steps n (.start n) started
-  | .graphStarts n => s.steps n (.graphStarts n) fun r c =>
+  | .graphStarts n => if s.resource then
+      let m := s.member n
+      let joined := (List.range s.members.length).filter fun p =>
+        m.ctl.active p && m.ctl.phase p = .confirmed
+      let graph := m.nextGraph
+      (plans joined (joined.length = s.members.length) m.ctl.quorum
+        (fun p => (recordOf m.records p).status) (s.budget.moves ≠ 0)).flatMap fun (ps, moved) =>
+          let s := s.modify n ({ · with graphs := graph })
+          let s := if moved then
+            { s with budget := { s.budget with moves := s.budget.moves - 1 } } else s
+          s.steps n (.plan n ps moved) fun _ c => { n := begins true graph ps c }
+    else s.steps n (.graphStarts n) fun r c =>
       if s.loose then atOnce (answered r) c else { n := graphStarts c }
   | .graphEnds n again =>
     let s := if again then
@@ -638,7 +940,8 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     s.steps n (.graphEnds n again) (graphEnds · again)
   | .recalculate n =>
     let s := { s with budget := { s.budget with transitions := s.budget.transitions - 1 } }
-    s.steps n (.recalculate n) fun r => atOnce (recalculate r)
+    s.steps n (.recalculate n) fun r =>
+      if s.resource then interrupted r else atOnce (recalculate r)
   | .tick n =>
     [({ action := .tick n },
       { s.modify n fun m => { m with cpu := m.cpu + 1 } with
@@ -652,6 +955,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let rest := (s.partOf n).erase n
     [({ action := .leave n }, ((s.lose rest [n]).modify n Member.gone).normRanks)]
   | .spawn n =>
+    let uuid := freshName s.controllers
     let part := s.partOf n
     let members := sortNodes (n :: s.group part)
     let view : View := { seq := s.rings.getD n 0, members := part, quorum := s.quorate part }
@@ -661,6 +965,8 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
                  ({ · with known := true, online := true }), joined := !s.loose,
                views := if s.jointViews then [] else [view],
                rank := 1 + (s.members.map (·.rank)).foldl max 0 }
+    let s := if s.resource then
+      s.modify n fun m => { m with ctl := { m.ctl with te := some { uuid } }, graphs := 0 } else s
     let s := if s.loose then s else s.enqueue members (.group [] members)
     [({ action := .spawn n, notes := if s.loose then [{ kind := "start" }] else [] },
       (if s.jointViews then s.enqueue [n] (.view view) else s).normRanks)]
@@ -673,7 +979,8 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       let t := t.lose rest [n]
       let t := t.modify n fun m =>
         let m := m.gone
-        { m with ctl := { m.ctl with staysDown := false } }
+        -- The status section of the CIB is not on the disk.
+        { m with ctl := { m.ctl with staysDown := false }, exec := {}, records := [], graphs := 0 }
       let t := { t with parts := normParts (t.parts.map fun p => List.erase p n),
                         budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } }
       ({ action := .crash n, dropped },
@@ -684,6 +991,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     [({ action := .boot n part }, s.newRing joined)]
   | .partition part g =>
     let h := part.filter (!g.contains ·)
+    let s := s.markParted part
     (s.cuts g h).flatMap fun (t, d) => (t.cuts h g).map fun (t, d') =>
       let t := { t with parts := normParts (t.parts.erase part ++ [g, h]),
                         budget := { t.budget with partition := t.budget.partition - 1 } }
@@ -691,6 +999,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
         (((t.lose g h).lose h g).newRing h).newRing g)
   | .merge a b =>
     let joined := sortNodes (a ++ b)
+    let s := s.markParted joined
     let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [joined]) }
     let s := if (s.group a).isEmpty || (s.group b).isEmpty then s else
       s.enqueue joined (.group [] (s.group joined))
@@ -710,11 +1019,24 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       | .table l => { m with ctl := { m.ctl with table := l } }
       | .downs l => { m with ctl := { m.ctl with expectedDown := l } }
       | .fenced p => { m with ctl := m.ctl.setPhase p .none })]
+  | .metadata n i => s.steps n (.metadata n i) (metadataComes · i)
+  | .operationEnds n => match (s.member n).exec.pop with
+    | (_, none, _) => []
+    | (x, some (d, known), began) =>
+      let s := s.modify n ({ · with exec := x })
+      if !known || !s.running n then [({ action := .operationEnds n d, began }, s)]
+      else (s.steps n (.operationEnds n d) fun r => operationEnds r d).map fun (e, t) =>
+        ({ e with began := began ++ e.began }, t)
+  | .restartScheduler n =>
+    [({ action := .restartScheduler n },
+      { s.modify n ({ · with graphs := 0 }) with
+        budget := { s.budget with schedulerRestarts := s.budget.schedulerRestarts - 1 } })]
 
 /-- Every event enabled in `s`, with the state it leads to.
 
 upstream: none (the transition relation of the model) -/
-def next (s : Cluster) : List (Event × Cluster) := (kinds s).flatMap (gen s)
+def next (s : Cluster) : List (Event × Cluster) :=
+  ((kinds s).flatMap (gen s)).map fun (e, t) => (e, t.tidied)
 
 /-! ## The initial states -/
 
@@ -743,9 +1065,29 @@ def settledMember (nodes : Nat) (d n : NodeId) (cpu : Nat) : Member :=
     else { common with state := .notDc, election := { state := .lost, lossSet := true } }
   { ctl, dcUuid := some d, cpu, rank := if n = d then 1 else if n < d then n + 2 else n + 1 }
 
+/-- A settled cluster with the resource, which runs on node `holder`: every node was probed, and the
+resource was started there, all in the first transition of the DC `d`.
+
+upstream: none (a settled cluster, as after the start of every node and a join) -/
+def Cluster.withResource (s : Cluster) (d holder : NodeId) : Cluster :=
+  let term : Term := ⟨d + 1, 1⟩
+  let ids := List.range s.members.length
+  let done (n : NodeId) : Done :=
+    let name (i : Nat) : Design.ActionName := ⟨d + 1, 1, i⟩
+    if n = holder then ⟨⟨.start, n, name s.members.length, term⟩, .running⟩
+    else ⟨⟨.other, n, name n, term⟩, .stopped⟩
+  let records := ids.map fun n => ({ last := some ((done n).order, some (done n).outcome) } : Record)
+  let members := s.members.mapIdx fun n m =>
+    let takes := if n = d then 1 else 0
+    let te : Engine := { uuid := n + 1, takes, held := some (done n), cached := true }
+    let exec : Exec :=
+      { active := n == holder, last := some (done n), probed := true, joined := some term }
+    { m with ctl := { m.ctl with te := some te }, exec, records, graphs := takes }
+  ({ s with resource := true, members } : Cluster).tidy
+
 /-- The initial states: every node is up, in one part. With `cold`, no controller was started yet;
 else the cluster has settled, with any node as the DC, and the others started after it in the order
-of their names.
+of their names. With a resource, that runs on any node of a cluster that has settled, and nowhere before.
 
 upstream: none (the model's initial states) -/
 def initial (b : Bounds) : List Cluster :=
@@ -755,8 +1097,12 @@ def initial (b : Bounds) : List Cluster :=
       jointViews := b.jointViews, budget := b.budget }
   (cpuOrders b.nodes).flatMap fun cpus =>
     let cpu n := cpus.getD n 0
-    if b.cold then [state (ids.map fun n => { Member.idle n b.nodes with cpu := cpu n })]
-    else ids.map fun d => state (ids.map fun n => settledMember b.nodes d n (cpu n))
+    if b.cold then
+      [{ state (ids.map fun n => { Member.idle n b.nodes with cpu := cpu n }) with
+          resource := b.resource }]
+    else ids.flatMap fun d =>
+      let s := state (ids.map fun n => settledMember b.nodes d n (cpu n))
+      if b.resource then ids.map (s.withResource d) else [s]
 
 /-- The transition system of a cluster of controllers within `b`.
 

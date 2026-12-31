@@ -98,24 +98,33 @@ def Kind.isAnswer : Kind → Bool
 
 /-- The next step of a fair run from `s`, in which no fault and no client comes: what is left to do
 first, by the order of the nodes, and then the shortest timer; of several outcomes, the one in which
-no loss is recent. With `answersFirst`, the answers of the CIB managers come before anything else.
+no loss is recent. With `answersFirst`, the answers of the CIB managers come before anything else. With
+`late`, losses are recent, and the timers of operations run out before the others.
 
 upstream: none (a run of the model, for the properties) -/
-def fairStep (answersFirst : Bool) (s : Cluster) : Option Cluster :=
+def fairStep (answersFirst : Bool) (s : Cluster) (late : Bool := false) : Option Cluster :=
   let up := s.parts.flatten
   let work := up.flatMap fun n => (s.member n).work n
   let work := if answersFirst then work.filter Kind.isAnswer ++ work else work
   let quiet := (s.parts.filter s.quiet).flatten
-  let ts := timers.flatMap fun t =>
-    (quiet.filter fun n => (s.member n).timers.contains t).map (Kind.timer · t false)
-  ((if work.isEmpty then ts else work).findSome? fun k => (gen s k).head?).map (·.2)
+  -- An operation has some 80 s by default, less than all timers of the join but the first.
+  let length : Timer → Nat
+    | .dc => 1 | .action _ => if late then 0 else 2
+    | .election => 3 | .integration => 4 | .finalization => 5
+  let running := quiet.flatMap fun n => (s.member n).timers.map (n, ·)
+  let ts := (List.range 6).flatMap fun k =>
+    (running.filter (length ·.2 = k)).map fun (n, t) => Kind.timer n t false
+  ((if work.isEmpty then ts else work).findSome? fun k =>
+    if late then (gen s k).getLast? else (gen s k).head?).map fun (_, t) => t.tidied
 
-/-- The state that the fair run from `s` reaches as it comes to rest, or after `fuel` steps.
+/-- The state that the fair run from `s` reaches as it comes to rest, or after `fuel` steps. The second
+half of each 200 steps is `late`: nodes that go on with elections while the DC waits for an operation
+have lost one just before, and that operation has been under way for longer than their timers.
 
 upstream: none (a run of the model, for the properties) -/
 def fairRun (answersFirst : Bool) : Nat → Cluster → Cluster
   | 0, s => s
-  | fuel + 1, s => match fairStep answersFirst s with
+  | fuel + 1, s => match fairStep answersFirst s (fuel / 100 % 2 = 0) with
     | some t => fairRun answersFirst fuel t
     | none => s
 
@@ -141,7 +150,8 @@ def settlesB (s : Cluster) : Bool :=
 upstream: none (the events of the transition system) -/
 def Move.disturbs : Move → Bool
   | .partition .. | .merge .. | .crash _ | .boot .. | .kill _ | .change _ | .tick _
-  | .recalculate _ => true
+  | .recalculate _ | .restartScheduler _ => true
+  | .plan _ _ moved => moved
   | .timer _ _ early => early
   | .graphEnds _ again => again
   | .record _ ok => !ok

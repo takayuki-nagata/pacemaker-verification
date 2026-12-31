@@ -87,7 +87,7 @@ def dc : Node :=
 
 -- An acceptance is confirmed, a rejection ends the controller, and it is not started again.
 #guard (deliver r0 1 (.ack 5 true) { member with state := .pending }).out ==
-  [.send (some 1) (.confirm 5)]
+  [.send (some 1) (.confirm 5 none)]
 #guard (deliver r0 1 (.ack 5 true) { member with state := .pending }).n.state == .notDc
 #guard (deliver r0 1 (.ack 5 false) { member with state := .pending }).n.exited
 #guard (deliver r0 1 (.ack 5 false) { member with state := .pending }).n.staysDown
@@ -167,7 +167,7 @@ def alone : List Step :=
     [groupChanged r0 [] [0], membershipChanged r0 1 [0] true, started r0, timer r0 .dc,
       deliver r0 0 (.election (.vote 1 fs 0)), deliver r0 0 (.offer 1), queryDone r0 (v 1) true,
       deliver r0 0 (.request 1 (v 1) fs true), syncDone r0 0 .ok, deliver r0 0 (.ack 1 true),
-      deliver r0 0 (.confirm 1), recordDone r0 true]
+      deliver r0 0 (.confirm 1 none), recordDone r0 true]
 
 #guard alone.map (·.n.state) == [.starting, .starting, .pending, .election, .integration,
   .integration, .integration, .finalizeJoin, .finalizeJoin, .finalizeJoin, .finalizeJoin,
@@ -175,7 +175,7 @@ def alone : List Step :=
 #guard alone.map (·.out) == [[], [.send none (.noop false)], [.send none .announce],
   [.send none (.election (.vote 1 fs 0))], [.send (some 0) (.offer 1)], [.queryCib],
   [.send (some 0) (.request 1 (v 1) fs true)], [.syncFrom 0], [.send (some 0) (.ack 1 true)],
-  [.send (some 0) (.confirm 1)], [.record 0], [.writeDc]]
+  [.send (some 0) (.confirm 1 none)], [.record 0], [.writeDc]]
 -- At the end it is the DC, with nothing left to do and no timer.
 #guard (alone.getLast?.map fun s => (s.n.dc, s.n.primary, s.n.dcName, s.n.queue, s.n.acts,
   s.n.dcTimer || s.n.integrationTimer || s.n.finalizationTimer || s.n.election.timer)) ==
@@ -313,3 +313,47 @@ def slow : Node :=
 
 -- No step of these runs ran out of turns.
 #guard alone.all fun s => !s.out.contains .outOfFuel
+
+/-! ## Transitions -/
+
+-- An offer to a node that asked for one aborts the transition; one to those that have none does not.
+#guard ([some 1, none].map fun asked => (doOfferOne asked { n := { dc with
+    state := .integration, graph := .running, te := some { uuid := 1 } } }).n.te.map
+      fun e => (e.aborted, e.restart)) == [some (topPriority, true), some (0, false)]
+
+def order_ (task : Design.Task) (graph action : Nat := 0) (node : Nat := 0) : Order :=
+  ⟨task, node, ⟨1, graph, action⟩, ⟨1, 1⟩⟩
+-- What a record tells: a pending start counts as running, a pending stop or check as nothing.
+#guard ([.start, .stop, .other].map fun t => ({ last := some (order_ t, none) } : Record).status) ==
+  [.running, .unknown, .unknown]
+#guard ({} : Record).status == .unknown
+#guard ({ last := some (order_ .stop, some .stopped) } : Record).status == .stopped
+-- A stop that failed is not cleared, by nothing that ends or begins after it.
+#guard [some (order_ .stop 3, some .stopped), some (order_ .stop 3, none), some (order_ .stop 4, some .stopped),
+    some (order_ .other 4, some .stopped), some (order_ .start 4, some .running)].all fun last =>
+  ({ last, gaveUp := some (order_ .stop 3) } : Record).status == .stuck
+-- Another failure is cleared by a start or a stop that ends in a later transition, not in its own, nor by one
+-- that is under way; and by a check that finds nothing. One that finds the resource running clears that of a check.
+#guard ({ last := some (order_ .start 3, some .running), gaveUp := some (order_ .start 3) } : Record).status == .failed
+#guard ([(.stop, some .stopped), (.start, some .running), (.other, some .stopped), (.other, some .running),
+    (.start, none), (.stop, none), (.other, none)].map fun (t, d) =>
+  ({ last := some (order_ t 4, d), gaveUp := some (order_ .start 3) } : Record).status) ==
+  [.stopped, .running, .stopped, .failed, .failed, .failed, .failed]
+#guard ({ last := some (order_ .other 4, some .running), gaveUp := some (order_ .other 3) } : Record).status == .running
+#guard ({ last := some (order_ .stop 4 (action := 0), some .stopped),
+          gaveUp := some { order_ .start 3 with name := ⟨2, 3, 0⟩ } } : Record).status == .failed
+
+/-- The transitions that the scheduler may give nodes 0 and 1 for what the record tells of them. -/
+def planned (a b : Status) (all quorum moves : Bool) : List (List (Design.Task × Nat)) :=
+  (plans [0, 1] all quorum (fun p => if p = 0 then a else b) moves).map (·.1.map fun p => (p.task, p.node))
+#guard planned .unknown .unknown true true false ==
+  [[(.other, 0), (.other, 1), (.start, 0)], [(.other, 0), (.other, 1), (.start, 1)]]
+#guard planned .running .stopped true true false == [[]]
+#guard planned .running .stopped true true true == [[], [(.stop, 0), (.start, 1)]]
+#guard planned .running .running true true false ==
+  [[(.stop, 0), (.stop, 1), (.start, 0)], [(.stop, 0), (.stop, 1), (.start, 1)]]
+#guard planned .running .failed true true false == planned .running .running true true false
+-- Nothing is started without quorum, without all nodes, or after a stop that failed.
+#guard planned .stopped .stopped true false false == [[]] && planned .stopped .stopped false true false == [[]]
+#guard planned .stopped .stuck true true false == [[]]
+#guard planned .running .stopped true false false == [[(.stop, 0)]]

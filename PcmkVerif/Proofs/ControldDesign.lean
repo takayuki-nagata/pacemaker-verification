@@ -50,6 +50,7 @@ variable (n : Node) (l : List Note)
 @[simp] theorem log_state : (n.log l).state = n.state := rfl
 @[simp] theorem log_queue : (n.log l).queue = n.queue := rfl
 @[simp] theorem log_acts : (n.log l).acts = n.acts := rfl
+@[simp] theorem log_te : (n.log l).te = n.te := rfl
 @[simp] theorem log_woken : (n.log l).woken = n.woken := rfl
 @[simp] theorem log_deferred : (n.log l).deferred = n.deferred := rfl
 @[simp] theorem log_table : (n.log l).table = n.table := rfl
@@ -324,7 +325,8 @@ theorem design_waiting (finalizes : Bool) (n : Node)
     Design.designWaiting (seenWaiting finalizes n) := by
   unfold Design.designWaiting seenWaiting
   cases finalizes
-  · simp [doHalt]
+  · have ho : (doHalt { n }).1.out = [] := by unfold doHalt; dsimp only; split <;> rfl
+    simp [ho]; simp [doHalt]
   · obtain ⟨h1, h2⟩ := h rfl
     have h2 : n.finalizable ≠ 0 := by omega
     cases hg : n.graph <;> simp [doFinalize, h1, h2, hg]
@@ -417,7 +419,7 @@ theorem query_forgotten (n : Node) (src : NodeId) (round old : Nat) (h : old ≠
 def seenVerdict (n : Node) (src : NodeId) (round : Nat) (accepts : Bool) : Design.Verdict :=
   let s := doAnswerVerdict src round accepts { n }
   { accepts, dc := n.dc, fromSelf := src == n.self, taken := (n.updateDc src).2,
-    confirms := s.out = [.send (some src) (.confirm round)],
+    confirms := s.out = [.send (some src) (.confirm round (n.te.bind (·.held)))],
     raised := raisedIn s.n.queue, staysDown := s.n.staysDown }
 
 theorem design_verdict (n : Node) (src : NodeId) (round : Nat) (accepts : Bool)
@@ -512,6 +514,18 @@ theorem doAnswerVerdict_dc (src : NodeId) (round : Nat) (accepts : Bool) (s : St
 theorem doOfferAll_dc (s : Step) : (doOfferAll s).n.dc = s.n.dc :=
   fold_dc _ (makeOffer_dc false) _ _
 
+/-- To abort a transition leaves the role alone. -/
+@[simp] theorem abort_dc (n : Node) (priority : Nat) (restart : Bool) :
+    (n.abort priority restart).dc = n.dc := by
+  unfold Node.abort; repeat' split
+  all_goals rfl
+
+/-- To abort a transition leaves the round of the join alone. -/
+@[simp] theorem abort_joinId (n : Node) (priority : Nat) (restart : Bool) :
+    (n.abort priority restart).joinId = n.joinId := by
+  unfold Node.abort; repeat' split
+  all_goals rfl
+
 theorem doOfferOne_dc (asked : Option NodeId) (s : Step) : (doOfferOne asked s).n.dc = s.n.dc := by
   unfold doOfferOne; split
   · simp [checkJoin_keeps, fold_dc _ (makeOffer_dc true)]
@@ -521,10 +535,13 @@ theorem doTakeRequest_dc (src : NodeId) (round : Nat) (v : Cib.Version) (f : Nat
     (s : Step) : (doTakeRequest src round v f k s).n.dc = s.n.dc := by
   unfold doTakeRequest; dsimp only; split <;> simp [checkJoin_keeps]
 
-theorem doTakeConfirmation_dc (src : NodeId) (round : Nat) (s : Step) :
-    (doTakeConfirmation src round s).n.dc = s.n.dc := by
-  unfold doTakeConfirmation; repeat' split
+theorem doTakeConfirmation_dc (src : NodeId) (round : Nat) (held : Option Done) (s : Step) :
+    (doTakeConfirmation src round held s).n.dc = s.n.dc := by
+  unfold doTakeConfirmation; dsimp only; repeat' split
   all_goals rfl
+
+theorem doHalt_dc (s : Step) (restart : Bool) : (doHalt s restart).1.n.dc = s.n.dc := by
+  unfold doHalt; dsimp only; split <;> simp
 
 theorem doFinalize_dc (s : Step) : (doFinalize s).1.n.dc = s.n.dc := by
   unfold doFinalize; dsimp only; repeat' split
@@ -565,6 +582,8 @@ theorem act_dc (r : Reading) (data : Option (NodeId × Msg)) (s : Step) (a : Act
   | count => exact count
   | check => exact doCheck_dc s
   | started => simp only [act]; split <;> rfl
+  | halt => exact doHalt_dc s false
+  | cancel => exact doHalt_dc _ true
   | _ => rfl
 
 theorem take_dc (n : Node) (e : Entry) : (n.take e).dc = n.dc := by
@@ -636,12 +655,39 @@ theorem checkJoin_phase (n : Node) (st : State) (p : NodeId) :
     (n.checkJoin st).1.phase p = n.phase p := by
   simp [Node.phase, checkJoin_keeps]
 
+/-- To abort a transition, or to give up actions of it, leaves the phases alone. -/
+theorem abort_phase (n : Node) (priority : Nat) (restart : Bool) (p : NodeId) :
+    (n.abort priority restart).phase p = n.phase p := by
+  unfold Node.abort; repeat' split
+  all_goals rfl
+
+theorem loseActions_phase (n : Node) (q p : NodeId) : (n.loseActions q).phase p = n.phase p := by
+  unfold Node.loseActions; repeat' split
+  · rfl
+  · rw [abort_phase]; rfl
+  · rfl
+
+/-- To give up actions raises nothing: a transition runs then. -/
+@[simp] theorem loseActions_queue (n : Node) (p : NodeId) : (n.loseActions p).queue = n.queue := by
+  unfold Node.loseActions
+  split
+  · rfl
+  · split
+    · rename_i h
+      have hg : n.graph = .running := by simp at h; exact h.1
+      unfold Node.abort
+      dsimp only
+      split
+      · rfl
+      · simp [hg]
+    · rfl
+
 /-- A node that leaves, as the DC sees it that is not having it fenced. -/
 theorem phase_leave (n : Node) (p : NodeId) (hd : n.dc = true) (h : p < n.peers.length)
     (he : p ∉ n.expectedDown) :
     Design.designPhase .leave (n.phase p) ((n.dcSees p false).phase p) := by
-  simp [Design.designPhase, Node.dcSees, hd, he, checkJoin_phase, setPhase_phase, h, nextPhase,
-    phaseNumber]
+  simp [Design.designPhase, Node.dcSees, hd, he, loseActions_phase, abort_phase, checkJoin_phase,
+    setPhase_phase, h, nextPhase, phaseNumber]
 
 theorem phase_round (n : Node) (p : NodeId) :
     Design.designPhase .round (n.phase p) (n.newRound.phase p) := by
@@ -694,16 +740,17 @@ theorem phase_verdict (s : Step) (p : NodeId) (h : s.n.active p = true) :
   rw [setPhase_phase _ _ _ _ (by exact hl)]
   simp [hp, nextPhase, phaseNumber]
 
-theorem phase_confirm (n : Node) (src : NodeId) (round : Nat) (h : src < n.peers.length) :
+theorem phase_confirm (n : Node) (src : NodeId) (round : Nat) (held : Option Done)
+    (h : src < n.peers.length) :
     Design.designPhase (.confirm (round == n.joinId)) (n.phase src)
-      ((doTakeConfirmation src round { n }).n.phase src) := by
+      ((doTakeConfirmation src round held { n }).n.phase src) := by
   have hs (ph : Phase) : (n.setPhase src ph).phase src = nextPhase (n.phase src) ph := by
     rw [setPhase_phase _ _ _ _ h, ite_eq_left rfl]
   unfold Design.designPhase doTakeConfirmation
   by_cases hf : n.phase src = .finalized
   · by_cases hj : round = n.joinId
     · simp only [hf, hj, ne_eq, not_true_eq_false, ite_false, beq_self_eq_true, ite_true]
-      exact (hs .confirmed).trans (by rw [hf]; decide)
+      split <;> exact (hs .confirmed).trans (by rw [hf]; decide)
     · simp only [hf, hj, ne_eq, not_true_eq_false, not_false_eq_true, ite_false, ite_true,
         beq_eq_false_iff_ne.mpr hj, Bool.false_eq_true]
       exact (hs .nack).trans (by rw [hf]; decide)
@@ -900,7 +947,7 @@ theorem design_offered (why : Design.Offering) (asked p : NodeId) (n : Node) :
           (if asked ≠ s.n.self then makeOffer false s s.n.self else s).out ∧
         (doOfferOne (some asked) { n }).n.joinId =
           (if asked ≠ s.n.self then makeOffer false s s.n.self else s).n.joinId := by
-      rw [← hs]; exact ⟨rfl, rfl⟩
+      rw [← hs]; exact ⟨rfl, abort_joinId _ _ _⟩
     clear hs hk ho ha hj hids
     dsimp only
     rw [he.1, he.2, hself]
@@ -1083,10 +1130,10 @@ theorem raised_otherDc (n : Node) (src : NodeId) (m : Msg) (h : Rests n) (hd : n
 
 /-- The messages of a join: those for the DC, and a DC's to a node that is no DC or to itself. -/
 theorem raised_messages (n : Node) (src : NodeId) (round : Nat) (v : Cib.Version) (f : Nat)
-    (k b : Bool) (h : Rests n) :
+    (k b : Bool) (held : Option Done) (h : Rests n) :
     Raises n.dc .asked (receive src .announce n) ∧
       Raises n.dc .requested (receive src (.request round v f k) n) ∧
-      Raises n.dc .confirmed (receive src (.confirm round) n) ∧
+      Raises n.dc .confirmed (receive src (.confirm round held) n) ∧
       (n.dc = false ∨ src = n.self →
         Raises n.dc .offered (receive src (.offer round) n) ∧
           Raises n.dc .judged (receive src (.ack round b) n)) := by

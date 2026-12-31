@@ -135,12 +135,16 @@ theorem quiet_outbox {s : Cluster} {p : List NodeId} (h : s.quiet p = true) {n :
     cases (s.member n).outbox.isEmpty <;> simp
 
 /-- A step of a fair run is one of the model. -/
-theorem fairStep_next (a : Bool) (s t : Cluster) (h : fairStep a s = some t) :
+theorem fairStep_next (a late : Bool) (s t : Cluster) (h : fairStep a s late = some t) :
     ∃ e, (e, t) ∈ next s := by
   simp only [fairStep, Option.map_eq_some_iff] at h
   obtain ⟨⟨e, u⟩, h, rfl⟩ := h
   obtain ⟨k, hk, hg⟩ := List.exists_of_findSome?_eq_some h
-  refine ⟨e, List.mem_flatMap.2 ⟨k, ?_, List.mem_of_mem_head? hg⟩⟩
+  have hg : (e, u) ∈ gen s k := by
+    cases late
+    · exact List.mem_of_mem_head? hg
+    · exact List.mem_of_mem_getLast? hg
+  refine ⟨e, List.mem_map.2 ⟨(e, u), List.mem_flatMap.2 ⟨k, ?_, hg⟩, rfl⟩⟩
   have hwork : ∀ k, k ∈ s.parts.flatten.flatMap (fun n => (s.member n).work n) → k ∈ kinds s := by
     intro k hk
     simp only [kinds, List.mem_append]
@@ -164,8 +168,7 @@ theorem fairStep_next (a : Bool) (s t : Cluster) (h : fairStep a s = some t) :
   split at hk
   · -- a timer
     simp only [List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_flatten] at hk
-    obtain ⟨tm, _, n, ⟨⟨p, ⟨hp, hq⟩, hn⟩, ht⟩, rfl⟩ := hk
-    have ht : tm ∈ (s.member n).timers := by simpa using ht
+    obtain ⟨_, _, _, ⟨⟨n, ⟨p, ⟨hp, hq⟩, hn⟩, tm, ht, rfl⟩, _⟩, rfl⟩ := hk
     have ho := quiet_outbox hq hn (List.ne_nil_of_mem ht)
     have : Kind.timer n tm false ∈ s.parts.flatMap (fun p =>
         let early := !s.quiet p
@@ -186,7 +189,7 @@ theorem fairRun_runs (a : Bool) : ∀ (fuel : Nat) (s : Cluster), Runs s (fairRu
     unfold fairRun
     split
     · rename_i t h
-      obtain ⟨e, he⟩ := fairStep_next a s t h
+      obtain ⟨e, he⟩ := fairStep_next a _ s t h
       exact .step e he (fairRun_runs a fuel t)
     · exact .refl s
 

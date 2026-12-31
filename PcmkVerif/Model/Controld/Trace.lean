@@ -134,7 +134,8 @@ def project (nodes : Nat) (e : Event) : Nat × List Note :=
   | .given n g => (n, [g.note])
   | .deliver n _ | .view n _ | .order n | .timer n .. | .query n | .sync n .. | .record n _
   | .start n | .graphStarts n | .graphEnds n _ | .recalculate n | .tick n | .leave n | .spawn n
-  | .join n | .resume n | .wake n | .edited n | .skipView n => (n, e.notes)
+  | .join n | .resume n | .wake n | .edited n | .skipView n | .operationEnds n _ | .metadata n _
+  | .restartScheduler n | .plan n .. => (n, e.notes)
   | .change _ => (nodes, [])
 
 /-- Whether an event may leave no observation. The others only happen where the trace shows them.

@@ -335,8 +335,10 @@ def guides : List (GuideCheck Cluster Kind Config) :=
   (guideTraces.map fun t => Task.spawn fun _ => guideOf t).map (·.get)
 #guard woken.isSome && (lines (traceOf (again ++ [.rest])) 0 "te-runs").length > (lines tr 0 "te-runs").length
 #guard guides.all fun g => g.complete && g.gaps.isEmpty
--- Each kind of a loose run is allowed somewhere in them (`tick` and `change` are of explorations only).
-#guard PcmkVerif.Cli.ControldTrace.everyKind.all fun k => (k matches .tick _ | .change _) ||
+-- Each kind of a loose run is allowed somewhere in them (`tick`, `change` and those of a resource are of
+-- explorations only).
+#guard PcmkVerif.Cli.ControldTrace.everyKind.all fun k =>
+  (k matches .tick _ | .change _ | .operationEnds _ | .metadata .. | .restartScheduler _) ||
   guides.any (·.allowed.any (·.ctorIdx == k.ctorIdx))
 -- What the environment gives is read as it is written.
 #guard [Given.cpu 7, .version ⟨1, 2, 3⟩, .table [1, 0], .downs [2], .fenced 1].all fun g =>

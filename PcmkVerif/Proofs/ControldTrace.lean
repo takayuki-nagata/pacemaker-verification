@@ -21,6 +21,8 @@ open PcmkVerif.Model PcmkVerif.Model.Validate PcmkVerif.Model.Controld PcmkVerif
 equality. -/
 
 deriving instance ReflBEq, LawfulBEq for Election.Standing, Election.State, Election.Msg
+deriving instance ReflBEq, LawfulBEq for Design.Task, Design.ActionName, Term, Order, Controld.Outcome, Done,
+  Record, GraphAction, Engine, Exec
 deriving instance ReflBEq, LawfulBEq for Controld.Msg, Act, Queued, Entry, Arg, Note, Peer, Node,
   SyncEnd, Budget, View, Delivery, Member, Cluster, Given, Kind, Config
 

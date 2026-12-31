@@ -258,3 +258,74 @@ def begun : Option (List Event × Cluster) :=
 -- What the environment gives reaches the node; the order in which it goes through the nodes may name
 -- only some.
 #guard (gen (loose (warm {} 3)) (.given 0 (.table [2]))).all fun (_, s) => (s.member 0).ctl.ids == [2, 0, 1]
+
+/-! ## A resource -/
+
+/-- The first initial state with the resource, which runs on node `holder`. -/
+def with_ (b : Budget) (holder : Nat := 0) (nodes : Nat := 2) : Cluster :=
+  ((initial { nodes, jointViews := true, resource := true, budget := b }).getD holder (warm b))
+/-- The nodes on which the resource is active. -/
+def activeOn (s : Cluster) : List Nat :=
+  (List.range s.members.length).filter fun n => (s.member n).exec.active
+/-- What the CIB of the DC says of each node. -/
+def statuses (s : Cluster) : List Status :=
+  let d := ((List.range s.members.length).find? s.isDc).getD 0
+  (List.range s.members.length).map fun n => (recordOf (s.member d).records n).status
+
+-- It runs on any node at the start, and all is settled.
+#guard ((initial { nodes := 2, resource := true }).map activeOn).eraseDups == [[0], [1]]
+#guard [2, 3].all fun n => (initial { nodes := n, resource := true }).all fun s =>
+  s.parts.all s.settled && fine s && (kinds s).isEmpty && s.tidy == s &&
+    (statuses s).count .running == 1 && (statuses s).count .stopped == n - 1
+-- A cluster that starts cold probes every node, and then starts the resource on one.
+#guard [1, 2, 3].all fun n => (initial { nodes := n, cold := true, resource := true }).all fun s =>
+  let t := rest s
+  t.parts.all t.settled && (activeOn t).length == 1 && t.members.all (·.exec.probed) &&
+    (statuses t).count .running == 1 && (statuses t).count .stopped == n - 1
+-- After the controller of a node was started again, the DC knows nothing of the node but by probes, and
+-- the resource runs on where it was, whichever node was the DC.
+#guard [0, 1].all fun holder => [0, 1].all fun n =>
+  (play (with_ { daemonCrash := 1 } holder) [.kill n]).any fun s =>
+    let t := rest s
+    t.parts.all t.settled && activeOn t == [holder] && statuses t == (if holder = 0 then
+      [.running, .stopped] else [.stopped, .running])
+-- A node that crashed comes back without it, and it is started again.
+#guard (play (with_ { crashReboot := 1 } 1) [.crash 1, .boot 1 [0]]).any fun s => activeOn s == [] &&
+  let t := rest s
+  t.parts.all t.settled && (activeOn t).length == 1
+
+/-- `play` with the number of the outcome of each kind, and the events. -/
+def playNth (s : Cluster) (ks : List (Kind × Nat)) : Option (List Event × Cluster) :=
+  ks.foldlM (fun (es, s) (k, i) => if (kinds s).contains k then
+    ((gen s k)[i]?).map fun (e, t) => (es ++ [e], t.tidied) else none) ([], s)
+
+-- A client has the resource moved: it is stopped on node 0 and, only after that, started on node 1. The
+-- DC has itself stop it without a message.
+def moving : Option (List Event × Cluster) :=
+  playNth (with_ { transitions := 1, moves := 1 }) [(.recalculate 0, 0), (.graphStarts 0, 1)]
+#guard moving.any fun (es, s) => activeOn s == [0] && s.members.all (·.outbox.isEmpty) &&
+  (es.flatMap (·.ordered)).map (·.task) == [.stop] && (es.flatMap (·.began)).map (·.task) == [.stop] &&
+    (s.member 1).inbox.isEmpty
+#guard moving.any fun (_, s) => (playNth s [(.operationEnds 0, 0)]).any fun (es, t) =>
+  activeOn t == [] && (es.flatMap (·.counted)).length == 1 &&
+    (es.flatMap (·.ordered)).map (fun o => (o.task, o.node)) == [(.start, 1)] &&
+    (t.member 1).inbox.length == 1
+#guard moving.any fun (_, s) => activeOn (rest s) == [1] && (rest s).parts.all (rest s).settled
+
+-- An executor carries out one operation after another, and its controller learns only what it asked for.
+def exec2 : Exec :=
+  let o (t : Design.Task) : Order := ⟨t, 0, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩
+  ((({} : Exec).push (o .start)).1.push (o .stop)).1
+#guard exec2.active && exec2.queue.length == 2 && (exec2.queue.head?.any fun (o, _) => (exec2.push o).2.isEmpty)
+#guard (exec2.pop).2.1.map (·.1.outcome) == some .running && (exec2.pop).2.2.map (·.task) == [.stop]
+#guard ((exec2.pop).1.pop).2.1.map (·.1.outcome) == some .stopped && !((exec2.pop).1.pop).1.active
+
+/-! ## Numbers -/
+
+-- To keep the order, and whether one follows right on another.
+#guard [3, 4, 9].map (squeeze [9, 3, 4]) == [1, 2, 4] && [0, 1, 7].map (squeeze [7, 0, 1]) == [0, 1, 3]
+-- A state that is tidy stays so, along a run with a fault.
+#guard (play (with_ { daemonCrash := 1, moves := 1 }) [.kill 0]).any fun s =>
+  (List.range 60).all fun k =>
+    let t := fairRun false k s
+    t.tidy == t.tidy.tidy && (kinds t).length == (kinds t.tidy).length

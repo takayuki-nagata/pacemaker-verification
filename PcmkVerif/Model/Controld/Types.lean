@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import PcmkVerif.Model.Cib.Node
-import PcmkVerif.Model.Controld.Design
+import PcmkVerif.Model.Controld.Graph
 import PcmkVerif.Model.Election
 
 /-!
@@ -62,9 +62,11 @@ def featureNacked : Nat := 3017000
   (`join_offer`, `join_ack_nack`);
 * `request`: a request to join, with the round of the offer, the version of the node's CIB, the
   feature set, and whether the DC knows the schema that the CIB names (`join_request`);
-* `confirm`: a confirmation of a verdict, with its round (`join_confirm`; the history of the
-  resources that it carries is not modelled);
-* `noop`: what every controller sends after a change of the membership, `dc` when it is the DC.
+* `confirm`: a confirmation of a verdict, with its round, and what the node knows of the resource, if
+  that is modelled (`join_confirm`);
+* `noop`: what every controller sends after a change of the membership, `dc` when it is the DC;
+* `order`: an operation that a DC orders; `refusal`: that a node does not carry one out (both
+  `lrm_invoke`).
 
 upstream: include/crm/crm.h:CRM_OP_JOIN_OFFER @ Pacemaker-2.1.11 (and the other `CRM_OP_*`) -/
 inductive Msg where
@@ -73,8 +75,10 @@ inductive Msg where
   | offer (round : Nat)
   | request (round : Nat) (version : Cib.Version) (feature : Nat) (schemaKnown : Bool)
   | ack (round : Nat) (accepts : Bool)
-  | confirm (round : Nat)
+  | confirm (round : Nat) (held : Option Done)
   | noop (dc : Bool)
+  | order (o : Order)
+  | refusal (o : Order)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- Whether the sender sends the message in the role of the DC (`PCMK__XA_CRM_SYS_FROM`).
@@ -85,12 +89,48 @@ def Msg.fromDc : Msg → Bool
   | .noop dc => dc
   | _ => false
 
-/-- Whether the message is for the DC only (`PCMK__XA_CRM_SYS_TO`).
+/-- Whether the message is for the DC only (`PCMK__XA_CRM_SYS_TO`; a refusal is for its transition engine).
 
 upstream: daemons/controld/controld_callbacks.c:crmd_ha_msg_filter @ Pacemaker-2.1.11 -/
 def Msg.toDc : Msg → Bool
-  | .announce | .request .. | .confirm .. => true
+  | .announce | .request .. | .confirm .. | .refusal _ => true
   | _ => false
+
+/-- The orders that a message names.
+
+upstream: none (the names of the model's states) -/
+def Msg.orders : Msg → List Order
+  | .confirm _ (some d) => [d.order]
+  | .order o | .refusal o => [o]
+  | _ => []
+
+/-- The rounds of the join that a message names.
+
+upstream: none (the names of the model's states) -/
+def Msg.rounds : Msg → List Nat
+  | .offer round | .request round .. | .ack round _ | .confirm round _ => [round]
+  | _ => []
+
+/-- The votes that a message of `src` names, by node.
+
+upstream: none (the names of the model's states) -/
+def Msg.votes (src : NodeId) : Msg → List (NodeId × Nat)
+  | .election m => [m.about src]
+  | _ => []
+
+/-- Rename in a message of `src`.
+
+upstream: none (the names of the model's states) -/
+def Msg.rename (r : Renaming) (src : NodeId) : Msg → Msg
+  | .election (.vote count version cpu) => .election (.vote (r.vote src count) version cpu)
+  | .election (.noVote owner count) => .election (.noVote owner (r.vote owner count))
+  | .offer round => .offer (r.round round)
+  | .request round version feature known => .request (r.round round) version feature known
+  | .ack round accepts => .ack (r.round round) accepts
+  | .confirm round held => .confirm (r.round round) (held.map (·.rename r))
+  | .order o => .order (o.rename r)
+  | .refusal o => .refusal (o.rename r)
+  | m => m
 
 /-- An action of the state machine: one of those in the table of the design properties, which leaves
 the others out; a timer of the join; the count of a vote and the check of the election after it; or
@@ -233,7 +273,8 @@ def Peer.active (p : Peer) : Bool := p.member && p.online
   it shuts down counts here too, though upstream resets its phase at once: no trace has one so far);
 * `query`: the round of the offer for which it waits for the version of its CIB;
 * `syncs`: the synchronizations it asked for that have not ended, by the node asked;
-* `records`: how many of its updates of the record of a node that joined have not ended.
+* `records`: how many of its updates of the record of a node that joined have not ended;
+* `te`: its transition and what it knows of the resource, if that is modelled (`Engine`).
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11 (and the static
 variables of controld_join_dc.c, controld_join_client.c and controld_timers.c) -/
@@ -271,6 +312,7 @@ structure Node where
   query : Option Nat := none
   syncs : List NodeId := []
   records : Nat := 0
+  te : Option Engine := none
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a controller does to others in a step.
@@ -280,6 +322,12 @@ structure Node where
 * `syncFrom`: it asks for the CIB of that node to be copied to all;
 * `record`: it replaces the record that the CIB has of the resources of that node;
 * `writeDc`: it writes itself into the CIB as the DC;
+* `ordered`: as the DC, it orders an operation; `begin`: it has its executor carry one out, and records
+  that it began; `wrote`: it records that one ended; where not `everywhere`, only in the CIB of its own
+  node;
+* `counted`: as the DC, it takes a result for that of an operation that it ordered;
+* `gaveUp`: as the DC, it records that the result of an operation did not come;
+* `replaced`: as the DC, it replaces the record of a node that joined by what that knew;
 * `undefined`: it reads the transition graph through a null pointer, and is taken to be gone then;
 * `outOfFuel`: the model did not finish the step (`run`), which must not happen.
 
@@ -290,6 +338,12 @@ inductive Effect where
   | syncFrom (node : NodeId)
   | record (node : NodeId)
   | writeDc
+  | ordered (o : Order)
+  | begin (o : Order) (everywhere : Bool)
+  | wrote (d : Done) (everywhere : Bool)
+  | counted (d : Done) (own : Order)
+  | gaveUp (o : Order)
+  | replaced (node : NodeId) (held : Option Done)
   | undefined
   | outOfFuel
   deriving BEq, Hashable, Repr, DecidableEq

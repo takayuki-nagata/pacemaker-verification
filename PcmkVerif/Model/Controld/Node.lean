@@ -21,12 +21,14 @@ which upstream never starts, is taken to run.
 **Left out**, besides what `PcmkVerif.Model.Controld.Design` leaves out: the exit of a node that
 gets an offer from a DC with an incompatible feature set (`verify_feature_set`), which here goes on;
 the shutdown; the fencing of nodes, but for what a trace tells of it (`Node.expectedDown`); Pacemaker
-Remote nodes; the scheduler and what a
-transition does (`graphStarts`, `graphEnds`, `recalculate` only say that one runs, and that the
-scheduler is to run again); the contents of the records of resources; failures of the CIB manager
-other than of a synchronization and of the update of such a record, and of the executor; the
-messages that only teach a node the name of another; and that a node of the process group that was
-lost for a minute counts as a member of the cluster again (`pcmk__cpg_confchg_cb`). -/
+Remote nodes; failures of the CIB manager other than of a synchronization and of the update of such a
+record, and of the executor; the messages that only teach a node the name of another; and that a node of
+the process group that was lost for a minute counts as a member of the cluster again
+(`pcmk__cpg_confchg_cb`).
+
+What a transition does, and the records of resources, are in the model only where a controller has an
+`Engine` (`PcmkVerif.Model.Controld.Transition`). Else `graphStarts`, `graphEnds` and `recalculate` only
+say that a transition runs, and that the scheduler is to run again. -/
 
 namespace PcmkVerif.Model.Controld
 
@@ -129,7 +131,38 @@ upstream: include/crm/crm.h:CRM_OP_JOIN_OFFER @ Pacemaker-2.1.11 (and the other 
 def Msg.op : Msg → String
   | .election (.vote ..) => "vote" | .election (.noVote ..) => "no-vote"
   | .announce => "join_announce" | .offer _ => "join_offer" | .request .. => "join_request"
-  | .ack .. => "join_ack_nack" | .confirm _ => "join_confirm" | .noop _ => "noop"
+  | .ack .. => "join_ack_nack" | .confirm .. => "join_confirm" | .noop _ => "noop"
+  | .order _ | .refusal _ => "lrm_invoke"
+
+/-! ## Aborting the transition -/
+
+/-- Abort the transition, with a priority: if it runs, that is noted, and also whether the scheduler is to
+run again after it (`restart`); if none runs, the scheduler is to run again now. Nothing where the
+transitions have no contents.
+
+upstream: daemons/controld/controld_te_utils.c:abort_transition_graph @ Pacemaker-2.1.11 (and
+`update_abort_priority`) -/
+def Node.abort (n : Node) (priority : Nat := topPriority) (restart : Bool := true) : Node :=
+  match n.te with
+  | none => n
+  | some e =>
+    if n.state.leavesGraph then n
+    else match n.graph with
+      | .gone => n
+      | .done => n.push { input := .calculate }
+      | .running =>
+        { n with te := some { e with aborted := max e.aborted priority, restart := e.restart || restart } }
+
+/-- Give up the actions of the transition on node `p`, which was lost, and abort it if there are any.
+
+upstream: daemons/controld/controld_te_events.c:fail_incompletable_actions @ Pacemaker-2.1.11 -/
+def Node.loseActions (n : Node) (p : NodeId) : Node :=
+  match n.te with
+  | none => n
+  | some e =>
+    if n.graph = .running && e.actions.any (·.lostWith p) then
+      { n with te := some (e.lose p) }.abort
+    else n
 
 /-! ## The nodes and the DC -/
 
@@ -303,8 +336,11 @@ controld_transition.c:do_te_control, `A_TE_START`) -/
 def doTakeOver (s : Step) : Step :=
   s.map fun n =>
     let n := (n.log (if n.graph = .gone then [{ kind := "te-active" }] else [])).say "dc-takeover"
+    let te := n.te.map fun e =>
+      let e := if n.dc then e else { e with takes := e.takes + 1 }
+      if n.graph = .gone then e.blank else e
     { n with dc := true, election := Election.reset n.election, primary := true,
-             graph := if n.graph = .gone then .done else n.graph }
+             graph := if n.graph = .gone then .done else n.graph, te }
 
 /-- The end of the role of the DC, and of the transition graph.
 
@@ -312,7 +348,8 @@ upstream: daemons/controld/controld_election.c:do_dc_release @ Pacemaker-2.1.11 
 and controld_transition.c:do_te_control, `A_TE_STOP`, which always comes with it) -/
 def doReleased (s : Step) : Step :=
   s.map fun n =>
-    { (n.say "dc-released").say "te-inactive" with graph := .gone }.raise .releaseSuccess
+    { (n.say "dc-released").say "te-inactive" with
+      graph := .gone, te := n.te.map Engine.blank }.raise .releaseSuccess
 
 /-- Start the timer of a node without a DC; a DC that does calls for an election.
 
@@ -377,7 +414,7 @@ def doAnswerVerdict (src : NodeId) (round : Nat) (accepts : Bool) (s : Step) : S
     let s := { s with n }
     if taken then
       let s := (s.say "verdict-confirmed" [.num round, .num src]).emit
-        (.send (some src) (.confirm round))
+        (.send (some src) (.confirm round (s.n.te.bind (·.held))))
       if s.n.dc then s else s.map (·.raiseFirst .notDc)
     else s.say "verdict-discarded" [.num src]
 
@@ -423,8 +460,8 @@ def doOfferAll (s : Step) : Step :=
     (s.map fun n => (n.newRound.say "join-round" [.num (n.joinId + 1)]).forgetDc)
   s.say "offers-all" [.num s.n.joinId, .num (s.n.phaseCount .welcomed)]
 
-/-- Offer a join to the node that asked, and to the DC itself, or, where it is not known who
-appeared, to those that have no offer.
+/-- Offer a join to the node that asked, and to the DC itself, and abort the transition; or, where it is
+not known who appeared, offer it to those that have no offer.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_offer_one @ Pacemaker-2.1.11 -/
 def doOfferOne (asked : Option NodeId) (s : Step) : Step :=
@@ -435,7 +472,7 @@ def doOfferOne (asked : Option NodeId) (s : Step) : Step :=
   | some p =>
     let s := makeOffer false (s.map (·.setPhase p .none)) p
     let s := if p ≠ s.n.self then makeOffer false s s.n.self else s
-    s.say "offers-one" [.num s.n.joinId, .num (s.n.phaseCount .welcomed)]
+    (s.map (·.abort)).say "offers-one" [.num s.n.joinId, .num (s.n.phaseCount .welcomed)]
 
 /-- Whether the DC accepts a request of the present round, and the best offer then.
 
@@ -499,7 +536,8 @@ def Node.finalizable (n : Node) : Nat :=
 
 upstream: daemons/controld/controld_transition.c:do_te_invoke @ Pacemaker-2.1.11 (`A_TE_HALT`,
 `A_TE_CANCEL`) -/
-def doHalt (s : Step) : Step × Bool := (s, s.n.dc && s.n.graph = .running)
+def doHalt (s : Step) (restart : Bool := false) : Step × Bool :=
+  (if s.n.dc then s.map (·.abort topPriority restart) else s, s.n.dc && s.n.graph = .running)
 
 /-- Finalize the join: have the best CIB copied to all. Returns whether the state machine stops, as
 a transition runs. Without a graph what upstream does is undefined; the controller is taken to be
@@ -568,16 +606,20 @@ def finishSync (from_ : NodeId) (result : SyncEnd) (s : Step) : Step :=
     if done then s else
       s.n.ids.foldl finalizeFor (s.say "sync-notifies" [.num s.n.joinId, .num s.n.finalizable])
 
-/-- Take a confirmation: the node is a member, and the CIB gets its record of resources.
+/-- Take a confirmation: the node is a member, and the CIB gets its record of resources: what the node
+knew as it confirmed, or, of the DC itself, what it knows now.
 
 upstream: daemons/controld/controld_join_dc.c:do_dc_join_ack @ Pacemaker-2.1.11 -/
-def doTakeConfirmation (src : NodeId) (round : Nat) (s : Step) : Step :=
+def doTakeConfirmation (src : NodeId) (round : Nat) (held : Option Done) (s : Step) : Step :=
   if s.n.phase src ≠ .finalized then s.say "confirm-early" [.num round, .num src]
   else if round ≠ s.n.joinId then
     (s.say "confirm-other-round" [.num round, .num src]).map (·.setPhase src .nack)
   else
-    ((s.say "confirm-taken" [.num round, .num src]).map fun n =>
+    let s := ((s.say "confirm-taken" [.num round, .num src]).map fun n =>
       { n.setPhase src .confirmed with records := n.records + 1 }).emit (.record src)
+    match s.n.te with
+    | none => s
+    | some e => s.emit (.replaced src (if src = s.n.self then e.held else held))
 
 /-- Tell the CIB about the quorum, and who the DC is, if the quorum changed or `force`.
 
@@ -611,7 +653,7 @@ def act (r : Reading) (data : Option (NodeId × Msg)) (s : Step) : Act → Step 
       s.map fun n => { n.say "controller-started" with starting := false }.raise .pending, false)
   | .cancel =>
     let args := [Arg.word (if s.n.graph = .running then "active" else "inactive")]
-    doHalt (s.map (·.log (if s.n.dc then [{ kind := "te-cancels", args }] else [])))
+    doHalt (s.map (·.log (if s.n.dc then [{ kind := "te-cancels", args }] else []))) true
   | .table a => match a with
     | .dcTimerStop => (s.map ({ · with dcTimer := false }), false)
     | .recover => ((s.say "recovers").map (·.push { input := .terminate }), false)
@@ -635,7 +677,7 @@ def act (r : Reading) (data : Option (NodeId × Msg)) (s : Step) : Act → Step 
         (doTakeRequest src round version feature schemaKnown s, false)
       | _ => (s, false)
     | .takeConfirmation => match data with
-      | some (src, .confirm round) => (doTakeConfirmation src round s, false)
+      | some (src, .confirm round held) => (doTakeConfirmation src round held s, false)
       | some (src, .ack ..) => (s.say "confirm-ignored" [.num src], false)
       | _ => (s, false)
     | .finalize => doFinalize s
@@ -801,8 +843,8 @@ def receive (src : NodeId) (m : Msg) (n : Node) : Node :=
     | .announce => n.raise .nodeJoin (some (src, m))
     | .offer _ => n.raise .joinOffer (some (src, m))
     | .request .. => n.raise .joinRequest (some (src, m))
-    | .ack .. | .confirm _ => n.raise .joinResult (some (src, m))
-    | .noop _ => n
+    | .ack .. | .confirm .. => n.raise .joinResult (some (src, m))
+    | .noop _ | .order _ | .refusal _ => n
 
 /-- A node left the membership or the process group: its vote and the failure to get its CIB are
 forgotten, and the last loss too if it was the DC.
@@ -823,7 +865,9 @@ def Node.dcSees (n : Node) (p : NodeId) (appeared : Bool) : Node :=
   if !n.dc then n
   else if appeared then (if n.active p then n.raiseFirst .nodeJoin else n)
   else if n.expectedDown.contains p then n
-  else let n := n.setPhase p .none; (n.checkJoin n.state).1
+  else
+    let n := n.setPhase p .none
+    ((n.checkJoin n.state).1.abort).loseActions p
 
 /-- The controller of node `p` joined the process group or left it.
 
@@ -864,7 +908,7 @@ def Node.reap (n : Node) (p : NodeId) : Node :=
     let n := if p == n.self then n.raise .error
       else if !n.dc && n.dcName = some p then (n.say "dc-left" [.num p]).raise .election
       else n
-    if n.state = .integration || n.state = .finalizeJoin then (n.checkJoin n.state).1 else n
+    (if n.state = .integration || n.state = .finalizeJoin then (n.checkJoin n.state).1 else n).loseActions p
 
 /-- A message of node `src` is delivered. A node that sends is in the process group.
 
@@ -895,12 +939,13 @@ def membershipChanged (r : Reading) (seq : Nat) (members : List NodeId) (quorum 
     let s := s.map fun n => ((n.ids.foldl Node.reap n).want .check).wake
     s.emit (.send none (.noop s.n.dc))
 
-/-- The timers of a controller.
+/-- The timers of a controller; `action`: that for the result of an action of the transition.
 
 upstream: daemons/controld/controld_timers.c:controld_init_fsa_timers @ Pacemaker-2.1.11 (and the
 timer of the election) -/
 inductive Timer where
   | dc | integration | finalization | election
+  | action (i : Nat)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- Whether a timer runs.
@@ -911,6 +956,8 @@ def Node.runs (n : Node) : Timer → Bool
   | .integration => n.integrationTimer
   | .finalization => n.finalizationTimer
   | .election => n.election.timer
+  | .action i => n.graph = .running &&
+    ((n.te.bind (·.actions[i]?)).any fun a => a.ordered && !a.confirmed && !a.givenUp)
 
 /-- What a timer does that runs out, before the state machine runs.
 
@@ -926,6 +973,7 @@ def Node.popped (n : Node) : Timer → Node
     if n.state = .finalizeJoin then n.raise .election else n
   | .election =>
     { n.say "election-timed-out" with election := Election.complete n.election }.raise .electionDc
+  | .action _ => n
 
 /-- A timer ran out, if it was running.
 

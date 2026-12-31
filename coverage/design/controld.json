@@ -486,15 +486,18 @@
       "lean": "PcmkVerif.Model.Controld.Design.designHistory",
       "statement": "the DC's record of a node that joined is what the node's controller knew, in place of the one before, without the operations under way",
       "satisfied": {
-        "gap": "the model has no records of resources; it only says when one is replaced"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_history"
+        ]
       },
       "happens": {
-        "gap": "the model has no records of resources; it only says when one is replaced"
+        "gap": "the statement names no step that must be possible"
       },
       "logs": {
         "gap": "the logs say that the DC takes the record of a node, not what is in it"
       },
       "limits": [
+        "shown of the one resource of the model, of a confirmation in time that the node takes for its DC's; `shutdown-lock` is not in the model",
         "what the controller knows of the operations is not compared with what really runs"
       ]
     },
@@ -600,10 +603,17 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOrdered",
       "statement": "the DC orders an action once its inputs have ended well, whatever its state as long as it keeps its role",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_ordered",
+          "PcmkVerif.Proofs.Controld.fires_once",
+          "PcmkVerif.Proofs.Controld.ready_fires",
+          "PcmkVerif.Proofs.Controld.drive_orders"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_order_in_election"
+        ]
       },
       "logs": {
         "checks": [
@@ -611,6 +621,7 @@
         ]
       },
       "limits": [
+        "the model has no limit on how many actions are under way, and no action that is nothing to carry out",
         "not how many actions may be under way at once",
         "in the logs, not the inputs, the priorities and the limits",
         "an input whose order could not be sent"
@@ -621,10 +632,13 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOver",
       "statement": "a transition is over when nothing is under way and nothing can be begun",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_over",
+          "PcmkVerif.Proofs.Controld.drive_orders"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "checks": [
@@ -640,10 +654,15 @@
       "lean": "PcmkVerif.Model.Controld.Design.designAborted",
       "statement": "an abort calls back nothing that was ordered, and has the scheduler asked where no transition runs",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_aborted",
+          "PcmkVerif.Proofs.Controld.calculate_state"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_wait_for_ordered"
+        ]
       },
       "logs": {
         "checks": [
@@ -651,6 +670,7 @@
         ]
       },
       "limits": [
+        "the scheduler of the model reads the CIB and answers in one step, so that the DC never awaits an answer",
         "when the scheduler is asked once a transition that was aborted is over",
         "in the logs, not the priority nor that the scheduler is asked"
       ]
@@ -660,10 +680,14 @@
       "lean": "PcmkVerif.Model.Controld.Design.designAnswerTaken",
       "statement": "the DC begins the transition of an answer of the scheduler that reached it, even if it is outdated by then",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_answerTaken"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_begin_outdated"
+        ]
       },
       "logs": {
         "checks": [
@@ -671,6 +695,8 @@
         ]
       },
       "limits": [
+        "shown of a DC whose transition was not aborted before; `transition-delay` is not in the model",
+        "the explorations have no answer that is outdated",
         "in the logs, only the state in which a transition begins; that an outdated one begins is counted and no violation"
       ]
     },
@@ -679,10 +705,17 @@
       "lean": "PcmkVerif.Model.Controld.Design.designOrderTaken",
       "statement": "a node carries out orders by its own state only, whoever sent them, and a start only after asking the agent",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_orderTaken",
+          "PcmkVerif.Proofs.Controld.begins_or_refuses"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_begin_for_earlier_dc",
+          "PcmkVerif.Proofs.Controld.can_overtake",
+          "PcmkVerif.Proofs.Controld.can_refuse_later"
+        ]
       },
       "logs": {
         "checks": [
@@ -690,6 +723,7 @@
         ]
       },
       "limits": [
+        "the shutdown of a node, a controller that has left the cluster while the agent is asked, and agents without metadata are not in the model",
         "a node that does not know the resource, and errors in reaching the agent or the executor",
         "in the logs, not that a repeated check asks the agent when nothing is known of it",
         "the orders to cancel a repeated check and to delete what is known of a resource",
@@ -701,10 +735,16 @@
       "lean": "PcmkVerif.Model.Controld.Design.designReported",
       "statement": "a node writes what begins and what ends into the CIB itself, and sends the DC only what it does not write and, as it begins, a check that is put off for long",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.reported_begun",
+          "PcmkVerif.Proofs.Controld.reported_refused",
+          "PcmkVerif.Proofs.Controld.reported_ended"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_write_locally"
+        ]
       },
       "logs": {
         "checks": [
@@ -712,6 +752,8 @@
         ]
       },
       "limits": [
+        "shown of a result that the node did not know yet, of an operation on a resource that is known to it, and that the record keeps, also while it is under way",
+        "a repeated check, and an operation that the record does not keep, are not in the model; what the DC refuses of its own orders is told to it at once, which is not shown",
         "cancelled operations",
         "in the logs, only that what begins is recorded as pending",
         "in the logs, as if record-pending were on"
@@ -722,10 +764,16 @@
       "lean": "PcmkVerif.Model.Controld.Design.designResultMatched",
       "statement": "the first result with the name of an action ends it, whatever operation it is of; one with another name aborts",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_resultMatched",
+          "PcmkVerif.Proofs.Controld.abort_shows"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_take_other_result",
+          "PcmkVerif.Proofs.Controld.can_take_after_loss"
+        ]
       },
       "logs": {
         "checks": [
@@ -733,6 +781,8 @@
         ]
       },
       "limits": [
+        "shown in the states in which the DC goes on with a transition, if the transition was not aborted before, and of actions that have failed only as they were given up",
+        "the DC of the model does not look at an operation that has only begun",
         "results of repeated checks after the first",
         "in the logs, a refusal and a result for another DC are left open"
       ]
@@ -742,10 +792,19 @@
       "lean": "PcmkVerif.Model.Controld.Design.designNumbered",
       "statement": "a controller keeps its name while it runs, and a scheduler numbers its transitions from 1",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.unpack_named",
+          "PcmkVerif.Proofs.Controld.graphStarts_numbered",
+          "PcmkVerif.Proofs.Controld.design_numbered",
+          "PcmkVerif.Proofs.Controld.restart_unnoticed",
+          "PcmkVerif.Proofs.Controld.spawn_numbered",
+          "PcmkVerif.Proofs.Controld.freshName_fresh"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_repeat_names"
+        ]
       },
       "logs": {
         "checks": [
@@ -753,6 +812,9 @@
         ]
       },
       "limits": [
+        "that the scheduler's answer raises the number, that a scheduler which is started again begins at 1, on a node that is not the DC, and that a controller which is started has a new name, are shown; that no other step changes the number, and that no step but the restart of the scheduler, for which it is shown, changes the name of a controller that runs, is read from the model",
+        "in the model the numbers begin again with each controller, as the names of different controllers differ anyway, and the explorations lower them (`Cluster.tidy`), in the same order",
+        "the scheduler of a DC does not end in the model",
         "that the names differ by chance of the UUIDs",
         "in the logs, a new scheduler is not told apart from the one before"
       ]
@@ -762,10 +824,14 @@
       "lean": "PcmkVerif.Model.Controld.Design.designTimeUp",
       "statement": "an action without a result in time is taken for failed and recorded as a timeout, and its node is not told",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_timeUp"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_begin_timed_out"
+        ]
       },
       "logs": {
         "checks": [
@@ -773,6 +839,7 @@
         ]
       },
       "limits": [
+        "shown of an action that has not ended or failed, in the states in which the DC goes on with a transition, and if the transition was not aborted before",
         "the actions that are not on resources",
         "in the logs, not what is recorded"
       ]
@@ -782,10 +849,15 @@
       "lean": "PcmkVerif.Model.Controld.Design.designNodeLost",
       "statement": "the actions on a node that is lost are given up at once",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_nodeLost",
+          "PcmkVerif.Proofs.Controld.loseActions_te"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_take_after_loss"
+        ]
       },
       "logs": {
         "checks": [
@@ -793,6 +865,7 @@
         ]
       },
       "limits": [
+        "shown of an action that was not given up before",
         "a node that was expected to leave the process group",
         "in the logs, not that every action on the node is given up"
       ]
@@ -802,10 +875,15 @@
       "lean": "PcmkVerif.Model.Controld.Design.designRoleChange",
       "statement": "a DC that stops being it drops its transition and does not call back its orders",
       "satisfied": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_roleChange",
+          "PcmkVerif.Proofs.Controld.role_blank"
+        ]
       },
       "happens": {
-        "gap": "no model has transitions with contents"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_leave_orders"
+        ]
       },
       "logs": {
         "checks": [
@@ -813,6 +891,8 @@
         ]
       },
       "limits": [
+        "shown of a controller that has no transition as it becomes the DC",
+        "that no order is called back is how the model defines its messages",
         "in the logs, only that nothing is ordered without the role"
       ]
     }
