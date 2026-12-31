@@ -328,6 +328,12 @@ who wins an election and a change of the `status` section with `cibadmin` to sta
   call for a new election, although it is preferred to node3; a step waits for its log to say so. The
   stop needs `host-probe.sh`.
 
+- `controld-client-ops` (target `cluster/controld-client-ops`): no fault but a slow start. The history of
+  `p1` is refreshed while nothing is under way, a clean-up finds no failure and erases nothing, node2 is put
+  in standby and back, and the history is refreshed twice while the start of `p1` on node2 takes 10 s. It
+  brings about most of the log lines on erasures that the checks of `design_controld_clients.py` read (see
+  "Layout"), but no operation on a resource that is gone, and no node is removed.
+
 Five scenarios are about the operations that the DC orders. All have three nodes, and fencing stays
 enabled. `p1` prefers node2 and is started there while node1 is the DC, which `controld-busy` and a change
 of the `status` section bring about. The agent of `p1` on node2 is slow. The first four
@@ -776,8 +782,9 @@ estimates nothing about errors that nobody thought of.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
-- `design_controld.py`, with `design_controld_join.py` and `design_controld_orders.py`: the same for the
-  design properties of the election of the DC, of the join and of the transitions. It also lists
+- `design_controld.py`, with `design_controld_join.py`, `design_controld_orders.py` and
+  `design_controld_clients.py`: the same for the design properties of the election of the DC, of the join, of
+  the transitions and of what clients ask of the controllers. It also lists
   situations that violate nothing and may lead to a problem, such as an operation that is under way as
   its node joins.
 - `expect_cib.py`: the same for two of the expected properties of the CIB ("Expected properties"

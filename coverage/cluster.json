@@ -236,6 +236,19 @@
       }
     },
     {
+      "id": "cluster/controld-client-ops",
+      "kind": "testbed",
+      "description": "That a client has the history of a resource erased, while nothing is under way and twice during a start, does not make the resource active on two nodes (testbed/scenarios/controld-client-ops.json: a node in standby and back, a slow start and no other fault, fencing enabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_execd.c", "function": "do_lrm_delete"},
+        {"path": "daemons/controld/controld_execd.c", "function": "delete_resource"},
+        {"path": "daemons/controld/controld_execd.c", "function": "process_lrm_event"}
+      ],
+      "goal": {
+        "runs": 10
+      }
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

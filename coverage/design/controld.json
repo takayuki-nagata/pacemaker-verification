@@ -930,12 +930,16 @@
         "gap": "no model has the requests of clients"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "erase-taken"
+        ]
       },
       "limits": [
         "an executor that does not answer, or refuses to drop the resource",
         "Pacemaker Remote nodes, and the resource that is the connection to one",
-        "that a waiting start is not dropped is said only in the docstring"
+        "that a waiting start is not dropped is said only in the docstring",
+        "in the logs, not a request that the CIB manager refuses, nor that the entry in the CIB is deleted",
+        "in the logs, open if the answer comes at once with an operation under way, or if only a repeated operation, ordered at any time before, or an earlier process of the controller can explain the wait"
       ]
     },
     {
@@ -949,11 +953,14 @@
         "gap": "no model has the requests of clients"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "erased-result"
+        ]
       },
       "limits": [
         "whether the DC is told of an operation that ended as cancelled",
-        "what the controller itself knows of a resource that was registered anew between the end and its handling"
+        "what the controller itself knows of a resource that was registered anew between the end and its handling",
+        "in the logs, only what is left out of the CIB, for a resource that was dropped at some time before (open in a later process of the node that did not drop it), and that the history is erased then"
       ]
     },
     {
@@ -967,11 +974,14 @@
         "gap": "no model has the requests of clients"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "unregistered"
+        ]
       },
       "limits": [
         "other errors of the executor",
-        "the executors of Pacemaker Remote nodes, for which no input is raised"
+        "the executors of Pacemaker Remote nodes, for which no input is raised",
+        "in the logs, only that the resource was dropped at some time before (open in a later process of the node that did not drop it), and I_FAIL"
       ]
     },
     {
@@ -985,11 +995,14 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "erase-seen"
+        ]
       },
       "limits": [
         "a DC that does not look at the change of the CIB, as while it elects or joins nodes with no transition under way",
-        "whether the abort leads to a new transition is designAborted's"
+        "whether the abort leads to a new transition is designAborted's",
+        "in the logs, only the mark that the node sets"
       ]
     },
     {
@@ -1003,11 +1016,14 @@
         "gap": "no model has the requests of clients"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "checks": [
+          "forget"
+        ]
       },
       "limits": [
         "Pacemaker Remote nodes",
-        "that the node may become known again is said only in the docstring"
+        "that the node may become known again is said only in the docstring",
+        "in the logs, only that a node that is forgotten by its name was not active"
       ]
     },
     {
@@ -1021,7 +1037,7 @@
         "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
-        "gap": "not checked in the logs yet"
+        "gap": "the controller logs it only in trace messages that the test bed does not ask for"
       },
       "limits": [
         "Pacemaker Remote nodes",

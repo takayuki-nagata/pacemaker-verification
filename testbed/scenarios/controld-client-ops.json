@@ -1,0 +1,25 @@
+{
+  "name": "controld-client-ops",
+  "description": "What clients ask of the controllers, without a fault: the history of p1 is refreshed while nothing is under way, a clean-up finds no failure and erases nothing, node2 is put in standby and back, and the history is refreshed twice during a start that takes 10 s. For the checks of the design properties (testbed/design_controld.py), not for the checks of a run: whether a refresh during a start is harmless is not known, so a failed check is triaged like any other",
+  "target": "cluster/controld-client-ops",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["crm_resource", "--refresh", "-r", "p1", "-N", "node2"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["crm_resource", "--cleanup", "-r", "p1"], "node": "node3"},
+    {"command": ["crm_standby", "-N", "node2", "-v", "on"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node2"], "rules": {"start": "delay 10"}}},
+    {"command": ["crm_standby", "-N", "node2", "-v", "off"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Requesting local execution of start operation for p1", "timeout": 60},
+    {"command": ["sleep", "2"], "node": "node1"},
+    {"command": ["sh", "-c", "timeout 3 crm_resource --refresh -r p1 -N node2 || true"], "node": "node1"},
+    {"command": ["sh", "-c", "timeout 3 crm_resource --refresh -r p1 -N node2 || true"], "node": "node1"},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

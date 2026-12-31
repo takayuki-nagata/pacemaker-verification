@@ -698,20 +698,24 @@ what becomes of an action whose result does not come, whose node is lost or whos
 theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
 The last six are on what clients ask for: that the history of a resource is erased, and that a node is
-removed, with which nodes a controller writes into the CIB. They were written before a model of that, and
-nothing compares them with anything yet: neither theorems nor checks of the logs.
+removed, with which nodes a controller writes into the CIB. They were written before a model of that, so
+no theorem compares them with anything yet.
 
-But for these, `designHistory` and `designRecordSpread`, all are also compared with Pacemaker, by
-checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no model
-is involved, no campaign records the checks, and this document claims no result of them. The logs show
-less than the properties say. The docstring of the script says what each check sees, and `limits` in the
-record what it leaves out. What the log does not tell is counted apart from the violations. Most inputs
-that the test bed does not bring about, such as a node with another feature set or a request without a
-version, are covered by tests of the checks on made-up logs only. So are, of the transitions, a result
-that comes after its node was lost and most of the other situations that the script lists, which did not
-come about in the runs that we looked at. The scenarios of `C-0196` to `C-0200` (see "The cluster on the
-test bed") bring about three others: an action whose time is up, an operation that is under way as its
-node joins, and one that begins for an earlier DC.
+But for `designNodesWritten`, `designHistory` and `designRecordSpread`, all are also compared with
+Pacemaker, by checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the
+CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
+The logs show less than the properties say. The docstring of the script says what each check sees, and
+`limits` in the record what it leaves out. What the log does not tell is counted apart from the
+violations. Most inputs that the test bed does not bring about, such as a node with another feature set
+or a request without a version, are covered by tests of the checks on made-up logs only. So are, of the
+transitions, a result that comes after its node was lost and most of the other situations that the script
+lists, which did not come about in the runs that we looked at. The scenarios of `C-0196` to `C-0200` (see
+"The cluster on the test bed") bring about three others: an action whose time is up, an operation that is
+under way as its node joins, and one that begins for an earlier DC. Of what clients ask for, the scenario
+`controld-client-ops` brings about that the history of one resource is erased, also during an operation.
+The rest is covered by tests on made-up logs only, such as an operation that begins on a resource that is
+gone, one that is ordered while an erasure waits, the erasure of all that a node has, and the removal of
+a node.
 
 ## Expected properties
 

@@ -366,7 +366,7 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "pcmk__cluster_forget_remote_node": {PLUMBING: (208,)},
         "pcmk__cluster_is_node_active": {FAILURE: (372,)},
         "should_forget_cluster_node": {PLUMBING: (423,)},
-        "pcmk__cluster_forget_cluster_node": {PLUMBING: (455, 473, 477, 483)},
+        "pcmk__cluster_forget_cluster_node": {PLUMBING: (455, 477)},
         "destroy_crm_node": {PLUMBING: (528,)},
         "pcmk__cluster_destroy_node_caches": {PLUMBING: (566, 573, 580)},
         "dump_peer_hash": {PLUMBING: (636,)},
@@ -608,7 +608,10 @@ CATALOG_ONLY: dict[str, tuple[str, ...]] = {
     # and what the DC orders in a transition, what a node does with that, and what the DC makes of it
     OUTSIDE: ("fsa-exit", "te-named", "te-redundant", "action-ordered", "pseudo-done", "te-aborted",
               "te-abort-suppressed", "event-invalid", "event-other", "event-confirmed", "time-up", "action-offline",
-              "action-unordered", "agent-asked", "op-requested", "op-refused", "op-pending", "op-result"),
+              "action-unordered", "agent-asked", "op-requested", "op-refused", "op-pending", "op-result",
+              # and what they do as clients have histories erased and nodes removed
+              "erase-all", "erase-executor", "erase-pending", "erase-answered", "erase-marked", "erase-complete",
+              "result-unrecorded", "result-unrecordable", "op-unstarted", "node-forgotten", "node-kept"),
     REPEATS: ("offer-raised", "verdict-raised", "node-state", "cib-changed", "cib-lost"),
 }
 # pragma: no mutate end

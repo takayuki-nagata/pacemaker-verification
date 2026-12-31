@@ -15,7 +15,7 @@ them afterwards (`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesig
 states with upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs
 of runs of the test bed (`testbed/design_controld.py`). Those of the transitions were written before the
 model of these too, and compared with both (`PcmkVerif.Proofs.ControldTransition`). Those of what clients
-ask for (the last part) are compared with nothing yet: no model has it, and no check of the logs reads it.
+ask for (the last part) are not compared with a model, as none has it, but all but one of them with the logs.
 `coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 

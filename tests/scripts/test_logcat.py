@@ -375,6 +375,14 @@ class Catalog(unittest.TestCase):
                                            {"text": "Peer Halt", "state": "S_PENDING", "in": ""}),
             ("agent-asked", 1590): ("Retrieving metadata for p1 (ocf:testbed:Probe) asynchronously",
                                     {"rsc": "p1"}),  # what is in the parentheses splits in more than one way
+            ("erase-executor", 971): ("Removing resource p1 from executor for crm_resource as root",
+                                      {"rsc": "p1", "sys": "crm_resource", "as": " as ", "user": "root"}),
+            ("erase-answered", 669): ("Notifying crm_resource on node3 that p1 was not deleted",
+                                      {"sys": "crm_resource", "host": "node3", "rsc": "p1", "not": " not"}),
+            ("node-forgotten", 473): ("Removed 1 inactive node with uname=node3 from the membership cache",
+                                      {"count": "1", "plural": "", "criterion": "uname=node3"}),
+            ("node-kept", 483): ("No inactive cluster nodes with id=3 to remove from the membership cache",
+                                 {"with": " with ", "criterion": "id=3"}),
             ("fsa-exit", 282): ("Exiting the FSA: queue=0, fsa_actions=0x2, stalled=true",
                                 {"queue": "0", "actions": "0x2", "stalled": "true"}),
         }

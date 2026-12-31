@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check runs of the test bed against the design properties of the controllers' election, join and
-transitions (PcmkVerif/Model/Controld/Design.lean), straight from the logs: no model takes part.
+transitions, and of what clients ask of them (PcmkVerif/Model/Controld/Design.lean), straight from the
+logs: no model takes part.
 
     python3 -I testbed/design_controld.py RUN_DIR...
 
@@ -107,6 +108,28 @@ The transitions are followed from the lines of the DC, and what a node does with
     role-change a controller orders nothing, and runs no transition, between losing the role of the DC and
                 getting a new one from the scheduler
 
+What clients ask for is followed on the node that does it (design_controld_clients.py checks these). The log
+does not have the requests themselves, so one that nothing is done for does not show:
+
+    erase-taken a resource that is dropped from the executor is followed at once by the answer, or by the
+                line that the erasure waits, which needs an operation under way; a resource that was not
+                dropped is told to be deleted; with the first answer, all the requests that wait for the
+                resource are answered. Open for an answer at once with an operation under way, whose
+                end may be on its way, and for a wait that only a repeated operation, ordered at any
+                time before, or one that an earlier process of the controller began, can explain. Not a
+                request that the CIB manager refuses first, nor that the entry in the CIB is deleted, and
+                when
+    erased-result  a result is left out of the CIB only for a resource that this process had dropped at some
+                time before (open in a later process of the node), and then its history is erased. Not that
+                others are recorded, nor that the DC is told
+    unregistered   an operation that the executor does not begin as it lacks the resource, which was dropped
+                at some time before, raises I_FAIL. Open for other errors, and in a later process of the
+                node that did not drop it
+    erase-seen  the mark in the configuration is set after each answer, unless it was the DC that asked.
+                Not what the DC makes of the erasure
+    forget      a node that is forgotten by its name is not active. Open if it is named by its ID, or none
+                is forgotten
+
 Situations, which violate no property and may lead to a problem:
 
     join-underway   a node confirms a join while an operation that is not repeated is under way, or an
@@ -119,6 +142,11 @@ Situations, which violate no property and may lead to a problem:
     numbered-again  a controller that is the DC again gets a transition with a number that it had before,
                 or a lower one
     outdated-transition  the DC begins a transition that it has just found outdated
+    erase-waits     an erasure waits for the end of an operation
+    erased-underway a history is erased, and clients that asked are told, while an operation that is not
+                repeated is under way
+    registered-anew an operation is ordered on a resource whose erasure waits
+    begun-unregistered  an operation begins on a resource that the executor does not have
 
 What a process that ends had still to do is open. An error that is raised outside a step puts off
 the actions of the step before too, so that one missing there is open and no violation.
@@ -135,12 +163,12 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import design_controld_join, design_controld_orders, logcat  # noqa: E402
+from testbed import design_controld_clients, design_controld_join, design_controld_orders, logcat  # noqa: E402
 from testbed.design_cib import Report, run_checks  # noqa: E402
 
 PROPERTIES = ("table", "entered", "role", "raised", "preferred", "cpu-kept", "counted", "reaction",
               "voting", "won", "stopped", *design_controld_join.PROPERTIES,
-              *design_controld_orders.PROPERTIES)
+              *design_controld_orders.PROPERTIES, *design_controld_clients.PROPERTIES)
 DAEMON = "pacemaker-controld"
 
 STATES = ("S_IDLE", "S_ELECTION", "S_INTEGRATION", "S_FINALIZE_JOIN", "S_NOT_DC", "S_POLICY_ENGINE",
@@ -242,7 +270,7 @@ RAISED = {("I_DC_TIMEOUT", "crm_timer_popped"), ("I_ELECTION", "crm_timer_popped
           ("I_ELECTION", "crmd_ha_msg_filter"), ("I_ELECTION", "do_cib_updated"),
           ("I_ELECTION_DC", "election_win_cb"), ("I_ELECTION_DC", "finalize_sync_callback"),
           ("I_JOIN_OFFER", "route_message"), ("I_JOIN_RESULT", "route_message"),
-          *design_controld_join.RAISED}
+          *design_controld_join.RAISED, *design_controld_clients.RAISED}
 FOR_DC = {("I_NODE_JOIN", "route_message"), ("I_JOIN_REQUEST", "route_message"),
           ("I_NODE_JOIN", "peer_update_callback")}
 INELIGIBLE = ("Not eligible", "We are not part of the cluster", "Peer is not part of our cluster")
@@ -348,6 +376,7 @@ class Controller:
         self.answer: tuple[str, str] | None = None  # the node a no-vote is due to, and where
         self.join = design_controld_join.Join(self)
         self.orders = design_controld_orders.Orders(self)
+        self.clients = design_controld_clients.Clients(self)
         self.uncounted: str | None = None  # where it recorded an answer, before it counts them
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
@@ -366,7 +395,7 @@ class Controller:
         if self.step is not None:
             due += ["entered" for timer, state in JOIN_TIMERS.items()
                     if self.step.to == state != self.step.state and timer not in self.step.seen]
-        for prop in due + self.join.end() + self.orders.end():
+        for prop in due + self.join.end() + self.orders.end() + self.clients.end():
             self.report.open[prop] += 1
 
     def tick(self, t: int) -> None:
@@ -374,6 +403,9 @@ class Controller:
         self.now = t
 
     def line(self, kind: str, f: dict[str, str], where: str) -> None:
+        self.clients.line(kind, f, where)
+        if kind in design_controld_clients.KINDS:
+            return
         if kind in design_controld_orders.KINDS:
             self.orders.line(kind, f, where)
             return
