@@ -1,0 +1,88 @@
+{
+  "id": "C-0189",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-orders-current",
+    "controld/expect-record-current",
+    "controld/expect-record-matches",
+    "controld/expect-result-own",
+    "controld/expect-transition-ends",
+    "controld/failed-stop-holds",
+    "controld/history-tells-last",
+    "controld/probed-first",
+    "controld/silence-fails"
+  ],
+  "commit": "2194b5bfafe8709515adbc9d1314df641b331868",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 1
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 471812,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 328,
+      "dc-recorded": 328,
+      "expect-not-active-twice": 471812,
+      "expect-one-dc": 328,
+      "expect-orders-current": 14920,
+      "expect-record-current": 328,
+      "expect-record-matches": 2832,
+      "expect-result-own": 40040,
+      "expect-transition-ends": 74598,
+      "failed-stop-holds": 0,
+      "graph-present": 1270474,
+      "history-tells-last": 328,
+      "in-fuel": 1270474,
+      "longest-running": 328,
+      "one-dc": 328,
+      "probed-first": 304,
+      "settles": 203558,
+      "silence-fails": 996
+    }
+  }
+}

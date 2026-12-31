@@ -1,0 +1,87 @@
+{
+  "id": "C-0186",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-orders-current",
+    "controld/expect-record-current",
+    "controld/expect-record-matches",
+    "controld/expect-result-own",
+    "controld/expect-transition-ends",
+    "controld/failed-stop-holds",
+    "controld/history-tells-last",
+    "controld/probed-first",
+    "controld/silence-fails"
+  ],
+  "commit": "2194b5bfafe8709515adbc9d1314df641b331868",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "faults": {
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 2,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 2
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 396,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 96,
+      "dc-recorded": 96,
+      "expect-not-active-twice": 396,
+      "expect-one-dc": 96,
+      "expect-orders-current": 114,
+      "expect-record-current": 96,
+      "expect-record-matches": 0,
+      "expect-result-own": 120,
+      "expect-transition-ends": 84,
+      "failed-stop-holds": 0,
+      "graph-present": 444,
+      "history-tells-last": 96,
+      "in-fuel": 444,
+      "longest-running": 96,
+      "one-dc": 96,
+      "probed-first": 114,
+      "settles": 228,
+      "silence-fails": 0
+    }
+  }
+}

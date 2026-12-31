@@ -1,0 +1,89 @@
+{
+  "id": "C-0193",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-orders-current",
+    "controld/expect-record-matches"
+  ],
+  "commit": "2194b5bfafe8709515adbc9d1314df641b331868",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 38,
+      "early_timers": 0,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 1,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 1
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 629072,
+    "complete": true,
+    "exhausted": false,
+    "violations": 1132,
+    "applicable": {
+      "all-counted": 158,
+      "dc-recorded": 158,
+      "expect-not-active-twice": 629072,
+      "expect-one-dc": 158,
+      "expect-orders-current": 14782,
+      "expect-record-current": 158,
+      "expect-record-matches": 5640,
+      "expect-result-own": 18272,
+      "expect-transition-ends": 13512,
+      "failed-stop-holds": 0,
+      "graph-present": 1415242,
+      "history-tells-last": 158,
+      "in-fuel": 1415242,
+      "longest-running": 158,
+      "one-dc": 158,
+      "probed-first": 4458,
+      "settles": 82466,
+      "silence-fails": 0
+    }
+  },
+  "triage": [
+    {
+      "finding": "F-0023"
+    },
+    {
+      "finding": "F-0024"
+    }
+  ]
+}

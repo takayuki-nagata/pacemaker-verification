@@ -1,0 +1,84 @@
+{
+  "id": "C-0194",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice"
+  ],
+  "commit": "2194b5bfafe8709515adbc9d1314df641b331868",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 39,
+      "early_timers": 1,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 1,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 1025168,
+    "complete": true,
+    "exhausted": false,
+    "violations": 16,
+    "applicable": {
+      "all-counted": 128,
+      "dc-recorded": 128,
+      "expect-not-active-twice": 1025168,
+      "expect-one-dc": 128,
+      "expect-orders-current": 35892,
+      "expect-record-current": 128,
+      "expect-record-matches": 7900,
+      "expect-result-own": 46672,
+      "expect-transition-ends": 21412,
+      "failed-stop-holds": 584,
+      "graph-present": 2246580,
+      "history-tells-last": 128,
+      "in-fuel": 2246580,
+      "longest-running": 128,
+      "one-dc": 128,
+      "probed-first": 15612,
+      "settles": 118076,
+      "silence-fails": 21292
+    }
+  },
+  "triage": [
+    {
+      "finding": "F-0023"
+    }
+  ]
+}

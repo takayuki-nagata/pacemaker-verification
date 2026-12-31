@@ -791,8 +791,8 @@ the others it says less than they do, as their docstrings record.
 explorations with a resource (`Bounds.resource`), and theorems of the same module relate what is decided to
 the statement; for `expectTransitionEnds` they show no more than for `expectSettles`. What they say goes only
 as far as the model's bookkeeping of the resource means what its docstrings say, and holds only for the
-scheduler and the fencing that the model assumes ("Approximations of the models"). No campaign has been
-recorded of them yet. Their docstrings say what the documentation supports, and four statements of
+scheduler and the fencing that the model assumes ("Approximations of the models"). "The DC of a cluster" below
+has the results: most of the six are violated. Their docstrings say what the documentation supports, and four statements of
 `PcmkVerif.Spec.Controld` give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
@@ -1371,10 +1371,9 @@ Explained*, and their docstrings say what they read into it:
   once the node has left the cluster or does not respond.
 
 Functions decide these four on the states and steps of the model with a resource, and theorems relate them
-to the statements (`PcmkVerif.Proofs.ControldCluster`), but no campaign of them has been recorded yet, and
-they are not tested. That the model probes first and holds a resource after a failed stop comes from its
-scheduler, which is ours, so it says nothing of Pacemaker's. They
-were written after the C code of the transitions had been read, so they do not come from ignorance of it.
+to the statements (`PcmkVerif.Proofs.ControldCluster`). The explorations are below; none of the four is tested.
+That the model probes first and holds a resource after a failed stop comes from its scheduler, which is
+ours, so it says nothing of Pacemaker's. They were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
 though that the election compares processor time was known from the attribute manager, which uses
@@ -1416,6 +1415,46 @@ timer: 5,190,482 states (all), and it is violated (45 steps).
 <!-- inv {"C-0156": {"result.states": 5190482, "result.exhausted": true, "result.violations": 28}} -->
 Nothing was explored of two faults of the environment in one run, or with the membership and the
 process group apart.
+
+**Explored with a resource** at commit `2194b5b`: the statements on the transitions above, and the expected
+properties on the records and the transitions ("Expected properties"), with two nodes, `joint_views`, and one
+resource that runs on one of them at the start. This holds only for the scheduler that the model assumes,
+which is a small function of ours, and with no fencing ever ending, so that nothing starts while a node that
+was lost has not joined again. A "move" is a client that has the resource moved, "another transition" one
+that is asked for without a reason, and an "early timer" one that runs out, that of an operation included,
+though the nodes have something to do. The properties of the election and the join were asked as well:
+
+| Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
+|---|---|---|---|---|
+| `C-0186` | 2 moves, 2 other transitions | 396 (all) | 96 | none |
+| `C-0187` | the same and 1 early timer | 7,728 (all) | 534 | `expectNotActiveTwice` (10) |
+| `C-0188` | 1 controller dies | 223,892 (all) | 148 | none |
+| `C-0189` | 1 controller dies, 1 other transition | 471,812 (all) | 328 | none |
+| `C-0190`, `C-0191` | 1 controller dies, 1 move | 399,440 (all) | 572 | `expectNotActiveTwice`, `expectRecordCurrent`, `HistoryTellsLast` (56 each); `FailedStopHolds` was not asked |
+| `C-0192` | 1 partition | 561,331 (all) | 432 | `LongestRunning` (41), `expectRecordCurrent`, `HistoryTellsLast` (42 each), `expectOrdersCurrent` (50), `expectRecordMatches` (55), `expectNotActiveTwice` (56) |
+| `C-0193` | 1 controller dies, 1 move, 1 other transition | 629,072 (to a depth of 38 steps) | 158 | `expectOrdersCurrent` (16), `expectRecordMatches` (35), `expectNotActiveTwice` (37) |
+| `C-0194` | 1 controller dies, 1 move, 1 early timer | 1,025,168 (to a depth of 39 steps) | 128 | `expectNotActiveTwice` (39) |
+| `C-0195` | 1 node crashes and boots | 868,336 (to a depth of 28 steps) | 440 | none |
+
+<!-- inv {"C-0186": {"result.states": 396, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 96}, "C-0187": {"result.states": 7728, "result.complete": true, "result.violations": 870, "result.exhausted": true, "result.applicable.one-dc": 534}, "C-0188": {"result.states": 223892, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 148}, "C-0189": {"result.states": 471812, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 328}, "C-0190": {"result.states": 399440, "result.complete": true, "result.violations": 0, "result.exhausted": true, "result.applicable.one-dc": 572}} -->
+<!-- inv {"C-0191": {"result.states": 399440, "result.complete": true, "result.violations": 88, "result.exhausted": true}, "C-0192": {"result.states": 561331, "result.complete": true, "result.violations": 467, "result.exhausted": true, "result.applicable.one-dc": 432}, "C-0193": {"result.states": 629072, "result.complete": true, "result.violations": 1132, "params.bounds.depth": 38, "result.applicable.one-dc": 158}, "C-0194": {"result.states": 1025168, "result.complete": true, "result.violations": 16, "params.bounds.depth": 39, "result.applicable.one-dc": 128}, "C-0195": {"result.states": 868336, "result.complete": true, "result.violations": 0, "params.bounds.depth": 28, "result.applicable.one-dc": 440}} -->
+
+A campaign with violations is credited only to the targets of the properties that were violated, though the
+others held in it too. The depth of `C-0194` was chosen because the first violation is there.
+
+The shortest run of each violation was read. But for that of `LongestRunning`, they come from three causes,
+which are findings (F-0023 to F-0025, below); whether Pacemaker itself does the same has not been tested. What
+the table does not show:
+
+- `expectResultOwn`, `ProbedFirst` and what is asked of `expectTransitionEnds` (that some run ends the
+  transition) were violated nowhere. But a replayed run outside of these bounds violates the first: once the
+  scheduler of a node that was the DC before has been started again and its node becomes the DC again, a late
+  result ends another action that has the same name (`sameNames` in `tests/lean/ControldClusterCheck.lean`).
+- `FailedStopHolds` applied only with early timers, and only to answers of the scheduler after a stop that
+  failed, which had nothing started. So nothing was put to the test but our own scheduler.
+- `SilenceFails` was asked of the steps in which the timer of an action runs out, not of whether it does in time.
+- 28 steps are few after the crash of a node: the violations after other faults took 35 steps and more, but
+  for one.
 
 **Tested** by trace validation (`pcmk-model validate --model controld`, see "What is tested"): 75 runs
 of the test bed, made at commit `448bf96` (image `c3b9afde49ea`) with seeds fixed beforehand and
@@ -1517,8 +1556,8 @@ the same DC. It does not look at which controller acts as the DC.
 
 Suspected bugs of Pacemaker. F-0019 and F-0020 were reproduced on the test bed, where each of their
 conditions was provoked (`C-0157` to `C-0159`, see "The cluster on the test bed"). F-0021 was seen on
-a real cluster for controllers that were started within about a second of each other, and F-0022 was
-not:
+a real cluster for controllers that were started within about a second of each other. F-0022 to F-0025
+were not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1529,7 +1568,13 @@ not:
   long they have run (`PcmkVerif.Model.Controld.Design.designPreferred`);
 - `findings/F-0022.md`: a controller that does not answer keeps all others from joining, though one
   that hangs altogether should be killed by `pacemakerd` first. This is outside of what the explorations
-  cover, and shown by a replayed run of the model, which has no `pacemakerd` that checks its daemons.
+  cover, and shown by a replayed run of the model, which has no `pacemakerd` that checks its daemons;
+- `findings/F-0023.md`: a start that waits for the metadata of the agent begins although a later stop, a
+  new DC or a new join has overtaken it (`expectOrdersCurrent`, `expectNotActiveTwice`);
+- `findings/F-0024.md`: an operation that is under way as a node joins is missing in the history that the
+  DC gets, so the DC may have a resource started twice (`expectRecordMatches`);
+- `findings/F-0025.md`: the confirmation of a join replaces a newer result of an operation by an older
+  history (`expectRecordCurrent`, `HistoryTellsLast`, `expectNotActiveTwice`).
 
 ### The attribute manager (`daemons/attrd/`)
 
