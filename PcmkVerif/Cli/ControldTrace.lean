@@ -138,7 +138,8 @@ example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> r
 
 /-- The properties to judge on the run that explains a trace: not `settles`, which follows runs of the
 model on from a state, and those of a loose run do not end by themselves. -/
-def judged : List (Model.Explore.Property Cluster Event) := properties.filter (·.name != "settles")
+def judged : List (Model.Explore.Property Cluster Event) := properties.filter fun p =>
+  p.name != "settles" && p.name != "expect-transition-ends"
 
 /-- What `Validate.report` writes. -/
 def output : Validate.Output Cluster Kind Event Config Timed where

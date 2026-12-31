@@ -20,7 +20,8 @@ Schema `scripts/inventory/schemas/inventory.schema.json`, then the rules below) 
 }
 ```
 
-A target is something to establish, by one method (`kind`), with a goal:
+A target is something to establish, by one method (`kind`), with a goal (the bounds that a model has are
+in the documentation of its module `PcmkVerif/Cli/<Area>Explore.lean`):
 
 | `kind` | `goal` | Reached when |
 |---|---|---|

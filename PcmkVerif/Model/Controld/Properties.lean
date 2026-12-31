@@ -8,8 +8,11 @@ The statements of `PcmkVerif.Spec.Controld` and those of `PcmkVerif.Model.Contro
 about a cluster, decided on the states of `PcmkVerif.Model.Controld.Cluster` for the explorer.
 `PcmkVerif.Proofs.ControldCluster` shows that each, where it holds, establishes the statement, but for
 `settles`, which establishes less: it follows two fair runs from a state, not all of them, and is
-asked after every fault and where only timers are left. (`expectRecordMatches` is about the records
-of resources, which the model leaves out.)
+asked after every fault and where only timers are left; and for `expect-transition-ends`, which follows two
+such runs until no transition runs.
+
+Those on the transitions and the resource (the second part) say something only where the model has these
+(`Bounds.resource`). What they find also depends on the scheduler, which is ours (`plans`).
 
 **Settled** (`Cluster.settled`) is a part in which nothing is left to do and no timer runs. It does not
 ask for the budgets: a timer that runs, or a controller that is to be started, keeps a part from
@@ -163,6 +166,202 @@ def Move.disturbs : Move → Bool
 upstream: none (where `settlesB` is asked) -/
 def Cluster.atRest (s : Cluster) : Bool := s.parts.all s.quiet
 
+/-! ## The resource -/
+
+/-- The DCs of a part.
+
+upstream: none (access to the state) -/
+def Cluster.dcs (s : Cluster) (part : List NodeId) : List NodeId := part.filter s.isDc
+
+/-- `Expect.expectOrdersCurrent`, decided for the operations that begin in a step from `s`: each was
+ordered in the term whose DC took the node in last. (A DC orders only nodes that it has taken in, so an
+order of a term that is not among those of the node would be an error of the model, and counts too.)
+
+upstream: none (the decision of an expected property) -/
+def ordersCurrentB (s : Cluster) (e : Event) : Bool :=
+  e.began.all fun o => (s.member o.node).exec.joined.all (· = o.term)
+
+/-- Whether the nodes `n` and `m` can communicate, and have been able to since the resource was last inactive
+on one of them.
+
+upstream: none (the decision of an expected property) -/
+def Cluster.connected (s : Cluster) (n m : NodeId) : Bool :=
+  s.parts.any (fun p => p.contains n && p.contains m) &&
+    !((s.member n).exec.apart.contains m && (s.member m).exec.apart.contains n)
+
+/-- `Expect.expectNotActiveTwice`, decided for a state.
+
+upstream: none (the decision of an expected property) -/
+def notActiveTwiceB (s : Cluster) : Bool :=
+  let ns := (List.range s.members.length).filter fun n => (s.member n).exec.active
+  ns.all fun n => ns.all fun m => n == m || !s.connected n m
+
+/-- `Expect.expectResultOwn`, decided for the results that a DC takes in a step: each is that of the very
+order that it is taken for, in the same term.
+
+upstream: none (the decision of an expected property) -/
+def resultOwnB (e : Event) : Bool := e.counted.all fun (d, o) => d.order = o
+
+/-- What a record has as the last operation, with its outcome; a failure to answer counts as one.
+
+upstream: lib/pengine/pe_actions.c:pe__is_newer_op @ Pacemaker-2.1.11 -/
+def Record.newest (r : Record) : Option Done :=
+  if r.superseded then r.last.bind fun (o, x) => x.map (Done.mk o) else r.gaveUp.map (Done.mk · .lost)
+
+/-- Whether the last entry of a record is a failure to answer, and neither that operation nor a later one
+of the same DC ended last (`last`). An operation of another DC is taken for a later one, as the numbers do
+not tell: that would be a false alarm if it was earlier.
+
+upstream: none (the decision of an expected property) -/
+def Record.waitsFor (r : Record) (last : Option Done) : Bool :=
+  !r.superseded && r.gaveUp.any fun g => last.all fun d =>
+    d.order.name.controller == g.name.controller && d.order.name.graph < g.name.graph
+
+/-- `Expect.expectRecordCurrent`, decided for a part: what the CIB of its DC has as the last operation of
+each node is the one that ended last there. A node on which a stop failed is left out: it is to be fenced,
+which never happens in the model, so there something is left to do.
+
+upstream: none (the decision of an expected property) -/
+def recordCurrentB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
+    let r := recordOf (s.member d).records n
+    let last := (s.member n).exec.last
+    r.status = .stuck || r.waitsFor last || r.newest = last
+
+/-- `Spec.Controld.HistoryTellsLast`, decided for a part: the CIB of its DC has the operation that was
+executed last on each node, as one that ended.
+
+upstream: none (the decision of a property of the specification) -/
+def historyTellsLastB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
+    (s.member n).exec.last.all fun x => match (recordOf (s.member d).records n).last with
+      | some (o, some y) => o = x.order && y ≠ .lost
+      | _ => false
+
+/-- Whether a record says that the resource is active, as far as it decides anything: not if it tells
+nothing, as the node is then probed first.
+
+upstream: lib/pengine/unpack.c:process_rsc_state @ Pacemaker-2.1.11 -/
+def Status.tellsActive : Status → Bool
+  | .running | .failed | .stuck => true
+  | .stopped | .unknown => false
+
+/-- Whether the record of node `n` that the DC `d` decides from is the one that `n` reported as it
+joined, and nothing happened there since.
+
+upstream: none (the decision of an expected property) -/
+def Cluster.reported (s : Cluster) (d n : NodeId) : Bool :=
+  let r := recordOf (s.member d).records n
+  (s.member d).ctl.active n && (s.member d).ctl.phase n = .confirmed && (s.member n).exec.unchanged &&
+    r.gaveUp.isNone && r.status ≠ .unknown
+
+/-- Whether an event is that the scheduler has the DC `d` start or stop something: a decision for which it
+relies on the records. An answer that does nothing, or only probes, is none, also where it does nothing
+because a record says wrongly that the resource runs: `recordCurrentB` sees that once the part has settled.
+
+upstream: none (the decision of an expected property) -/
+def Event.decides (e : Event) (d : NodeId) : Bool := match e.action with
+  | .plan n ps _ => n = d && ps.any (·.task ≠ .other)
+  | _ => false
+
+/-- `Expect.expectRecordMatches`, decided for the answer of the scheduler to the DC in the state `s`, if that
+starts or stops something: what the record tells of each node that has only just reported is what is so.
+Nodes of which it tells nothing are left out, as the answer has them probed.
+
+upstream: none (the decision of an expected property) -/
+def recordMatchesB (s : Cluster) (e : Event) : Bool :=
+  let ns := List.range s.members.length
+  ns.all fun d => !e.decides d || ns.all fun n => !s.reported d n ||
+    (recordOf (s.member d).records n).status.tellsActive == (s.member n).exec.active
+
+/-- `Spec.Controld.SilenceFails`, decided for the step in which the time for an action is up: the DC then
+takes it for failed, or the transition is over. That the timer runs out in time is assumed.
+
+upstream: none (the decision of a property of the specification) -/
+def silenceFailsB (e : Event) (t : Cluster) : Bool := match e.action with
+  | .timer n (.action i) _ =>
+    let c := (t.member n).ctl
+    !(c.dc && c.graph = .running) || c.te.any fun x => x.actions[i]?.any (·.failed)
+  | _ => true
+
+/-- Whether a probe has ended on node `n` before an operation that begins there in the step `e` from `s`, if
+only in the same step.
+
+upstream: none (the decision of a property of the specification) -/
+def probedBefore (s : Cluster) (e : Event) (n : NodeId) : Bool :=
+  (s.member n).exec.probed || match e.action with
+    | .operationEnds m d => m = n && d.order.task = .other
+    | _ => false
+
+/-- `Spec.Controld.ProbedFirst`, decided for the operations that begin in a step from `s`: before one that
+is no probe, a probe has ended on the node.
+
+upstream: none (the decision of a property of the specification) -/
+def probedFirstB (s : Cluster) (e : Event) : Bool :=
+  e.began.all fun o => o.task = .other || probedBefore s e o.node
+
+/-- `Spec.Controld.FailedStopHolds`, decided for the starts that the DC orders in a step to `t`: on no
+other node is the resource still active after a stop of which the DC gave up the result. (That it stopped
+there counts as soon as it is so, though the statement asks that this be known.) Neither is a node fenced in
+the model nor is fencing disabled. The model's scheduler orders no start after a stop that failed, unless
+the node reported to the DC anew.
+
+upstream: none (the decision of a property of the specification) -/
+def failedStopHoldsB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
+  o.task ≠ .start || (List.range t.members.length).all fun n =>
+    n == o.node || !(t.member n).exec.stopFailed
+
+/-- Whether a transition runs in the state.
+
+upstream: none (where `transitionEndsB` is asked) -/
+def Cluster.inTransition (s : Cluster) : Bool :=
+  s.members.any fun m => !m.ctl.exited && m.ctl.graph = .running
+
+/-- The state that the fair run from `s` reaches as no transition runs any more, or after `fuel` steps.
+
+upstream: none (a run of the model, for the properties) -/
+def fairUntilOver (answersFirst : Bool) : Nat → Cluster → Cluster
+  | 0, s => s
+  | fuel + 1, s => if !s.inTransition then s else
+    match fairStep answersFirst s (fuel / 100 % 2 = 0) with
+    | some t => fairUntilOver answersFirst fuel t
+    | none => s
+
+/-- Something of `Expect.expectTransitionEnds`: in two fair runs from `s` without a further fault, the
+transition that runs ends. As `settlesB`, it says nothing of the other fair runs.
+
+upstream: none (the decision of an expected property) -/
+def transitionEndsB (s : Cluster) : Bool :=
+  [false, true].all fun a => !(fairUntilOver a (settleFuel s) s).inTransition
+
+/-- The properties of the transitions and the resource. Without a resource, none applies.
+
+upstream: none (the properties of the exploration) -/
+def resourceProperties : List (Explore.Property Cluster Event) :=
+  let ofStep (name : String) (p : Cluster → Event → Cluster → Bool)
+      (applies : Cluster → Event → Cluster → Bool) : Explore.Property Cluster Event :=
+    { name, step := p, applies := fun _ => false, stepApplies := applies }
+  let settled (s : Cluster) : Bool := s.resource && s.parts.any s.settled
+  let running (s : Cluster) : Bool := s.resource && s.inTransition
+  [ofStep "expect-orders-current" (fun s e _ => ordersCurrentB s e) fun _ e _ => !e.began.isEmpty,
+   { name := "expect-not-active-twice", state := notActiveTwiceB, applies := (·.resource) },
+   ofStep "expect-result-own" (fun _ e _ => resultOwnB e) fun _ e _ => !e.counted.isEmpty,
+   { name := "expect-record-current", state := fun s => s.parts.all (recordCurrentB s), applies := settled },
+   { name := "history-tells-last", state := fun s => s.parts.all (historyTellsLastB s), applies := settled },
+   ofStep "expect-record-matches" (fun s e _ => recordMatchesB s e) fun s e _ =>
+     let ns := List.range s.members.length
+     ns.any fun d => e.decides d && ns.any (s.reported d),
+   { name := "expect-transition-ends", applies := fun s => running s && s.atRest,
+     state := fun s => !(running s && s.atRest) || transitionEndsB s,
+     step := fun _ e t => !(running t && e.action.disturbs) || transitionEndsB t,
+     stepApplies := fun _ e t => running t && e.action.disturbs },
+   ofStep "silence-fails" (fun _ e t => silenceFailsB e t) fun _ e _ =>
+     e.action matches .timer _ (.action _) _,
+   ofStep "probed-first" (fun s e _ => probedFirstB s e) fun _ e _ => e.began.any (·.task ≠ .other),
+   -- Also where the scheduler answers after a stop that failed: it could order a start.
+   ofStep "failed-stop-holds" (fun _ e t => failedStopHoldsB e t) fun _ e t =>
+     (e.action matches .plan .. || e.ordered.any (·.task = .start)) && t.members.any (·.exec.stopFailed)]
+
 /-- The properties of the controllers for their explorations.
 
 upstream: none (the properties of the exploration) -/
@@ -178,6 +377,6 @@ def properties : List (Explore.Property Cluster Event) :=
    { name := "graph-present", step := fun _ e _ => !e.undefined, applies := fun _ => false,
      stepApplies := fun _ _ _ => true },
    { name := "in-fuel", step := fun _ e _ => !e.outOfFuel, applies := fun _ => false,
-     stepApplies := fun _ _ _ => true }]
+     stepApplies := fun _ _ _ => true }] ++ resourceProperties
 
 end PcmkVerif.Model.Controld

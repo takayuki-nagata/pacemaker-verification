@@ -182,6 +182,25 @@ class Explore(unittest.TestCase):
                          "graph-present", "in-fuel")
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_controld_resource(self) -> None:
+        """The built model with a resource, which a client has moved twice."""
+        bounds = {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "transitions": 2, "moves": 2}
+        rc, result = self.explored("controld", bounds)
+        self.assertEqual((rc, result["exhausted"], result["violations"]), (0, True, 0))
+        for name in ("expect-not-active-twice", "expect-orders-current", "expect-result-own",
+                     "expect-record-current", "expect-transition-ends", "probed-first", "history-tells-last"):
+            self.assertGreater(result["applicable"][name], 0, name)
+        # If the time for an operation may be up at any moment, a start that waits for the metadata of the
+        # agent begins after the stop that was ordered later.
+        rc, result = self.explored("controld", {**bounds, "early_timers": 1})
+        self.assertEqual((rc, result["exhausted"]), (1, True))
+        self.assertEqual(violated(result), {"expect-not-active-twice": 10})
+        self.assertGreater(result["applicable"]["silence-fails"], 0)
+        # Without a resource, none of these properties applies.
+        rc, result = self.explored("controld", {"nodes": 2, "depth": 5})
+        self.assertEqual(result["applicable"]["expect-not-active-twice"], 0)
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_controld_bounds(self) -> None:
         """What the bounds of the controllers' model refuse, and that each budget adds states."""
         for bad in ('{"faults": {"hang": 1}}', '{"cold": 2}', '{"joint_views": 2}',

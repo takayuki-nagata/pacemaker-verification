@@ -16,7 +16,7 @@ ignorance of the code. The documentation was read afterwards: each docstring say
 which is stated in `PcmkVerif.Spec.Controld` where it is definite enough, and what the property adds.
 One case was then left out as documented: a node whose CRM feature set is too old to be let in again
 (`Part.members`). `PcmkVerif.Model.Controld.Properties` decides them on the states of a model of a
-cluster, but for `expectRecordMatches`, as that model leaves out the records of resources.
+cluster, `expectRecordMatches` and those on the transitions where that has a resource.
 
 That a join does not bring back an older CIB is not repeated here: see
 `PcmkVerif.Spec.Cib.JoinHighest` and `PcmkVerif.Model.Cib.Expect`.
@@ -31,8 +31,7 @@ because nothing goes wrong in it, the cluster cannot know better, or something e
 (fencing, the administrator, the configuration): among them clones and live migration, nodes that were
 parted, a resource that somebody starts by hand, and a check that is repeated without a new result. The
 documentation was searched for them last: each docstring says what the documentation supports, and what
-is definite enough is in four statements of `PcmkVerif.Spec.Controld`. No function
-decides them on the model yet.
+is definite enough is in four statements of `PcmkVerif.Spec.Controld`.
 
 The properties are the definitions with the prefix `expect`.
 -/

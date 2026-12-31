@@ -14,7 +14,7 @@ is that of the statements is read, not proved, but for `settled_kinds`: a settle
 nodes nothing to do.
 
 `settlesB_sound` establishes less than `expectSettles` says: that there are runs of the model that
-settle, not that every fair run does.
+settle, not that every fair run does; so does `transitionEndsB_sound`, for `expectTransitionEnds`.
 
 That a property holds in every state is a matter of the explorations: nothing here proves it.
 -/
@@ -199,5 +199,229 @@ theorem settlesB_sound (s : Cluster) (h : settlesB s = true) :
     ∃ t, Runs s t ∧ ∀ p ∈ t.parts, t.settled p = true := by
   simp only [settlesB, List.all_eq_true] at h
   exact ⟨_, fairRun_runs false _ s, h false (by simp)⟩
+
+/-! ## The resource
+
+Each view below takes from a state or a step of the model what a statement is about. Whether the
+model's fields are what the statement means (`Exec.apart`, `Exec.unchanged`, `Exec.probed`,
+`Exec.stopFailed`) is read, not proved. -/
+
+/-- An operation that begins in a step from `s`, on a node that DCs took in since it booted, in the terms
+`joined`, the latest first: the state has only the latest, also after the node's controller has died. -/
+def begunView (s : Cluster) (o : Order) (joined : List Term) : Expect.Begun Term × Prop :=
+  ({ orderedIn := o.term, joined }, joined.head? = (s.member o.node).exec.joined)
+
+/-- Where `ordersCurrentB` holds of a step, `expectOrdersCurrent` does of each operation that begins. -/
+theorem ordersCurrentB_sound (s : Cluster) (e : Event) (h : ordersCurrentB s e = true) (o : Order)
+    (ho : o ∈ e.began) (joined : List Term) (hj : (begunView s o joined).2) :
+    Expect.expectOrdersCurrent (begunView s o joined).1 := by
+  intro t earlier ht _
+  simp only [begunView] at hj ht ⊢
+  simp only [ordersCurrentB, List.all_eq_true] at h
+  have := h o ho
+  rw [← hj, ht] at this
+  exact (by simpa using this : t = o.term).symm
+
+/-- Where the resource is active, and which nodes are connected, by the bookkeeping of `Exec.apart`. -/
+def placement (s : Cluster) : Expect.Placement NodeId Unit where
+  single _ := True
+  connected _ n m := s.connected n m = true
+  active _ n := (s.member n).exec.active = true
+
+/-- What is not a node of the cluster has nothing active. -/
+theorem resource_active_lt (s : Cluster) (n : NodeId) (h : (s.member n).exec.active = true) :
+    n < s.members.length := by
+  by_cases hl : n < s.members.length
+  · exact hl
+  · simp [Cluster.member, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt hl),
+      Member.idle] at h
+
+/-- Where `notActiveTwiceB` holds of a state, `expectNotActiveTwice` does. -/
+theorem notActiveTwiceB_sound (s : Cluster) (h : notActiveTwiceB s = true) :
+    Expect.expectNotActiveTwice (placement s) := by
+  intro _ n m _ hc hn hm
+  simp only [placement] at hc hn hm
+  simp only [notActiveTwiceB, List.all_eq_true, List.mem_filter, List.mem_range, Bool.or_eq_true,
+    Bool.not_eq_true', beq_iff_eq] at h
+  have := h n ⟨resource_active_lt s n hn, hn⟩ m ⟨resource_active_lt s m hm, hm⟩
+  simpa [hc] using this
+
+/-- A result that the DC takes for that of the order `o`. The order has ended with it only if it is its own. -/
+def awaited (d : Done) (o : Order) : Expect.Awaited Outcome where
+  ended := if d.order = o then some d.outcome else none
+  counted := some d.outcome
+
+/-- Where `resultOwnB` holds of a step, `expectResultOwn` does of each result that a DC takes in it. -/
+theorem resultOwnB_sound (e : Event) (h : resultOwnB e = true) (d : Done) (o : Order)
+    (hd : (d, o) ∈ e.counted) : Expect.expectResultOwn (awaited d o) := by
+  simp only [resultOwnB, List.all_eq_true] at h
+  have : d.order = o := by simpa using h _ hd
+  intro v hv
+  simpa [awaited, this] using hv
+
+/-- The records of the nodes of a part in the CIB of its DC `d`. While a stop that failed has a node wait to be
+fenced, the part has not settled. -/
+def records (s : Cluster) (part : List NodeId) (d : NodeId) : Expect.Records NodeId Unit Done where
+  members := part
+  settled := s.settled part = true ∧ s.resource = true ∧
+    ∀ n ∈ part, (recordOf (s.member d).records n).status ≠ .stuck
+  last n _ := (s.member n).exec.last
+  recorded n _ := (recordOf (s.member d).records n).newest
+  erased _ _ := False
+  givenUp n _ := (recordOf (s.member d).records n).waitsFor (s.member n).exec.last = true
+
+/-- Where `recordCurrentB` holds of a part, `expectRecordCurrent` does of the CIB of each DC of it. -/
+theorem recordCurrentB_sound (s : Cluster) (part : List NodeId) (h : recordCurrentB s part = true)
+    (d : NodeId) (hd : d ∈ s.dcs part) : Expect.expectRecordCurrent (records s part d) := by
+  intro ⟨hs, hr, hf⟩ n hn _ _ hg
+  simp only [records] at hn hg ⊢
+  simp only [recordCurrentB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  have := h d hd n hn
+  simpa [hf n hn, hg] using this
+
+/-- What the CIB of the DC `d` has of the node `n` of a settled part: its last entry, if an operation that ended
+made it. Of what was executed there, the model has the last. -/
+def history (s : Cluster) (d n : NodeId) : Spec.Controld.History Order where
+  executed := ((s.member n).exec.last.map (·.order)).toList
+  recorded := match (recordOf (s.member d).records n).last with
+    | some (o, some y) => if y = .lost then [] else [(o, 1)]
+    | _ => []
+
+/-- Where `historyTellsLastB` holds of a part that has settled, `HistoryTellsLast` does of each of its nodes
+in the CIB of each DC of it. -/
+theorem historyTellsLastB_sound (s : Cluster) (part : List NodeId)
+    (h : historyTellsLastB s part = true) (hs : s.settled part = true) (hr : s.resource = true)
+    (d n : NodeId) (hd : d ∈ s.dcs part) (hn : n ∈ part) :
+    Spec.Controld.HistoryTellsLast (history s d n) := by
+  intro a ha
+  simp only [historyTellsLastB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  have := h d hd n hn
+  simp only [history] at ha ⊢
+  cases hx : (s.member n).exec.last with
+  | none => simp [hx] at ha
+  | some x =>
+    simp only [hx, Option.map_some, Option.toList_some, List.head?_cons, Option.some.injEq] at ha
+    simp only [hx, Option.all_some] at this
+    split at this
+    · rename_i o y hl
+      simp only [Bool.and_eq_true, decide_eq_true_eq, ne_eq] at this
+      refine ⟨1, ?_⟩
+      simp only [hl, this.2, ite_false, this.1, ha]
+      simp
+    · simp at this
+
+/-- What the DC `d` has of a node `n` that reported to it, as the scheduler answers, and what is so. The only
+state in which the resource is active is that it runs. -/
+def admission (s : Cluster) (d n : NodeId) : Expect.Admission Unit Unit where
+  actual _ := if (s.member n).exec.active then some () else none
+  recorded _ := if (recordOf (s.member d).records n).status.tellsActive then some () else none
+  changed _ := (s.member n).exec.unchanged = false ∨ (recordOf (s.member d).records n).gaveUp ≠ none
+
+/-- Where `recordMatchesB` holds as the scheduler has the DC `d` start or stop something,
+`expectRecordMatches` does of each node that has joined and of which the record tells something. -/
+theorem recordMatchesB_sound (s : Cluster) (e : Event) (h : recordMatchesB s e = true) (d n : NodeId)
+    (he : e.decides d = true) (hd : d < s.members.length) (hn : n < s.members.length)
+    (ha : (s.member d).ctl.active n = true) (hj : (s.member d).ctl.phase n = .confirmed)
+    (hk : (recordOf (s.member d).records n).status ≠ .unknown) :
+    Expect.expectRecordMatches (admission s d n) := by
+  intro _ hc
+  simp only [admission, not_or, Bool.not_eq_false, Decidable.not_not] at hc ⊢
+  simp only [recordMatchesB, List.all_eq_true, List.mem_range] at h
+  have := h d hd
+  simp only [he, Bool.not_true, Bool.false_or, List.all_eq_true, List.mem_range] at this
+  have := this n hn
+  simp only [Cluster.reported, ha, hj, hc.1, hc.2] at this
+  simp [hk] at this
+  rw [this]
+
+/-- The action number `i` of the DC `n` after the step in which its time is up. -/
+def required (t : Cluster) (n : NodeId) (i timeout clusterDelay waited : Nat) (answered : Prop) :
+    Spec.Controld.Required where
+  timeout := timeout
+  clusterDelay := clusterDelay
+  waited := waited
+  answered := answered
+  failed := ((t.member n).ctl.te.bind (·.actions[i]?)).any (·.failed) = true
+
+/-- Where `silenceFailsB` holds of the step in which the time for an action is up, and the DC still is the DC
+and the transition still runs, `SilenceFails` does of the action. -/
+theorem silenceFailsB_sound (e : Event) (t : Cluster) (h : silenceFailsB e t = true) (n : NodeId)
+    (i : Nat) (early : Bool) (he : e.action = .timer n (.action i) early)
+    (hd : (t.member n).ctl.dc = true) (hg : (t.member n).ctl.graph = .running)
+    (timeout clusterDelay waited : Nat) (answered : Prop) :
+    Spec.Controld.SilenceFails (required t n i timeout clusterDelay waited answered) := by
+  intro _ _
+  simp only [silenceFailsB, he, hd, hg, decide_true, Bool.and_self, Bool.not_true, Bool.false_or] at h
+  simp only [required]
+  cases hx : (t.member n).ctl.te <;> simp_all
+
+/-- What was done with the resource on the node of `o`, up to where `o` begins in the step `e` from `s`: a probe
+(`none`) if one has ended, and `o`. -/
+def sinceStart (s : Cluster) (e : Event) (o : Order) : Spec.Controld.SinceStart (Option Order) where
+  discovery := True
+  steps := (if probedBefore s e o.node then [none] else []) ++ [some o]
+  probe x := x.all (·.task = .other) = true
+  done x _ := x = none
+
+/-- Where `probedFirstB` holds of a step, `ProbedFirst` does up to each operation that begins in it. -/
+theorem probedFirstB_sound (s : Cluster) (e : Event) (h : probedFirstB s e = true) (o : Order)
+    (ho : o ∈ e.began) : Spec.Controld.ProbedFirst (sinceStart s e o) := by
+  intro _ x hx hp
+  simp only [probedFirstB, List.all_eq_true] at h
+  have := h o ho
+  have hxo : x = some o := by
+    simp only [sinceStart, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | hx
+    · split at hx
+      · simp only [List.mem_singleton] at hx
+        subst hx; simp [sinceStart] at hp
+      · simp at hx
+    · exact hx
+  subst hxo
+  have ht : o.task ≠ .other := by simpa [sinceStart] using hp
+  refine ⟨none, ?_, by simp [sinceStart], rfl⟩
+  have hc : probedBefore s e o.node = true := by simpa [ht] using this
+  simp [sinceStart, hc]
+
+/-- A start that is ordered while a stop on the node `n` may have failed: with the defaults, with no node
+fenced and fencing enabled. A node that crashed after the failure counts as one where the resource stopped. -/
+def afterFailedStop (t : Cluster) (n : NodeId) : Spec.Controld.StartAfterFailedStop where
+  asDefault := True
+  fenced := False
+  stopped := (t.member n).exec.stopFailed = false
+  lost := False
+
+/-- Where `failedStopHoldsB` holds of a step to `t`, `FailedStopHolds` does of each start ordered in it and each
+other node. -/
+theorem failedStopHoldsB_sound (e : Event) (t : Cluster) (h : failedStopHoldsB e t = true) (o : Order)
+    (ho : o ∈ e.ordered) (hs : o.task = .start) (n : NodeId) (hn : n < t.members.length)
+    (hne : n ≠ o.node) : Spec.Controld.FailedStopHolds (afterFailedStop t n) := by
+  intro _
+  simp only [failedStopHoldsB, List.all_eq_true] at h
+  have := h o ho
+  simp only [hs, ne_eq, not_true, decide_false, Bool.false_or, List.all_eq_true, List.mem_range] at this
+  have := this n hn
+  simp only [Bool.or_eq_true, beq_iff_eq, hne, false_or, Bool.not_eq_true'] at this
+  exact .inr (.inl this)
+
+/-- A fair run that is followed until no transition runs is a run of the model. -/
+theorem fairUntilOver_runs (a : Bool) : ∀ (fuel : Nat) (s : Cluster), Runs s (fairUntilOver a fuel s)
+  | 0, s => .refl s
+  | fuel + 1, s => by
+    unfold fairUntilOver
+    split
+    · exact .refl s
+    · split
+      · rename_i t h
+        obtain ⟨e, he⟩ := fairStep_next a _ s t h
+        exact .step e he (fairUntilOver_runs a fuel t)
+      · exact .refl s
+
+/-- Where `transitionEndsB` holds of a state, a run of the model leads from it to one in which no transition
+runs. -/
+theorem transitionEndsB_sound (s : Cluster) (h : transitionEndsB s = true) :
+    ∃ t, Runs s t ∧ t.inTransition = false := by
+  simp only [transitionEndsB, List.all_eq_true] at h
+  exact ⟨_, fairUntilOver_runs false _ s, by simpa using h false (by simp)⟩
 
 end PcmkVerif.Proofs.Controld

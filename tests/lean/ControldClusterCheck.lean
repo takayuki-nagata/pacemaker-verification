@@ -320,6 +320,138 @@ def exec2 : Exec :=
 #guard (exec2.pop).2.1.map (·.1.outcome) == some .running && (exec2.pop).2.2.map (·.task) == [.stop]
 #guard ((exec2.pop).1.pop).2.1.map (·.1.outcome) == some .stopped && !((exec2.pop).1.pop).1.active
 
+/-! ## What goes wrong with a resource
+
+Runs of the model that violate a property of the transitions. They follow the C code as we read it; whether
+Pacemaker does the same is not tested here. -/
+
+/-- The properties of steps that the last of the `ks` violates, each kind with its first outcome but for the
+`moves`, those that have the resource moved or placed, and the state after it. -/
+def wrong (s : Cluster) (ks : List Kind) (moves : List Nat := []) : Option (List String × Cluster) := do
+  let (_, s) ← playNth s (ks.dropLast.zipIdx.map fun (k, i) => (k, if moves.contains i then 1 else 0))
+  let k ← ks.getLast?
+  guard ((kinds s).contains k)
+  let (e, t) ← (gen s k)[if moves.contains (ks.length - 1) then 1 else 0]?
+  some ((properties.filter fun p => !p.step s e t.tidied).map (·.name), t.tidied)
+/-- The controller of the DC, node 0, dies, and node 1 becomes the DC. -/
+def nextDc : List Kind := [.kill 0, .leave 0, .deliver 1, .deliver 1, .deliver 1, .query 1, .deliver 1,
+  .sync 1 0 none, .deliver 1, .deliver 1, .record 1 true]
+def movable : Cluster := with_ { transitions := 1, moves := 1, daemonCrash := 1 }
+/-- The DC has the resource moved to node 1, which has the order to start it. -/
+def startOrdered : List Kind := [.recalculate 0, .graphStarts 0, .operationEnds 0, .deliver 1]
+
+-- Node 1 waits for the agent's metadata as the DC dies, becomes the DC itself, and begins the start that the
+-- earlier DC ordered.
+#guard (wrong movable (startOrdered ++ nextDc ++ [.metadata 1 0]) [1]).any fun (l, s) =>
+  l == ["expect-orders-current"] && activeOn s == [1]
+
+/-- The controller of node 0 dies and starts again. Node 0 is offered to join twice, for what it asks and for
+its appearing, so node 1, now the DC, begins another round after the first. -/
+def twoRounds : List Kind := [.kill 0, .leave 0, .deliver 1, .deliver 1, .deliver 1, .query 1, .spawn 0,
+  .deliver 0, .deliver 0, .deliver 0, .start 0, .deliver 0, .deliver 1, .deliver 1, .deliver 0, .query 0,
+  .deliver 1, .deliver 1, .deliver 0, .order 1, .deliver 1, .deliver 1, .query 1, .deliver 1,
+  .sync 1 0 none, .deliver 0, .order 1, .deliver 1, .deliver 1, .query 0, .deliver 1]
+/-- Take steps that need no fault until `stop`, but end no operation on node 1. -/
+def until_ (stop : Cluster → Bool) : Nat → Cluster → Option Cluster
+  | 0, _ => none
+  | fuel + 1, s => if stop s then some s else do
+    let up := s.parts.flatten
+    let work := (up.flatMap fun n => (s.member n).work n).filter (· != .operationEnds 1)
+    let timers := up.flatMap fun n => ((s.member n).timers.filter (!· matches .action _)).map
+      (Kind.timer n · (!s.quiet (s.partOf n)))
+    let (_, t) ← (gen s (← (work ++ timers).head?)).head?
+    until_ stop fuel t.tidied
+-- Node 1 has begun the start as the DC dies, becomes the DC itself, and does not report the start: the record
+-- from which it has the resource started says that it is stopped there. It starts it on node 0 as well.
+def missing : Option (List String × Cluster) := wrong movable (startOrdered ++ [.metadata 1 0] ++ twoRounds ++
+  [.record 1 true, .record 1 true, .graphStarts 1]) [1]
+#guard missing.any fun (l, s) =>
+  l == ["expect-record-matches"] && activeOn s == [1] && (statuses s)[1]? == some .stopped
+#guard (missing.bind fun (_, s) => until_ (fun s => activeOn s == [0, 1]) 60 s).any (!notActiveTwiceB ·)
+
+/-- The second round, as far as the confirmation of node 0, which is on its way. -/
+def secondRound : List Kind := [.deliver 0, .query 0, .order 1, .deliver 1, .deliver 1, .query 1, .deliver 1,
+  .sync 1 0 none, .deliver 0]
+-- An operation ends on node 0 after that sent its confirmation, and before the DC gets it. The DC then
+-- replaces the newer record with the older one. After a stop, the DC takes the resource for running, and
+-- leaves it stopped.
+def lostStop : List Kind := twoRounds ++ [.record 1 true, .record 1 true, .graphStarts 1, .deliver 0,
+  .metadata 0 0, .operationEnds 0, .graphStarts 1, .deliver 0, .deliver 1] ++ secondRound ++
+  [.operationEnds 0, .deliver 1, .deliver 1, .deliver 1, .record 1 true, .record 1 true, .graphStarts 1]
+#guard (wrong (with_ { moves := 1, daemonCrash := 1 }) lostStop [37]).any fun (l, s) =>
+  l.isEmpty && s.parts.all s.settled && activeOn s == [] && statuses s == [.running, .stopped] &&
+    ((properties.filter fun p => !p.state s).map (·.name)) ==
+      ["expect-record-current", "history-tells-last"]
+-- After a start, the DC takes the resource for stopped, and starts it on a second node.
+def lostStart : List Kind := twoRounds ++ [.record 1 true, .graphStarts 1, .deliver 0, .metadata 0 0,
+  .operationEnds 0, .operationEnds 1, .deliver 0, .metadata 0 0, .deliver 1] ++ secondRound ++
+  [.operationEnds 0, .deliver 1, .deliver 1, .deliver 1, .record 1 true, .graphStarts 1, .metadata 1 0]
+#guard (wrong (with_ { moves := 1, daemonCrash := 1 } 1) lostStart [32, 54]).any fun (l, s) =>
+  l.isEmpty && activeOn s == [0, 1] && !notActiveTwiceB s && s.parts == [[0, 1]] && s.budget.moves == 0
+
+def inState (n : Election.NodeId) (st : Design.State) (s : Cluster) : Bool := (s.member n).ctl.state = st
+-- The scheduler of node 0 is started again while node 1 is the DC. Node 0 becomes the DC again, and its
+-- second transition has the name of the one before: the late result of the start in that one, on node 1, ends
+-- the start in this one, which has not been ordered yet.
+def sameNames : Option (Cluster × List String × Cluster) := do
+  let s := with_ { moves := 2, transitions := 2, partition := 2, cpuTicks := 3, schedulerRestarts := 1,
+                   earlyTimers := 200 }
+  let (_, s) ← playNth s [(.recalculate 0, 0), (.graphStarts 0, 1), (.operationEnds 0, 0), (.deliver 1, 0),
+    (.metadata 1 0, 0), (.tick 1, 0), (.partition [0, 1] [1], 0)]
+  let s ← until_ (fun s => s.isDc 0 && s.isDc 1 && s.quiet [0] && (s.member 1).ctl.state = .idle) 300 s
+  let s ← until_ (fun s => inState 0 .notDc s && !(s.member 0).busy && inState 1 .idle s) 300
+    (← play s [.merge [0] [1]])
+  let s ← play s [.restartScheduler 0, .tick 0, .tick 0, .partition [0, 1] [1]]
+  let s ← until_ (inState 0 .policyEngine) 300 s
+  let s ← until_ (fun s => inState 0 .idle s && !(s.member 0).busy && !s.isDc 1) 400
+    (← play s [.merge [0] [1]])
+  let (_, s) ← playNth s [(.recalculate 0, 0), (.graphStarts 0, 1)]
+  let (l, t) ← wrong s [.operationEnds 1]
+  some (s, l, t)
+#guard sameNames.any fun (s, l, t) => l == ["expect-result-own"] && activeOn s == [0, 1] &&
+    ((t.member 0).ctl.te.map fun e => e.actions.map fun a => (a.order.task, a.ordered, a.confirmed)) ==
+      some [(.stop, true, false), (.start, false, true)]
+
+-- Nodes that were parted: the resource may be active on both, and stay so as they meet, until it stops on
+-- one. If it starts on a node after they met, they are to blame again. Node 2 plays no part in it.
+def onNodes (ns : List Nat) (s : Cluster) : Cluster :=
+  s.modifyAll ns fun m => { m with exec := { m.exec with active := true } }
+def partedThen (before after : List Nat) : Option Cluster := do
+  let s ← play (onNodes before (with_ { partition := 1 } 0 3)) [.partition [0, 1, 2] [1]]
+  let s ← play (onNodes after s) [.merge [0, 2] [1]]
+  some s
+#guard (partedThen [0] [1]).any fun s =>
+  activeOn s == [0, 1] && notActiveTwiceB s && !notActiveTwiceB (onNodes [2] s)
+#guard (partedThen [0] []).any fun s => notActiveTwiceB s && !notActiveTwiceB (onNodes [1] s)
+#guard (play (onNodes [0] (with_ { partition := 1 } 0 3)) [.partition [0, 1, 2] [2]]).any fun s =>
+  !notActiveTwiceB (onNodes [1] s) && notActiveTwiceB (onNodes [2] s)
+-- After it stopped on node 1 and started there again, it is active twice.
+#guard ((partedThen [0] [1]).bind fun s => play (s.modify 1 fun m => { m with exec := { m.exec with
+    queue := [(⟨.stop, 1, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩, false)] } }) [.operationEnds 1]).any fun s =>
+  activeOn s == [0] && !notActiveTwiceB (onNodes [1] s)
+
+-- What the model does not violate would be noticed too: each decision, on a state or a step made up for it.
+def by1 (t : Design.Task) (n : Nat) (graph : Nat := 1) : Order := ⟨t, n, ⟨1, graph, 0⟩, ⟨1, 1⟩⟩
+def still : Cluster := with_ {}
+def changed (n : Nat) (f : Member → Member) : Cluster := still.modify n f
+#guard probedFirstB still { action := .tick 0, began := [by1 .start 0] }
+#guard !probedFirstB (changed 0 fun m => { m with exec := {} }) { action := .tick 0, began := [by1 .start 0] }
+#guard probedFirstB (changed 0 fun m => { m with exec := {} })
+  { action := .operationEnds 0 ⟨by1 .other 0, .stopped⟩, began := [by1 .start 0] }
+def failedStop : Cluster := changed 1 fun m => { m with exec := { m.exec with stopFailed := true } }
+#guard !failedStopHoldsB { action := .tick 0, ordered := [by1 .start 0] } failedStop
+#guard failedStopHoldsB { action := .tick 0, ordered := [by1 .start 1, by1 .stop 0] } failedStop
+def inGraph (failed : Bool) : Cluster := changed 0 fun m => { m with ctl := { m.ctl with
+  graph := .running, state := .transitionEngine,
+  te := some { uuid := 1, actions := [{ order := by1 .stop 1, ordered := true, failed }] } } }
+#guard !silenceFailsB { action := .timer 0 (.action 0) false } (inGraph false)
+#guard silenceFailsB { action := .timer 0 (.action 0) false } (inGraph true)
+-- A transition that waits for an action whose time runs is over in the end; one that waits for nothing is not.
+#guard (inGraph false).inTransition && transitionEndsB (inGraph false)
+#guard !transitionEndsB (changed 0 fun m => { m with ctl := { m.ctl with
+  graph := .running, te := some { uuid := 1, actions := [{ order := by1 .stop 1, inputs := [0] }] } } })
+#guard !resultOwnB { action := .tick 0, counted := [(⟨by1 .stop 0, .stopped⟩, by1 .stop 0 2)] }
+
 /-! ## Numbers -/
 
 -- To keep the order, and whether one follows right on another.

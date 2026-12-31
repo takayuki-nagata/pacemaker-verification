@@ -252,6 +252,284 @@
       }
     },
     {
+      "id": "controld/expect-orders-current",
+      "kind": "explore",
+      "description": "a node does not begin what an earlier DC ordered once it has joined a new one (Expect.expectOrdersCurrent), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_actions.c",
+          "function": "execute_rsc_action"
+        },
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_invoke"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_ack"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "transitions": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-not-active-twice",
+      "kind": "explore",
+      "description": "a resource is not active on two nodes that can communicate and have been able to since it was last inactive on one of them (Expect.expectNotActiveTwice), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_actions.c",
+          "function": "execute_rsc_action"
+        },
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_invoke"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_ack"
+        },
+        {
+          "path": "daemons/controld/controld_te_events.c",
+          "function": "process_graph_event"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-result-own",
+      "kind": "explore",
+      "description": "the DC takes no result for that of an operation it ordered but its own (Expect.expectResultOwn), without a scheduler that is started again, after which a replay violates it, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_events.c",
+          "function": "process_graph_event"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "te_update_diff"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-record-current",
+      "kind": "explore",
+      "description": "once a part has settled, its DC's CIB has the operation that ended last on each node as the last (Expect.expectRecordCurrent), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_cib.c",
+          "function": "controld_update_resource_history"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_ack"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-record-matches",
+      "kind": "explore",
+      "description": "as a node has joined, the record from which the DC decides says what runs there (Expect.expectRecordMatches), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "controld_query_executor_state"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_ack"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "transitions": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-transition-ends",
+      "kind": "explore",
+      "description": "after a fault, and when only timers are left, the transition that runs ends in two fair runs without a further fault (part of Expect.expectTransitionEnds), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "lib/pacemaker/pcmk_graph_consumer.c",
+          "function": "pcmk__execute_graph"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        },
+        {
+          "path": "daemons/controld/controld_te_events.c",
+          "function": "fail_incompletable_actions"
+        },
+        {
+          "path": "daemons/controld/controld_te_utils.c",
+          "function": "abort_transition_graph"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/silence-fails",
+      "kind": "explore",
+      "description": "the DC takes an action for failed as the time for its result is up (Spec.Controld.SilenceFails), assuming that the timer runs out in time, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "early_timers": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/probed-first",
+      "kind": "explore",
+      "description": "nothing is done with the resource on a node that has started before a probe has ended there (Spec.Controld.ProbedFirst), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_actions.c",
+          "function": "execute_rsc_action"
+        },
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_invoke"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/history-tells-last",
+      "kind": "explore",
+      "description": "in a settled part, the history in its DC's CIB has the operation executed last on each node (Spec.Controld.HistoryTellsLast), in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_cib.c",
+          "function": "controld_update_resource_history"
+        },
+        {
+          "path": "daemons/controld/controld_join_dc.c",
+          "function": "do_dc_join_ack"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/failed-stop-holds",
+      "kind": "explore",
+      "description": "no start is ordered while a stop that the DC gave up waiting for has not stopped the resource on another node (Spec.Controld.FailedStopHolds), assuming the model's scheduler, which orders none unless the node reported anew, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        },
+        {
+          "path": "daemons/controld/controld_te_actions.c",
+          "function": "execute_rsc_action"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "moves": 1,
+        "early_timers": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
       "id": "controld/trace-cib-partitions",
       "kind": "trace",
       "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",
@@ -367,7 +645,8 @@
     "agent-failure"
   ],
   "out_of_scope": [
-    "the transitions: what the DC orders the nodes to do, and the results of operations (a resource agent that fails or is late shows only in when a transition ends, and whether another follows)",
+    "the scheduler: explorations with a resource have a small one of ours in its place, and so what fencing does once it is needed, and what a resource agent that fails brings about",
+    "the contents of the transitions in trace validation: there a transition only runs or not",
     "how a controller starts and shuts down, but for the states and inputs of the join",
     "Pacemaker Remote nodes and guest nodes",
     "controllers of different versions, but for the feature sets in a vote and in a request to join",

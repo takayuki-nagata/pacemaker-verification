@@ -149,20 +149,21 @@ inductive Delivery where
 
 The rest is for the properties only:
 
-* `parted`: the resource was active here as nodes that ran it, or were to run it, parted or met again,
-  and has not stopped since;
+* `apart`: the nodes on which the resource was active too, as this node met them again after they had been
+  parted, while it has not stopped here since. Two nodes have been able to communicate since the resource
+  was last inactive on one of them if they are in one part, and not each in the other's list;
 * `unchanged`: nothing began or ended here since the node reported what it knows as it joined;
 * `probed`: a check has ended here since the node booted;
-* `stopFailed`: a DC gave up waiting for a stop here, and nothing showed since that the resource stopped;
-* `joined`: the term of the DC that took the node into the cluster last, since its controller was
-  started.
+* `stopFailed`: a DC gave up waiting for a stop here while the resource was active, and it has been since
+  (once it stops, or the node crashes, this is false at once, though the DC learns of it later);
+* `joined`: the term of the DC that took the node into the cluster last, since the node booted.
 
 upstream: daemons/execd/pacemaker-execd.h:lrmd_rsc_t @ Pacemaker-2.1.11 (`queue`) -/
 structure Exec where
   queue : List (Order × Bool) := []
   active : Bool := false
   last : Option Done := none
-  parted : Bool := false
+  apart : List NodeId := []
   unchanged : Bool := false
   probed : Bool := false
   stopFailed : Bool := false
@@ -450,7 +451,7 @@ def Exec.pop (e : Exec) : Exec × Option (Done × Bool) × List Order :=
     let d : Done := ⟨o, if active then .running else .stopped⟩
     let e := { e with
       queue, active, last := some d, unchanged := false,
-      parted := e.parted && active, probed := e.probed || o.task == Design.Task.other,
+      apart := if active then e.apart else [], probed := e.probed || o.task == Design.Task.other,
       stopFailed := e.stopFailed && active }
     let (e, began) := e.beginNext
     (e, some (d, known), began)
@@ -583,14 +584,18 @@ def Member.gone (m : Member) : Member :=
   { m with ctl := { (Member.idle m.ctl.self m.ctl.peers.length).ctl with
                       staysDown := m.ctl.staysDown, deferred := m.ctl.deferred },
            joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0,
-           exec := { m.exec with queue := m.exec.queue.map fun (o, _) => (o, false), joined := none } }
+           exec := { m.exec with queue := m.exec.queue.map fun (o, _) => (o, false) } }
 
-/-- The nodes `ns` part, or meet again: what is active there may be active elsewhere by no fault of the
-cluster's.
+/-- The nodes of the parts `a` and `b` meet: where the resource is active on both sides, it is so by no fault
+of the cluster's, until it stops on one of the two nodes.
 
 upstream: none (what the expected properties are about) -/
-def Cluster.markParted (s : Cluster) (ns : List NodeId) : Cluster :=
-  s.modifyAll ns fun m => { m with exec := { m.exec with parted := m.exec.parted || m.exec.active } }
+def Cluster.meet (s : Cluster) (a b : List NodeId) : Cluster :=
+  let active (ns : List NodeId) := ns.filter fun n => (s.member n).exec.active
+  let mark (s : Cluster) (ns others : List NodeId) := s.modifyAll ns fun m =>
+    { m with exec := { m.exec with apart := sortNodes (m.exec.apart ++ others).eraseDups } }
+  if (active a).isEmpty || (active b).isEmpty then s
+  else mark (mark s (active a) (active b)) (active b) (active a)
 
 /-! ## What is left to do -/
 
@@ -698,6 +703,9 @@ next after another, so that it may also pass by it.)
 upstream: none (the states of the exploration) -/
 def Cluster.tidy (s : Cluster) : Cluster :=
   let ms := s.members.map (·.tidy)
+  -- Of the nodes that a node met with the resource active on both, those on which it stopped since.
+  let ms := ms.mapIdx fun n m => { m with exec := { m.exec with
+    apart := m.exec.apart.filter fun p => (s.member p).exec.apart.contains n } }
   let controllers := ({ s with members := ms } : Cluster).controllers
   let orders := ms.flatMap (·.orders)
   let graphs := (orders.map fun o => (o.name.controller, o.name.graph)).eraseDups
@@ -991,7 +999,6 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     [({ action := .boot n part }, s.newRing joined)]
   | .partition part g =>
     let h := part.filter (!g.contains ·)
-    let s := s.markParted part
     (s.cuts g h).flatMap fun (t, d) => (t.cuts h g).map fun (t, d') =>
       let t := { t with parts := normParts (t.parts.erase part ++ [g, h]),
                         budget := { t.budget with partition := t.budget.partition - 1 } }
@@ -999,7 +1006,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
         (((t.lose g h).lose h g).newRing h).newRing g)
   | .merge a b =>
     let joined := sortNodes (a ++ b)
-    let s := s.markParted joined
+    let s := s.meet a b
     let s := { s with parts := normParts ((s.parts.erase a).erase b ++ [joined]) }
     let s := if (s.group a).isEmpty || (s.group b).isEmpty then s else
       s.enqueue joined (.group [] (s.group joined))

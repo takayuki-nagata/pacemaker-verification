@@ -784,13 +784,16 @@ DC of a cluster" below for the results. No check of the logs looks for them. (Th
 the test bed comes near `expectOneDc`.) For `expectOneDc` and `expectAllCounted`, theorems show that
 what is decided establishes the property (`PcmkVerif.Proofs.ControldCluster`); for `expectSettles` only
 that there is a run of the model that settles, as two fair runs are followed from a state and not all
-of them. `expectRecordMatches` is left out, like the records it is about. The documentation supports
-part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of the others it says less than
-they do, as their docstrings record. The five on the transitions, the last in the table, are statements
-only: the model has the operations on a resource that they are about (`Bounds.resource`), but no function
-decides them yet, and nothing is claimed of them.
-Their docstrings say what the documentation supports, and four statements of `PcmkVerif.Spec.Controld`
-give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
+of them. The documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of
+the others it says less than they do, as their docstrings record.
+
+`expectRecordMatches` and the five on the transitions, the last in the table, are decided too, in
+explorations with a resource (`Bounds.resource`), and theorems of the same module relate what is decided to
+the statement; for `expectTransitionEnds` they show no more than for `expectSettles`. What they say goes only
+as far as the model's bookkeeping of the resource means what its docstrings say, and holds only for the
+scheduler and the fencing that the model assumes ("Approximations of the models"). No campaign has been
+recorded of them yet. Their docstrings say what the documentation supports, and four statements of
+`PcmkVerif.Spec.Controld` give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
 | Property | Statement, in short |
@@ -1367,7 +1370,10 @@ Explained*, and their docstrings say what they read into it:
   before the node is fenced or the resource is known to be stopped there; with fencing disabled, also
   once the node has left the cluster or does not respond.
 
-Nothing is proved, explored or tested of these four: no function decides them on the model yet. They
+Functions decide these four on the states and steps of the model with a resource, and theorems relate them
+to the statements (`PcmkVerif.Proofs.ControldCluster`), but no campaign of them has been recorded yet, and
+they are not tested. That the model probes first and holds a resource after a failed stop comes from its
+scheduler, which is ours, so it says nothing of Pacemaker's. They
 were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
