@@ -82,7 +82,8 @@ shares:
 - `fence_testbed` asks the driver to fence a node. The driver really powers the node off
   before it answers success, unless the fault being injected says otherwise.
 - The OCF agent `ocf:testbed:Probe` writes every start and stop to a shared ledger. The
-  driver can make an action fail, hang or be late.
+  driver can make an action fail, hang or be late, `meta-data` among them, which the
+  controller runs before every start.
 
 The driver also copies the client helpers in `testbed/clients/` into `/testbed-ctl/clients`,
 so that a scenario step can build and run one on a node, against the same Pacemaker prefix
@@ -326,6 +327,35 @@ who wins an election and a change of the `status` section with `cibadmin` to sta
   lost to that vote, node3 goes on. Its vote reaches node1 within 2 s of the loss, and node1 does not
   call for a new election, although it is preferred to node3; a step waits for its log to say so. The
   stop needs `host-probe.sh`.
+
+Five scenarios are about the operations that the DC orders. All have three nodes, and fencing stays
+enabled. `p1` prefers node2 and is started there while node1 is the DC, which `controld-busy` and a change
+of the `status` section bring about. The agent of `p1` on node2 is slow. The first four are meant to
+reproduce findings and are expected to fail `exclusive`, as `p1` is active on two nodes. A run that passes did
+not reproduce the finding, and one that ends in an error shows nothing either way.
+
+- `controld-start-overtaken` (target `cluster/controld-start-overtaken`, `findings/F-0023.md`): the action
+  `meta-data` takes 20 s, and the controller waits for it before it begins the start. The start has a
+  timeout of 5 s and `cluster-delay` is 5 s, so the DC gives it up after 10 s, has `p1` stopped on node2 and
+  starts it elsewhere. Nothing else goes wrong: no daemon is killed, and no client moves `p1`.
+- `controld-start-earlier-dc` (target `cluster/controld-start-earlier-dc`, `findings/F-0023.md`):
+  `meta-data` takes 20 s, too. Meanwhile a client bans `p1` from node2 and node1's controller is killed, so
+  that node3 becomes the DC, whose controller was made to win the next election. Were it node2, its controller
+  would be idle when the metadata comes, and refuse the start.
+- `controld-start-unreported` (target `cluster/controld-start-unreported`, `findings/F-0024.md`): the same,
+  but it is the start itself that takes 15 s.
+- `controld-join-stale-history` (target `cluster/controld-join-stale-history`, `findings/F-0025.md`): the
+  start takes 14 s, a client bans `p1` from node2, and node1 crashes. Node3 becomes the DC in the same
+  way, and its controller is stopped where it processes the first confirmation of the join
+  (`do_dc_join_ack`), whosever it is. It goes on once node2, which has confirmed before, has finished the
+  start and had a second to write the result to the CIB. Node1 crashes, rather than only its controller, so
+  that no controller joins again at once, which might have the history sent anew. The stop needs
+  `host-probe.sh`.
+- `controld-node-lost` (target `cluster/controld-node-lost`): node2 crashes while `p1` starts there. The DC
+  gives up the operation, has node2 fenced and starts `p1` elsewhere. It reproduces no finding and is expected
+  to pass.
+
+Without the ban, the new DC might choose node2 again, which `p1` prefers.
 
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists

@@ -14,9 +14,11 @@ import io
 import itertools
 import json
 import random
+import subprocess
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from subprocess import TimeoutExpired
 from types import SimpleNamespace
@@ -1160,6 +1162,44 @@ class WaitClusterTest(unittest.TestCase):
         for other in ({**end, "src": "ledger"}, {**end, "type": "op-start"}, {**end, "rc": 1}):
             with self.subTest(other=other):
                 self.assertEqual(self.judge(start, other), (True, []))
+
+
+class ProbeAgentTest(unittest.TestCase):
+    """The agent Probe, run with its directory of rules in a temporary place."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ctl = Path(tmp.name)
+        text = (ROOT / "testbed" / "agents" / "ocf" / "Probe").read_text(encoding="utf-8")
+        self.assertEqual(text.count("CTL=/testbed-ctl\n"), 1)
+        self.assertEqual(text.count("node=$(hostname)\n"), 1)
+        self.agent = self.ctl / "Probe"
+        self.agent.write_text(text.replace("CTL=/testbed-ctl\n", f"CTL='{self.ctl}'\n")
+                              .replace("node=$(hostname)\n", "node=node2\n"), encoding="utf-8")
+
+    def meta_data(self, rsc: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["sh", str(self.agent), "meta-data"], capture_output=True, text=True, check=False,
+                              env={"PATH": "/usr/bin:/bin", "OCF_RESOURCE_INSTANCE": rsc}, timeout=30)
+
+    def test_a_rule_of_meta_data_is_used_once(self) -> None:
+        rule = self.ctl / "agent" / "node2" / "p1" / "meta-data"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("fail 5\n", encoding="utf-8")
+        other = self.meta_data("p2")
+        self.assertEqual((other.returncode, rule.exists()), (0, True))
+        ruled = self.meta_data("p1")
+        self.assertEqual((ruled.returncode, ruled.stdout, rule.exists()), (5, "", False))
+        after = self.meta_data("p1")
+        self.assertEqual((after.returncode, after.stdout), (0, other.stdout))
+
+    def test_a_delay_leaves_the_metadata_as_it_is(self) -> None:
+        rule = self.ctl / "agent" / "node2" / "p1" / "meta-data"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("delay 0\n", encoding="utf-8")
+        p = self.meta_data("p1")
+        self.assertEqual((p.returncode, rule.exists()), (0, False))
+        self.assertEqual(ET.fromstring(p.stdout).get("name"), "Probe")
 
 
 class FakeNode:

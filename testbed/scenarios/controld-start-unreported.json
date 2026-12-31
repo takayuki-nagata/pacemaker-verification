@@ -1,0 +1,26 @@
+{
+  "name": "controld-start-unreported",
+  "description": "The controllers of node1 and node3 are made to use 30 s and 15 s of processor time, so that node1 wins the election that a change of the status section starts and is the DC, and node3 wins the next one. p1, which prefers node2, is started there, which takes 15 s. Meanwhile p1 is banned from node2 and node1's controller is killed. Node3 becomes the DC, and node2 joins it with a history that does not have the start. Finding F-0024 expects the DC to start p1 elsewhere before the first start is over: the run then fails the check exclusive (fencing enabled)",
+  "target": "cluster/controld-start-unreported",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node3"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "30"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node2"], "rules": {"start": "delay 15"}}},
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Started"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Requesting local execution of start operation for p1", "timeout": 20},
+    {"command": ["crm_resource", "--ban", "-r", "p1", "-N", "node2"], "node": "node1"},
+    {"fault": {"id": "daemon-crash", "node": "node1", "daemon": "pacemaker-controld"}},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Result of start operation for p1", "timeout": 40},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

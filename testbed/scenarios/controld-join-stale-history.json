@@ -1,0 +1,32 @@
+{
+  "name": "controld-join-stale-history",
+  "description": "The controllers of node1 and node3 are made to use 30 s and 15 s of processor time, so that node1 wins the election that a change of the status section starts and is the DC, and node3 wins the next one. p1, which prefers node2, is started there, which takes 14 s. Meanwhile p1 is banned from node2 and node1 crashes. Node3 becomes the DC, and its controller is stopped where it begins to process the first confirmation of the join (do_dc_join_ack); it goes on when node2, which has sent its own confirmation, has finished the start and written the result to the CIB. Finding F-0025 expects the DC to replace that result by the history in the confirmation and to start p1 elsewhere: the run then fails the check exclusive (fencing enabled; the stop needs testbed/host-probe.sh)",
+  "target": "cluster/controld-join-stale-history",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Stopped"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node3"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "30"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"fault": {"id": "delay", "name": "ack", "daemon": "pacemaker-controld", "point": {"function": "do_dc_join_ack", "max_stop": 30}, "nodes": ["node3"]}},
+    {"fault": {"id": "agent-failure", "rsc": "p1", "nodes": ["node2"], "rules": {"start": "delay 14"}}},
+    {"command": ["crm_resource", "-r", "p1", "--meta", "-p", "target-role", "-v", "Started"], "node": "node1"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Requesting local execution of start operation for p1", "timeout": 20},
+    {"command": ["crm_resource", "--ban", "-r", "p1", "-N", "node2"], "node": "node1"},
+    {"fault": {"id": "crash-reboot", "node": "node1"}},
+    {"wait": "stopped", "stop": "ack", "timeout": 30},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Result of start operation for p1", "timeout": 25},
+    {"command": ["sleep", "1"], "node": "node2"},
+    {"heal": "ack"},
+    {"command": ["sleep", "10"], "node": "node3"},
+    {"heal": "crash-reboot"},
+    {"heal": "agent-failure"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

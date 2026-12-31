@@ -55,7 +55,7 @@ EOF
 }
 
 case "$action" in
-    meta-data) meta_data; exit 0 ;;
+    meta-data) inject; meta_data; exit 0 ;;
     validate-all) exit 0 ;;
     start)
         ledger begin
