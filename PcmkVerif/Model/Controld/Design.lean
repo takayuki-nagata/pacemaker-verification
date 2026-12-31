@@ -1220,8 +1220,7 @@ def designOrderTaken (o : OrderTaken) : Prop :=
   begins (`record-pending`, the default);
 * `postponed`: it is a repeated check whose first run is put off for more than five minutes;
 * `state`: that of the controller;
-* `writes`: it writes to the record in the CIB, as pending where it has just begun; `everywhere`: by a
-  request that goes to the CIBs of all nodes;
+* `writes`: it writes to the record in the CIB, as pending where it has just begun;
 * `tellsDc`: it sends the result to whoever acts as the DC;
 * `keeps`: it is from now on in what the controller knows of the resource (`HistoryTaken.held`).
 
@@ -1236,21 +1235,20 @@ structure Reported where
   postponed : Bool
   state : State
   writes : Bool
-  everywhere : Bool
   tellsDc : Bool
   keeps : Bool
 
 /-- **How the DC learns of a result**: the node itself writes it into the CIB, whose change the DC
 sees; only what is not written is sent to the DC, a refusal for instance, and that a check which is put
 off for long has succeeded, as it begins. (A node that sends it does not name the DC that ordered the
-action.) In the states `election` and `pending` the node writes only to its own CIB.
+action.) Whose CIB gets what is written says `designRecordSpread`.
 
 What has begun is written as pending, but the controller does not count it among what it knows of the
 resource until it has ended.
 
 upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (and
 `update_history_cache`, `controld_ack_event_directly`;
-daemons/controld/controld_cib.c:controld_record_pending_op, `crmd_cib_smart_opt`) -/
+daemons/controld/controld_cib.c:controld_record_pending_op) -/
 def designReported (r : Reported) : Prop :=
   (r.begun = true → r.refused = false →
     (r.writes = true ↔ r.recorded = true ∧ r.pendingToo = true) ∧ r.tellsDc = r.postponed ∧
@@ -1258,8 +1256,31 @@ def designReported (r : Reported) : Prop :=
   (r.refused = true → r.writes = false ∧ r.tellsDc = true ∧ r.keeps = false) ∧
   (r.begun = false → r.refused = false →
     (r.writes = true ↔ r.recorded = true ∧ r.known = true) ∧ r.tellsDc = !r.writes ∧
-      (r.recorded = true → (r.keeps = true ↔ r.known = true))) ∧
-  (r.writes = true → (r.everywhere = true ↔ r.state ≠ .election ∧ r.state ≠ .pending))
+      (r.recorded = true → (r.keeps = true ↔ r.known = true)))
+
+/-- A change that a controller makes to the record of a node's operations in the CIB: what began or ended
+on its own node, or, as the DC, the history of a node that joined, or that a result did not come.
+
+* `part`: the nodes whose CIB managers get what its own one sends, itself among them;
+* `has p`: the CIB of `p` has the change, once its CIB manager has applied the request.
+
+upstream: none (what the properties of the design are about) -/
+structure RecordSpread (Node : Type) where
+  part : List Node
+  has : Node → Prop
+
+/-- **Whose CIB gets a change of the record**: that of every node of the part, whatever the state of the
+controller. In the states `election` and `pending`, and for the history of a node that joined and a result
+that did not come, the controller asks for the change to stay in its own CIB (`cib_scope_local`). But its CIB
+manager looks at that only in legacy mode, which it enters only when a peer sends it an update in the old
+form (`PCMK__XA_CIB_UPDATE`). Otherwise it sends every change to all. A CIB manager may still refuse one.
+
+upstream: daemons/based/based_callbacks.c:parse_local_options_v2 @ Pacemaker-2.1.11 (and
+`forward_request`, `cib_legacy_mode`, `parse_peer_options_v2`; include/crm/cib/cib_types.h, on
+`cib_scope_local`;
+daemons/controld/controld_cib.c:crmd_cib_smart_opt) -/
+def designRecordSpread {Node : Type} (r : RecordSpread Node) : Prop :=
+  ∀ p ∈ r.part, r.has p
 
 /-- The name of an action of a transition, which the DC gives with the order and the result brings back
 (`transition-key`, but for the result that it expects).

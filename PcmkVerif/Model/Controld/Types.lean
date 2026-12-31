@@ -323,8 +323,7 @@ structure Node where
 * `record`: it replaces the record that the CIB has of the resources of that node;
 * `writeDc`: it writes itself into the CIB as the DC;
 * `ordered`: as the DC, it orders an operation; `begin`: it has its executor carry one out, and records
-  that it began; `wrote`: it records that one ended; where not `everywhere`, only in the CIB of its own
-  node;
+  that it began; `wrote`: it records that one ended;
 * `counted`: as the DC, it takes a result for that of an operation that it ordered;
 * `gaveUp`: as the DC, it records that the result of an operation did not come;
 * `replaced`: as the DC, it replaces the record of a node that joined by what that knew;
@@ -339,8 +338,8 @@ inductive Effect where
   | record (node : NodeId)
   | writeDc
   | ordered (o : Order)
-  | begin (o : Order) (everywhere : Bool)
-  | wrote (d : Done) (everywhere : Bool)
+  | begin (o : Order)
+  | wrote (d : Done)
   | counted (d : Done) (own : Order)
   | gaveUp (o : Order)
   | replaced (node : NodeId) (held : Option Done)

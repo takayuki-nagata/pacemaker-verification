@@ -466,39 +466,39 @@ def Cluster.setRecord (s : Cluster) (ns : List NodeId) (p : NodeId) (f : Record 
       if q = p then f r else r
     { m with records }
 
-/-- What a step of the controller of `n` does to the resource and its record. The record of a node that
-joined, and that a result did not come, are written only to the CIB of the DC (`cib_scope_local`).
-Returns also the operations that began, and those that ended, each with the nodes whose CIB
-says so.
+/-- What a step of the controller of `n` does to the resource and its record. What it writes reaches the CIBs
+of all nodes of its part, also where it asks for `cib_scope_local`, which is looked at only in legacy mode.
+Returns also the operations that began, and those that ended.
 
 upstream: none (the effects of a step on the others) -/
 def Cluster.perform (s : Cluster) (n : NodeId) (out : List Effect) :
-    Cluster × List Order × List (Done × List NodeId) :=
-  let copies (everywhere : Bool) : List NodeId := if everywhere then s.partOf n else [n]
+    Cluster × List Order × List Done :=
+  let part := s.partOf n
   out.foldl (init := (s, [], [])) fun (s, began, ended) e => match e with
-    | .begin o everywhere =>
+    | .begin o =>
       let (x, b) := (s.member n).exec.push o
       let s := s.modify n ({ · with exec := x })
-      (s.setRecord (copies everywhere) n ({ · with last := some (o, none) }), began ++ b, ended)
-    | .wrote d everywhere =>
-      (s.setRecord (copies everywhere) n ({ · with last := some (d.order, some d.outcome) }), began,
-        ended ++ [(d, copies everywhere)])
+      (s.setRecord part n ({ · with last := some (o, none) }), began ++ b, ended)
+    | .wrote d =>
+      (s.setRecord part n ({ · with last := some (d.order, some d.outcome) }), began, ended ++ [d])
     | .gaveUp o =>
       let s := if o.task = .stop then
         s.modify o.node fun m => { m with exec := { m.exec with stopFailed := m.exec.active } } else s
-      (s.setRecord [n] o.node fun _ => { last := some (o, some .lost), gaveUp := some o }, began, ended)
+      (s.setRecord part o.node fun _ => { last := some (o, some .lost), gaveUp := some o }, began, ended)
     | .replaced p held =>
       let term := (s.member n).ctl.te.map Engine.term
       let s := s.modify p fun m => { m with exec := { m.exec with
         joined := term, unchanged := m.exec.unchanged || p = n } }
-      (s.setRecord [n] p fun _ => { last := held.map fun d => (d.order, some d.outcome) }, began, ended)
+      (s.setRecord part p fun _ => { last := held.map fun d => (d.order, some d.outcome) }, began, ended)
     | .send _ (.confirm ..) =>
       (s.modify n fun m => { m with exec := { m.exec with unchanged := true } }, began, ended)
     | _ => (s, began, ended)
 
 /-- Carry out a step of the controller of `n` with the transition that follows it, what it does to the
-resource, and, where the CIB of a DC tells that an operation ended, what that DC makes of it. Returns also
-the operations that began, and all effects.
+resource, and, where the CIB of a DC tells that an operation ended, what that DC makes of it. If there is
+another DC in the part, as after two parts met, it does nothing on what this one writes of a node that joined
+or of a result that did not come, where upstream that may abort its transition, or end an action of it.
+Returns also the operations that began, and all effects.
 
 upstream: none (the effects of a step on the others) -/
 def Cluster.applyAll (s : Cluster) (n : NodeId) (st : Step) : Cluster × List Order × List Effect :=
@@ -507,8 +507,8 @@ def Cluster.applyAll (s : Cluster) (n : NodeId) (st : Step) : Cluster × List Or
     let (s, began, ended) := (s.apply n st).perform n st.out
     (s, began, st.out, ended)
   let (s, began, out, ended) := one s n st
-  ended.foldl (init := (s, began, out)) fun acc (d, ns) =>
-    (ns.filter fun p => s.running p && (s.member p).ctl.dc).foldl (init := acc)
+  ended.foldl (init := (s, began, out)) fun acc d =>
+    ((s.partOf n).filter fun p => s.running p && (s.member p).ctl.dc).foldl (init := acc)
       fun (s, began, out) p =>
         let m := s.member p
         let (s, b, o, _) := one s p (sees { cpu := m.cpu } d m.ctl)

@@ -243,28 +243,22 @@ theorem design_orderTaken (n m : Node) (e : Engine) (o : Order) (a b : Bool) (he
 /-! ## Results, on the node -/
 
 /-- Whether an effect is a write to the record in the CIB, of what began or of what ended. -/
-def writesRecord : Effect → Option Bool
-  | .begin _ everywhere | .wrote _ everywhere => some everywhere
-  | _ => none
+def writesRecord : Effect → Bool
+  | .begin _ | .wrote _ => true
+  | _ => false
 
 /-- What a step `s` of the node `n` shows of an operation. What the DC refuses of its own orders it is told
 at once (`told`). The operations are such as the record keeps, on a resource that is known. -/
 def seenReported (n : Node) (begun refused told : Bool) (s : Step) (d : Done) : Design.Reported :=
   { begun, refused, recorded := true, known := true, pendingToo := true, postponed := false,
-    state := n.state, writes := s.out.any (writesRecord · |>.isSome),
-    everywhere := s.out.any (writesRecord · == some true),
+    state := n.state, writes := s.out.any writesRecord,
     tellsDc := told || s.out.any fun | .send _ (.refusal _) => true | _ => false,
     keeps := (s.n.te.bind (·.held)) = some d && (n.te.bind (·.held)) ≠ some d }
-
-theorem writesToAll_iff (n : Node) :
-    n.writesToAll = true ↔ n.state ≠ .election ∧ n.state ≠ .pending := by
-  simp [Node.writesToAll]
 
 /-- An operation that begins. -/
 theorem reported_begun (n : Node) (o : Order) (d : Done) (h : n.refuses o = false) :
     Design.designReported (seenReported n true false false (beginOrder o { n }) d) := by
-  have hw := writesToAll_iff n
-  simp [Design.designReported, seenReported, beginOrder, h, writesRecord, hw]
+  simp [Design.designReported, seenReported, beginOrder, h, writesRecord]
 
 /-- An operation that is refused by a node that is not the DC. -/
 theorem reported_refused (n : Node) (o : Order) (d : Done) (h : n.refuses o = true)
@@ -276,8 +270,7 @@ theorem reported_refused (n : Node) (o : Order) (d : Done) (h : n.refuses o = tr
 theorem reported_ended (n : Node) (e : Engine) (d : Done) (he : n.te = some e)
     (h : e.held ≠ some d) :
     Design.designReported (seenReported n false false false (reportEnd d { n }) d) := by
-  have hw := writesToAll_iff n
-  simp [Design.designReported, seenReported, reportEnd, writesRecord, hw, Node.onEngine, Node.wake,
+  simp [Design.designReported, seenReported, reportEnd, writesRecord, Node.onEngine, Node.wake,
     he, h]
 
 /-! ## Results, on the DC -/
@@ -427,7 +420,7 @@ theorem numbers_setRecord (s : Cluster) (ns : List NodeId) (p : NodeId) (f : Rec
 theorem numbers_perform (s : Cluster) (n : NodeId) (out : List Effect) :
     numbers (s.perform n out).1 = numbers s := by
   unfold Cluster.perform
-  refine foldl_keeps (fun a : Cluster × List Order × List (Done × List NodeId) =>
+  refine foldl_keeps (fun a : Cluster × List Order × List Done =>
     numbers a.1 = numbers s) _ ?_ out _ rfl
   rintro ⟨t, b, c⟩ e h
   dsimp only at h ⊢
@@ -644,8 +637,72 @@ theorem member_modify (s : Cluster) (n p : NodeId) (f : Member → Member)
     List.getElem?_eq_getElem h]
   split <;> simp
 
+/-- A change to all nodes of a list that changes nothing the second time reaches each of them. -/
+theorem member_modifyAll (ns : List NodeId) (s : Cluster) (p : NodeId) (f : Member → Member)
+    (hf : ∀ m, f (f m) = f m) (h : p < s.members.length) :
+    (s.modifyAll ns f).member p = if p ∈ ns then f (s.member p) else s.member p := by
+  unfold Cluster.modifyAll
+  induction ns generalizing s with
+  | nil => simp
+  | cons n ns ih =>
+    rw [List.foldl_cons, ih _ (by simpa [Cluster.modify] using h), member_modify _ _ _ _ h]
+    by_cases hn : n = p
+    · subst hn; by_cases hp : n ∈ ns <;> simp [hp, hf]
+    · simp [hn, Ne.symm hn]
+
+/-- A change of a record that changes nothing the second time is in the CIB of each of the nodes. -/
+theorem record_setRecord (s : Cluster) (ns : List NodeId) (p q : NodeId) (f : Record → Record)
+    (hf : ∀ r, f (f r) = f r) (hp : p < s.members.length) (hq : q < s.members.length) (h : p ∈ ns) :
+    recordOf ((s.setRecord ns q f).member p).records q = f (recordOf (s.member p).records q) := by
+  unfold Cluster.setRecord
+  rw [member_modifyAll _ _ _ _ _ hp]
+  · simp [h, recordOf, List.getD_eq_getElem?_getD, List.getElem?_range hq]
+  · intro m
+    simp only [Member.mk.injEq, true_and, and_true]
+    refine List.map_congr_left fun r hr => ?_
+    have hr := List.mem_range.mp hr
+    by_cases h : r = q <;>
+      simp [h, recordOf, List.getD_eq_getElem?_getD, List.getElem?_range hr, List.getElem?_range hq, hf]
+
+/-- The last operation in the record of node `src` in the CIB of each node, after the controller of `n` did
+`e`: `seenSpread` says whether the CIB of a node has `last` there. -/
+def seenSpread (s : Cluster) (n src : NodeId) (e : Effect) (last : Option (Order × Option Outcome)) :
+    Design.RecordSpread NodeId where
+  part := s.partOf n
+  has p := (recordOf ((s.perform n [e]).1.member p).records src).last = last
+
+/-- What a controller writes of an operation that began or ended on its node reaches the whole part. -/
+theorem spread_own (s : Cluster) (n : NodeId) (o : Order) (d : Done) (hn : n < s.members.length)
+    (hp : ∀ p ∈ s.partOf n, p < s.members.length) :
+    Design.designRecordSpread (seenSpread s n n (.begin o) (some (o, none))) ∧
+      Design.designRecordSpread (seenSpread s n n (.wrote d) (some (d.order, some d.outcome))) := by
+  constructor <;> intro p (h : p ∈ s.partOf n)
+  · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
+    rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hp p h)
+      (by simpa [Cluster.modify] using hn) h]
+  · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
+    rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (hp p h) hn h]
+
+/-- What the DC writes of a node, its history as it joins or that a result did not come, reaches the whole
+part. -/
+theorem spread_dc (s : Cluster) (n src : NodeId) (o : Order) (held : Option Done)
+    (hs : src < s.members.length) (ho : o.node = src) (hp : ∀ p ∈ s.partOf n, p < s.members.length) :
+    Design.designRecordSpread (seenSpread s n src (.gaveUp o) (some (o, some .lost))) ∧
+      Design.designRecordSpread (seenSpread s n src (.replaced src held)
+        (held.map fun d => (d.order, some d.outcome))) := by
+  subst ho
+  constructor <;> intro p (h : p ∈ s.partOf n)
+  · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
+    split <;> rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hp p h)
+      (by simpa [Cluster.modify] using hs) h]
+  · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
+    rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hp p h)
+      (by simpa [Cluster.modify] using hs) h]
+
+/-- What the DC `d`, which is in a part of the cluster, makes of the confirmation of the node `src`. -/
 theorem design_history (s : Cluster) (d src : NodeId) (m : Node) (e : Engine)
-    (hd : d < s.members.length) (hp : src < s.members.length) (hs : (s.member d).ctl.self = d)
+    (hd : d < s.members.length) (hp : src < s.members.length) (hi : d ∈ s.partOf d)
+    (hs : (s.member d).ctl.self = d)
     (he : (s.member d).ctl.te = some e) (hf : (s.member d).ctl.phase src = .finalized)
     (ht : (m.updateDc d).2 = true) (hm : m.dc = true ∨ d ≠ m.self) :
     Design.designHistory (seenHistory s d src m) := by
@@ -663,12 +720,9 @@ theorem design_history (s : Cluster) (d src : NodeId) (m : Node) (e : Engine)
     simp [doTakeConfirmation, hf, Node.setPhase, Node.setPeer, he, hs]
   unfold Design.designHistory seenHistory
   simp only [hr, ho]
-  simp only [Cluster.perform, List.foldl_cons, List.foldl_nil, Cluster.setRecord,
-    Cluster.modifyAll]
-  rw [member_modify _ _ _ _ (by simpa [Cluster.modify] using hd)]
-  simp only [ite_true]
-  simp only [recordOf, List.getD_eq_getElem?_getD, List.getElem?_map, Cluster.modify,
-    List.length_modify, List.getElem?_range hp, Option.map_some, Option.getD_some, ite_true]
+  simp only [Cluster.perform, List.foldl_cons, List.foldl_nil]
+  rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hd)
+    (by simpa [Cluster.modify] using hp) hi]
   by_cases h : src = d <;> simp only [h, he, decide_true, decide_false] <;>
     cases hh : e.held <;> cases hm : m.te.bind (·.held) <;> simp [lastEnded, hh]
 
@@ -723,12 +777,12 @@ theorem can_begin_for_earlier_dc :
     let o := orderOf 1 3 1 .start 1
     let n := (takeOrder o { n := serving }).n
     let m := { n with dcName := some 2 }
-    (metadataComes {} 0 m).out = [.begin o true] := by decide +kernel
+    (metadataComes {} 0 m).out = [.begin o] := by decide +kernel
 
 /-- A stop overtakes a start that was ordered before it. -/
 theorem can_overtake :
     let s := takeOrder (orderOf 1 4 0 .stop 1) (takeOrder (orderOf 1 3 1 .start 1) { n := serving })
-    s.out = [.begin (orderOf 1 4 0 .stop 1) true] ∧
+    s.out = [.begin (orderOf 1 4 0 .stop 1)] ∧
       s.n.te.map (·.asking) = some [orderOf 1 3 1 .start 1] := by decide +kernel
 
 /-- A node refuses an order as it is about to begin, in a state in which it had not refused it as the
@@ -740,10 +794,14 @@ theorem can_refuse_later :
       (metadataComes {} 0 { n with state := .pending }).out = [.send none (.refusal o)] := by
   decide +kernel
 
-/-- A node that is joining writes the result of an operation only to its own CIB. -/
-theorem can_write_locally :
+/-- The result of an operation that ends while the node is joining reaches the CIB of the DC. -/
+theorem can_write_joining :
     let d : Done := ⟨orderOf 1 3 0 .other 1, .stopped⟩
-    (reportEnd d { n := { serving with state := .pending } }).out = [.wrote d false] := by
+    let joining := { serving with state := .pending }
+    let ms : List Member := [{ ctl := leading }, { ctl := joining }]
+    let s : Cluster := { members := ms, parts := [[0, 1]], rings := [1], budget := {} }
+    (recordOf ((s.perform 1 (reportEnd d { n := joining }).out).1.member 0).records 1).last =
+      some (d.order, some .stopped) := by
   decide +kernel
 
 /-- The result of another operation, on another node, ends an action that has the same name. -/
@@ -773,7 +831,7 @@ theorem can_repeat_names :
 theorem can_begin_timed_out :
     let o := orderOf 1 3 0 .other 1
     (giveUp 0 { n := leading }).out = [.gaveUp o] ∧
-      (beginOrder o { n := serving }).out = [.begin o true] := by decide +kernel
+      (beginOrder o { n := serving }).out = [.begin o] := by decide +kernel
 
 /-- A DC that gives up its role leaves its order to the node, which begins it, and tells nobody. -/
 theorem can_leave_orders :

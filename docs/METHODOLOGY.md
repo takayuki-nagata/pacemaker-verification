@@ -629,6 +629,7 @@ has with `Bounds.resource`, and no loose run:
 | A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it | fewer | `Controld.Cluster` (`Exec.pop`) |
 | The scheduler reads the CIB and answers in one step, so no answer is outdated as it comes | fewer | `Controld.Cluster` (`gen`) |
 | That an operation begins or ends, its record in the CIBs of the part and what the DC makes of that are one step, and no write to the record is lost | fewer | `Controld.Cluster` (`Cluster.applyAll`) |
+| Where two parts met and there are two DCs for a while, neither does anything on what the other writes of a node that joined or of a result that did not come; upstream that may abort its transition, or end an action of it | more, and fewer | `Controld.Cluster` (`Cluster.applyAll`) |
 | The DC goes on with its transition at once after each step, where upstream something else may come before it | fewer | `Controld.Transition` (`drive`) |
 | Only the DC's copy of the record is kept, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own | fewer | `Controld.Cluster` (`Member.tidy`) |
 | The numbers of the controllers, their terms, the transitions, the rounds of the join and the votes are lowered after each step, so one that starts from the beginning again, or falls behind another, may come to a number that is in use sooner than upstream | more, and fewer | `Controld.Cluster` (`Cluster.tidy`) |
@@ -683,21 +684,22 @@ all but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`,
 mostly for a node with nothing else to do; the record gives the conditions. For the properties that
 name something that can happen, examples show that the model has such a step; they start in one state
 that we chose, and most run a whole step. Neither says anything of the cluster
-(`PcmkVerif.Model.Controld.Cluster`), which has no design properties of its own. The one left out is the
+(`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread` and `designHistory`, which are on whose
+CIB gets what a controller writes and what the DC's then has. The one left out is the
 table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
 no theorem about the model can find an error in it. It is compared with upstream's: a test
 (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are the
 same, with the actions of the election and the join in the order in which the controller does them.
 
-Eleven are on the transitions: when the DC orders an action and when a transition is over, what an
+Twelve are on the transitions: when the DC orders an action and when a transition is over, what an
 abort does, which answer of the scheduler the DC carries out, which orders a node carries out, how a
-result reaches the DC and which action it ends, how long the names of the actions last, and what becomes
-of an action whose result does not come, whose node is lost or whose DC stops being it. The theorems on
-them do not depend on the scheduler, for which the model has only a stand-in.
+result reaches the DC, whose CIB gets it and which action it ends, how long the names of the actions
+last, and what becomes of an action whose result does not come, whose node is lost or whose DC stops
+being it. The theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
-All but `designHistory` are also compared with Pacemaker, by checking the logs of runs of the test bed
-(`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the
-checks, and this document claims no result of them. The logs show less than the properties say. The
+All but `designHistory` and `designRecordSpread` are also compared with Pacemaker, by checking the logs
+of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no model is involved, no
+campaign records the checks, and this document claims no result of them. The logs show less than the properties say. The
 docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
 the log does not tell is counted apart from the violations. Most inputs that the test bed does not
 bring about, such as a node with another feature set or a request without a version, are covered by
@@ -1437,7 +1439,11 @@ resource that runs on one of them at the start. This holds only for the schedule
 which is a small function of ours, and with no fencing ever ending, so that nothing starts while a node that
 was lost has not joined again. A "move" is a client that has the resource moved, "another transition" one
 that is asked for without a reason, and an "early timer" one that runs out, that of an operation included,
-though the nodes have something to do. The properties of the election and the join were asked as well:
+though the nodes have something to do. The properties of the election and the join were asked as well.
+**The model had an error then**, corrected since (`designRecordSpread`): what a controller writes while it
+elects or joins, and what the DC writes of a node that joined or of a result that did not come, reached
+only its own CIB, not those of all nodes of its part. The explorations have to be repeated, and until then
+the table says nothing of the model as it is now:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|

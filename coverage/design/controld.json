@@ -497,7 +497,7 @@
         "gap": "the logs say that the DC takes the record of a node, not what is in it"
       },
       "limits": [
-        "shown of the one resource of the model, of a confirmation in time that the node takes for its DC's; `shutdown-lock` is not in the model",
+        "shown of the one resource of the model, of a DC that is in a part of the cluster, of a confirmation in time that the node takes for its DC's; `shutdown-lock` is not in the model",
         "what the controller knows of the operations is not compared with what really runs"
       ]
     },
@@ -742,9 +742,7 @@
         ]
       },
       "happens": {
-        "theorems": [
-          "PcmkVerif.Proofs.Controld.can_write_locally"
-        ]
+        "gap": "the statement decides every case and names no step that must be possible"
       },
       "logs": {
         "checks": [
@@ -757,6 +755,31 @@
         "cancelled operations",
         "in the logs, only that what begins is recorded as pending",
         "in the logs, as if record-pending were on"
+      ]
+    },
+    {
+      "id": "controld/record-spread",
+      "lean": "PcmkVerif.Model.Controld.Design.designRecordSpread",
+      "statement": "what a controller writes to the record of operations reaches the CIBs of all nodes of its part, also where it asks for its own CIB only",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.spread_own",
+          "PcmkVerif.Proofs.Controld.spread_dc"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_write_joining"
+        ]
+      },
+      "logs": {
+        "gap": "the controllers' lines do not show it; the CIB managers' do (that each completed the request of another node's controller), which no check reads"
+      },
+      "limits": [
+        "shown of one effect of a step at a time, with every node of the part in the cluster",
+        "the model has the change in all CIBs at once; that a CIB manager is late, or refuses the change, is not in it",
+        "what another DC of the part, if there is one, does on it: in the model nothing, unless an operation ended",
+        "the legacy mode of the CIB manager"
       ]
     },
     {

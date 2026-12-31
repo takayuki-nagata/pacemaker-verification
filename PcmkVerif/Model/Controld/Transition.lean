@@ -86,11 +86,6 @@ shutdown) -/
 def Node.refuses (n : Node) (o : Order) : Bool :=
   o.task ≠ .stop && !(n.state = .notDc || n.state = .policyEngine || n.state = .transitionEngine)
 
-/-- Whether the controller writes to the CIBs of all nodes, and not only to its own.
-
-upstream: daemons/controld/controld_cib.c:crmd_cib_smart_opt @ Pacemaker-2.1.11 -/
-def Node.writesToAll (n : Node) : Bool := !(n.state = .election || n.state = .pending)
-
 /-- Begin an operation, or refuse it. A refusal is not recorded but goes to whoever is the DC, and to
 the controller itself at once if it is. Who ordered the operation is not looked at.
 
@@ -99,7 +94,7 @@ upstream: daemons/controld/controld_execd.c:do_lrm_rsc_op @ Pacemaker-2.1.11 (an
 def beginOrder (o : Order) (s : Step) : Step :=
   if s.n.refuses o then
     if s.n.dc then matchResult ⟨o, .refused⟩ s else s.emit (.send none (.refusal o))
-  else s.emit (.begin o s.n.writesToAll)
+  else s.emit (.begin o)
 
 /-- Take an order: it waits for the metadata of the agent first if it is a start, or a check and the
 metadata is not known yet.
@@ -119,7 +114,7 @@ def takeOrder (o : Order) (s : Step) : Step :=
 upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (and
 `update_history_cache`) -/
 def reportEnd (d : Done) (s : Step) : Step :=
-  (s.map fun n => (n.onEngine ({ · with held := some d })).wake).emit (.wrote d s.n.writesToAll)
+  (s.map fun n => (n.onEngine ({ · with held := some d })).wake).emit (.wrote d)
 
 /-! ## The graph, on the DC -/
 
