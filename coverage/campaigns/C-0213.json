@@ -1,0 +1,90 @@
+{
+  "id": "C-0213",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-not-active-twice",
+    "controld/expect-orders-current",
+    "controld/expect-record-current",
+    "controld/expect-record-matches",
+    "controld/expect-result-own",
+    "controld/expect-transition-ends",
+    "controld/failed-stop-holds",
+    "controld/history-tells-last",
+    "controld/probed-first",
+    "controld/silence-fails"
+  ],
+  "commit": "8ec0488020c685a5ad39e48daa705284bb6918a2",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "erases": 0,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 2,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 198024,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 92,
+      "dc-recorded": 92,
+      "expect-not-active-twice": 198024,
+      "expect-one-dc": 92,
+      "expect-orders-current": 5928,
+      "expect-record-current": 92,
+      "expect-record-matches": 1376,
+      "expect-result-own": 23736,
+      "expect-transition-ends": 0,
+      "failed-stop-holds": 0,
+      "graph-present": 455924,
+      "history-tells-last": 92,
+      "in-fuel": 455924,
+      "longest-running": 92,
+      "one-dc": 92,
+      "probed-first": 0,
+      "settles": 116,
+      "silence-fails": 0
+    }
+  },
+  "image": "c3b9afde49ea"
+}
