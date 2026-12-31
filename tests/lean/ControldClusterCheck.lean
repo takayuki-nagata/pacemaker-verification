@@ -527,6 +527,20 @@ def wrongEarly (ks : List Kind) (i : Nat) : Option (List String × Cluster) := w
   until_ (fun s => (s.member 0).ctl.te.any (·.asking.any (·.task = .start))) 60 s).any fun s =>
     (play s [.operationEnds 1, .erase 1]).any fun s => activeOn s == [1] && s.members.all (!·.exec.calm)
 
+-- After a partition the resource is stopped for want of quorum, for which an erasure is not to blame.
+#guard (playNth (with_ { erases := 1, partition := 1 }) [(.partition [0, 1] [1], 0), (.erase 0, 0)]).any fun (_, s) =>
+  s.members.all (!·.exec.calm)
+-- Nor if the nodes have met again, but the news that there was no quorum waits, or the DC has only that.
+#guard [[], [(Kind.deliver 0, 0), (.deliver 0, 0)]].all fun ks =>
+  (playNth (with_ { erases := 1, partition := 1 }) ([(.partition [0, 1] [1], 0)] ++ ks ++ [(.merge [0] [1], 0)])).any
+    fun (_, s) => s.quorate [0, 1] && !s.runsWell 0
+#guard (with_ {}).runsWell 0 &&
+  !((with_ {}).modify 0 fun m => { m with ctl := { m.ctl with quorum := false } }).runsWell 0
+-- What another part does not know does not matter.
+#guard (playNth (with_ { partition := 1 } 0 3) [(.partition [0, 1, 2] [2], 0), (.deliver 0, 0), (.deliver 0, 0),
+    (.deliver 1, 0), (.deliver 1, 0)]).any fun (_, s) => s.runsWell 0
+#guard (playNth (with_ { erases := 1 }) [(.erase 0, 0)]).any fun (_, s) => (s.member 0).exec.calm
+
 /-! ## Standby -/
 
 -- A client puts the node in standby on which the resource runs: it is moved away. Taken out again, the node may

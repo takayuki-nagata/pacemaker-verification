@@ -1088,14 +1088,20 @@ def atOnce (f : Node → Step) (n : Node) : Step :=
 /-- Whether the resource runs well on node `n`, and nothing is to stop it: it is active there and nowhere else,
 as the operation that ended last there found or left it; so say the records in the CIB of each DC, with no
 failure; and no stop is planned, ordered or under way anywhere, nor a start on another node, after which it may
-have to be stopped as it runs twice; and the node is not in standby by any CIB.
+have to be stopped as it runs twice; the node is not in standby by any CIB; and its part has quorum: every DC of
+the part knows that, and no membership without quorum waits there to be handled, since without quorum the
+resource is stopped. Of the records, too, only those of the DCs of the part count.
 
 upstream: none (what the expected properties are about) -/
 def Cluster.runsWell (s : Cluster) (n : NodeId) : Bool :=
   let ns := List.range s.members.length
-  ns.all (fun p => (s.member p).exec.active == (p == n)) &&
+  let lost (v : View) : Bool := !v.quorum
+  let part := (s.partOf n).map s.member
+  s.quorate (s.partOf n) && part.all (fun m => (!m.ctl.dc || m.ctl.exited || m.ctl.quorum) &&
+      !m.views.any lost && !m.inbox.any fun | .view v => lost v | _ => false) &&
+    ns.all (fun p => (s.member p).exec.active == (p == n)) &&
     (s.member n).exec.last.any (·.outcome = .running) && s.members.all (!·.standby.contains n) &&
-    s.members.all (fun m =>
+    part.all (fun m =>
       !(m.ctl.dc && !m.ctl.exited) || ns.all fun p =>
         let r := recordOf m.records p
         r.gaveUp.isNone &&
