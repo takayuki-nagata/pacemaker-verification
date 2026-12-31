@@ -9,7 +9,7 @@ open PcmkVerif.Model.Controld
 
 /-- Take the kinds of events in turn, each its first outcome; none if one is not enabled. -/
 def play (s : Cluster) (ks : List Kind) : Option Cluster :=
-  ks.foldlM (fun s k => if (kinds s).contains k then (gen s k).head?.map (·.2) else none) s
+  ks.foldlM (fun s k => if (kinds s).contains k then (gen s k).head?.map fun (e, t) => t.mark e else none) s
 
 /-- The state that a fair run reaches. -/
 def rest (s : Cluster) : Cluster := fairRun false (settleFuel s) s
@@ -297,7 +297,7 @@ def statuses (s : Cluster) : List Status :=
 /-- `play` with the number of the outcome of each kind, and the events. -/
 def playNth (s : Cluster) (ks : List (Kind × Nat)) : Option (List Event × Cluster) :=
   ks.foldlM (fun (es, s) (k, i) => if (kinds s).contains k then
-    ((gen s k)[i]?).map fun (e, t) => (es ++ [e], t.tidied) else none) ([], s)
+    ((gen s k)[i]?).map fun (e, t) => (es ++ [e], (t.mark e).tidied) else none) ([], s)
 
 -- A client has the resource moved: it is stopped on node 0 and, only after that, started on node 1. The
 -- DC has itself stop it without a message.
@@ -345,7 +345,8 @@ def wrong (s : Cluster) (ks : List Kind) (moves : List Nat := []) : Option (List
   let k ← ks.getLast?
   guard ((kinds s).contains k)
   let (e, t) ← (gen s k)[if moves.contains (ks.length - 1) then 1 else 0]?
-  some ((properties.filter fun p => !p.step s e t.tidied).map (·.name), t.tidied)
+  let t := (t.mark e).tidied
+  some ((properties.filter fun p => !p.step s e t).map (·.name), t)
 /-- The controller of the DC, node 0, dies, and node 1 becomes the DC. -/
 def nextDc : List Kind := [.kill 0, .leave 0, .deliver 1, .deliver 1, .deliver 1, .query 1, .deliver 1,
   .sync 1 0 none, .deliver 1, .deliver 1, .record 1 true]
@@ -372,8 +373,8 @@ def until_ (stop : Cluster → Bool) : Nat → Cluster → Option Cluster
     let work := (up.flatMap fun n => (s.member n).work n).filter (· != .operationEnds 1)
     let timers := up.flatMap fun n => ((s.member n).timers.filter (!· matches .action _)).map
       (Kind.timer n · (!s.quiet (s.partOf n)))
-    let (_, t) ← (gen s (← (work ++ timers).head?)).head?
-    until_ stop fuel t.tidied
+    let (e, t) ← (gen s (← (work ++ timers).head?)).head?
+    until_ stop fuel (t.mark e).tidied
 -- Node 1 has begun the start as the DC dies, becomes the DC itself, and does not report the start: the record
 -- from which it has the resource started says that it is stopped there. It starts it on node 0 as well.
 def missing : Option (List String × Cluster) := wrong movable (startOrdered ++ [.metadata 1 0] ++ twoRounds ++
@@ -464,6 +465,67 @@ def inGraph (failed : Bool) : Cluster := changed 0 fun m => { m with ctl := { m.
 #guard !transitionEndsB (changed 0 fun m => { m with ctl := { m.ctl with
   graph := .running, te := some { uuid := 1, actions := [{ order := by1 .stop 1, inputs := [0] }] } } })
 #guard !resultOwnB { action := .tick 0, counted := [(⟨by1 .stop 0, .stopped⟩, by1 .stop 0 2)] }
+
+/-! ## The history of the resource is erased -/
+
+/-- The properties of states that `s` violates. -/
+def wrongIn (s : Cluster) : List String := (properties.filter fun p => !p.state s).map (·.name)
+
+-- A client has the history of the running resource erased. The DC sees that and has the resource checked
+-- there, which goes on running.
+def erased : Option (List Event × Cluster) := playNth (with_ { erases := 1 } 1) [(.erase 1, 0)]
+#guard erased.any fun (_, s) => activeOn s == [1] && statuses s == [.stopped, .unknown] &&
+  (s.member 1).exec.calm && (s.member 1).exec.unchecked == [0, 1] && (s.member 0).ctl.state = .policyEngine
+#guard erased.any fun (_, s) => let t := rest s
+  activeOn t == [1] && statuses t == [.stopped, .running] && fine t && t.parts.all t.settled &&
+    (t.member 1).exec.unchecked == [] && (t.member 1).exec.able
+-- If the check never ended, that would be noticed, and so would a stop of the resource.
+#guard erased.any fun (_, s) =>
+  !erasedRecheckedB ((rest s).modify 1 fun m => { m with exec := { m.exec with unchecked := [1] } }) [0, 1]
+#guard erased.any fun (_, s) => !eraseHarmlessB s { action := .graphStarts 0, began := [by1 .stop 1] } &&
+  eraseHarmlessB s { action := .plan 0 [] true, began := [by1 .stop 1] }
+
+-- The history is erased while a start waits for the agent's metadata. The executor has not got the resource any
+-- more, so the start fails, and the controller, if it is not the DC's, exits. As the start is recorded as under
+-- way all the same, the DC orders it again, and has not looked at the resource since the erasure.
+def failsLate (n : Nat) (then_ : List Kind) : Option (List String × Cluster) :=
+  wrong (with_ { transitions := 1, moves := 1, erases := 1 } (1 - n)) ([.recalculate 0, .graphStarts 0] ++
+    (if n = 0 then [.deliver 1, .operationEnds 1] else [.operationEnds 0, .deliver 1]) ++
+    [.erase n, .metadata n 0] ++ then_) [1]
+#guard (failsLate 1 []).any fun (l, s) => l == [] && (s.member 1).ctl.exited && (kinds s).contains (.leave 1)
+#guard (failsLate 1 [.deliver 0, .graphStarts 0]).any fun (l, _) => l == ["expect-checked-after-erase"]
+-- The controller of the DC goes on, with a new connection to the executor.
+#guard (failsLate 0 []).any fun (l, s) => l == [] && !(s.member 0).ctl.exited && s.isDc 0 &&
+  (s.member 0).ctl.state = .policyEngine && ((s.member 0).ctl.te.bind (·.held)).isNone
+#guard (failsLate 0 [.graphStarts 0]).any fun (l, _) => l == ["expect-checked-after-erase"]
+
+/-- The DC has given up on a start that is under way on node 1, and wants the resource stopped there. -/
+def stopWanted : List Kind := startOrdered ++ [.metadata 1 0, .timer 0 (.action 1) true, .graphStarts 0]
+def erasable : Cluster := with_ { transitions := 1, moves := 1, erases := 1, earlyTimers := 1 }
+/-- `wrong`, with the event number `i` in its second outcome too. -/
+def wrongEarly (ks : List Kind) (i : Nat) : Option (List String × Cluster) := wrong erasable ks [1, i]
+-- The stop waits behind the start as the history is erased, so the executor drops it. The DC takes it for done
+-- as it gets that before it sees the erasure, and has the resource started on node 0, while the start on node 1
+-- goes on.
+#guard (wrongEarly (stopWanted ++ [.deliver 1, .erase 1, .metadata 0 0]) 8).any fun (l, s) =>
+  l == [] && wrongIn s == ["expect-not-active-twice"] && activeOn s == [0, 1] &&
+    (s.member 1).exec.queue == [] && (s.member 1).exec.loose.map (·.task) == [.start]
+-- If the DC sees the erasure first, it starts nothing.
+#guard (wrong erasable (stopWanted ++ [.deliver 1, .erase 1]) [1]).any fun (l, s) =>
+  l == [] && (s.member 0).inbox.length == 1 && (s.member 0).ctl.te.any (·.aborted ≠ 0)
+-- If the stop comes after the erasure, the resource is registered again, and the stop is carried out next to the
+-- start. It ends first, and the resource is started on node 0 while the start on node 1 goes on.
+#guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1]) [1]).any fun (_, s) =>
+  (s.member 1).exec.loose.map (·.task) == [.start] && (s.member 1).exec.queue.map (·.task) == [.stop]
+#guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1, .operationEnds 1, .metadata 0 0, .looseEnds 1 0])
+  [1]).any fun (l, s) => l == [] && wrongIn s == ["expect-not-active-twice"] && activeOn s == [0, 1]
+
+-- A start is on its way to node 0 as the history of the resource, which runs on node 1, is erased there. So it
+-- will be stopped as it runs twice, for which the erasure is not to blame.
+#guard ((wrong { movable with budget := { movable.budget with erases := 1 } } (startOrdered ++ [.metadata 1 0] ++
+    twoRounds ++ [.record 1 true, .record 1 true, .graphStarts 1]) [1]).bind fun (_, s) =>
+  until_ (fun s => (s.member 0).ctl.te.any (·.asking.any (·.task = .start))) 60 s).any fun s =>
+    (play s [.operationEnds 1, .erase 1]).any fun s => activeOn s == [1] && s.members.all (!·.exec.calm)
 
 /-! ## Numbers -/
 

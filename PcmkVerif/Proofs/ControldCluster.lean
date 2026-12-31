@@ -267,22 +267,22 @@ def records (s : Cluster) (part : List NodeId) (d : NodeId) : Expect.Records Nod
     ∀ n ∈ part, (recordOf (s.member d).records n).status ≠ .stuck
   last n _ := (s.member n).exec.last
   recorded n _ := (recordOf (s.member d).records n).newest
-  erased _ _ := False
+  erased n _ := (s.member n).exec.cleared = true
   givenUp n _ := (recordOf (s.member d).records n).waitsFor (s.member n).exec.last = true
 
 /-- Where `recordCurrentB` holds of a part, `expectRecordCurrent` does of the CIB of each DC of it. -/
 theorem recordCurrentB_sound (s : Cluster) (part : List NodeId) (h : recordCurrentB s part = true)
     (d : NodeId) (hd : d ∈ s.dcs part) : Expect.expectRecordCurrent (records s part d) := by
-  intro ⟨hs, hr, hf⟩ n hn _ _ hg
-  simp only [records] at hn hg ⊢
+  intro ⟨hs, hr, hf⟩ n hn _ hc hg
+  simp only [records] at hn hc hg ⊢
   simp only [recordCurrentB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
   have := h d hd n hn
-  simpa [hf n hn, hg] using this
+  simpa [hf n hn, hc, hg] using this
 
 /-- What the CIB of the DC `d` has of the node `n` of a settled part: its last entry, if an operation that ended
-made it. Of what was executed there, the model has the last. -/
+made it. Of what was executed there since the history was erased, the model has the last. -/
 def history (s : Cluster) (d n : NodeId) : Spec.Controld.History Order where
-  executed := ((s.member n).exec.last.map (·.order)).toList
+  executed := if (s.member n).exec.cleared then [] else ((s.member n).exec.last.map (·.order)).toList
   recorded := match (recordOf (s.member d).records n).last with
     | some (o, some y) => if y = .lost then [] else [(o, 1)]
     | _ => []
@@ -297,6 +297,9 @@ theorem historyTellsLastB_sound (s : Cluster) (part : List NodeId)
   simp only [historyTellsLastB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
   have := h d hd n hn
   simp only [history] at ha ⊢
+  have hc : (s.member n).exec.cleared = false := by
+    cases hc : (s.member n).exec.cleared <;> simp [hc] at ha ⊢
+  simp only [hc, Bool.false_eq_true, ite_false, Bool.false_or] at ha this ⊢
   cases hx : (s.member n).exec.last with
   | none => simp [hx] at ha
   | some x =>
@@ -403,6 +406,80 @@ theorem failedStopHoldsB_sound (e : Event) (t : Cluster) (h : failedStopHoldsB e
   have := this n hn
   simp only [Bool.or_eq_true, beq_iff_eq, hne, false_or, Bool.not_eq_true'] at this
   exact .inr (.inl this)
+
+/-- A start that the DC `d` with the engine `x` orders in a step to `t`. The model takes a node off the list of
+those that were erased as the scheduler ran (`Engine.unsure`) as soon as an operation has ended there that began
+after that, so none that is left has been checked. -/
+def afterErase (t : Cluster) (d : NodeId) (x : Engine) : Expect.StartAfterErase NodeId where
+  erased n := n ∈ x.unsure
+  checked _ := False
+  gone n := n ∉ t.partOf d
+
+/-- Where `checkedAfterEraseB` holds of a step to `t`, `expectCheckedAfterErase` does of each start that a DC
+orders in it. -/
+theorem checkedAfterEraseB_sound (e : Event) (t : Cluster) (h : checkedAfterEraseB e t = true) (o : Order)
+    (ho : o ∈ e.ordered) (hs : o.task = .start) (d : NodeId) (hd : d < t.members.length)
+    (hdc : t.isDc d = true) (x : Engine) (hx : (t.member d).ctl.te = some x)
+    (hu : x.uuid = o.name.controller) : Expect.expectCheckedAfterErase (afterErase t d x) := by
+  intro n hn
+  simp only [checkedAfterEraseB, List.all_eq_true] at h
+  have := h o ho
+  simp only [hs, ne_eq, not_true, decide_false, Bool.false_or, List.all_eq_true, List.mem_range] at this
+  have := this d hd
+  simp only [hdc, hx, hu, Bool.not_true, Bool.false_or, Option.all_some, not_true, decide_false,
+    List.all_eq_true] at this
+  exact .inr (by simpa [afterErase] using this n hn)
+
+/-- What was done on a node `n` since its history was erased, in the CIB of the DC `d` of a part: `able` ends as
+the node is parted from another, or its controller dies. A node on which a stop failed is to be fenced. -/
+def rechecked (s : Cluster) (part : List NodeId) (d n : NodeId) : Spec.Controld.Rechecked where
+  settled := s.settled part = true ∧ s.resource = true
+  able := (s.member n).exec.able = true ∧ (recordOf (s.member d).records n).status ≠ .stuck
+  rechecked := (s.member n).exec.unchecked = [] ∧
+    (recordOf (s.member d).records n).last.any (·.2.isSome) = true
+
+/-- Where `erasedRecheckedB` holds of a part, `ErasedRechecked` does of each of its nodes and each DC of it. -/
+theorem erasedRecheckedB_sound (s : Cluster) (part : List NodeId) (h : erasedRecheckedB s part = true)
+    (d n : NodeId) (hd : d ∈ s.dcs part) (hn : n ∈ part) :
+    Spec.Controld.ErasedRechecked (rechecked s part d n) := by
+  intro ⟨hs, hr⟩ ⟨ha, hk⟩
+  simp only [erasedRecheckedB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  have := h d hd n hn
+  simpa [rechecked, ha, hk] using this
+
+/-- An operation `o` that begins in the step `e` from `s`, on a node whose history was erased. That the resource
+ran well is `Cluster.runsWell`, looked at as the client asked. -/
+def erasure (s : Cluster) (e : Event) (o : Order) : Expect.Erasure where
+  healthy := (s.member o.node).exec.calm = true
+  stopped := o.task = .stop
+  otherCause := e.action.disturbs = true
+
+/-- Where `eraseHarmlessB` holds of a step, `expectEraseHarmless` does of each operation that begins in it. -/
+theorem eraseHarmlessB_sound (s : Cluster) (e : Event) (h : eraseHarmlessB s e = true) (o : Order)
+    (ho : o ∈ e.began) : Expect.expectEraseHarmless (erasure s e o) := by
+  intro hh hs
+  simp only [erasure] at hh hs ⊢
+  simp only [eraseHarmlessB, Bool.or_eq_true, List.all_eq_true] at h
+  rcases h with h | h
+  · exact h
+  · have := h o ho
+    simp [hs, hh] at this
+
+/-- The failures that were erased, and those that the CIB of the DC `d` tells: that a DC gave up waiting. -/
+def erasedFailures (s : Cluster) (part : List NodeId) (d : NodeId) : Expect.ErasedFailures NodeId Order where
+  members := part
+  settled := s.settled part = true ∧ s.resource = true
+  erased n f := (s.member n).exec.forgiven = some f
+  tells n f := (recordOf (s.member d).records n).gaveUp = some f
+
+/-- Where `failureErasedB` holds of a part, `expectFailureErased` does of the CIB of each DC of it. -/
+theorem failureErasedB_sound (s : Cluster) (part : List NodeId) (h : failureErasedB s part = true)
+    (d : NodeId) (hd : d ∈ s.dcs part) : Expect.expectFailureErased (erasedFailures s part d) := by
+  intro ⟨hs, hr⟩ n hn f hf
+  simp only [erasedFailures] at hn hf ⊢
+  simp only [failureErasedB, hs, hr, Bool.not_true, Bool.false_or, List.all_eq_true] at h
+  have := h d hd n hn
+  simpa [hf] using this
 
 /-- A fair run that is followed until no transition runs is a run of the model. -/
 theorem fairUntilOver_runs (a : Bool) : ∀ (fuel : Nat) (s : Cluster), Runs s (fairUntilOver a fuel s)

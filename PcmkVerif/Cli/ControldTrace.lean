@@ -133,7 +133,7 @@ def everyKind : List Kind :=
     .graphStarts 0, .graphEnds 0 false, .recalculate 0, .tick 0, .change [], .leave 0, .spawn 0, .kill 0,
     .crash 0, .boot 0 [], .partition [] [], .merge [] [], .join 0, .resume 0, .wake 0, .edited 0,
     .given 0 (.cpu 0), .reform [], .skipView 0, .operationEnds 0,
-    .metadata 0 0, .restartScheduler 0]
+    .metadata 0 0, .restartScheduler 0, .looseEnds 0 0, .erase 0]
 example (k : Kind) : everyKind.any (·.ctorIdx == k.ctorIdx) := by cases k <;> rfl
 
 /-- The properties to judge on the run that explains a trace: not `settles`, which follows runs of the

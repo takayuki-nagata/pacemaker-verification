@@ -100,12 +100,12 @@ def Record.superseded (r : Record) : Bool :=
   | some _, _ => false
   | none, _ => true
 
-/-- What the scheduler makes of a record: that it knows nothing, that the resource runs, or does not run,
-that an operation failed so that it is to be stopped, or that a stop failed.
+/-- What the scheduler makes of a record: that it knows nothing, that the resource runs, that its start is under
+way, that it does not run, that an operation failed so that it is to be stopped, or that a stop failed.
 
 upstream: lib/pengine/unpack.c:unpack_rsc_op @ Pacemaker-2.1.11 -/
 inductive Status where
-  | unknown | running | stopped | failed | stuck
+  | unknown | running | starting | stopped | failed | stuck
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The status that a record tells, with the default `on-fail` and fencing enabled. The scheduler goes
@@ -114,8 +114,8 @@ through all entries, not only the last:
 * a stop that failed has the node fenced, and nothing that ends later clears that;
 * another failure has the resource stopped, until a start or a stop has ended after it, or a check has
   found that the resource does not run. A check that finds it running clears only the failure of a check;
-* without a failure, a start that is under way counts as running. A stop or a check that is under way
-  leaves the role unknown, as if nothing were recorded.
+* without a failure, a start that is under way counts as running, but is ordered again (`plans`). A stop or a
+  check that is under way leaves the role unknown, as if nothing were recorded.
 
 upstream: lib/pengine/unpack.c:update_resource_state @ Pacemaker-2.1.11 (and `unpack_rsc_op_failure`,
 `process_pending_action`, `process_rsc_state`) -/
@@ -130,7 +130,7 @@ def Record.status (r : Record) : Status :=
     else if r.last.any (·.2 = some .running) then .running else .stopped
   | none => match r.last with
     | none => .unknown
-    | some (o, none) => if o.task = .start then .running else .unknown
+    | some (o, none) => if o.task = .start then .starting else .unknown
     | some (_, some .running) => .running
     | some (_, some .stopped) => .stopped
     | some (_, some _) => .unknown
@@ -170,7 +170,10 @@ structure GraphAction where
   of its aborts, 0 for none; `restart`: one of them asks for the scheduler to run again;
 * `held`: what it knows of the resource on its node: the last operation that it saw end;
 * `asking`: the orders for which it waits for the metadata of the agent; `cached`: it has them from
-  before.
+  before;
+* `waits`: clients wait to be told that the history of the resource was erased (`deletion_ops`);
+* `unsure`, for the properties only: the nodes whose history had been erased as the scheduler made the
+  transition, and on which no operation that began after that has ended since.
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11
 (`transition_graph`, `te_uuid`; daemons/controld/controld_lrm.h, `lrm_state_t`) -/
@@ -184,6 +187,8 @@ structure Engine where
   held : Option Done := none
   asking : List Order := []
   cached : Bool := false
+  waits : Bool := false
+  unsure : List NodeId := []
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The present term of a controller that acts as the DC.
@@ -195,7 +200,7 @@ def Engine.term (e : Engine) : Term := ⟨e.uuid, e.takes⟩
 
 upstream: daemons/controld/controld_transition.c:create_blank_graph @ Pacemaker-2.1.11 -/
 def Engine.blank (e : Engine) : Engine :=
-  { e with graph := 0, actions := [], aborted := 0, restart := false }
+  { e with graph := 0, actions := [], aborted := 0, restart := false, unsure := [] }
 
 /-- The infinite priority.
 
@@ -284,14 +289,15 @@ whether the choice is that a client had the resource moved.
 
 Nodes of which nothing is known are probed, before the resource is started anywhere. It is stopped
 where it runs without quorum, where an operation failed, and where it runs on two nodes or more. It is
-started, after all that, if it runs nowhere else. With fencing enabled but never done, it is started
-only if all nodes have joined and no stop failed.
+started, after all that, if it runs nowhere else. A start that is under way, by the record, is ordered again,
+as Pacemaker's scheduler does (lib/pacemaker/pcmk_sched_primitive.c:create_pending_start). With fencing
+enabled but never done, it is started only if all nodes have joined and no stop failed.
 
 upstream: none (the scheduler is ours, in place of lib/pacemaker/pcmk_scheduler.c) -/
 def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status) (moves : Bool) :
     List (List Planned × Bool) :=
   let probes := (joined.filter (status · = .unknown)).map fun p => { task := .other, node := p }
-  let running := joined.filter (status · = .running)
+  let running := joined.filter fun p => status p = .running || status p = .starting
   let broken := joined.filter (status · = .failed)
   let stops (ps : List NodeId) : List Planned := ps.map fun p => { task := .stop, node := p }
   let start (before : List Planned) (p : NodeId) : List Planned :=
@@ -301,7 +307,7 @@ def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status
     [(probes ++ stops (broken ++ if 1 < running.length then running else []), false)]
   else match running, broken with
     | [p], [] =>
-      (probes, false) :: if moves then
+      (if status p = .starting then start probes p else probes, false) :: if moves then
         (joined.filter (· ≠ p)).map fun q => (start (probes ++ stops [p]) q, true) else []
     | _, _ => joined.map fun q => (start (probes ++ stops (running ++ broken)) q, false)
 

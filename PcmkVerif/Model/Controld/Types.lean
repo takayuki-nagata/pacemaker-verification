@@ -65,8 +65,8 @@ def featureNacked : Nat := 3017000
 * `confirm`: a confirmation of a verdict, with its round, and what the node knows of the resource, if
   that is modelled (`join_confirm`);
 * `noop`: what every controller sends after a change of the membership, `dc` when it is the DC;
-* `order`: an operation that a DC orders; `refusal`: that a node does not carry one out (both
-  `lrm_invoke`).
+* `order`: an operation that a DC orders; `result`: how one ended, where the node does not write that into
+  the CIB, as when it refuses it (both `lrm_invoke`).
 
 upstream: include/crm/crm.h:CRM_OP_JOIN_OFFER @ Pacemaker-2.1.11 (and the other `CRM_OP_*`) -/
 inductive Msg where
@@ -78,7 +78,7 @@ inductive Msg where
   | confirm (round : Nat) (held : Option Done)
   | noop (dc : Bool)
   | order (o : Order)
-  | refusal (o : Order)
+  | result (d : Done)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- Whether the sender sends the message in the role of the DC (`PCMK__XA_CRM_SYS_FROM`).
@@ -89,19 +89,19 @@ def Msg.fromDc : Msg → Bool
   | .noop dc => dc
   | _ => false
 
-/-- Whether the message is for the DC only (`PCMK__XA_CRM_SYS_TO`; a refusal is for its transition engine).
+/-- Whether the message is for the DC only (`PCMK__XA_CRM_SYS_TO`; a result is for its transition engine).
 
 upstream: daemons/controld/controld_callbacks.c:crmd_ha_msg_filter @ Pacemaker-2.1.11 -/
 def Msg.toDc : Msg → Bool
-  | .announce | .request .. | .confirm .. | .refusal _ => true
+  | .announce | .request .. | .confirm .. | .result _ => true
   | _ => false
 
 /-- The orders that a message names.
 
 upstream: none (the names of the model's states) -/
 def Msg.orders : Msg → List Order
-  | .confirm _ (some d) => [d.order]
-  | .order o | .refusal o => [o]
+  | .confirm _ (some d) | .result d => [d.order]
+  | .order o => [o]
   | _ => []
 
 /-- The rounds of the join that a message names.
@@ -129,13 +129,13 @@ def Msg.rename (r : Renaming) (src : NodeId) : Msg → Msg
   | .ack round accepts => .ack (r.round round) accepts
   | .confirm round held => .confirm (r.round round) (held.map (·.rename r))
   | .order o => .order (o.rename r)
-  | .refusal o => .refusal (o.rename r)
+  | .result d => .result (d.rename r)
   | m => m
 
 /-- An action of the state machine: one of those in the table of the design properties, which leaves
 the others out; a timer of the join; the count of a vote and the check of the election after it; or
 to have a transition stop, because of a join (`halt`) or at its end (`cancel`); or to start, for which
-something is missing still (`start`) or not (`started`).
+something is missing still (`start`) or not (`started`); or to connect to the executor anew (`reconnect`).
 
 upstream: daemons/controld/controld_fsa.h:A_ELECTION_COUNT @ Pacemaker-2.1.11 (and the other
 `A_*`) -/
@@ -145,39 +145,41 @@ inductive Act where
   | count | check
   | halt | cancel
   | start | started
+  | reconnect
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The place of an action in the order in which the state machine does them.
 
 upstream: daemons/controld/controld_fsa.c:s_crmd_fsa_actions @ Pacemaker-2.1.11 -/
 def Act.priority : Act → Nat
-  | .table .dcTimerStop => 0
-  | .integrationStop => 1
-  | .integrationStart => 2
-  | .finalizationStop => 3
-  | .finalizationStart => 4
-  | .table .recover => 5
-  | .table .answerVerdict => 6
-  | .table .answerOffer => 7
-  | .table .vote => 8
-  | .count => 9
-  | .start | .started => 10
-  | .table .query => 11
-  | .table .dcTimerStart => 12
-  | .table .takeOver => 13
-  | .table .release => 14
-  | .table .recordDc => 15
-  | .check => 16
-  | .table .voteLate => 17
-  | .table .offerAll => 18
-  | .table .offerOne => 19
-  | .table .takeRequest => 20
-  | .table .takeConfirmation => 21
-  | .table .finalize => 22
-  | .table .announce => 23
-  | .halt => 24
-  | .cancel => 25
-  | .table .released => 26
+  | .reconnect => 0
+  | .table .dcTimerStop => 1
+  | .integrationStop => 2
+  | .integrationStart => 3
+  | .finalizationStop => 4
+  | .finalizationStart => 5
+  | .table .recover => 6
+  | .table .answerVerdict => 7
+  | .table .answerOffer => 8
+  | .table .vote => 9
+  | .count => 10
+  | .start | .started => 11
+  | .table .query => 12
+  | .table .dcTimerStart => 13
+  | .table .takeOver => 14
+  | .table .release => 15
+  | .table .recordDc => 16
+  | .check => 17
+  | .table .voteLate => 18
+  | .table .offerAll => 19
+  | .table .offerOne => 20
+  | .table .takeRequest => 21
+  | .table .takeConfirmation => 22
+  | .table .finalize => 23
+  | .table .announce => 24
+  | .halt => 25
+  | .cancel => 26
+  | .table .released => 27
 
 /-- Add an action to a set of actions, kept as a list in the order in which they are done.
 
@@ -327,6 +329,11 @@ structure Node where
 * `counted`: as the DC, it takes a result for that of an operation that it ordered;
 * `gaveUp`: as the DC, it records that the result of an operation did not come;
 * `replaced`: as the DC, it replaces the record of a node that joined by what that knew;
+* `registers`, `unregisters`: it has its executor register the resource, if it is not, or drop it;
+* `notBegun`: it records that an operation began which the executor then refuses;
+* `erased`: it deletes the record of its node in the CIB, and, if `told`, tells clients that it did, and marks
+  that in the configuration;
+* `direct`: as the message `result`, where the DC takes that before it sees the deletion that follows;
 * `undefined`: it reads the transition graph through a null pointer, and is taken to be gone then;
 * `outOfFuel`: the model did not finish the step (`run`), which must not happen.
 
@@ -343,6 +350,11 @@ inductive Effect where
   | counted (d : Done) (own : Order)
   | gaveUp (o : Order)
   | replaced (node : NodeId) (held : Option Done)
+  | registers
+  | unregisters
+  | notBegun (o : Order)
+  | erased (told : Bool)
+  | direct (d : Done)
   | undefined
   | outOfFuel
   deriving BEq, Hashable, Repr, DecidableEq

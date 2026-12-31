@@ -1584,6 +1584,35 @@ def designErasedResult (r : ErasedResult) : Prop :=
   r.writes = (r.recorded && r.registered && !r.cancelled) ∧ (r.cancelled = false → r.tellsDc = !r.writes) ∧
     r.erases = r.gone ∧ r.answers = r.gone
 
+/-- An operation that the executor drops with the resource before it has begun it, and that is no repeated
+check, as the DC takes its end.
+
+* `expectsZero`: the DC expects the exit status 0 of the operation: of a start or a stop, and of a check of
+  a resource that it takes for running, but not of a probe where it takes the resource for stopped;
+* `current`: it is an action of the transition that runs, and has not ended for the DC;
+* `ends`: the DC takes the action for ended; `fails`: it takes it for failed.
+
+upstream: daemons/execd/execd_commands.c:free_rsc @ Pacemaker-2.1.11 (and `create_lrmd_cmd`) -/
+structure DroppedTaken where
+  expectsZero : Bool
+  current : Bool
+  ends : Bool
+  fails : Bool
+
+/-- **An operation that was dropped before it began looks like one that succeeded**: the executor marks it as
+cancelled, but leaves its exit status at 0, with which it was created. The DC compares only the exit status
+with the one that it expects. So it takes a start or a stop that was never carried out for done, and goes on
+with what was to come after it.
+
+The erasure of the history has it abort its transition too (`designEraseSeen`), but the node sends the result
+first and asks for the deletion after that.
+
+upstream: daemons/controld/controld_te_events.c:process_graph_event @ Pacemaker-2.1.11 (and
+daemons/controld/controld_execd.c:process_lrm_event;
+daemons/execd/execd_commands.c:free_rsc, `create_lrmd_cmd`) -/
+def designDroppedTaken (d : DroppedTaken) : Prop :=
+  d.ends = d.current ∧ d.fails = (d.current && !d.expectsZero)
+
 /-- An operation that a controller has its own executor begin, as the metadata that it waited for is there.
 
 * `recorded`: it is of a kind that is recorded; `registered`: the executor still has the resource;
@@ -1604,7 +1633,7 @@ structure BegunLate where
 came, before the metadata was asked for. The operation is written to the CIB as pending all the same, the
 executor refuses it, the DC is told that it failed, and the controller raises `I_FAIL`, which has it
 recover, that is exit, in the states `idle` and `notDc`, but not in a DC with a transition under way
-(`designTable`, `designEntered`). Nothing takes the pending entry back at that moment.
+(`designTable`, `designEntered`; see `designReconnect`). Nothing takes the pending entry back at that moment.
 
 Meant is an operation that the node does not refuse for its state (`designOrderTaken`).
 
@@ -1613,6 +1642,35 @@ daemons/execd/execd_commands.c:process_lrmd_rsc_exec) -/
 def designUnregistered (b : BegunLate) : Prop :=
   b.pending = b.recorded ∧ b.begins = b.registered ∧ (b.registered = false → b.tellsDc = true) ∧
     b.fails = !b.registered
+
+/-- A controller that takes the input `I_FAIL`, as after an operation that the executor refused
+(`designUnregistered`).
+
+* `state`: that in which it takes it;
+* `stopsGraph`: it has its transition stop (`A_TE_CANCEL`);
+* `reconnects`: it closes its connection to the executor and opens another (`O_LRM_RECONNECT`);
+* `forgets`: it has lost what it knew of the resources on its node, and the requests to erase that waited.
+
+upstream: daemons/controld/controld_matrix.c:fsa_actions @ Pacemaker-2.1.11 (`I_FAIL`) -/
+structure Failed where
+  state : State
+  stopsGraph : Bool
+  reconnects : Bool
+  forgets : Bool
+
+/-- **A DC with a transition under way starts over with its executor after a failure**: it does not exit, but
+has the transition stop and connects anew. With that it drops the history of its node, so that what it reports
+in the next join lacks what ended before, and it never answers the clients that wait. The executor keeps the
+resources, and tells the new connection how the operations end that are under way (`designEndTold`), though the
+controller has already reported those as failed that it still counted. As it waits for the scheduler, a DC only
+has the transition stop, and begins another join.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_control @ Pacemaker-2.1.11 (and
+daemons/controld/controld_matrix.c:fsa_actions;
+daemons/controld/controld_execd_state.c:lrm_state_disconnect, `lrm_state_reset_tables`) -/
+def designReconnect (f : Failed) : Prop :=
+  (f.stopsGraph = true ↔ f.state = .transitionEngine ∨ f.state = .policyEngine) ∧
+  (f.reconnects = true ↔ f.state = .transitionEngine) ∧ f.forgets = f.reconnects
 
 /-- The end of an erasure, as the DC sees it.
 

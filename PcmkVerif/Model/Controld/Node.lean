@@ -132,7 +132,7 @@ def Msg.op : Msg → String
   | .election (.vote ..) => "vote" | .election (.noVote ..) => "no-vote"
   | .announce => "join_announce" | .offer _ => "join_offer" | .request .. => "join_request"
   | .ack .. => "join_ack_nack" | .confirm .. => "join_confirm" | .noop _ => "noop"
-  | .order _ | .refusal _ => "lrm_invoke"
+  | .order _ | .result _ => "lrm_invoke"
 
 /-! ## Aborting the transition -/
 
@@ -631,6 +631,15 @@ def updateQuorum (quorum force : Bool) (s : Step) : Step :=
   let s := s.map ({ · with quorum })
   if writes then s.emit .writeDc else s
 
+/-- Connect to the executor anew: what the controller knew of the resource on its node is lost, and the
+clients that wait are never told. That it reports the operations first that it still counts as under way, as
+failed, is left out: the transition is to stop anyway, and their results still come.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_control @ Pacemaker-2.1.11 (and
+daemons/controld/controld_execd_state.c:lrm_state_reset_tables) -/
+def doReconnect (s : Step) : Step :=
+  s.map fun n => { n with te := n.te.map ({ · with held := none, waits := false }) }
+
 /-! ## The state machine -/
 
 /-- Do one action, with the message that came with the input. Returns whether the state machine
@@ -648,6 +657,7 @@ def act (r : Reading) (data : Option (NodeId × Msg)) (s : Step) : Act → Step 
     | _ => (s, false)
   | .check => (doCheck s, false)
   | .halt => doHalt s
+  | .reconnect => (doReconnect s, false)
   | .start => (s, s.n.state = .starting)
   | .started => (if s.n.state ≠ .starting then s else
       s.map fun n => { n.say "controller-started" with starting := false }.raise .pending, false)
@@ -707,18 +717,19 @@ def Node.enter (n : Node) (last : State) : Node :=
   else if next ≠ .pending then n.unwant (.table .recover)
   else n
 
-/-- The actions of an input that have a transition stop, which the table of the design properties
-leaves out. Two more rows have one: `dcTimeout` in `transitionEngine`, where that timer does not
-run, and `fail` in `policyEngine` and `transitionEngine`, which the failures that are left out
-raise.
+/-- The actions of an input that have a transition stop, or the controller connect to the executor anew,
+which the table of the design properties leaves out. One more row has one: `dcTimeout` in
+`transitionEngine`, where that timer does not run.
 
 upstream: daemons/controld/controld_matrix.c:fsa_actions @ Pacemaker-2.1.11 (`A_TE_HALT`,
-`A_TE_CANCEL`, for the rows that are modelled) -/
+`A_TE_CANCEL`, `O_LRM_RECONNECT`, for the rows that are modelled) -/
 def haltActs (last : State) : Input → List Act
   | .nodeJoin => if last = .idle || last = .transitionEngine then [.halt] else []
   | .joinResult =>
     if last = .idle || last = .policyEngine || last = .transitionEngine then [.halt] else []
   | .finalized => if last = .finalizeJoin then [.cancel] else []
+  | .fail => if last = .transitionEngine then [.reconnect, .cancel]
+    else if last = .policyEngine then [.cancel] else []
   | _ => []
 
 /-- Take an entry of the queue: its actions, the state that its input leads to, and the actions for
@@ -844,7 +855,7 @@ def receive (src : NodeId) (m : Msg) (n : Node) : Node :=
     | .offer _ => n.raise .joinOffer (some (src, m))
     | .request .. => n.raise .joinRequest (some (src, m))
     | .ack .. | .confirm .. => n.raise .joinResult (some (src, m))
-    | .noop _ | .order _ | .refusal _ => n
+    | .noop _ | .order _ | .result _ => n
 
 /-- A node left the membership or the process group: its vote and the failure to get its CIB are
 forgotten, and the last loss too if it was the DC.

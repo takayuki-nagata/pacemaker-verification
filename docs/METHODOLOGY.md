@@ -623,10 +623,10 @@ has with `Bounds.resource`, and no loose run:
 
 | Approximation (with `Bounds.resource`) | Exploration | Where |
 |---|---|---|
-| The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, and stops it where it runs twice, where an operation failed, or without quorum. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
+| The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, orders a start again of which the record says that it is under way, and stops it where it runs twice, where an operation failed, or without quorum. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
 | No fencing ends: the resource is started nowhere while a node of the cluster has not joined, or after a stop that failed | fewer | `Controld.Graph` (`plans`) |
-| There is one resource, which runs on one node at a time, without repeated checks, notifications, promotion, migration, a limit on how many actions are under way, or a client that cleans up its record | fewer | `Controld.Graph` |
-| A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it | fewer | `Controld.Cluster` (`Exec.pop`) |
+| There is one resource, which runs on one node at a time, without repeated checks, notifications, promotion, migration, or a limit on how many actions are under way | fewer | `Controld.Graph` |
+| A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it, or if its resource was erased | fewer | `Controld.Cluster` (`Exec.finish`) |
 | The scheduler reads the CIB and answers in one step, so no answer is outdated as it comes | fewer | `Controld.Cluster` (`gen`) |
 | That an operation begins or ends, its record in the CIBs of the part and what the DC makes of that are one step, and no write to the record is lost | fewer | `Controld.Cluster` (`Cluster.applyAll`) |
 | Where two parts met and there are two DCs for a while, neither does anything on what the other writes of a node that joined or of a result that did not come; upstream that may abort its transition, or end an action of it | more, and fewer | `Controld.Cluster` (`Cluster.applyAll`) |
@@ -635,6 +635,12 @@ has with `Bounds.resource`, and no loose run:
 | Only the DC's copy of the record is kept, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own | fewer | `Controld.Cluster` (`Member.tidy`) |
 | The numbers of the controllers, their terms, the transitions, the rounds of the join and the votes are lowered after each step, so one that starts from the beginning again, or falls behind another, may come to a number that is in use sooner than upstream | more, and fewer | `Controld.Cluster` (`Cluster.tidy`) |
 | The scheduler is started again only on a node that is not the DC (`Budget.schedulerRestarts`) | fewer | `Controld.Cluster` (`kinds`) |
+| A client asks to have the history of the resource on one node erased (`Budget.erases`), of a controller that has joined the process group and has sent all that it had to send; the entry can always be deleted | fewer | `Controld.Cluster` (`kinds`) |
+| What the controller does about an erasure and the deletion of the entry in the CIBs of the part are one step, in which the operations that the executor drops end too, and nothing else comes in between | fewer | `Controld.Transition` (`erase`), `Controld.Cluster` (`Cluster.perform`) |
+| The result of a dropped operation reaches a DC on another node before the deletion, or after it, but before it only if nothing else that was sent to that DC waits, and in the same way for every other DC of the part | fewer | `Controld.Cluster` (`Cluster.ways`) |
+| Every erasure on the request of a client has the DC decide anew, where upstream one that deletes no entry does not if another one was asked for in the same second; that the client has the failures counted anew too, which is another change that the DC may see, is left out | more, and fewer | `Controld.Cluster` (`erasureShows`) |
+| An operation that has been given to the executor is under way at once if no other is, where upstream there is a moment in which the resource can be dropped with that operation, the client being told first | fewer | `Controld.Cluster` (`Exec.unregister`) |
+| A DC that connects to its executor anew after a failure does not take the operations under way for failed at once | fewer | `Controld.Node` (`doReconnect`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
 the CIB of the node that made it, a sync that the DC's CIB manager makes late, copies that differ
@@ -680,15 +686,15 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
-but seven of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`
-and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
+but three of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
+`PcmkVerif.Proofs.ControldClients` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
 a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
 cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread`, `designHistory` and
 `designEndTold`, which are on whose CIB gets what a controller writes, what the DC's then has, and which
-controller learns how an operation ended. Six of those left out are the last
-ones, below. The other is the table of the states and of 15 of the inputs, `designTable`, which the model
+controller learns how an operation ended. Two of those left out are on the removal of a node, below. The other
+is the table of the states and of 15 of the inputs, `designTable`, which the model
 uses itself, so that no theorem about the model can find an error in it. It is compared with upstream's:
 a test (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are
 the same, with the actions of the election and the join in the order in which the controller does them.
@@ -700,12 +706,16 @@ which action it ends, how long the names of the actions last, and
 what becomes of an action whose result does not come, whose node is lost or whose DC stops being it. The
 theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
-The last six are on what clients ask for: that the history of a resource is erased, and that a node is
-removed, with which nodes a controller writes into the CIB. They were written before a model of that, so
-no theorem compares them with anything yet.
+The last eight are on what clients ask for. Six are on the erasure of the history of a resource, and what
+follows from it: what the node does with the request and with the operations of the resource, what the DC
+makes of an operation that was dropped before it began and of the erasure, and what a controller does if a
+start fails as its resource is gone. Four of them were written before the model of that; `designDroppedTaken`
+and `designReconnect` were added while the model was written, as the code was read again for it. Two are on
+the removal of a node: which controllers forget it, and which nodes a controller writes into the CIB. No model
+has that request, so no theorem compares them with anything yet.
 
-But for `designNodesWritten`, `designHistory`, `designRecordSpread` and `designEndTold`, all are also compared with
-Pacemaker, by checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the
+But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken` and
+`designReconnect`, all are also compared with Pacemaker, by checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the
 CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
 `limits` in the record what it leaves out. What the log does not tell is counted apart from the
@@ -813,8 +823,15 @@ has the results: most of the six are violated. Their docstrings say what the doc
 `PcmkVerif.Spec.Controld` give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
-The seven on the clients, the last in the table, are not decided by anything yet: the model of the
-controllers has no such requests, and no check of the logs looks for violations. Their docstrings quote what
+Of the seven on the clients, the last in the table, the first three are on the erasure of the history of a
+resource. They are decided in explorations with a resource in which clients ask for that (`Budget.erases`),
+and theorems relate what is decided to the statements, as for the five. No such exploration has been recorded
+yet, but runs of the model that violate `expectCheckedAfterErase` and `expectNotActiveTwice` are replayed in
+`tests/lean/ControldClusterCheck.lean`; whether Pacemaker does the same has not been tried. Of the failures
+that `expectFailureErased` is about, the model has only that a DC gave up waiting for an operation, which no
+result and no report of a node brings back into the record; so that nothing violates it there would say little. The other
+four are not decided by anything yet, as the model has no such requests. No check of the logs looks for
+violations of the seven. Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
@@ -1405,8 +1422,9 @@ That the model probes first and holds a resource after a failed stop comes from 
 ours, so it says nothing of Pacemaker's. They were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
-had been read for these requests. No model has the requests yet, so nothing is proved, explored or tested of
-these three:
+had been read for these requests. A function decides `ErasedRechecked` on the states of the model with a
+resource, and a theorem relates it to the statement, but no exploration of it has been recorded yet. No model
+has the requests that the other two are about. So nothing is proved, explored or tested of these three:
 
 - `StandbyEmpty`: once the cluster has nothing left to do, the only resources that are active on a node in
   standby, as far as the DC knows, are those that are unmanaged, failed to stop or have to wait for another one, unless the node still
@@ -1472,9 +1490,10 @@ writes while it elects or joins, and what the DC writes of a node that joined or
 come, reached only its own CIB, not those of all nodes of its part. The numbers of states differ in most,
 but the same properties are violated, and the shortest run that violates each is the same, step by step.
 **The model still had another error then**, corrected since (`designEndTold`): how an operation ended was
-lost if the controller that had begun it was gone, though another one ran on the node by then. The
-explorations in which a controller dies have to be repeated, and until then their rows say nothing of the
-model as it is now:
+lost if the controller that had begun it was gone, though another one ran on the node by then. And the
+scheduler that the model assumes has changed since: it orders a start again that is under way by the record,
+as Pacemaker's does. So all ten have to be repeated, and until then the table says nothing of the model as it
+is now:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|

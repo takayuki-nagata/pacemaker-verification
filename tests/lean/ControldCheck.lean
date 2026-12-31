@@ -323,9 +323,9 @@ def slow : Node :=
 
 def order_ (task : Design.Task) (graph action : Nat := 0) (node : Nat := 0) : Order :=
   ⟨task, node, ⟨1, graph, action⟩, ⟨1, 1⟩⟩
--- What a record tells: a pending start counts as running, a pending stop or check as nothing.
+-- What a record tells: a pending start as being under way, a pending stop or check as nothing.
 #guard ([.start, .stop, .other].map fun t => ({ last := some (order_ t, none) } : Record).status) ==
-  [.running, .unknown, .unknown]
+  [.starting, .unknown, .unknown]
 #guard ({} : Record).status == .unknown
 #guard ({ last := some (order_ .stop, some .stopped) } : Record).status == .stopped
 -- A stop that failed is not cleared, by nothing that ends or begins after it.
@@ -350,6 +350,8 @@ def planned (a b : Status) (all quorum moves : Bool) : List (List (Design.Task �
   [[(.other, 0), (.other, 1), (.start, 0)], [(.other, 0), (.other, 1), (.start, 1)]]
 #guard planned .running .stopped true true false == [[]]
 #guard planned .running .stopped true true true == [[], [(.stop, 0), (.start, 1)]]
+-- A start that is under way is ordered again.
+#guard planned .starting .stopped true true true == [[(.start, 0)], [(.stop, 0), (.start, 1)]]
 #guard planned .running .running true true false ==
   [[(.stop, 0), (.stop, 1), (.start, 0)], [(.stop, 0), (.stop, 1), (.start, 1)]]
 #guard planned .running .failed true true false == planned .running .running true true false

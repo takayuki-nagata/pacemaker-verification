@@ -142,7 +142,7 @@ def seenOrder (n m : Node) (cached : Bool) (o : Order) (fromItsDc sameDc : Bool)
   let begins := s.out.any fun | .begin .. => true | _ => false
   { task := o.task, fromItsDc, sameDc := !asks || sameDc, atOrder := n.state, atBegin := last.state,
     asksAgent := asks, cached, usesParameters := true, shutdown := false, disconnected := false, begins,
-    refuses := !begins && (s.out = [.send none (.refusal o)] ||
+    refuses := !begins && (s.out = [.send none (.result ⟨o, .refused⟩)] ||
       last.dc && s = matchResult ⟨o, .refused⟩ { n := last }) }
 
 /-- What the DC makes of a result begins no operation, and leaves the orders alone that wait. -/
@@ -178,7 +178,7 @@ theorem matchResult_asking (d : Done) (n : Node) :
 
 theorem beginOrder_asking (o : Order) (n : Node) :
     (beginOrder o { n }).n.te.map (·.asking) = n.te.map (·.asking) := by
-  unfold beginOrder
+  unfold beginOrder tellDc
   repeat' split
   · exact matchResult_asking ..
   all_goals rfl
@@ -187,7 +187,7 @@ theorem beginOrder_asking (o : Order) (n : Node) :
 theorem begins_or_refuses (n : Node) (o : Order) :
     let s := beginOrder o { n }
     let begins := s.out.any fun | .begin .. => true | _ => false
-    let refuses := !begins && (s.out = [.send none (.refusal o)] ||
+    let refuses := !begins && (s.out = [.send none (.result ⟨o, .refused⟩)] ||
       n.dc && s = matchResult ⟨o, .refused⟩ { n })
     (refuses = true ↔ o.task ≠ .stop ∧ n.state ∉ [State.notDc, .policyEngine, .transitionEngine]) ∧
       begins = !refuses := by
@@ -196,7 +196,7 @@ theorem begins_or_refuses (n : Node) (o : Order) :
     simp [Node.refuses, and_assoc]
   have hb := matchResult_begins ⟨o, .refused⟩ n
   rw [← hr]
-  unfold beginOrder
+  unfold beginOrder tellDc
   cases h : n.refuses o
   · simp
   · cases hd : n.dc
@@ -252,7 +252,7 @@ at once (`told`). The operations are such as the record keeps, on a resource tha
 def seenReported (n : Node) (begun refused told : Bool) (s : Step) (d : Done) : Design.Reported :=
   { begun, refused, recorded := true, known := true, pendingToo := true, postponed := false,
     state := n.state, writes := s.out.any writesRecord,
-    tellsDc := told || s.out.any fun | .send _ (.refusal _) => true | _ => false,
+    tellsDc := told || s.out.any fun | .send _ (.result _) => true | _ => false,
     keeps := (s.n.te.bind (·.held)) = some d && (n.te.bind (·.held)) ≠ some d }
 
 /-- An operation that begins. -/
@@ -264,7 +264,7 @@ theorem reported_begun (n : Node) (o : Order) (d : Done) (h : n.refuses o = fals
 theorem reported_refused (n : Node) (o : Order) (d : Done) (h : n.refuses o = true)
     (hd : n.dc = false) :
     Design.designReported (seenReported n false true false (beginOrder o { n }) d) := by
-  simp [Design.designReported, seenReported, beginOrder, h, hd, writesRecord]
+  simp [Design.designReported, seenReported, beginOrder, tellDc, h, hd, writesRecord]
 
 /-- An operation that has ended, of which the node did not know yet. -/
 theorem reported_ended (n : Node) (e : Engine) (d : Done) (he : n.te = some e)
@@ -376,7 +376,7 @@ theorem restart_unnoticed (s : Cluster) (n : NodeId) (h : Kind.restartScheduler 
     all_goals simp at h
   · simp at h
   · simp at h; exact h.2.1.1
-  · rcases h with ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ <;> simp at h
+  · rcases h with ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ <;> simp at h
 
 theorem foldl_max_ge (l : List Nat) (k : Nat) : k ≤ l.foldl max k ∧ ∀ x ∈ l, x ≤ l.foldl max k := by
   induction l generalizing k with
@@ -438,7 +438,7 @@ theorem numbers_setRecord (s : Cluster) (ns : List NodeId) (p : NodeId) (f : Rec
 theorem numbers_perform (s : Cluster) (n : NodeId) (out : List Effect) :
     numbers (s.perform n out).1 = numbers s := by
   unfold Cluster.perform
-  refine foldl_keeps (fun a : Cluster × List Order × List Done =>
+  refine foldl_keeps (fun a : Cluster × List Order × List Seen =>
     numbers a.1 = numbers s) _ ?_ out _ rfl
   rintro ⟨t, b, c⟩ e h
   dsimp only at h ⊢
@@ -450,7 +450,7 @@ theorem numbers_applyAll (s : Cluster) (n : NodeId) (st : Step) :
   unfold Cluster.applyAll
   dsimp only
   refine foldl_keeps (fun a : Cluster × List Order × List Effect => numbers a.1 = numbers s) _ ?_ _ _ ?_
-  · rintro a ⟨d, ns⟩ h
+  · rintro a d h
     refine foldl_keeps (fun a : Cluster × List Order × List Effect => numbers a.1 = numbers s) _ ?_ _ _ h
     rintro ⟨t, b, o⟩ p h
     simp only [numbers_perform, numbers_apply]; exact h
@@ -809,7 +809,7 @@ theorem can_refuse_later :
     let o := orderOf 1 3 1 .start 1
     let n := (takeOrder o { n := serving }).n
     serving.refuses o = false ∧
-      (metadataComes {} 0 { n with state := .pending }).out = [.send none (.refusal o)] := by
+      (metadataComes {} 0 { n with state := .pending }).out = [.send none (.result ⟨o, .refused⟩)] := by
   decide +kernel
 
 /-- The result of an operation that ends while the node is joining reaches the CIB of the DC. -/

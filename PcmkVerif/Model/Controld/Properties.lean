@@ -118,7 +118,7 @@ def fairStep (answersFirst : Bool) (s : Cluster) (late : Bool := false) : Option
   let ts := (List.range 6).flatMap fun k =>
     (running.filter (length ·.2 = k)).map fun (n, t) => Kind.timer n t false
   ((if work.isEmpty then ts else work).findSome? fun k =>
-    if late then (gen s k).getLast? else (gen s k).head?).map fun (_, t) => t.tidied
+    if late then (gen s k).getLast? else (gen s k).head?).map fun (e, t) => (t.mark e).tidied
 
 /-- The state that the fair run from `s` reaches as it comes to rest, or after `fuel` steps. The second
 half of each 200 steps is `late`: nodes that go on with elections while the DC waits for an operation
@@ -146,20 +146,6 @@ def settlesB (s : Cluster) : Bool :=
   [false, true].all fun a =>
     let t := fairRun a (settleFuel s) s
     t.parts.all t.settled
-
-/-- Whether an event is a fault, comes from a client, or is within a budget: what
-`Expect.Aftermath` has an end.
-
-upstream: none (the events of the transition system) -/
-def Move.disturbs : Move → Bool
-  | .partition .. | .merge .. | .crash _ | .boot .. | .kill _ | .change _ | .tick _
-  | .recalculate _ | .restartScheduler _ => true
-  | .plan _ _ moved => moved
-  | .timer _ _ early => early
-  | .graphEnds _ again => again
-  | .record _ ok => !ok
-  | .sync _ _ result => result ≠ .ok
-  | _ => false
 
 /-- Whether nothing is left to do in any part but by timers.
 
@@ -219,22 +205,24 @@ def Record.waitsFor (r : Record) (last : Option Done) : Bool :=
 
 /-- `Expect.expectRecordCurrent`, decided for a part: what the CIB of its DC has as the last operation of
 each node is the one that ended last there. A node on which a stop failed is left out: it is to be fenced,
-which never happens in the model, so there something is left to do.
+which never happens in the model, so there something is left to do. So is one whose history was erased, until
+another operation ends there.
 
 upstream: none (the decision of an expected property) -/
 def recordCurrentB (s : Cluster) (part : List NodeId) : Bool :=
   !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
     let r := recordOf (s.member d).records n
     let last := (s.member n).exec.last
-    r.status = .stuck || r.waitsFor last || r.newest = last
+    r.status = .stuck || (s.member n).exec.cleared || r.waitsFor last || r.newest = last
 
 /-- `Spec.Controld.HistoryTellsLast`, decided for a part: the CIB of its DC has the operation that was
-executed last on each node, as one that ended.
+executed last on each node since the history was erased there, as one that ended.
 
 upstream: none (the decision of a property of the specification) -/
 def historyTellsLastB (s : Cluster) (part : List NodeId) : Bool :=
   !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
-    (s.member n).exec.last.all fun x => match (recordOf (s.member d).records n).last with
+    (s.member n).exec.cleared || (s.member n).exec.last.all fun x =>
+      match (recordOf (s.member d).records n).last with
       | some (o, some y) => o = x.order && y ≠ .lost
       | _ => false
 
@@ -243,7 +231,7 @@ nothing, as the node is then probed first.
 
 upstream: lib/pengine/unpack.c:process_rsc_state @ Pacemaker-2.1.11 -/
 def Status.tellsActive : Status → Bool
-  | .running | .failed | .stuck => true
+  | .running | .starting | .failed | .stuck => true
   | .stopped | .unknown => false
 
 /-- Whether the record of node `n` that the DC `d` decides from is the one that `n` reported as it
@@ -311,6 +299,42 @@ def failedStopHoldsB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
   o.task ≠ .start || (List.range t.members.length).all fun n =>
     n == o.node || !(t.member n).exec.stopFailed
 
+/-- `Expect.expectCheckedAfterErase`, decided for the starts that DCs order in a step to `t`: on every node of
+the DC's part whose history had been erased as the scheduler made the transition, an operation that began
+after that has ended.
+
+upstream: none (the decision of an expected property) -/
+def checkedAfterEraseB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
+  o.task ≠ .start || (List.range t.members.length).all fun d =>
+    !t.isDc d || (t.member d).ctl.te.all fun x =>
+      x.uuid ≠ o.name.controller || x.unsure.all fun n => !(t.partOf d).contains n
+
+/-- `Spec.Controld.ErasedRechecked`, decided for a part: on each node that has been able to since the request,
+an operation that began after the erasure has ended, and the CIB of the DC has one that ended. A node on which a
+stop failed is to be fenced.
+
+upstream: none (the decision of a property of the specification) -/
+def erasedRecheckedB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
+    let x := (s.member n).exec
+    let r := recordOf (s.member d).records n
+    !x.able || r.status = .stuck || (x.unchecked.isEmpty && r.last.any (·.2.isSome))
+
+/-- `Expect.expectEraseHarmless`, decided for the stops that begin in a step from `s`: none on a node where the
+history was erased while the resource ran well, unless another request or a fault came since, or this is one.
+
+upstream: none (the decision of an expected property) -/
+def eraseHarmlessB (s : Cluster) (e : Event) : Bool := e.action.disturbs || e.began.all fun o =>
+  o.task ≠ .stop || !(s.member o.node).exec.calm
+
+/-- `Expect.expectFailureErased`, decided for a part. The only failure that the model records is that a DC gave
+up waiting.
+
+upstream: none (the decision of an expected property) -/
+def failureErasedB (s : Cluster) (part : List NodeId) : Bool :=
+  !s.settled part || !s.resource || (s.dcs part).all fun d => part.all fun n =>
+    (s.member n).exec.forgiven.all fun f => (recordOf (s.member d).records n).gaveUp ≠ some f
+
 /-- Whether a transition runs in the state.
 
 upstream: none (where `transitionEndsB` is asked) -/
@@ -343,6 +367,7 @@ def resourceProperties : List (Explore.Property Cluster Event) :=
     { name, step := p, applies := fun _ => false, stepApplies := applies }
   let settled (s : Cluster) : Bool := s.resource && s.parts.any s.settled
   let running (s : Cluster) : Bool := s.resource && s.inTransition
+  let unsure (s : Cluster) : Bool := s.members.any fun m => m.ctl.te.any (!·.unsure.isEmpty)
   [ofStep "expect-orders-current" (fun s e _ => ordersCurrentB s e) fun _ e _ => !e.began.isEmpty,
    { name := "expect-not-active-twice", state := notActiveTwiceB, applies := (·.resource) },
    ofStep "expect-result-own" (fun _ e _ => resultOwnB e) fun _ e _ => !e.counted.isEmpty,
@@ -360,7 +385,15 @@ def resourceProperties : List (Explore.Property Cluster Event) :=
    ofStep "probed-first" (fun s e _ => probedFirstB s e) fun _ e _ => e.began.any (·.task ≠ .other),
    -- Also where the scheduler answers after a stop that failed: it could order a start.
    ofStep "failed-stop-holds" (fun _ e t => failedStopHoldsB e t) fun _ e t =>
-     (e.action matches .plan .. || e.ordered.any (·.task = .start)) && t.members.any (·.exec.stopFailed)]
+     (e.action matches .plan .. || e.ordered.any (·.task = .start)) && t.members.any (·.exec.stopFailed),
+   ofStep "expect-checked-after-erase" (fun _ e t => checkedAfterEraseB e t) fun s e t =>
+     e.ordered.any (·.task = .start) && (unsure s || unsure t),
+   { name := "erased-rechecked", state := fun s => s.parts.all (erasedRecheckedB s),
+     applies := fun s => settled s && s.members.any (·.exec.able) },
+   ofStep "expect-erase-harmless" (fun s e _ => eraseHarmlessB s e) fun s e _ =>
+     s.members.any (·.exec.calm) && !e.action.disturbs,
+   { name := "expect-failure-erased", state := fun s => s.parts.all (failureErasedB s),
+     applies := fun s => settled s && s.members.any (·.exec.forgiven.isSome) }]
 
 /-- The properties of the controllers for their explorations.
 

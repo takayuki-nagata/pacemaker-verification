@@ -86,15 +86,32 @@ shutdown) -/
 def Node.refuses (n : Node) (o : Order) : Bool :=
   o.task ≠ .stop && !(n.state = .notDc || n.state = .policyEngine || n.state = .transitionEngine)
 
-/-- Begin an operation, or refuse it. A refusal is not recorded but goes to whoever is the DC, and to
-the controller itself at once if it is. Who ordered the operation is not looked at.
+/-- Send a result, which is not recorded, to whoever is the DC, and to the controller itself at once if it
+is. With `early`, another DC takes it before it sees what this controller writes to the CIB after that.
+
+upstream: daemons/controld/controld_execd.c:controld_ack_event_directly @ Pacemaker-2.1.11 -/
+def tellDc (d : Done) (s : Step) (early : Bool := false) : Step :=
+  if s.n.dc then matchResult d s else s.emit (if early then .direct d else .send none (.result d))
+
+/-- Begin an operation, or refuse it. A refusal is not recorded but sent to the DC. Who ordered the operation
+is not looked at.
 
 upstream: daemons/controld/controld_execd.c:do_lrm_rsc_op @ Pacemaker-2.1.11 (and
 `controld_ack_event_directly`; daemons/controld/controld_cib.c:controld_record_pending_op) -/
 def beginOrder (o : Order) (s : Step) : Step :=
   if s.n.refuses o then
-    if s.n.dc then matchResult ⟨o, .refused⟩ s else s.emit (.send none (.refusal o))
+    tellDc ⟨o, .refused⟩ s
   else s.emit (.begin o)
+
+/-- Begin an operation on a resource that the executor does not have any more, or refuse it for the state.
+That it began is recorded first. Then the executor refuses it, which is sent to the DC, and the controller
+has failed.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_rsc_op @ Pacemaker-2.1.11 (and `fake_op_status`,
+`process_lrm_event`) -/
+def beginUnregistered (o : Order) (s : Step) : Step :=
+  if s.n.refuses o then beginOrder o s
+  else (tellDc ⟨o, .refused⟩ (s.emit (.notBegun o))).map (·.raiseError .fail)
 
 /-- Take an order: it waits for the metadata of the agent first if it is a start, or a check and the
 metadata is not known yet.
@@ -108,6 +125,13 @@ def takeOrder (o : Order) (s : Step) : Step :=
     if o.task = .start || (o.task = .other && !e.cached) then
       s.map (·.onEngine fun e => { e with asking := e.asking ++ [o] })
     else beginOrder o s
+
+/-- An order comes to the controller: it has the executor register the resource, if that does not have it, and
+takes the order.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_invoke @ Pacemaker-2.1.11 (and `get_lrm_resource`) -/
+def invoked (o : Order) (s : Step) : Step :=
+  if s.n.te.isNone then s else takeOrder o (s.emit .registers)
 
 /-- Keep what the last operation that ended was, and record it in the CIB.
 
@@ -126,7 +150,7 @@ def orderAction (i : Nat) (s : Step) : Step :=
   | none => s
   | some a =>
     let s := (s.map (·.onEngine (·.setAction i ({ · with ordered := true })))).emit (.ordered a.order)
-    if a.order.node = s.n.self then takeOrder a.order s
+    if a.order.node = s.n.self then invoked a.order s
     else s.emit (.send (some a.order.node) (.order a.order))
 
 /-- Whether a controller goes on with its transition: it has one that runs, in a state in which it looks
@@ -169,9 +193,9 @@ def begins (current : Bool) (graph : Nat) (ps : List Planned) (n : Node) : Node 
   else
     let n := if current then n else n.abort
     graphStarts (n.onEngine fun e =>
-      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false })
+      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [] })
 
-/-- An order or a refusal is delivered. A refusal is for the DC, another node drops it.
+/-- An order or a result is delivered. A result is for the DC, another node drops it.
 
 upstream: daemons/controld/controld_messages.c:relay_message @ Pacemaker-2.1.11 (and
 `send_msg_via_ipc`) -/
@@ -179,19 +203,19 @@ def handed (r : Reading) (src : NodeId) (m : Msg) (n : Node) : Step :=
   step r n fun s =>
     let s := s.map fun n => receive src m (n.processChanged src true)
     match m with
-    | .order o => takeOrder o s
-    | .refusal o => if s.n.dc then matchResult ⟨o, .refused⟩ s else s
+    | .order o => invoked o s
+    | .result d => if s.n.dc then matchResult d s else s
     | _ => s
 
 /-- The agent told its metadata for the order number `i` of those that wait for it: the operation
-begins, or is refused.
+begins, or is refused. Whether the executor still has the resource (`registered`) is not looked at before.
 
 upstream: daemons/controld/controld_execd.c:metadata_complete @ Pacemaker-2.1.11 -/
-def metadataComes (r : Reading) (i : Nat) (n : Node) : Step :=
+def metadataComes (r : Reading) (i : Nat) (n : Node) (registered : Bool := true) : Step :=
   match n.te.bind (·.asking[i]?) with
   | none => { n }
   | some o => step r (n.onEngine fun e => { e with asking := e.asking.eraseIdx i, cached := true })
-      (beginOrder o)
+      (if registered then beginOrder o else beginUnregistered o)
 
 /-- An operation ended on the node: the controller keeps that, and records it in the CIB. The state
 machine runs.
@@ -205,6 +229,73 @@ def operationEnds (r : Reading) (d : Done) (n : Node) : Step := step r n (report
 upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.1.11 -/
 def sees (r : Reading) (d : Done) (n : Node) : Step :=
   step r n fun s => if s.n.watches then matchResult d s else s
+
+/-- A result that is not recorded comes to a controller.
+
+upstream: daemons/controld/controld_te_callbacks.c:process_te_message @ Pacemaker-2.1.11 -/
+def takes (r : Reading) (d : Done) (n : Node) : Step :=
+  step r n fun s => if s.n.dc then matchResult d s else s
+
+/-- The DC aborts its transition for a change of the CIB, if it looks at that.
+
+upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.1.11 (and
+`abort_unless_down`) -/
+def lookAnew (s : Step) : Step := if s.n.watches then s.map (·.abort) else s
+
+/-- The DC sees that the record of a node was deleted from the CIB, or the mark that the node's controller set
+in the configuration as it told a client.
+
+upstream: daemons/controld/controld_te_callbacks.c:process_delete_diff @ Pacemaker-2.1.11 (and
+`te_update_diff_element_v2`, for the configuration) -/
+def seesErased (r : Reading) (n : Node) : Step := step r n lookAnew
+
+/-! ## The erasure of the history -/
+
+/-- How an operation ends that the executor drops with the resource before it has begun it: with the exit
+status 0, which means of a check that the resource runs.
+
+upstream: daemons/execd/execd_commands.c:free_rsc @ Pacemaker-2.1.11 (and `create_lrmd_cmd`) -/
+def cancelled (o : Order) : Done := ⟨o, if o.task = .stop then .stopped else .running⟩
+
+/-- The controller drops what it knew of the resource, and has the record in the CIB deleted. If a client
+asked for it now (`told`), or clients wait, they are told.
+
+upstream: daemons/controld/controld_execd.c:delete_rsc_entry @ Pacemaker-2.1.11 -/
+def forget (told : Bool) (s : Step) : Step :=
+  let told := told || (s.n.te.any (·.waits))
+  (s.map (·.onEngine ({ · with held := none, waits := false }))).emit (.erased told)
+
+/-- A client asks to have the history of the resource erased. If the executor has it (`known`), that drops it.
+If an operation is under way (`busy`), the client waits.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_delete @ Pacemaker-2.1.11 (and `delete_resource`,
+`process_lrm_event`) -/
+def eraseAsked (known busy : Bool) (s : Step) : Step :=
+  let s := if known then s.emit .unregisters else s
+  if known && busy then s.map (·.onEngine ({ · with waits := true })) else forget true s
+
+/-- An operation ends whose resource was dropped before that. If the resource is registered again, the end is
+taken like any other. Else the result is sent to the DC and recorded nowhere, and the history is erased.
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 -/
+def looseEnd (registered : Bool) (d : Done) (early : Bool) (s : Step) : Step :=
+  if registered then reportEnd d s else forget false (tellDc d s early)
+
+/-- The step in which a client asks to have the history erased. If it waits then, the operations `dropped` end,
+which had not begun: the first of them has the history erased all the same. That they are told to the
+controller one by one, a moment later, is left out.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_delete @ Pacemaker-2.1.11 (and `process_lrm_event`) -/
+def erase (r : Reading) (known busy : Bool) (dropped : List Order) (early : Bool) (n : Node) : Step :=
+  step r n fun s =>
+    let s := eraseAsked known busy s
+    if known && busy then dropped.foldl (fun s o => looseEnd false (cancelled o) early s) s else s
+
+/-- The step in which an operation ends whose resource was dropped.
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 -/
+def looseEnds (r : Reading) (registered : Bool) (d : Done) (early : Bool) (n : Node) : Step :=
+  step r n (looseEnd registered d early)
 
 /-- The time for the result of the action number `i` is up, if it is still waited for.
 

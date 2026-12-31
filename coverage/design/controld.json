@@ -948,10 +948,14 @@
       "lean": "PcmkVerif.Model.Controld.Design.designEraseTaken",
       "statement": "a node drops a resource from its executor at once to erase its history; the rest and the answer wait if an operation is active, and an erasure answers the earlier requests too",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_eraseTaken"
+        ]
       },
       "happens": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_tell_while_busy"
+        ]
       },
       "logs": {
         "checks": [
@@ -959,6 +963,8 @@
         ]
       },
       "limits": [
+        "shown of a controller that knows of an operation",
+        "in the model, the CIB manager always lets the entry be deleted, and no two clients are told apart",
         "an executor that does not answer, or refuses to drop the resource",
         "Pacemaker Remote nodes, and the resource that is the connection to one",
         "that a waiting start is not dropped is said only in the docstring",
@@ -971,10 +977,15 @@
       "lean": "PcmkVerif.Model.Controld.Design.designErasedResult",
       "statement": "the end of an operation whose resource the executor does not have any more is not recorded but sent to the DC, erases the history and answers the clients, unless the resource was registered anew",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_erasedResult",
+          "PcmkVerif.Proofs.Controld.design_erasedResult_dropped"
+        ]
       },
       "happens": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_drop_loose"
+        ]
       },
       "logs": {
         "checks": [
@@ -982,9 +993,33 @@
         ]
       },
       "limits": [
+        "shown while a client waits; in the model, the operation ends and the controller takes that in one step, so the resource is not registered or dropped in between",
         "whether the DC is told of an operation that ended as cancelled",
         "what the controller itself knows of a resource that was registered anew between the end and its handling",
         "in the logs, only what is left out of the CIB, for a resource that was dropped at some time before (open in a later process of the node that did not drop it), and that the history is erased then"
+      ]
+    },
+    {
+      "id": "controld/dropped-taken",
+      "lean": "PcmkVerif.Model.Controld.Design.designDroppedTaken",
+      "statement": "the DC takes an operation that the executor dropped before it began for one that ended with the exit status 0",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_droppedTaken",
+          "PcmkVerif.Proofs.Controld.dropped_succeeds"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_count_dropped"
+        ]
+      },
+      "logs": {
+        "gap": "found while the model was extended, after the checks of the logs were written"
+      },
+      "limits": [
+        "shown of an action that was not taken for failed before",
+        "repeated checks"
       ]
     },
     {
@@ -992,10 +1027,14 @@
       "lean": "PcmkVerif.Model.Controld.Design.designUnregistered",
       "statement": "an operation on a resource that was erased since the order came is written as pending, fails, and has the controller raise I_FAIL",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_unregistered"
+        ]
       },
       "happens": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_fail_unregistered"
+        ]
       },
       "logs": {
         "checks": [
@@ -1003,9 +1042,33 @@
         ]
       },
       "limits": [
+        "shown of a node with an empty queue that does not refuse the operation for its state",
         "other errors of the executor",
         "the executors of Pacemaker Remote nodes, for which no input is raised",
         "in the logs, only that the resource was dropped at some time before (open in a later process of the node that did not drop it), and I_FAIL"
+      ]
+    },
+    {
+      "id": "controld/reconnect",
+      "lean": "PcmkVerif.Model.Controld.Design.designReconnect",
+      "statement": "a DC that fails with a transition under way goes on with a new connection to its executor, without the history of its node",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_reconnect"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_reconnect"
+        ]
+      },
+      "logs": {
+        "gap": "found while the model was extended, after the checks of the logs were written"
+      },
+      "limits": [
+        "shown of a controller that knows of an operation",
+        "that the operations under way are reported as failed at once is only in the docstring, and not in the model",
+        "that the DC begins another join as it waits for the scheduler is designTable's"
       ]
     },
     {
@@ -1013,7 +1076,9 @@
       "lean": "PcmkVerif.Model.Controld.Design.designEraseSeen",
       "statement": "the DC aborts its transition for the entry that an erasure deletes and for the mark that it sets in the configuration",
       "satisfied": {
-        "gap": "no model has the requests of clients"
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_eraseSeen"
+        ]
       },
       "happens": {
         "gap": "the statement decides every case and names no step that must be possible"
@@ -1024,6 +1089,7 @@
         ]
       },
       "limits": [
+        "in the model, an erasure is always asked for by a client, no action takes the node down, and the mark is always new",
         "a DC that does not look at the change of the CIB, as while it elects or joins nodes with no transition under way",
         "whether the abort leads to a new transition is designAborted's",
         "in the logs, only the mark that the node sets"

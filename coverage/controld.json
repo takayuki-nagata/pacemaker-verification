@@ -530,6 +530,113 @@
       }
     },
     {
+      "id": "controld/expect-checked-after-erase",
+      "kind": "explore",
+      "description": "no start is ordered by a transition that was made after the history of the resource on a node of the part was erased, before an operation on it has ended there (Expect.expectCheckedAfterErase), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_delete"
+        },
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "metadata_complete"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "process_delete_diff"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "erases": 1,
+        "transitions": 1,
+        "moves": 1
+      }
+    },
+    {
+      "id": "controld/erased-rechecked",
+      "kind": "explore",
+      "description": "in a settled part, an operation on the resource has ended on each node since its history there was erased (Spec.Controld.ErasedRechecked), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_delete"
+        },
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "process_lrm_event"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "process_delete_diff"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "erases": 1,
+        "transitions": 1,
+        "moves": 1
+      }
+    },
+    {
+      "id": "controld/expect-erase-harmless",
+      "kind": "explore",
+      "description": "a resource that runs well is not stopped because its history is erased (Expect.expectEraseHarmless), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "do_lrm_delete"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "process_delete_diff"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "erases": 1,
+        "transitions": 1,
+        "faults": {
+          "daemon-crash": 1
+        }
+      }
+    },
+    {
+      "id": "controld/expect-failure-erased",
+      "kind": "explore",
+      "description": "in a settled part, an erased failure is not in the record of its DC (Expect.expectFailureErased), only for operations that the DC gave up waiting for, in the model of PcmkVerif.Model.Controld.Cluster with a resource",
+      "upstream": [
+        {
+          "path": "daemons/controld/controld_execd.c",
+          "function": "delete_rsc_entry"
+        },
+        {
+          "path": "daemons/controld/controld_te_callbacks.c",
+          "function": "action_timer_callback"
+        }
+      ],
+      "goal": {
+        "nodes": 2,
+        "depth": 600,
+        "joint_views": 1,
+        "resource": 1,
+        "erases": 1,
+        "transitions": 1,
+        "moves": 1,
+        "early_timers": 1
+      }
+    },
+    {
       "id": "controld/trace-cib-partitions",
       "kind": "trace",
       "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",

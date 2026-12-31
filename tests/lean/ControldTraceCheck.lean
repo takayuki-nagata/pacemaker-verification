@@ -338,7 +338,8 @@ def guides : List (GuideCheck Cluster Kind Config) :=
 -- Each kind of a loose run is allowed somewhere in them (`tick`, `change` and those of a resource are of
 -- explorations only).
 #guard PcmkVerif.Cli.ControldTrace.everyKind.all fun k =>
-  (k matches .tick _ | .change _ | .operationEnds _ | .metadata .. | .restartScheduler _) ||
+  (k matches .tick _ | .change _ | .operationEnds _ | .metadata .. | .restartScheduler _ | .looseEnds .. |
+    .erase _) ||
   guides.any (·.allowed.any (·.ctorIdx == k.ctorIdx))
 -- What the environment gives is read as it is written.
 #guard [Given.cpu 7, .version ⟨1, 2, 3⟩, .table [1, 0], .downs [2], .fenced 1].all fun g =>
