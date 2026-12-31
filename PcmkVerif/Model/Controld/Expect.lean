@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 /-!
-# The controllers: expected properties of the election, the join and the transitions
+# The controllers: expected properties of the election, the join, the transitions and the clients
 
 The controllers (`pacemaker-controld`) of the nodes elect one of them, the DC, which decides for the
 cluster, and the DC takes the nodes into the cluster one join at a time. These are statements of
@@ -21,7 +21,7 @@ cluster, `expectRecordMatches` and those on the transitions where that has a res
 That a join does not bring back an older CIB is not repeated here: see
 `PcmkVerif.Spec.Cib.JoinHighest` and `PcmkVerif.Model.Cib.Expect`.
 
-The last five are about the *transitions*: what a DC orders the nodes to do with the resources, who
+Five more are about the *transitions*: what a DC orders the nodes to do with the resources, who
 carries it out, and what the DC makes of the results. Two nodes may act as the DC for a while, before
 the part settles; the five say what must not happen meanwhile. They were drafted in words when, of the
 C code of the transitions, only `daemons/controld/controld_te_events.c` had been read (how the DC takes
@@ -32,6 +32,15 @@ because nothing goes wrong in it, the cluster cannot know better, or something e
 parted, a resource that somebody starts by hand, and a check that is repeated without a new result. The
 documentation was searched for them last: each docstring says what the documentation supports, and what
 is definite enough is in four statements of `PcmkVerif.Spec.Controld`.
+
+The last seven are about what an administrator asks of the cluster with the *clients*: to erase the
+history of a resource (`crm_resource --cleanup`, which does it where there is a failure, and
+`--refresh`), to remove a node (`crm_node --remove`), and to keep a node free of resources (standby).
+They were drafted in words before the documentation and the C code were read for these requests, though
+with the outline of the transitions known, and put in this form after both had been read. The cases that
+the docstrings leave out were named then, each with its reason; none is left out because Pacemaker seems
+to violate it. No model has these requests yet, so nothing decides them. They are not about how the
+attribute manager counts failures, which `--cleanup` and `--refresh` also reset.
 
 The properties are the definitions with the prefix `expect`.
 -/
@@ -390,5 +399,272 @@ some time (`PcmkVerif.Spec.Controld.SilenceFails`). It does not say that the tra
 upstream: none (an expectation of ours) -/
 def expectTransitionEnds (t : Remaining) : Prop :=
   t.fair → ∃ k, t.over k
+
+/-! ## What clients ask for -/
+
+/-- One start that a DC orders of a resource which is meant to run on one node at a time (for one that
+may run on several, a second start does no harm), as a part of a transition for which it asked its
+scheduler at some moment.
+
+* `erased n`: before that moment, the history of the resource on the node `n` was erased on request, the
+  client was told that this succeeded, and the erasure had reached the CIB of the node that is the DC; and
+  the configuration lets the cluster check the resource there;
+* `checked n`: an operation on the resource that began on `n` after the latest such erasure has ended and
+  told in which state the resource is there: a check, or a start or a stop;
+* `gone n`: `n` is not, or no longer, in the part of the DC.
+
+upstream: none (what our expectations are about) -/
+structure StartAfterErase (Node : Type) where
+  erased : Node → Prop
+  checked : Node → Prop
+  gone : Node → Prop
+
+/-- **After the history of a resource was erased, the DC finds out its state before it starts it**, on
+whatever node it starts it.
+
+Expected under every fault, also when the DC changes after the request. The harm: a resource that runs
+is taken for stopped, as nothing is recorded of it, and started on a second node, which may destroy its
+data.
+
+A node that is gone is not meant: what keeps the resource from running there as well is fencing. Nor is a
+start of a transition that was decided before the erasure, or before the DC's CIB had it, as that rests on
+what was still recorded. And where the administrator had the cluster not look for the resource
+(`resource-discovery`: "Never perform resource discovery for the specified resource on this node",
+*Pacemaker Explained*), it is for them to see that it does not run there.
+
+The documentation says why the history is erased: "Delete resource's history (including failures) so its
+current state is rechecked" (`crm_resource`, `--refresh`), and of `--cleanup`, "entire history is always
+clear, to allow current state to be rechecked". That nothing is started before that is added here.
+
+Example: a database that runs on node 1, whose history there is erased, and that is checked there and
+found running, with no start ordered, satisfies it; if the DC orders its start on node 2 before the check
+on node 1 has ended, it is violated.
+
+upstream: none (an expectation of ours) -/
+def expectCheckedAfterErase {Node : Type} (s : StartAfterErase Node) : Prop :=
+  ∀ n, s.erased n → s.checked n ∨ s.gone n
+
+/-- One resource on one node, from when a client asks to erase its history there until the part has
+settled after that.
+
+* `healthy`: at the request, the resource was active there and worked: the last operation on it had
+  succeeded, whatever had failed before;
+* `stopped`: the cluster stopped it there since, if only to start it again;
+* `otherCause`: something besides the erasure gave the cluster reason to: another request or a change of
+  the configuration, a fault, a new failure of the resource, or that failures which were erased, on
+  whatever node, of it or of one that it is placed with, had kept it from a node that it prefers.
+
+upstream: none (what our expectations are about) -/
+structure Erasure where
+  healthy : Prop
+  stopped : Prop
+  otherCause : Prop
+
+/-- **To erase the history of a resource does not disturb the resource**: one that runs well goes on
+running.
+
+Expected whenever the request comes, also while a transition runs or the nodes elect a DC. The harm: a
+request that is meant to tidy up interrupts a service.
+
+That checks which are repeated stop for a while is not meant, nor what the erasure of a failure brings
+about by design, such as the return of a resource to a node on which it had failed.
+
+The documentation says only that the state is rechecked (see `expectCheckedAfterErase`), not that nothing
+else happens.
+
+Example: a database that runs, whose history is erased, and that is checked and left alone satisfies it;
+one that is stopped and started again because the cluster no longer knew that it ran violates it.
+
+upstream: none (an expectation of ours) -/
+def expectEraseHarmless (e : Erasure) : Prop :=
+  e.healthy → e.stopped → e.otherCause
+
+/-- What the record says of failures that were erased, in one part at one moment.
+
+* `members`, `settled`: as in `Records`;
+* `erased n f`: the failure `f` of an operation on the node `n` came about (the operation ended with it, or a
+  DC gave up waiting), and after that the history of the resource on `n` was erased on request, and the
+  client was told that this succeeded. If the same operation fails once more, as a check that is repeated
+  or one that a DC had given up may do, that is another failure;
+* `tells n f`: the history from which the DC decides has the failure `f` on `n`.
+
+upstream: none (what our expectations are about) -/
+structure ErasedFailures (Node Failure : Type) where
+  members : List Node
+  settled : Prop
+  erased : Node → Failure → Prop
+  tells : Node → Failure → Prop
+
+/-- **A failure that was erased does not come back** once the part has settled: neither by a result that
+arrives late, nor by what a node reports as it joins, nor with another DC.
+
+Expected after any faults, once they are over. The harm: the cluster still acts on trouble that was mended,
+though the administrator was told that the failure is gone: it has a node fenced for a stop that failed,
+or keeps a resource from a node for an error that bans it there. (How often a resource failed is counted
+elsewhere, by the attribute manager, and not meant.)
+
+A failure that happens after the erasure is a new one, also if the operation had begun before. An erasure
+that was made in a part whose changes of the CIB were replaced as it met another part is not meant: those
+are lost by design (`PcmkVerif.Model.Cib.Expect`).
+
+`expectRecordCurrent` leaves out a resource whose history was erased until another operation has ended
+there. This one is about that time too.
+
+The documentation says that the entire history is cleared and that "all failed operations will disappear
+from the status display" (*Pacemaker Explained*, "Failure Counts"), but not that they stay away.
+
+Example: a failed start whose history is erased, and that is no longer recorded after the DC has changed,
+satisfies it; if the next DC takes it from the report of the node, which had kept it, it is violated.
+
+upstream: none (an expectation of ours) -/
+def expectFailureErased {Node Failure : Type} (s : ErasedFailures Node Failure) : Prop :=
+  s.settled → ∀ n ∈ s.members, ∀ f, s.erased n f → ¬ s.tells n f
+
+/-- What one part makes of nodes that were removed, at one moment.
+
+* `members`, `settled`: as in `Part`;
+* `removed p`: a client asked to remove the node `p` and was told that this succeeded; `p` had been
+  stopped, and taken out of the configuration of corosync, before; and since then nobody has added it
+  again and its controller has not joined;
+* `takes n p`: the controller of `n` still takes `p` for a node of the cluster, be it as one that is
+  down: it would wait for it, have it fenced, or write it into the CIB;
+* `recorded n p`: the copy of the CIB on `n` has `p` among the nodes, or has a state of it.
+
+upstream: none (what our expectations are about) -/
+structure Removed (Node : Type) where
+  members : List Node
+  settled : Prop
+  removed : Node → Prop
+  takes : Node → Node → Prop
+  recorded : Node → Node → Prop
+
+/-- **A node that was removed stays removed**: once the part has settled, none of its nodes takes it
+for a node of the cluster, and no copy of the CIB has it, until it joins again.
+
+Expected after any faults, once they are over, also when the DC or the membership changes after the
+request. The harm: the cluster waits for a node that does not exist any more, or has it fenced, and shows
+it to the administrator, who was told that it is gone.
+
+A removal that was made in a part whose changes of the CIB were replaced as it met another part is not
+meant, as for `expectFailureErased`. But a node that was not in the part at the request, and so missed
+it, is meant: the administrator cannot see that it still knows the removed node.
+
+The documentation says what the request does, "Remove the (stopped) node with the specified name from
+Pacemaker's configuration and caches", and its condition, "the node must already have been removed from
+the underlying cluster stack configuration" (`crm_node`, `--remove`), which `removed` takes over. That the
+node does not come back is added here.
+
+Example: a cluster of three nodes from which node 3 is removed, and that goes on with two satisfies it; if
+a new DC writes node 3 into the CIB again, as its controller still knew it, it is violated.
+
+upstream: none (an expectation of ours) -/
+def expectRemovedStaysOut {Node : Type} (s : Removed Node) : Prop :=
+  s.settled → ∀ p, s.removed p → ∀ n ∈ s.members, ¬ s.takes n p ∧ ¬ s.recorded n p
+
+/-- One request to remove a node, whether it succeeds or not.
+
+* `named`: the node that it names;
+* `before q`, `after q`: how the cluster stands to the node `q` right before the request, and once that has
+  ended and all messages about it have been handled: whether it knows it and counts it, what the CIB
+  has of it, and what runs there;
+* `changed q`: something else happened meanwhile that changes this.
+
+upstream: none (what our expectations are about) -/
+structure Removal (Node Standing : Type) where
+  named : Node
+  before : Node → Standing
+  after : Node → Standing
+  changed : Node → Prop
+
+/-- **To remove a node leaves the others as they are.**
+
+Expected whenever the request comes, and also of other nodes that are down at the time. The harm: a node
+that is down for maintenance is forgotten with the one that was removed, and with it what is configured
+and recorded of it.
+
+That the part gains or loses quorum as there are fewer nodes is a matter of corosync and counts as another
+change.
+
+The documentation speaks of "the (stopped) node with the specified name" (`crm_node`, `--remove`), and
+does not say that nothing happens to the others.
+
+Example: node 3 is removed while node 2 is down, and node 2 is still known as a node that is down: that
+satisfies it. If all nodes that are down are forgotten, it is violated.
+
+upstream: none (an expectation of ours) -/
+def expectRemovesOnlyNamed {Node Standing : Type} (r : Removal Node Standing) : Prop :=
+  ∀ q, q ≠ r.named → ¬ r.changed q → r.after q = r.before q
+
+/-- Nodes in standby in one part, at one moment.
+
+* `members`: as in `Part`; `settled`: as in `Records`;
+* `standby n`: a client put `n` in standby and was told that this succeeded, and nobody has taken it out
+  of standby since;
+* `active r n`: the resource `r`, also an instance of a clone, is active on `n`;
+* `kept r n`: a stop of `r` on `n` failed, or the configuration keeps the cluster from stopping it (it is
+  not managed, or in maintenance), or it may stop only after another resource that is kept there.
+
+upstream: none (what our expectations are about) -/
+structure Standby (Node Resource : Type) where
+  members : List Node
+  settled : Prop
+  standby : Node → Prop
+  active : Resource → Node → Prop
+  kept : Resource → Node → Prop
+
+/-- **No resource runs on a node in standby** once the part has settled.
+
+Expected after any faults, once they are over, also when the DC changed after the request. The harm: an
+administrator who takes the node down for maintenance interrupts a service that was to have moved away.
+
+A request that was made in a part whose changes of the CIB were replaced as it met another part is not
+meant, as for `expectFailureErased`; nor is standby that is set only until the node restarts, once it
+has.
+
+The documentation says it: "When a node is put into standby, all resources will be moved away from the
+node" (*Pacemaker Administration*, "Administrative Modes"), and "A cluster node in standby mode will not run
+resources" (the same, "Moving Resources"). `PcmkVerif.Spec.Controld` does not state it so far. This adds
+from which moment on it holds, and the exception for a resource that cannot be stopped.
+
+Example: a database that is stopped on the node put in standby, and started elsewhere or nowhere,
+satisfies it; one that still runs there after a new DC was elected violates it.
+
+upstream: none (an expectation of ours) -/
+def expectStandbyEmpty {Node Resource : Type} (s : Standby Node Resource) : Prop :=
+  s.settled → ∀ n ∈ s.members, s.standby n → ∀ r, s.active r n → s.kept r n
+
+/-- One start of a resource that a DC orders as a part of a transition.
+
+* `node`: the node on which it is to start;
+* `standby n`: a client had put `n` in standby and been told that this succeeded, and before the DC
+  asked its scheduler for this transition, the change had reached the CIB of a node while
+  that was the DC of this part, be it the one that asks or one before it; and nobody had taken `n` out of
+  standby by then. It counts also if the DC that asks never got the change, or lost it.
+
+upstream: none (what our expectations are about) -/
+structure StartOrdered (Node : Type) where
+  node : Node
+  standby : Node → Prop
+
+/-- **Nothing is started on a node in standby** by a transition that was decided after the node was put
+there.
+
+Expected under every fault, also right after the DC changed. The harm: a service moves to a node that is
+about to be taken down. `expectStandbyEmpty` does not see that if the cluster corrects it later.
+
+A start of a transition that was decided before any DC of the part knew of the request is not meant: what
+a client is told may be ahead of the CIB of another node. Left out are the same requests as in
+`expectStandbyEmpty`.
+
+The documentation calls standby a node attribute "which tells the cluster 'don't let anything run
+here'" (*Pacemaker Administration*, "Moving Resources"), but not from which moment on.
+
+Example: a DC that is computing a transition as node 2 is put in standby, orders a start there, and then
+stops the resource again satisfies it; one that decides anew after the request and orders a start on node
+2 violates it.
+
+upstream: none (an expectation of ours) -/
+def expectNoStartInStandby {Node : Type} (s : StartOrdered Node) : Prop :=
+  ¬ s.standby s.node
 
 end PcmkVerif.Model.Controld.Expect

@@ -719,11 +719,13 @@ not a proof that it has a bug. Each names the harm of a violation and the faults
 expected. `AGENTS.md` ("Order of writing") has them written first, before the specification, which
 then takes those that the documentation supports. The copies of the CIB have four
 (`PcmkVerif.Model.Cib.Expect`), written after the specification, the model and the findings, so
-that they say little of what such statements find when written first. The controllers have nine
+that they say little of what such statements find when written first. The controllers have sixteen
 (`PcmkVerif.Model.Controld.Expect`). Four are on the election of the DC and the join, written before
 the documentation and the code were read for them, though with the outline known from the model of the
 CIB's copies. Five are on the transitions: they were drafted in words after one file of that code had
-been read, and put in Lean after the rest. See the end of this section.
+been read, and put in Lean after the rest. Seven are on what an administrator asks for with the clients
+(to erase the history of a resource, to remove a node, standby): they were drafted in words before the
+documentation and the code were read for that, and put in Lean after both. See the end of this section.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -789,7 +791,7 @@ that there is a run of the model that settles, as two fair runs are followed fro
 of them. The documentation supports part of `expectOneDc`, which is stated in `PcmkVerif.Spec.Controld`; of
 the others it says less than they do, as their docstrings record.
 
-`expectRecordMatches` and the five on the transitions, the last in the table, are decided too, in
+`expectRecordMatches` and the five on the transitions, the next in the table, are decided too, in
 explorations with a resource (`Bounds.resource`), and theorems of the same module relate what is decided to
 the statement; for `expectTransitionEnds` they show no more than for `expectSettles`. What they say goes only
 as far as the model's bookkeeping of the resource means what its docstrings say, and holds only for the
@@ -797,6 +799,10 @@ scheduler and the fencing that the model assumes ("Approximations of the models"
 has the results: most of the six are violated. Their docstrings say what the documentation supports, and four statements of
 `PcmkVerif.Spec.Controld` give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
+
+The seven on the clients, the last in the table, are not decided by anything yet: the model of the
+controllers has no such requests, and no check of the logs looks for violations. Their docstrings quote what
+the documentation says of the requests.
 
 | Property | Statement, in short |
 |---|---|
@@ -809,6 +815,13 @@ bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 | `expectResultOwn` | the DC takes no other result for that of an operation it ordered |
 | `expectRecordCurrent` | in a settled part, the record of each resource is that of the last operation on it |
 | `expectTransitionEnds` | once no request and no fault comes any more, every transition ends |
+| `expectCheckedAfterErase` | after the history of a resource was erased, the DC finds out its state there before it starts it anywhere |
+| `expectEraseHarmless` | to erase the history of a resource that runs well does not stop it |
+| `expectFailureErased` | in a settled part, a failure that was erased is not in the record again |
+| `expectRemovedStaysOut` | in a settled part, no node takes one that was removed for a node of the cluster, and no CIB has it |
+| `expectRemovesOnlyNamed` | to remove a node leaves the others as they are |
+| `expectStandbyEmpty` | in a settled part, no resource runs on a node in standby, unless it cannot be stopped |
+| `expectNoStartInStandby` | a transition that is decided after a DC of the part knew that a node is in standby starts nothing there |
 
 ## Inventory
 
