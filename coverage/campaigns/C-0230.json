@@ -1,0 +1,112 @@
+{
+  "id": "C-0230",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-checked-after-erase",
+    "controld/expect-record-current",
+    "controld/expect-record-matches",
+    "controld/history-tells-last"
+  ],
+  "commit": "0134493e7028ad27ee22c2fd0e9987ed2ce8556f",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds",
+      "expect-checked-after-erase",
+      "erased-rechecked",
+      "expect-erase-harmless",
+      "expect-failure-erased",
+      "standby-empty",
+      "expect-standby-empty"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "erases": 1,
+      "faults": {
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 2,
+      "removals": 0,
+      "removed": 0,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "standbys": 1,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 54590,
+    "complete": true,
+    "exhausted": true,
+    "violations": 104,
+    "applicable": {
+      "all-counted": 226,
+      "dc-recorded": 226,
+      "erased-rechecked": 162,
+      "expect-checked-after-erase": 234,
+      "expect-erase-harmless": 156,
+      "expect-failure-erased": 0,
+      "expect-not-active-twice": 54590,
+      "expect-one-dc": 226,
+      "expect-orders-current": 3708,
+      "expect-record-current": 226,
+      "expect-record-matches": 404,
+      "expect-result-own": 8344,
+      "expect-standby-empty": 190,
+      "expect-transition-ends": 204,
+      "failed-stop-holds": 0,
+      "graph-present": 135814,
+      "history-tells-last": 226,
+      "in-fuel": 135814,
+      "longest-running": 226,
+      "one-dc": 226,
+      "probed-first": 2800,
+      "settles": 694,
+      "silence-fails": 0,
+      "standby-empty": 190
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0023"
+    },
+    {
+      "finding": "F-0024"
+    },
+    {
+      "finding": "F-0025"
+    },
+    {
+      "finding": "F-0026"
+    }
+  ]
+}

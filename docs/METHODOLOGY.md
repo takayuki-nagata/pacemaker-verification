@@ -828,8 +828,8 @@ bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
 Of the seven on the clients, the last in the table, the first three are on the erasure of the history of a
 resource. They are decided in explorations with a resource in which clients ask for that (`Budget.erases`),
-and theorems relate what is decided to the statements, as for the five. No such exploration has been recorded
-yet, but runs of the model that violate `expectCheckedAfterErase` and `expectNotActiveTwice` are replayed in
+and theorems relate what is decided to the statements, as for the five. `expectCheckedAfterErase` is violated
+("The DC of a cluster" below), and runs of the model that violate it and `expectNotActiveTwice` are replayed in
 `tests/lean/ControldClusterCheck.lean`; whether Pacemaker does the same has not been tried. Of the failures
 that `expectFailureErased` is about, the model has only that a DC gave up waiting for an operation, which no
 result and no report of a node brings back into the record; so that nothing violates it there would say little.
@@ -850,8 +850,8 @@ statement. It counts from the moment when the client is told, while no nodes are
 node had been deleted, and to which no DC had added it again, was replaced by one in which it was not deleted.
 `expectRemovesOnlyNamed` is no property of an
 exploration: a theorem shows it of the two functions that remove a node from what a controller knows and from
-the list in the CIB. No such exploration has been recorded yet either, but runs of the model that violate
-`RemovedGone` and `expectRemovedStaysOut` are replayed in the same file. No check of the logs looks for violations of the seven. Their docstrings quote what
+the list in the CIB. `RemovedGone` and `expectRemovedStaysOut` are violated in the explorations, and runs that
+violate them are replayed in the same file. No check of the logs looks for violations of the seven. Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
@@ -1443,8 +1443,8 @@ ours, so it says nothing of Pacemaker's. They were written after the C code of t
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
 had been read for these requests. Functions decide `ErasedRechecked` and `StandbyEmpty` on the states of the
-model with a resource, and `RemovedGone` on those without one, and theorems relate them to the statements, but
-no exploration of them has been recorded yet. So nothing is proved, explored or tested of these three:
+model with a resource, and `RemovedGone` on those without one, and theorems relate them to the statements. The explorations are below;
+none of the three is proved or tested:
 
 - `StandbyEmpty`: once the cluster has nothing left to do, the only resources that are active on a node in
   standby, as far as the DC knows, are those that are unmanaged, failed to stop or have to wait for another one, unless the node still
@@ -1516,7 +1516,7 @@ now that is under way by the record, as Pacemaker's does. Of the numbers of stat
 only those of the explorations with a partition and with all of a dying controller, a move and another
 transition. Each time the same properties are violated within the same bounds, by shortest runs of the same
 length. Requests of clients for standby and for the removal of a node were added to the model since; these explorations
-have none:
+have none, and those with requests are in the next table:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|
@@ -1553,6 +1553,46 @@ itself does the same on the test bed, where the conditions of each were provoked
   <!-- inv {"C-0212": {"result.applicable.silence-fails": 252}, "C-0213": {"result.applicable.silence-fails": 0, "result.applicable.probed-first": 0, "result.applicable.expect-transition-ends": 0}, "C-0214": {"result.applicable.silence-fails": 0, "result.applicable.probed-first": 0}, "C-0215": {"result.applicable.silence-fails": 0}, "C-0219": {"result.applicable.silence-fails": 20636}} -->
 - 28 steps are few after the crash of a node: the violations after other faults took 35 steps and more, but
   for one.
+
+**Explored with requests of clients** at commit `0134493`: the erasure of the history of the resource and
+standby with the two nodes and the resource above, under the same assumptions, and the removal of a third node
+that is down, without a resource. Each asked for the statements and expected properties on its request, and for
+those of the other explorations with a resource, or, where there is none, of those without:
+
+| Campaign | Requests and faults | States | Settled | Violated (steps of the shortest run) |
+|---|---|---|---|---|
+| `C-0221` | 2 erasures, 1 other transition | 2,586 (all) | 264 | none |
+| `C-0222` | 1 erasure, 1 move, 1 other transition | 74,618 (all) | 354 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (41), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (60 each) |
+| `C-0223` | the same and 1 early timer | 228,900 (to a depth of 28 steps) | 2028 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (10) |
+| `C-0224` | 1 erasure, 1 partition | 494,544 (to a depth of 14 steps) | 1065 | none |
+| `C-0225` | 1 erasure, 1 move, 1 other transition, 1 controller dies | 435,176 (to a depth of 16 steps) | 276 | `expectCheckedAfterErase` (7), `expectOrdersCurrent` (16) |
+| `C-0226` | 1 erasure, 1 controller dies | 446,166 (to a depth of 30 steps) | 36 | none |
+| `C-0227` | 2 requests for standby, 1 move, 1 other transition | 2,538 (all) | 348 | none |
+| `C-0228` | 1 request for standby, 1 controller dies | 440,368 (to a depth of 30 steps) | 36 | `expectOrdersCurrent` (16) |
+| `C-0229` | 1 request for standby, 1 partition | 356,700 (to a depth of 14 steps) | 1326 | none |
+| `C-0230` | 1 request for standby, 1 erasure | 54,590 (all) | 226 | `expectCheckedAfterErase` (7), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (61 each) |
+| `C-0231` | 1 removal, 1 change of the CIB that fails | 150 (all) | 42 | `RemovedGone` (2), `expectRemovedStaysOut` (4) |
+| `C-0232` | 1 removal, 1 node crashes and boots | 595,118 (to a depth of 14 steps) | 498 | `expectRemovedStaysOut` (7) |
+| `C-0233` | 1 removal, 1 partition | 871,494 (to a depth of 18 steps) | 1572 | none |
+| `C-0234` | 1 removal, 1 controller dies | 944,676 (to a depth of 34 steps) | 106 | `expectRemovedStaysOut` (34) |
+
+<!-- inv {"C-0221": {"result.states": 2586, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 264, "result.exhausted": true}, "C-0222": {"result.states": 74618, "result.complete": true, "result.violations": 2892, "result.applicable.one-dc": 354, "result.exhausted": true}, "C-0223": {"result.states": 228900, "result.complete": true, "result.violations": 5116, "result.applicable.one-dc": 2028, "params.bounds.depth": 28}, "C-0224": {"result.states": 494544, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1065, "params.bounds.depth": 14}, "C-0225": {"result.states": 435176, "result.complete": true, "result.violations": 186, "result.applicable.one-dc": 276, "params.bounds.depth": 16}, "C-0226": {"result.states": 446166, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0227": {"result.states": 2538, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 348, "result.exhausted": true}} -->
+<!-- inv {"C-0228": {"result.states": 440368, "result.complete": true, "result.violations": 32, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0229": {"result.states": 356700, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1326, "params.bounds.depth": 14}, "C-0230": {"result.states": 54590, "result.complete": true, "result.violations": 104, "result.applicable.one-dc": 226, "result.exhausted": true}, "C-0231": {"result.states": 150, "result.complete": true, "result.violations": 60, "result.applicable.one-dc": 42, "result.exhausted": true}, "C-0232": {"result.states": 595118, "result.complete": true, "result.violations": 4, "result.applicable.one-dc": 498, "params.bounds.depth": 14}, "C-0233": {"result.states": 871494, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1572, "params.bounds.depth": 18}, "C-0234": {"result.states": 944676, "result.complete": true, "result.violations": 8, "result.applicable.one-dc": 106, "params.bounds.depth": 34}} -->
+
+The shortest run of each violation was read. That of `expectCheckedAfterErase` is F-0026, the one of
+`expectNotActiveTwice` with an early timer F-0027, that of `RemovedGone` and of `expectRemovedStaysOut` with a
+change that fails F-0028, and the other two of `expectRemovedStaysOut` F-0029. All others come from F-0023 to
+F-0025; in `C-0222` and `C-0230` they need no fault, as the controller that the erasure makes exit (F-0026) is
+started again and joins. None of the four new findings was tried on Pacemaker. What the table does not show:
+
+- `StandbyEmpty`, `ErasedRechecked`, `expectStandbyEmpty` and `expectEraseHarmless` were violated nowhere. For
+  standby that says little, as the scheduler that heeds it is ours ("Expected properties").
+- `expectCheckedAfterErase` had nothing to apply to in `C-0221`, `C-0224` and `C-0226`, and
+  `expectFailureErased` applied only in `C-0223`, to 252 states and steps.
+- In two explorations with a fault, few states with a request had settled within the depth: `expectStandbyEmpty`
+  applied to 24 in `C-0228`, and `expectRemovedStaysOut` to 12 in `C-0233`. The latter did not come as far as a replayed run, in which
+  a removal in one part is undone when the parts meet (F-0029).
+  <!-- inv {"C-0223": {"result.applicable.expect-failure-erased": 252}, "C-0228": {"result.applicable.expect-standby-empty": 24}, "C-0233": {"result.applicable.expect-removed-stays-out": 12}, "C-0221": {"result.applicable.expect-checked-after-erase": 0, "result.applicable.expect-failure-erased": 0}, "C-0224": {"result.applicable.expect-checked-after-erase": 0}, "C-0226": {"result.applicable.expect-checked-after-erase": 0}} -->
 
 **Tested** by trace validation (`pcmk-model validate --model controld`, see "What is tested"): 75 runs
 of the test bed, made at commit `448bf96` (image `c3b9afde49ea`) with seeds fixed beforehand and
@@ -1656,7 +1696,7 @@ Suspected bugs of Pacemaker. F-0019, F-0020 and F-0023 to F-0025 were reproduced
 each of their conditions was provoked (`C-0157` to `C-0159` and `C-0196` to `C-0199`, see "The cluster on
 the test bed"); of F-0023 the third case that it describes, and of F-0025 the case of a stop, were not tried
 there. F-0021 was seen on a real cluster for controllers that were started within about a second of each
-other. F-0022 was not reproduced on one:
+other. F-0022 and F-0026 to F-0029 were not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1673,7 +1713,15 @@ other. F-0022 was not reproduced on one:
 - `findings/F-0024.md`: an operation that is under way as a node joins is missing in the history that the
   DC gets, so the DC may have a resource started twice (`expectRecordMatches`);
 - `findings/F-0025.md`: the confirmation of a join replaces a newer result of an operation by an older
-  history (`expectRecordCurrent`, `HistoryTellsLast`, `expectNotActiveTwice`).
+  history (`expectRecordCurrent`, `HistoryTellsLast`, `expectNotActiveTwice`);
+- `findings/F-0026.md`: to erase the history of a resource while its start waits for the metadata of the agent
+  makes the start fail, and a controller that is not the DC's exit (`expectCheckedAfterErase`);
+- `findings/F-0027.md`: after the history of a resource was erased while an operation is under way, a stop may
+  count as done before that ends (`expectNotActiveTwice`);
+- `findings/F-0028.md`: `crm_node --remove` reports success although the change of the CIB failed
+  (`RemovedGone`, `expectRemovedStaysOut`);
+- `findings/F-0029.md`: a DC that has not forgotten a removed node yet writes it into the CIB again
+  (`expectRemovedStaysOut`).
 
 ### The attribute manager (`daemons/attrd/`)
 

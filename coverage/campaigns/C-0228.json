@@ -1,0 +1,93 @@
+{
+  "id": "C-0228",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-orders-current"
+  ],
+  "commit": "0134493e7028ad27ee22c2fd0e9987ed2ce8556f",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds",
+      "standby-empty",
+      "expect-standby-empty"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 30,
+      "early_timers": 0,
+      "erases": 0,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 2,
+      "removals": 0,
+      "removed": 0,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "standbys": 1,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 440368,
+    "complete": true,
+    "exhausted": false,
+    "violations": 32,
+    "applicable": {
+      "all-counted": 36,
+      "dc-recorded": 36,
+      "expect-not-active-twice": 440368,
+      "expect-one-dc": 36,
+      "expect-orders-current": 1352,
+      "expect-record-current": 36,
+      "expect-record-matches": 384,
+      "expect-result-own": 5428,
+      "expect-standby-empty": 24,
+      "expect-transition-ends": 216,
+      "failed-stop-holds": 0,
+      "graph-present": 953640,
+      "history-tells-last": 36,
+      "in-fuel": 953640,
+      "longest-running": 36,
+      "one-dc": 36,
+      "probed-first": 1328,
+      "settles": 61172,
+      "silence-fails": 0,
+      "standby-empty": 24
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0023"
+    }
+  ]
+}

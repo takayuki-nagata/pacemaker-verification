@@ -1,0 +1,73 @@
+{
+  "id": "C-0231",
+  "date": "2026-12-31",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-removed-stays-out",
+    "controld/removed-gone"
+  ],
+  "commit": "0134493e7028ad27ee22c2fd0e9987ed2ce8556f",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "removed-gone",
+      "expect-removed-stays-out"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 1,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "erases": 0,
+      "faults": {
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 0,
+      "nodes": 3,
+      "removals": 1,
+      "removed": 1,
+      "resource": 0,
+      "scheduler_restarts": 0,
+      "standbys": 0,
+      "transitions": 0
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 150,
+    "complete": true,
+    "exhausted": true,
+    "violations": 60,
+    "applicable": {
+      "all-counted": 42,
+      "dc-recorded": 42,
+      "expect-one-dc": 42,
+      "expect-removed-stays-out": 24,
+      "graph-present": 252,
+      "in-fuel": 252,
+      "longest-running": 42,
+      "one-dc": 42,
+      "removed-gone": 120,
+      "settles": 150
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0028"
+    }
+  ]
+}
