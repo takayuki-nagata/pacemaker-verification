@@ -812,7 +812,8 @@ bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
 The seven on the clients, the last in the table, are not decided by anything yet: the model of the
 controllers has no such requests, and no check of the logs looks for violations. Their docstrings quote what
-the documentation says of the requests.
+the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
+is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
 | Property | Statement, in short |
 |---|---|
@@ -1399,6 +1400,21 @@ Functions decide these four on the states and steps of the model with a resource
 to the statements (`PcmkVerif.Proofs.ControldCluster`). The explorations are below; none of the four is tested.
 That the model probes first and holds a resource after a failed stop comes from its scheduler, which is
 ours, so it says nothing of Pacemaker's. They were written after the C code of the transitions had been read, so they do not come from ignorance of it.
+
+And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
+had been read for these requests. No model has the requests yet, so nothing is proved, explored or tested of
+these three:
+
+- `StandbyEmpty`: once the cluster has nothing left to do, the only resources that are active on a node in
+  standby, as far as the DC knows, are those that are unmanaged, failed to stop or have to wait for another one, unless the node still
+  has to be fenced (*Pacemaker Administration*: "A cluster node in standby mode will not run resources");
+- `ErasedRechecked`: after the history of a resource on a node was erased, an operation on it there has ended
+  by the time the cluster has nothing left to do, if the node stays up and does not have to be fenced, the
+  resource stays configured, and checks there are not turned off (`crm_resource`, `--refresh`: "Delete resource's history
+  (including failures) so its current state is rechecked"), but not that nothing is started before that;
+- `RemovedGone`: a stopped node that was taken out of Corosync's configuration, and of whose removal a client
+  was told that it succeeded, is neither among the nodes of the CIB nor known to a controller of the part (`crm_node`,
+  `--remove`), but not that it stays away.
 
 `OneDc` and `LongestRunning` were drafted before the C code of the controllers was read for them,
 though that the election compares processor time was known from the attribute manager, which uses

@@ -18,7 +18,8 @@ the decisions of a cluster, the Designated Controller (DC):
   that the longest-running node is the cluster's DC. This ensures new features are not enabled until
   all nodes are upgraded to support them."
 
-The last section is about what the DC orders and what is recorded of it, and names its own texts.
+The last two sections are about what the DC orders and what is recorded of it, and about what clients
+ask for, and name their own texts.
 
 The statements below are our reading of these, not their words; each says what it reads into them.
 What the texts say and no statement here does:
@@ -234,7 +235,7 @@ this reads into those words, beyond them:
 
 Not said: that the probe finds the state out; that a resource with which nothing is done is probed
 at all, though the sentence says "every configured resource"; nor that one is probed again after its
-history was cleared.
+history was cleared (see `ErasedRechecked`).
 
 Guest nodes and bundles are meant too, as the sentence says "a node" and we found no text that
 excepts them. It can happen that the cluster starts a resource without a probe on a guest that it
@@ -356,5 +357,168 @@ fenced, even if node 1 is fenced afterwards; or if fencing is disabled, node 1 i
 cluster, and the database is started on node 2 after no more than a clearing of the failure. -/
 def FailedStopHolds (s : StartAfterFailedStop) : Prop :=
   s.asDefault → s.fenced ∨ s.stopped ∨ s.lost
+
+/-! ## What clients ask for
+
+What the documentation says of three requests:
+
+* a node in standby: "When a node is put into standby, all resources will be moved away from the node"
+  (*Pacemaker Administration*, "Administrative Modes"), and "A cluster node in standby mode will not run
+  resources, but still contributes to quorum, and may fence or be fenced by nodes" (the same, "Moving
+  Resources");
+* to erase the history of a resource: "Delete resource's history (including failures) so its current state is
+  rechecked" (`crm_resource`, `--refresh`); "If resource has any past failures, clear its history and fail
+  count. [...] entire history is always clear, to allow current state to be rechecked" (the same,
+  `--cleanup`); "This allows us to trigger a re-check of the resource's current status" (*Pacemaker
+  Explained*, "Failure Counts");
+* to remove a node: "(Advanced) Remove the (stopped) node with the specified name from Pacemaker's
+  configuration and caches (the node must already have been removed from the underlying cluster stack
+  configuration" (`crm_node`, `--remove`; the closing parenthesis is missing there).
+
+All three are stated for cluster nodes only, though some texts speak of Pacemaker Remote nodes and guest
+nodes too: "put them in standby, or do whatever else you'd expect to be able to do with cluster nodes"
+(*Pacemaker Remote*, on guest nodes), and "Removing Remote Nodes and Guest Nodes" there. What the texts say
+and no statement here does: that a node in standby contributes to quorum and takes part in fencing, that its
+repeated checks stop, and that the fail count is cleared.
+
+A part of the cluster has *nothing left to do* when no transition runs and none is due, no message is on its
+way that would bring one about, and no action is under way. Repeated checks and the regular look at the
+cluster (`cluster-recheck-interval`) do not count as long as they bring nothing new, nor does a time that is
+still to come, at which a failure expires or a rule changes. -/
+
+/-- One cluster node at one moment, in the part of the cluster in which it is.
+
+* `standby`: its node attribute `standby` is true in the CIB by which the DC of the part decides;
+* `settled`: the part has a DC and nothing left to do;
+* `mustFence`: the DC takes the node for one that has to be fenced, and no fencing has succeeded since;
+* `active r`: the resource `r`, also one instance of a clone, is active on the node, as far as the history
+  of operations tells by which the DC decides;
+* `unmanaged r`: `r` is unmanaged there for a reason that *Pacemaker Administration* lists in "Unmanaged
+  Resources", such as `is-managed` or maintenance mode, or it is not in the configuration any more and
+  `stop-orphan-resources` is false;
+* `stopFailed r`: a stop of `r` there failed, and since then neither a later stop nor the fencing of the
+  node has succeeded, and the failure was not cleared and has not expired;
+* `held r`: `r` may stop only after an action on another resource, by an ordering constraint, a group or as
+  what runs inside of it, and that action is the stop of a resource that is itself unmanaged, held or failed
+  to stop, or the start or promotion of one that no node may run now. -/
+structure InStandby (Resource : Type) where
+  standby : Prop
+  settled : Prop
+  mustFence : Prop
+  active : Resource → Prop
+  unmanaged : Resource → Prop
+  stopFailed : Resource → Prop
+  held : Resource → Prop
+
+/-- Once the cluster has nothing left to do, the only resources that are active on a node in standby are those
+that it must leave there, unless the node still has to be fenced.
+
+Read from the texts on standby above. What this reads into those words, beyond them:
+
+* from when: the texts say "will be moved away" and "will not run", and no moment. That a resource is
+  started on such a node and stopped again is not excluded;
+* which resources: the texts say "all". That an unmanaged one may stay is read from "An unmanaged resource
+  will not be started or stopped by the cluster" and "Maintenance mode, at any level, overrides other
+  administrative modes". That one may stay whose stop failed is read from "If fencing is disabled, then the
+  cluster has no way to continue" (*Pacemaker Explained*, "Failure Response"). For one that has to wait, the
+  text is that on `Mandatory` orderings: "`then-action` will never be initiated for the `then` resource
+  unless and until `first-action` successfully completes for the `first` resource" (*Pacemaker
+  Explained*);
+* a node that has to be fenced: `stonith-max-attempts` says "How many times fencing can fail for a target before
+  the cluster will no longer immediately re-attempt it". That the cluster then waits with all resources of
+  the node, not only with one that failed, is our reading;
+* what is active: what the DC knows of. A resource may run there without its knowledge, for one where
+  `resource-discovery` "removes Pacemaker's ability to detect and stop unwanted instances", or where a failed
+  stop is to be ignored (`on-fail`);
+* that the resource runs elsewhere afterwards is not said here: "moved away" may be read so, but perhaps no
+  other node may run it.
+
+A node that a failure put in standby (`on-fail` set to `standby`) has no such attribute, and is not meant.
+
+"If true, at least one fence device must be configured before resources are allowed to run" (*Pacemaker
+Explained*, on `stonith-enabled`). The text does not say what becomes of resources that run without one; by
+this statement, a node in standby has to be rid of them too.
+
+Example: a database that was stopped on the node in standby and started on another one, or nowhere as no
+other node may run it, satisfies it, and so does one in maintenance mode that is still active there. If
+the node does not have to be fenced, a database that is managed, waits for nothing and never failed to stop, and
+that is still active there when nothing is left to do, violates it. -/
+def StandbyEmpty {Resource : Type} (s : InStandby Resource) : Prop :=
+  s.standby → s.settled → ¬ s.mustFence → ∀ r, s.active r → s.unmanaged r ∨ s.stopFailed r ∨ s.held r
+
+/-- The history of one resource on one cluster node, which was erased at the request of a client that was
+told that this succeeded, at one moment after that. For a clone whose instances are alike, all instances there
+count as one resource.
+
+* `settled`: the part of the cluster in which the node is has a DC and nothing left to do;
+* `able`: since the request, the node has stayed a member with its controller running, and was not taken
+  for one that has to be fenced; the resource has stayed in the configuration; no location constraint takes
+  the node out of the resource's discovery (`resource-discovery`); and `enable-startup-probes` is not false;
+* `rechecked`: an operation on the resource there that began after the history was erased has ended, be it a
+  check, a start or a stop, and the DC has its result, also if that is a failure. -/
+structure Rechecked where
+  settled : Prop
+  able : Prop
+  rechecked : Prop
+
+/-- After the history of a resource on a node was erased, the cluster has looked at the resource there again by
+the time it has nothing left to do.
+
+Read from the texts on erasing above. What this reads into those words, beyond them:
+
+* that it happens: the texts give it as the purpose ("so", "to allow"), which is read as a promise;
+* from when: they name no moment. **It does not say that the resource is not started elsewhere before
+  that**; the texts do not say it either;
+* what counts: a start or a stop too, as its result tells of the state. So a cluster that starts the
+  resource there without a check before satisfies this;
+* when it need not happen: the texts name no exception. For `resource-discovery`, `able` rests on "Never
+  perform resource discovery for the specified resource on this node" and "only on this node (and other
+  nodes similarly marked as `exclusive`)". The text on `enable-startup-probes` speaks only of "when the
+  cluster starts"; that it may turn off the check after an erasure too is our reading. So is the rest;
+* where: `--refresh` is documented also as the way to clear a lock of a node that was shut down
+  (`shutdown-lock`). A node that is down is not meant.
+
+A clean-up of a resource without failures erases nothing, and is not meant.
+
+Example: a database runs, its history is erased, and the cluster checks it, finds it running and leaves it
+alone: that satisfies it. If the node stays up and nothing forbids a check, and the cluster has nothing left
+to do although no operation on the database has ended there since the erasure, it is violated. -/
+def ErasedRechecked (e : Rechecked) : Prop :=
+  e.settled → e.able → e.rechecked
+
+/-- A cluster node that a client had removed, in the part of the cluster in which the client asked.
+
+* `due`: the client was told that the removal succeeded, and the conditions of the text were met as it
+  asked: the node was stopped, as the controllers of the part knew, and had been removed from the
+  configuration of the cluster stack (Corosync) on every node that was up. Nobody has added it again
+  since, and it has not come back;
+* `configured`: at the moment when the client is told, the node is among the nodes of the configuration, in
+  the CIB of the node on which the client asked;
+* `cached`: once the messages that were sent for the request are handled, a controller of the part still
+  takes it for a node of the cluster. -/
+structure NodeRemoved where
+  due : Prop
+  configured : Prop
+  cached : Prop
+
+/-- A node whose removal succeeded is neither in the configuration nor in the caches.
+
+Read from the text on `--remove` above. What this reads into those words, beyond them:
+
+* that a removal of which the client is told that it succeeded was done: the text says only what the command
+  does;
+* "configuration" is read as the list of nodes, and "caches" as what the controllers know. What else refers
+  to the node, such as a constraint, its state in the CIB, or what other daemons know, is not meant here;
+* where: in the part in which the client asked. The text does not mention a node that is parted from it or
+  down, which the request does not reach;
+* **it does not say that the node stays away**, as when another controller becomes the DC later. If a DC
+  writes it into the CIB again before the client is told, that violates this;
+* it does not say either that the other nodes are left alone.
+
+Example: a stopped node is taken out of Corosync's configuration and removed, and is then not among the
+nodes of the CIB: that satisfies it. If the client is told that the removal succeeded, but the change of the
+CIB was refused and the node is still there, it is violated. -/
+def RemovedGone (r : NodeRemoved) : Prop :=
+  r.due → ¬ r.configured ∧ ¬ r.cached
 
 end PcmkVerif.Spec.Controld

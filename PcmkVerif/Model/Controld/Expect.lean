@@ -39,7 +39,8 @@ history of a resource (`crm_resource --cleanup`, which does it where there is a 
 They were drafted in words before the documentation and the C code were read for these requests, though
 with the outline of the transitions known, and put in this form after both had been read. The cases that
 the docstrings leave out were named then, each with its reason; none is left out because Pacemaker seems
-to violate it. No model has these requests yet, so nothing decides them. They are not about how the
+to violate it. What the documentation supports of three of them is in `PcmkVerif.Spec.Controld`, written
+last. No model has these requests yet, so nothing decides them. They are not about how the
 attribute manager counts failures, which `--cleanup` and `--refresh` also reset.
 
 The properties are the definitions with the prefix `expect`.
@@ -434,7 +435,8 @@ what was still recorded. And where the administrator had the cluster not look fo
 
 The documentation says why the history is erased: "Delete resource's history (including failures) so its
 current state is rechecked" (`crm_resource`, `--refresh`), and of `--cleanup`, "entire history is always
-clear, to allow current state to be rechecked". That nothing is started before that is added here.
+clear, to allow current state to be rechecked". That it is rechecked at all is
+`PcmkVerif.Spec.Controld.ErasedRechecked`. That nothing is started before that is added here.
 
 Example: a database that runs on node 1, whose history there is erased, and that is checked there and
 found running, with no start ordered, satisfies it; if the DC orders its start on node 2 before the check
@@ -551,8 +553,9 @@ it, is meant: the administrator cannot see that it still knows the removed node.
 
 The documentation says what the request does, "Remove the (stopped) node with the specified name from
 Pacemaker's configuration and caches", and its condition, "the node must already have been removed from
-the underlying cluster stack configuration" (`crm_node`, `--remove`), which `removed` takes over. That the
-node does not come back is added here.
+the underlying cluster stack configuration" (`crm_node`, `--remove`), which `removed` takes over.
+`PcmkVerif.Spec.Controld.RemovedGone` states that it is gone right after the request. That the node does not
+come back is added here.
 
 Example: a cluster of three nodes from which node 3 is removed, and that goes on with two satisfies it; if
 a new DC writes node 3 into the CIB again, as its controller still knew it, it is violated.
@@ -623,8 +626,13 @@ has.
 
 The documentation says it: "When a node is put into standby, all resources will be moved away from the
 node" (*Pacemaker Administration*, "Administrative Modes"), and "A cluster node in standby mode will not run
-resources" (the same, "Moving Resources"). `PcmkVerif.Spec.Controld` does not state it so far. This adds
-from which moment on it holds, and the exception for a resource that cannot be stopped.
+resources" (the same, "Moving Resources"). `PcmkVerif.Spec.Controld.StandbyEmpty` states it
+for the attribute in the CIB by which the DC decides, as far as the DC knows what is active, and unless the
+node has to be fenced. This starts from what the client was told, so it is violated also if the request is
+lost, and is about what really runs there, on every member of the part.
+
+Where the cluster has given up fencing the node (`stonith-max-attempts`), resources that never failed may
+stay there too, by design; such a violation is to be read as that.
 
 Example: a database that is stopped on the node put in standby, and started elsewhere or nowhere,
 satisfies it; one that still runs there after a new DC was elected violates it.
