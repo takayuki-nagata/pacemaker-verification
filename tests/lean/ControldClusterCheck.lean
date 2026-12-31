@@ -312,13 +312,26 @@ def moving : Option (List Event × Cluster) :=
     (t.member 1).inbox.length == 1
 #guard moving.any fun (_, s) => activeOn (rest s) == [1] && (rest s).parts.all (rest s).settled
 
--- An executor carries out one operation after another, and its controller learns only what it asked for.
+-- An executor carries out one operation after another.
 def exec2 : Exec :=
   let o (t : Design.Task) : Order := ⟨t, 0, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩
   ((({} : Exec).push (o .start)).1.push (o .stop)).1
-#guard exec2.active && exec2.queue.length == 2 && (exec2.queue.head?.any fun (o, _) => (exec2.push o).2.isEmpty)
-#guard (exec2.pop).2.1.map (·.1.outcome) == some .running && (exec2.pop).2.2.map (·.task) == [.stop]
-#guard ((exec2.pop).1.pop).2.1.map (·.1.outcome) == some .stopped && !((exec2.pop).1.pop).1.active
+#guard exec2.active && exec2.queue.length == 2 && (exec2.queue.head?.any fun o => (exec2.push o).2.isEmpty)
+#guard (exec2.pop).2.1.map (·.outcome) == some .running && (exec2.pop).2.2.map (·.task) == [.stop]
+#guard ((exec2.pop).1.pop).2.1.map (·.outcome) == some .stopped && !((exec2.pop).1.pop).1.active
+
+-- The controller of the node dies while the resource is stopped there. If the operation ends before another
+-- one runs, nobody learns it; if it ends after, the new one does, though it did not ask for it.
+def orphaned : Option Cluster := do
+  let (_, s) ← playNth (with_ { transitions := 1, moves := 1, daemonCrash := 1 } 1)
+    [(.recalculate 0, 0), (.graphStarts 0, 1), (.deliver 1, 0), (.kill 1, 0), (.leave 1, 0)]
+  some s
+def heldAfter (ks : List (Kind × Nat)) : Option (Option (Design.Task × Outcome)) := do
+  let (_, s) ← playNth (← orphaned) ks
+  some (((s.member 1).ctl.te.bind (·.held)).map fun d => (d.order.task, d.outcome))
+#guard orphaned.any fun s => (s.member 1).exec.queue.map (·.task) == [.stop]
+#guard heldAfter [(.operationEnds 1, 0), (.spawn 1, 0)] == some none
+#guard heldAfter [(.spawn 1, 0), (.operationEnds 1, 0)] == some (some (.stop, .stopped))
 
 /-! ## What goes wrong with a resource
 
@@ -427,7 +440,7 @@ def partedThen (before after : List Nat) : Option Cluster := do
   !notActiveTwiceB (onNodes [1] s) && notActiveTwiceB (onNodes [2] s)
 -- After it stopped on node 1 and started there again, it is active twice.
 #guard ((partedThen [0] [1]).bind fun s => play (s.modify 1 fun m => { m with exec := { m.exec with
-    queue := [(⟨.stop, 1, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩, false)] } }) [.operationEnds 1]).any fun s =>
+    queue := [⟨.stop, 1, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩] } }) [.operationEnds 1]).any fun s =>
   activeOn s == [0] && !notActiveTwiceB (onNodes [1] s)
 
 -- What the model does not violate would be noticed too: each decision, on a state or a step made up for it.

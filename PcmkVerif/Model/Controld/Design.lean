@@ -886,8 +886,8 @@ of all that the CIB had, at once. The DC takes its own knowledge as it is when i
 confirmation (or what the confirmation says, if it cannot tell then: outside this statement).
 
 It is the knowledge of the controller, not of the executor, and it begins with the connection to the
-executor. So a controller that was restarted while resources ran reports none of them, and the
-record of them is gone, until the resources are probed.
+executor. So a controller that was restarted while resources ran reports none of them, but those of which an
+operation has ended since (`designEndTold`), and the record of the others is gone, until they are probed.
 
 An operation that is under way on the node is not in what the controller knows (`designReported`), and
 that it had begun is no longer in the record afterwards, but for a resource that is locked to the node.
@@ -1263,6 +1263,34 @@ def designReported (r : Reported) : Prop :=
   (r.begun = false → r.refused = false →
     (r.writes = true ↔ r.recorded = true ∧ r.known = true) ∧ r.tellsDc = !r.writes ∧
       (r.recorded = true → (r.keeps = true ↔ r.known = true)))
+
+/-- An operation, not a repeated check, that ends on a node, and a controller of that node.
+
+* `gaveIt`: this controller, not one that ran there before, gave the operation to the executor;
+* `connected`: it has registered with the executor as a client as the operation ends. It does so as it starts,
+  after it has joined the process group and before it takes part in a join, and it stays so until it
+  disconnects as it shuts down, or its process ends;
+* `told`: the executor tells it how the operation ended.
+
+upstream: daemons/execd/execd_commands.c:send_cmd_complete_notify @ Pacemaker-2.1.11 -/
+structure EndTold where
+  gaveIt : Bool
+  connected : Bool
+  told : Bool
+
+/-- **Which controller learns how an operation ended**: the one that is connected as it ends, whoever gave the
+operation to the executor. The controller gives it without `lrmd_opt_notify_orig_only`, so the executor tells
+all its clients. The executor and the operation outlive a controller that dies. So one that was started again
+takes the result of an operation that its predecessor began for its own, and reports it (`designReported`);
+only what ends while no controller is connected is lost.
+
+Repeated checks are not meant: the executor cancels those of a client whose connection ends
+(`lrmd_opt_drop_recurring`, with which the controller registers a resource).
+
+upstream: daemons/controld/controld_execd_state.c:controld_execute_resource_agent @ Pacemaker-2.1.11 (and
+daemons/controld/controld_execd.c:lrm_op_callback, `do_lrm_control`;
+daemons/execd/execd_commands.c:send_cmd_complete_notify, `client_disconnect_cleanup`) -/
+def designEndTold (t : EndTold) : Prop := t.told = t.connected
 
 /-- A change that a controller makes to the record of a node's operations in the CIB: what began or ended
 on its own node, or, as the DC, the history of a node that joined, or that a result did not come.

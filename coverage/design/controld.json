@@ -758,6 +758,30 @@
       ]
     },
     {
+      "id": "controld/end-told",
+      "lean": "PcmkVerif.Model.Controld.Design.designEndTold",
+      "statement": "the executor tells the controller that is connected as an operation ends how it ended, whichever controller gave the operation",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_endTold",
+          "PcmkVerif.Proofs.Controld.ends_told"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_tell_successor"
+        ]
+      },
+      "logs": {
+        "gap": "found while the model was extended, after the checks of the logs were written; they do not follow an operation from one controller of a node to the next"
+      },
+      "limits": [
+        "in the model, a controller is connected as soon as it was started, where upstream it joins the process group first, and until its process ends",
+        "the executor does not end in the model",
+        "repeated checks, which the executor cancels as the connection of the controller ends"
+      ]
+    },
+    {
       "id": "controld/record-spread",
       "lean": "PcmkVerif.Model.Controld.Design.designRecordSpread",
       "statement": "what a controller writes to the record of operations reaches the CIBs of all nodes of its part, also where it asks for its own CIB only",

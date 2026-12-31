@@ -630,6 +630,7 @@ has with `Bounds.resource`, and no loose run:
 | The scheduler reads the CIB and answers in one step, so no answer is outdated as it comes | fewer | `Controld.Cluster` (`gen`) |
 | That an operation begins or ends, its record in the CIBs of the part and what the DC makes of that are one step, and no write to the record is lost | fewer | `Controld.Cluster` (`Cluster.applyAll`) |
 | Where two parts met and there are two DCs for a while, neither does anything on what the other writes of a node that joined or of a result that did not come; upstream that may abort its transition, or end an action of it | more, and fewer | `Controld.Cluster` (`Cluster.applyAll`) |
+| A controller learns how operations end as soon as it was started, where upstream it joins the process group before it connects to the executor | fewer | `Controld.Cluster` (`Cluster.hearsEnd`) |
 | The DC goes on with its transition at once after each step, where upstream something else may come before it | fewer | `Controld.Transition` (`drive`) |
 | Only the DC's copy of the record is kept, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own | fewer | `Controld.Cluster` (`Member.tidy`) |
 | The numbers of the controllers, their terms, the transitions, the rounds of the join and the votes are lowered after each step, so one that starts from the beginning again, or falls behind another, may come to a number that is in use sooner than upstream | more, and fewer | `Controld.Cluster` (`Cluster.tidy`) |
@@ -684,16 +685,18 @@ and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a pro
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
 a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
-cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread` and `designHistory`, which are
-on whose CIB gets what a controller writes and what the DC's then has. Six of those left out are the last
+cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread`, `designHistory` and
+`designEndTold`, which are on whose CIB gets what a controller writes, what the DC's then has, and which
+controller learns how an operation ended. Six of those left out are the last
 ones, below. The other is the table of the states and of 15 of the inputs, `designTable`, which the model
 uses itself, so that no theorem about the model can find an error in it. It is compared with upstream's:
 a test (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are
 the same, with the actions of the election and the join in the order in which the controller does them.
 
-Twelve are on the transitions: when the DC orders an action and when a transition is over, what an abort
-does, which answer of the scheduler the DC carries out, which orders a node carries out, how a result
-reaches the DC, whose CIB gets it and which action it ends, how long the names of the actions last, and
+Thirteen are on the transitions: when the DC orders an action and when a transition is over, what an abort
+does, which answer of the scheduler the DC carries out, which orders a node carries out, which
+controller of the node learns how an operation ended, how a result reaches the DC, whose CIB gets it and
+which action it ends, how long the names of the actions last, and
 what becomes of an action whose result does not come, whose node is lost or whose DC stops being it. The
 theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
@@ -701,7 +704,7 @@ The last six are on what clients ask for: that the history of a resource is eras
 removed, with which nodes a controller writes into the CIB. They were written before a model of that, so
 no theorem compares them with anything yet.
 
-But for `designNodesWritten`, `designHistory` and `designRecordSpread`, all are also compared with
+But for `designNodesWritten`, `designHistory`, `designRecordSpread` and `designEndTold`, all are also compared with
 Pacemaker, by checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the
 CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
@@ -1467,7 +1470,11 @@ though the nodes have something to do. The properties of the election and the jo
 They repeat `C-0186` to `C-0195`, made when the model had an error (`designRecordSpread`): what a controller
 writes while it elects or joins, and what the DC writes of a node that joined or of a result that did not
 come, reached only its own CIB, not those of all nodes of its part. The numbers of states differ in most,
-but the same properties are violated, and the shortest run that violates each is the same, step by step:
+but the same properties are violated, and the shortest run that violates each is the same, step by step.
+**The model still had another error then**, corrected since (`designEndTold`): how an operation ended was
+lost if the controller that had begun it was gone, though another one ran on the node by then. The
+explorations in which a controller dies have to be repeated, and until then their rows say nothing of the
+model as it is now:
 
 | Campaigns | Beyond the resource | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|

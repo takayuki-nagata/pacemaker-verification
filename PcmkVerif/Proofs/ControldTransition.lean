@@ -273,6 +273,24 @@ theorem reported_ended (n : Node) (e : Engine) (d : Done) (he : n.te = some e)
   simp [Design.designReported, seenReported, reportEnd, writesRecord, Node.onEngine, Node.wake,
     he, h]
 
+/-- Which controller learns how an operation ended: the one that runs on the node. The model does not keep which
+one gave the operation, so this holds for either value of `gaveIt`. What the model does with `hearsEnd` is in
+`ends_told`. -/
+theorem design_endTold (s : Cluster) (n : NodeId) (gaveIt : Bool) :
+    Design.designEndTold { gaveIt, connected := s.running n, told := s.hearsEnd n } := rfl
+
+/-- What the model does as an operation ends: the controller takes the result where it learns of it, and
+otherwise nothing but the node's executor changes. -/
+theorem ends_told (s : Cluster) (n : NodeId) (x : Exec) (d : Done) (began : List Order)
+    (h : (s.member n).exec.pop = (x, some d, began)) :
+    gen s (.operationEnds n) =
+      let s' := s.modify n ({ · with exec := x })
+      if s.hearsEnd n then (s'.steps n (.operationEnds n d) fun r => operationEnds r d).map fun (e, t) =>
+        ({ e with began := began ++ e.began }, t)
+      else [({ action := .operationEnds n d, began }, s')] := by
+  simp only [gen, h]
+  cases s.hearsEnd n <;> rfl
+
 /-! ## Results, on the DC -/
 
 /-- What the DC `n` with the engine `e` shows of the result `d`, which names the action `a` if there is one. A
@@ -802,6 +820,19 @@ theorem can_write_joining :
     let s : Cluster := { members := ms, parts := [[0, 1]], rings := [1], budget := {} }
     (recordOf ((s.perform 1 (reportEnd d { n := joining }).out).1.member 0).records 1).last =
       some (d.order, some .stopped) := by
+  decide +kernel
+
+/-- A controller that knows of no operation, as one that was started again, learns how one ended that the
+executor had, and writes that to the CIB of the DC. (`tests/lean/ControldClusterCheck.lean` replays such a
+start.) -/
+theorem can_tell_successor :
+    let o := orderOf 1 3 0 .other 1
+    let ms : List Member := [{ ctl := leading },
+      { ctl := { member with self := 1, te := some { uuid := 5 } }, exec := { queue := [o] } }]
+    let s : Cluster := { members := ms, parts := [[0, 1]], rings := [1], resource := true, budget := {} }
+    (gen s (.operationEnds 1)).map (fun (_, t) => ((t.member 1).ctl.te.bind (·.held),
+      (recordOf (t.member 0).records 1).last)) =
+        [(some ⟨o, .stopped⟩, some (o, some .stopped))] := by
   decide +kernel
 
 /-- The result of another operation, on another node, ends an action that has the same name. -/

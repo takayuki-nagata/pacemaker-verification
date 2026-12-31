@@ -64,11 +64,12 @@ time.
 
 **A resource** (`Bounds.resource`) gives them contents (`PcmkVerif.Model.Controld.Graph`): it is meant to
 run on one node at a time, and in a settled cluster it runs on one at the start. A node carries out the
-operations on it one after another (`Exec.queue`), also when its controller is gone, which then does not
-learn how they end. An operation ends in one step with the record of it in the CIBs of the part and with
-what the DC makes of that; its beginning is recorded as it is given to the executor. A client may
-have the resource moved, within a budget (`Budget.moves`), as the scheduler runs. The time for a result is
-a timer like the others. Loose runs have no resource.
+operations on it one after another (`Exec.queue`), also when its controller is gone. How one ends is told to
+the controller that runs then, also if an earlier one gave it, and lost if none does. An operation ends in
+one step with the record of it in the CIBs of the part and with what the DC makes of that; its beginning is
+recorded as it is given to the executor. A client may have the resource moved, within a budget
+(`Budget.moves`), as the scheduler runs. The time for a result is a timer like the others. Loose runs have
+no resource.
 
 Left out: nodes that hang (a message may wait as long as one likes, but no timer runs out meanwhile,
 unless early), an orderly shutdown, and nodes with different feature sets.
@@ -142,8 +143,7 @@ inductive Delivery where
 
 /-- What there is of the resource on a node, whatever its controller knows.
 
-* `queue`: the operations that the executor has yet to end, the one that it carries out first, with
-  whether the controller that gave it each is still there to learn how it ends;
+* `queue`: the operations that the executor has yet to end, the one that it carries out first;
 * `active`: the resource is active: from when a start begins until a stop has ended;
 * `last`: the operation that ended last since the node booted.
 
@@ -160,7 +160,7 @@ The rest is for the properties only:
 
 upstream: daemons/execd/pacemaker-execd.h:lrmd_rsc_t @ Pacemaker-2.1.11 (`queue`) -/
 structure Exec where
-  queue : List (Order × Bool) := []
+  queue : List Order := []
   active : Bool := false
   last : Option Done := none
   apart : List NodeId := []
@@ -427,23 +427,22 @@ upstream: daemons/execd/execd_commands.c:execute_resource_action @ Pacemaker-2.1
 def Exec.beginNext (e : Exec) : Exec × List Order :=
   match e.queue with
   | [] => (e, [])
-  | (o, _) :: _ => ({ e with active := e.active || o.task = .start, unchanged := false }, [o])
+  | o :: _ => ({ e with active := e.active || o.task = .start, unchanged := false }, [o])
 
 /-- The executor gets an operation, and begins it if it has no other.
 
 upstream: daemons/execd/execd_commands.c:schedule_lrmd_cmd @ Pacemaker-2.1.11 -/
 def Exec.push (e : Exec) (o : Order) : Exec × List Order :=
-  let e' := { e with queue := e.queue ++ [(o, true)] }
+  let e' := { e with queue := e.queue ++ [o] }
   if e.queue.isEmpty then e'.beginNext else (e', [])
 
-/-- The operation that the executor carries out ends, and the next begins. Returns also how it ended,
-if the controller that gave it is there to learn it.
+/-- The operation that the executor carries out ends, and the next begins. Returns also how it ended.
 
 upstream: daemons/execd/execd_commands.c:action_complete @ Pacemaker-2.1.11 -/
-def Exec.pop (e : Exec) : Exec × Option (Done × Bool) × List Order :=
+def Exec.pop (e : Exec) : Exec × Option Done × List Order :=
   match e.queue with
   | [] => (e, none, [])
-  | (o, known) :: queue =>
+  | o :: queue =>
     let active := match o.task with
       | .start => true
       | .stop => false
@@ -454,7 +453,14 @@ def Exec.pop (e : Exec) : Exec × Option (Done × Bool) × List Order :=
       apart := if active then e.apart else [], probed := e.probed || o.task == Design.Task.other,
       stopFailed := e.stopFailed && active }
     let (e, began) := e.beginNext
-    (e, some (d, known), began)
+    (e, some d, began)
+
+/-- Whether a controller of node `n` learns of an operation that ends there: if one runs, also if another one
+began the operation. That it is connected to the executor as soon as it was started is an approximation:
+upstream it joins the process group first.
+
+upstream: daemons/execd/execd_commands.c:send_cmd_complete_notify @ Pacemaker-2.1.11 -/
+def Cluster.hearsEnd (s : Cluster) (n : NodeId) : Bool := s.running n
 
 /-- Change the record of node `p` in the CIBs of the nodes `ns`.
 
@@ -583,8 +589,7 @@ upstream: none (the end of a process) -/
 def Member.gone (m : Member) : Member :=
   { m with ctl := { (Member.idle m.ctl.self m.ctl.peers.length).ctl with
                       staysDown := m.ctl.staysDown, deferred := m.ctl.deferred },
-           joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0,
-           exec := { m.exec with queue := m.exec.queue.map fun (o, _) => (o, false) } }
+           joined := false, inbox := [], views := [], outbox := [], rank := 0, cpu := 0 }
 
 /-- The nodes of the parts `a` and `b` meet: where the resource is active on both sides, it is so by no fault
 of the cluster's, until it stops on one of the two nodes.
@@ -644,7 +649,7 @@ def Member.messages (n : NodeId) (m : Member) : List (NodeId × Msg) :=
 
 upstream: none (the names of the model's states) -/
 def Member.orders (m : Member) : List Order :=
-  ((m.ctl.te.map (·.orders)).getD []) ++ m.exec.queue.map (·.1) ++
+  ((m.ctl.te.map (·.orders)).getD []) ++ m.exec.queue ++
     (m.exec.last.map (·.order)).toList ++ m.records.flatMap (·.orders) ++
     (m.messages 0).flatMap (·.2.orders)
 
@@ -674,7 +679,7 @@ def Member.rename (r : Renaming) (n : NodeId) (m : Member) : Member :=
       queue := m.ctl.queue.map fun e =>
         { e with data := e.data.map fun (p, x) => (p, x.rename r p) } },
     exec := { m.exec with
-      queue := m.exec.queue.map fun (o, known) => (o.rename r, known),
+      queue := m.exec.queue.map (·.rename r),
       last := m.exec.last.map (·.rename r), joined := m.exec.joined.map (·.rename r) },
     records := m.records.map (·.rename r),
     graphs := (m.ctl.te.map fun e => r.graph e.uuid m.graphs).getD 0,
@@ -1029,10 +1034,10 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
   | .metadata n i => s.steps n (.metadata n i) (metadataComes · i)
   | .operationEnds n => match (s.member n).exec.pop with
     | (_, none, _) => []
-    | (x, some (d, known), began) =>
-      let s := s.modify n ({ · with exec := x })
-      if !known || !s.running n then [({ action := .operationEnds n d, began }, s)]
-      else (s.steps n (.operationEnds n d) fun r => operationEnds r d).map fun (e, t) =>
+    | (x, some d, began) =>
+      let t := s.modify n ({ · with exec := x })
+      if !s.hearsEnd n then [({ action := .operationEnds n d, began }, t)]
+      else (t.steps n (.operationEnds n d) fun r => operationEnds r d).map fun (e, t) =>
         ({ e with began := began ++ e.began }, t)
   | .restartScheduler n =>
     [({ action := .restartScheduler n },

@@ -103,9 +103,11 @@ def _log_calls(root: Node, macros: Collection[str]) -> list[int]:
 # the members that corosync tells, whose lines tell the model's membership too, but for those that
 # logcat.py lists (`quorum-changed`) without any reducer reading them. And files of the scheduler and
 # the executor, whose processes no reducer reads: how the first reads the record of a resource, and in
-# which order the second carries operations out (trace validation has no resource)
+# which order the second carries operations out; and how the controller gives them to it (trace validation
+# has no resource)
 CITED_ONCE = {"daemons/controld/controld_execd.c", "lib/cluster/corosync.c", "lib/common/actions.c",
               "lib/common/mainloop.c", "lib/common/options.c", "lib/pacemaker/pcmk_graph_producer.c",
+              "daemons/controld/controld_execd_state.c",
               "daemons/execd/execd_commands.c", "lib/pengine/pe_actions.c", "lib/pengine/unpack.c"}
 
 
