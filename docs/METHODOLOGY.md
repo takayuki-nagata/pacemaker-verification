@@ -678,36 +678,40 @@ show. The checks of the logs are no part of the test bed's external checks, and 
 records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
-(`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with
-all but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`,
-`PcmkVerif.Proofs.ControldTransition` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its function for one action or event,
-mostly for a node with nothing else to do; the record gives the conditions. For the properties that
-name something that can happen, examples show that the model has such a step; they start in one state
-that we chose, and most run a whole step. Neither says anything of the cluster
-(`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread` and `designHistory`, which are on whose
-CIB gets what a controller writes and what the DC's then has. The one left out is the
-table of the states and of 15 of the inputs, `designTable`, which the model uses itself, so that
-no theorem about the model can find an error in it. It is compared with upstream's: a test
-(`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are the
-same, with the actions of the election and the join in the order in which the controller does them.
+(`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
+but seven of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`
+and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
+function for one action or event, mostly for a node with nothing else to do; the record gives the
+conditions. For the properties that name something that can happen, examples show that the model has such
+a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
+cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread` and `designHistory`, which are
+on whose CIB gets what a controller writes and what the DC's then has. Six of those left out are the last
+ones, below. The other is the table of the states and of 15 of the inputs, `designTable`, which the model
+uses itself, so that no theorem about the model can find an error in it. It is compared with upstream's:
+a test (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are
+the same, with the actions of the election and the join in the order in which the controller does them.
 
-Twelve are on the transitions: when the DC orders an action and when a transition is over, what an
-abort does, which answer of the scheduler the DC carries out, which orders a node carries out, how a
-result reaches the DC, whose CIB gets it and which action it ends, how long the names of the actions
-last, and what becomes of an action whose result does not come, whose node is lost or whose DC stops
-being it. The theorems on them do not depend on the scheduler, for which the model has only a stand-in.
+Twelve are on the transitions: when the DC orders an action and when a transition is over, what an abort
+does, which answer of the scheduler the DC carries out, which orders a node carries out, how a result
+reaches the DC, whose CIB gets it and which action it ends, how long the names of the actions last, and
+what becomes of an action whose result does not come, whose node is lost or whose DC stops being it. The
+theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
-All but `designHistory` and `designRecordSpread` are also compared with Pacemaker, by checking the logs
-of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no model is involved, no
-campaign records the checks, and this document claims no result of them. The logs show less than the properties say. The
-docstring of the script says what each check sees, and `limits` in the record what it leaves out. What
-the log does not tell is counted apart from the violations. Most inputs that the test bed does not
-bring about, such as a node with another feature set or a request without a version, are covered by
-tests of the checks on made-up logs only. So are, of the transitions, a result that comes after its
-node was lost and most of the other situations that the script lists, which did not come about in the
-runs that we looked at. The scenarios of `C-0196` to `C-0200` (see "The cluster on the test bed") bring
-about three others: an action whose time is up, an operation that is under way as its node joins, and
-one that begins for an earlier DC.
+The last six are on what clients ask for: that the history of a resource is erased, and that a node is
+removed, with which nodes a controller writes into the CIB. They were written before a model of that, and
+nothing compares them with anything yet: neither theorems nor checks of the logs.
+
+But for these, `designHistory` and `designRecordSpread`, all are also compared with Pacemaker, by
+checking the logs of runs of the test bed (`testbed/design_controld.py`) like those of the CIB: no model
+is involved, no campaign records the checks, and this document claims no result of them. The logs show
+less than the properties say. The docstring of the script says what each check sees, and `limits` in the
+record what it leaves out. What the log does not tell is counted apart from the violations. Most inputs
+that the test bed does not bring about, such as a node with another feature set or a request without a
+version, are covered by tests of the checks on made-up logs only. So are, of the transitions, a result
+that comes after its node was lost and most of the other situations that the script lists, which did not
+come about in the runs that we looked at. The scenarios of `C-0196` to `C-0200` (see "The cluster on the
+test bed") bring about three others: an action whose time is up, an operation that is under way as its
+node joins, and one that begins for an earlier DC.
 
 ## Expected properties
 

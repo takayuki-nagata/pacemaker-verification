@@ -918,6 +918,117 @@
         "that no order is called back is how the model defines its messages",
         "in the logs, only that nothing is ordered without the role"
       ]
+    },
+    {
+      "id": "controld/erase-taken",
+      "lean": "PcmkVerif.Model.Controld.Design.designEraseTaken",
+      "statement": "a node drops a resource from its executor at once to erase its history; the rest and the answer wait if an operation is active, and an erasure answers the earlier requests too",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "no model has the requests of clients"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "an executor that does not answer, or refuses to drop the resource",
+        "Pacemaker Remote nodes, and the resource that is the connection to one",
+        "that a waiting start is not dropped is said only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/erased-result",
+      "lean": "PcmkVerif.Model.Controld.Design.designErasedResult",
+      "statement": "the end of an operation whose resource the executor does not have any more is not recorded but sent to the DC, erases the history and answers the clients, unless the resource was registered anew",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "no model has the requests of clients"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "whether the DC is told of an operation that ended as cancelled",
+        "what the controller itself knows of a resource that was registered anew between the end and its handling"
+      ]
+    },
+    {
+      "id": "controld/unregistered",
+      "lean": "PcmkVerif.Model.Controld.Design.designUnregistered",
+      "statement": "an operation on a resource that was erased since the order came is written as pending, fails, and has the controller raise I_FAIL",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "no model has the requests of clients"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "other errors of the executor",
+        "the executors of Pacemaker Remote nodes, for which no input is raised"
+      ]
+    },
+    {
+      "id": "controld/erase-seen",
+      "lean": "PcmkVerif.Model.Controld.Design.designEraseSeen",
+      "statement": "the DC aborts its transition for the entry that an erasure deletes and for the mark that it sets in the configuration",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "the statement decides every case and names no step that must be possible"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "a DC that does not look at the change of the CIB, as while it elects or joins nodes with no transition under way",
+        "whether the abort leads to a new transition is designAborted's"
+      ]
+    },
+    {
+      "id": "controld/forget",
+      "lean": "PcmkVerif.Model.Controld.Design.designForget",
+      "statement": "a controller that gets the request forgets a node that is removed, unless it takes it for active",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "no model has the requests of clients"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "Pacemaker Remote nodes",
+        "that the node may become known again is said only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/nodes-written",
+      "lean": "PcmkVerif.Model.Controld.Design.designNodesWritten",
+      "statement": "the nodes that a controller writes into the CIB as it starts and, as the DC, at the end of a join, on a new membership and after a client's edit",
+      "satisfied": {
+        "gap": "no model has the requests of clients"
+      },
+      "happens": {
+        "gap": "the statement decides every case and names no step that must be possible"
+      },
+      "logs": {
+        "gap": "not checked in the logs yet"
+      },
+      "limits": [
+        "Pacemaker Remote nodes",
+        "which attributes of the state of a node are written",
+        "an entry that is deleted as its name conflicts is only in the docstring",
+        "what is written of a single node, as after its fencing, is only in the docstring"
+      ]
     }
   ]
 }

@@ -1,19 +1,21 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 /-!
-# The controllers: design properties of the election, the join and the transitions
+# The controllers: design properties
 
 Statements of what the C code of the controller (`pacemaker-controld`) and of the elections
 (`lib/cluster/election.c`) does when the nodes elect the DC, when the DC takes nodes into the cluster,
-and when it has them carry out a transition, read from the code and written without a procedure: each
-says what holds of one step, or what a step can lead to. They are our reading of the implementation,
-**not** what Pacemaker should do, and a disagreement with the documentation is no error here.
+and when it has them carry out a transition, and of what they do on the requests of clients, read from
+the code and written without a procedure: each says what holds of one step, or what a step can lead to.
+They are our reading of the implementation, **not** what Pacemaker should do, and a disagreement with the
+documentation is no error here.
 
 Those of the election and the join were written before a model of the controllers, as `AGENTS.md`
 ("Order of writing") asks. The model of one controller (`PcmkVerif.Model.Controld`) was compared with
 them afterwards (`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesign`), the table of the
 states with upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs
-of runs of the test bed (`testbed/design_controld.py`). Those of the transitions (the last part) were
-written before the model of these too, and compared with both (`PcmkVerif.Proofs.ControldTransition`).
+of runs of the test bed (`testbed/design_controld.py`). Those of the transitions were written before the
+model of these too, and compared with both (`PcmkVerif.Proofs.ControldTransition`). Those of what clients
+ask for (the last part) are compared with nothing yet: no model has it, and no check of the logs reads it.
 `coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 
@@ -21,16 +23,20 @@ Two properties of the join are with those of the CIB and not repeated here: whic
 (`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for
 (`designFinalized` there).
 
-Scope: cluster nodes on Corosync that run the same version of Pacemaker, but for the feature set in
-a vote and in a request to join; messages that are well formed. Left out: how the controller starts,
-shuts down and gives up, beyond the table; the exit for good of one that gets an offer from a DC
-with a feature set incompatible with its own; that a takeover makes the CIB manager the primary and
-writes options into the CIB; the order of the queue of inputs, into which some are put at the front;
-Pacemaker Remote nodes; the state in the CIB of nodes that fail; the scheduler's `I_ELECTION` when it
-is asked without a synchronized CIB. Of the transitions: what the scheduler decides; the fencing of
-nodes and what a DC does with its result; what clients ask of the resources (`crm_resource`), clean-up
-and refresh included; how many actions the DC allows at once (`batch-limit`, the load of the nodes) and
-the time between them; how repeated checks are cancelled and their later results taken; live migration.
+Scope: cluster nodes on Corosync that run the same version of Pacemaker, but for the feature set in a
+vote and in a request to join; messages that are well formed. Left out: how the controller starts, shuts
+down and gives up, beyond the table; the exit for good of one that gets an offer from a DC with a feature
+set incompatible with its own; that a takeover makes the CIB manager the primary and writes options into
+the CIB; the order of the queue of inputs, into which some are put at the front; Pacemaker Remote nodes;
+the state in the CIB of nodes that fail; the scheduler's `I_ELECTION` when it is asked without a
+synchronized CIB. Of the transitions: what the scheduler decides; the fencing of nodes and what a DC does
+with its result; how many actions the DC allows at once (`batch-limit`, the load of the nodes) and the
+time between them; how repeated checks are cancelled and their later results taken; live migration. Of
+what clients ask for: all but the erasure of the history of one resource on a cluster node that is up,
+and what the controllers do as a node is removed. So the erasure of all that a node has (`crm_resource
+--refresh` for a node and no resource), that for a node that is down (`shutdown-lock`), a failure that a
+client reports (`crm_resource --fail`), and what the attribute manager, the fencer and `crm_node` itself
+do are left out.
 -/
 
 namespace PcmkVerif.Model.Controld.Design
@@ -1450,5 +1456,247 @@ upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.1
 `create_blank_graph`) -/
 def designRoleChange (c : RoleChange) : Prop :=
   c.calledBack = 0 ∧ c.after = (if c.becomes then .done else .gone)
+
+/-! ## What clients ask for
+
+A client that has the history of a resource erased (`crm_resource`, `--refresh`, and `--cleanup` where there
+is a failure) sends a request for each resource and node, which gets to the controller of that node. One that
+has a node removed (`crm_node`, `--remove`) sends one to the controller that it is connected to, and changes
+the CIB itself afterwards. Putting a node in standby is a change of the configuration, for which the DC
+aborts its transition (`designAborted`); that nothing runs there then is up to the scheduler. -/
+
+/-- A request to erase what is known of a resource, as the controller of the node takes it, in whatever state
+that is.
+
+* `known`: the executor has the resource registered;
+* `erasable`: the CIB manager says that the entry of the resource could be deleted, which it is asked first;
+* `busy`: the executor counts an operation on the resource as active: one that it is carrying out, but of a
+  repeated one only the first run (for a fence device, every run). That is cancelled too, but waited for;
+* `unregisters`: the executor drops the resource, with the operations on it that it has not begun, which end
+  as cancelled;
+* `forgets`: the controller drops at once what it knew of the resource, and asks for its entry in the CIB to
+  be deleted;
+* `told`: what it tells the client at once, whether the history was deleted;
+* `earlier`: it tells the same to the clients whose earlier requests to erase the resource still wait.
+
+upstream: daemons/controld/controld_execd.c:do_lrm_delete @ Pacemaker-2.1.11 (and `delete_resource`) -/
+structure EraseTaken where
+  known : Bool
+  erasable : Bool
+  busy : Bool
+  unregisters : Bool
+  forgets : Bool
+  told : Option Bool
+  earlier : Bool
+
+/-- **What a node does with a request to erase the history of a resource**: the resource is dropped from the
+executor, also while an operation on it is under way. What the controller and the CIB know then waits, and so
+does the answer, until an operation on the dropped resource ends (`designErasedResult`). A resource that the
+executor does not have is erased at once, without asking whether that is possible.
+
+So a client may be told that the history was deleted while the operation is still under way: if it asks
+again, as the executor does not have the resource any more. That ends the wait of the first request too.
+
+The client is told before the CIB manager has answered the request to delete the entry; if that fails after
+all, nobody is told.
+
+Not said here: a start that waits for the metadata of the agent is not dropped (`designUnregistered`).
+
+upstream: daemons/controld/controld_execd.c:do_lrm_delete @ Pacemaker-2.1.11 (and `do_lrm_invoke`,
+`delete_resource`, `delete_rsc_entry`;
+daemons/execd/execd_commands.c:process_lrmd_rsc_unregister, `free_rsc`) -/
+def designEraseTaken (e : EraseTaken) : Prop :=
+  (e.known = false → e.unregisters = false ∧ e.forgets = true ∧ e.told = some true) ∧
+  (e.known = true → e.erasable = false →
+    e.unregisters = false ∧ e.forgets = false ∧ e.told = some false) ∧
+  (e.known = true → e.erasable = true → e.unregisters = true ∧ e.forgets = !e.busy ∧
+    e.told = if e.busy then none else some true) ∧
+  e.earlier = e.forgets
+
+/-- An operation that the executor had, as the controller takes its end.
+
+* `recorded`: it is of a kind that is recorded (not a notification, for one);
+* `cancelled`: it ended as cancelled, as those do that the executor drops with the resource: the ones that it
+  had not begun, and all repeated ones;
+* `gone`: the executor did not have the resource as the operation ended; `registered`: it has it as the
+  controller takes the end;
+* `writes`: the controller writes the result to the CIB; `tellsDc`: it sends it to whoever acts as the DC;
+* `erases`: it asks for the entry of the resource in the CIB to be deleted;
+* `answers`: it tells the clients whose requests wait that the history was deleted.
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (`rsc_deleted`) -/
+structure ErasedResult where
+  recorded : Bool
+  cancelled : Bool
+  gone : Bool
+  registered : Bool
+  writes : Bool
+  tellsDc : Bool
+  erases : Bool
+  answers : Bool
+
+/-- **What becomes of an operation whose resource was erased meanwhile**: its result is recorded nowhere, but
+sent to whoever acts as the DC then, and the history is erased now.
+
+The first end of an operation on the resource does that, also of one that is dropped. So the history may be
+erased, and the clients told, while another operation is still under way, as when a repeated check is dropped
+during a notification.
+
+If the resource was registered anew before the end, as an order to do something with it does, nothing tells
+the erased one from it: the result is recorded, the history stays, and the requests go on waiting, until the
+resource is erased again (`designEraseTaken`) or for good. If it was registered anew between the end and the
+moment when the controller takes that, the result is written and then the entry deleted.
+
+If the resource was erased only between the end and that moment, the history is erased already and the clients
+are told. The result is then not recorded either, but sent to the DC.
+
+upstream: daemons/controld/controld_execd.c:process_lrm_event @ Pacemaker-2.1.11 (and `delete_rsc_entry`;
+daemons/execd/execd_commands.c:cmd_finalize, `free_rsc`) -/
+def designErasedResult (r : ErasedResult) : Prop :=
+  r.writes = (r.recorded && r.registered && !r.cancelled) ∧ (r.cancelled = false → r.tellsDc = !r.writes) ∧
+    r.erases = r.gone ∧ r.answers = r.gone
+
+/-- An operation that a controller has its own executor begin, as the metadata that it waited for is there.
+
+* `recorded`: it is of a kind that is recorded; `registered`: the executor still has the resource;
+* `pending`: the CIB gets the operation as pending (`record-pending`, the default); `begins`: the executor
+  takes it;
+* `tellsDc`: the controller sends whoever acts as the DC that it failed; `fails`: it raises `I_FAIL`.
+
+upstream: daemons/controld/controld_execd.c:metadata_complete @ Pacemaker-2.1.11 (and `do_lrm_rsc_op`) -/
+structure BegunLate where
+  recorded : Bool
+  registered : Bool
+  pending : Bool
+  begins : Bool
+  tellsDc : Bool
+  fails : Bool
+
+/-- **A resource may be gone as an operation on it begins**: that it is registered was looked at as the order
+came, before the metadata was asked for. The operation is written to the CIB as pending all the same, the
+executor refuses it, the DC is told that it failed, and the controller raises `I_FAIL`, which has it
+recover, that is exit, in the states `idle` and `notDc`, but not in a DC with a transition under way
+(`designTable`, `designEntered`). Nothing takes the pending entry back at that moment.
+
+Meant is an operation that the node does not refuse for its state (`designOrderTaken`).
+
+upstream: daemons/controld/controld_execd.c:do_lrm_rsc_op @ Pacemaker-2.1.11 (and `metadata_complete`;
+daemons/execd/execd_commands.c:process_lrmd_rsc_exec) -/
+def designUnregistered (b : BegunLate) : Prop :=
+  b.pending = b.recorded ∧ b.begins = b.registered ∧ (b.registered = false → b.tellsDc = true) ∧
+    b.fails = !b.registered
+
+/-- The end of an erasure, as the DC sees it.
+
+* `fromDc`: the DC's transition had asked for it, and no client;
+* `entry`: the CIB had an entry of the resource on the node, which is deleted;
+* `down`: the DC's transition has ordered an action that takes that node down;
+* `refresh`: the node's controller sets `last-lrm-refresh` in the configuration to the time, in seconds;
+  `newer`: it had another value;
+* `aborts`: the DC, if it looks at the change of the CIB, aborts its transition (`designAborted`).
+
+upstream: daemons/controld/controld_te_callbacks.c:process_delete_diff @ Pacemaker-2.1.11 -/
+structure EraseSeen where
+  fromDc : Bool
+  entry : Bool
+  down : Bool
+  refresh : Bool
+  newer : Bool
+  aborts : Bool
+
+/-- **The DC decides anew after an erasure**: for the deleted entry, unless it is having the node taken down
+anyway, and for a mark that the node's controller sets in the configuration on the request of a client. The
+mark is set also if there was no entry, and also if the executor could not drop the resource, but not if the
+CIB manager said that the entry cannot be deleted. The second of two erasures in the same second changes
+nothing of it.
+
+upstream: daemons/controld/controld_te_callbacks.c:process_delete_diff @ Pacemaker-2.1.11 (and
+`abort_unless_down`; daemons/controld/controld_execd.c:notify_deleted, `controld_trigger_delete_refresh`) -/
+def designEraseSeen (e : EraseSeen) : Prop :=
+  e.refresh = !e.fromDc ∧
+  (e.aborts = true ↔ (e.entry = true ∧ e.down = false) ∨ (e.refresh = true ∧ e.newer = true))
+
+/-- What a controller knows of a node `p`, as a client has a node removed (`crm_node`, `--remove`).
+
+* `reached`: the controller got the request: it is in the part, and in the process group, of the one that
+  the client asked, or is that one;
+* `named`: the request names `p`: by its id if it has one, whatever name it has, and otherwise by its name;
+* `active`: `p` is an active member, as far as this controller knows;
+* `before`, `after`: it knows `p`, before and after the request.
+
+upstream: lib/cluster/membership.c:pcmk__cluster_forget_cluster_node @ Pacemaker-2.1.11 (and
+`should_forget_cluster_node`) -/
+structure Forgotten where
+  reached : Bool
+  named : Bool
+  active : Bool
+  before : Bool
+  after : Bool
+
+/-- **Which controllers forget a node that is removed**: those that the request reaches, unless they take the
+node for active. Each decides by what it knows itself, and none answers. So one that was parted, or did not
+run, does not take part: if it ran, it goes on knowing the node. Nothing keeps one that has forgotten the node
+from learning of it again.
+
+upstream: daemons/controld/controld_messages.c:relay_message @ Pacemaker-2.1.11 (and `handle_request`, for
+`CRM_OP_RM_NODE_CACHE`; lib/cluster/membership.c:should_forget_cluster_node) -/
+def designForget (f : Forgotten) : Prop :=
+  f.after = (f.before && !(f.reached && f.named && !f.active))
+
+/-- When a controller writes the nodes of the cluster into the CIB.
+
+* `started`: it has connected to the cluster as it starts;
+* `joined`: a join is over, and the scheduler is to run;
+* `membership`: the membership changed;
+* `edited`: a client changed the nodes or the status in the CIB, other than Pacemaker's daemons and
+  `attrd_updater`, `crm_attribute`, `crm_node`, `crm_resource` and `crm_ticket`: `cibadmin`, for one. So that
+  `crm_node` deletes a node is no occasion.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 (its callers) -/
+inductive NodesOccasion where
+  | started | joined | membership | edited
+  deriving DecidableEq, Repr
+
+/-- What a controller writes into the CIB of the nodes of the cluster.
+
+* `isDc`: it is the DC;
+* `configured p`: Corosync's list of nodes has `p` with an id and a name; `usable`: that list could be read,
+  and has such a node;
+* `known p`: the controller knows `p` with its id and its name; `seen p`: it knows `p` with its id and a state,
+  that it is a member or was lost;
+* `writes`: it writes; `node p`: an entry of `p` among the nodes; `state p`: one in the status, which does not
+  touch the history of operations there.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 -/
+structure NodesWritten (Node : Type) where
+  occasion : NodesOccasion
+  isDc : Bool
+  usable : Bool
+  configured : Node → Prop
+  known : Node → Prop
+  seen : Node → Prop
+  writes : Bool
+  node : Node → Prop
+  state : Node → Prop
+
+/-- **Which nodes a controller writes into the CIB**: as it starts, those of Corosync's list, and as the DC,
+on each of the other occasions, all that it knows. So a node that was removed from the CIB comes back into it
+if a DC still knows it, or if Corosync's list still has it as a controller starts.
+
+An entry is added or changed; none is deleted, but for one that has the name of a node that is known and
+another id, and that is not known itself.
+
+Meant is what is written of all nodes at once. The state of a single node is written on other occasions too:
+as the DC sees its controller come or go, as it was fenced, which also makes the controller know it again, as
+it joins, and as a DC that shuts down gives up its role.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 (and
+`create_node_state_update`, `post_cache_update`; daemons/controld/controld_control.c:do_ha_control,
+daemons/controld/controld_fsa.c:do_state_transition, daemons/controld/controld_cib.c:do_cib_updated) -/
+def designNodesWritten {Node : Type} (w : NodesWritten Node) : Prop :=
+  (w.writes = true ↔ w.occasion = .started ∨ w.isDc = true) ∧
+  (w.writes = true → ∀ p,
+    (w.node p ↔ if w.occasion = .started ∧ w.usable = true then w.configured p else w.known p) ∧
+    (w.state p ↔ w.isDc = true ∧ w.seen p))
 
 end PcmkVerif.Model.Controld.Design
