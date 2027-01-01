@@ -973,6 +973,29 @@
       ]
     },
     {
+      "id": "controld/in-turn",
+      "lean": "PcmkVerif.Model.Controld.Design.designInTurn",
+      "statement": "a node carries out the operations on a resource one after another, also those that are ordered after the resource was dropped from the executor while one was under way",
+      "satisfied": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.design_inTurn"
+        ]
+      },
+      "happens": {
+        "theorems": [
+          "PcmkVerif.Proofs.Controld.can_wait_after_erase"
+        ]
+      },
+      "logs": {
+        "gap": "written after the checks of the logs, as a run of the test bed showed the model wrong here; the executor logs an operation that waits in the library as executing"
+      },
+      "limits": [
+        "shown of the executor of the model; that the steps of the cluster use it is how the model defines them",
+        "that an operation waiting in the library is not dropped with the resource is shown only by an example",
+        "fence devices, repeated checks and operations with a delay"
+      ]
+    },
+    {
       "id": "controld/erased-result",
       "lean": "PcmkVerif.Model.Controld.Design.designErasedResult",
       "statement": "the end of an operation whose resource the executor does not have any more is not recorded but sent to the DC, erases the history and answers the clients, unless the resource was registered anew",

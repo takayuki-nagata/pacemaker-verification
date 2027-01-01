@@ -644,9 +644,8 @@ has with `Bounds.resource`, and no loose run:
 | What the controller does about an erasure and the deletion of the entry in the CIBs of the part are one step, in which the operations that the executor drops end too, and nothing else comes in between | fewer | `Controld.Transition` (`erase`), `Controld.Cluster` (`Cluster.perform`) |
 | The result of a dropped operation reaches a DC on another node before the deletion, or after it, but before it only if nothing else that was sent to that DC waits, and in the same way for every other DC of the part | fewer | `Controld.Cluster` (`Cluster.ways`) |
 | Every erasure on the request of a client has the DC decide anew, where upstream one that deletes no entry does not if another one was asked for in the same second; that the client has the failures counted anew too, which is another change that the DC may see, is left out | more, and fewer | `Controld.Cluster` (`erasureShows`) |
-| An operation that has been given to the executor is under way at once if no other is, where upstream there is a moment in which the resource can be dropped with that operation, the client being told first | fewer | `Controld.Cluster` (`Exec.unregister`) |
+| An operation that has been given to the executor is under way at once if no other is, or waits in the library at once if the only other ones were given before an erasure, where upstream there is a moment in which it can be dropped with the resource; if no other is under way, the client is told before that | fewer | `Controld.Cluster` (`Exec.unregister`) |
 | Of what the configuration says, there are only the nodes in standby (`Budget.standbys`), which a client such as `crm_standby` changes in the CIBs of a whole part in one step, and every DC of the part sees in it, if it looks at the changes. A client such as `cibadmin`, after which the DC would call for an election too, and standby until the node starts again are left out. Two copies that differ in this may have the same version, if a client changes a part whose copies had not been synchronized yet | more, and fewer | `Controld.Cluster` (`gen`) |
-| An operation that is ordered after the history was erased goes on next to one that was still under way then, where upstream it waits until that one has ended (`services_action_async_fork_notify`). This is an error of the model that is still to be corrected: a violation that shows only in such a run is no finding (`findings/F-0027.md`) | more | `Controld.Cluster` (`Exec.loose`) |
 | A DC that connects to its executor anew after a failure does not take the operations under way for failed at once | fewer | `Controld.Node` (`doReconnect`) |
 
 So "no violation" in an exploration of the CIB does not cover, among others, an offer older than
@@ -694,13 +693,13 @@ records them, so this document claims no result of them.
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
 but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
-`PcmkVerif.Proofs.ControldClients` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
+`PcmkVerif.Proofs.ControldClients`, `PcmkVerif.Proofs.ControldCluster` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
 a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
-cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread`, `designHistory` and
-`designEndTold`, which are on whose CIB gets what a controller writes, what the DC's then has, and which
-controller learns how an operation ended. The one left out
+cluster (`PcmkVerif.Model.Controld.Cluster`), but for `designRecordSpread`, `designHistory`,
+`designEndTold` and `designInTurn`, which are on whose CIB gets what a controller writes, what the DC's then has,
+which controller learns how an operation ended, and in which order the executor carries out operations. The one left out
 is the table of the states and of 15 of the inputs, `designTable`, which the model
 uses itself, so that no theorem about the model can find an error in it. It is compared with upstream's:
 a test (`tests/scripts/test_design_controld.py`) reads that from the C code and requires that the two are
@@ -713,15 +712,17 @@ which action it ends, how long the names of the actions last, and
 what becomes of an action whose result does not come, whose node is lost or whose DC stops being it. The
 theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
-The last eight are on what clients ask for. Six are on the erasure of the history of a resource, and what
+The last nine are on what clients ask for. Seven are on the erasure of the history of a resource, and what
 follows from it: what the node does with the request and with the operations of the resource, what the DC
 makes of an operation that was dropped before it began and of the erasure, and what a controller does if a
 start fails as its resource is gone. Four of them were written before the model of that; `designDroppedTaken`
-and `designReconnect` were added while the model was written, as the code was read again for it. Two are on
+and `designReconnect` were added while the model was written, as the code was read again for it, and
+`designInTurn` after it, as runs of the test bed (`C-0236`) showed the model wrong: it had an operation that was
+ordered after an erasure go on next to the one that was still under way. Two are on
 the removal of a node: which controllers forget it, and which nodes a controller writes into the CIB.
 
-But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken` and
-`designReconnect`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
+But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken`,
+`designReconnect` and `designInTurn`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
 (`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
 `limits` in the record what it leaves out. What the log does not tell is counted apart from the
@@ -1594,8 +1595,9 @@ F-0025; in `C-0222` and `C-0230` they need no fault, as the controller that the 
 started again and joins. In the cases that were tried, Pacemaker itself does the same as in F-0026 to F-0029 on the
 test bed, where the conditions of each were provoked (`C-0235` to `C-0238`, see "The cluster on the test bed"). Of
 F-0026 that is the start that fails and the controller that exits, not the start without a check, which is the
-choice of our scheduler. The model lets a stop that is ordered after an erasure run next to an operation that is
-still under way, which Pacemaker does not; the run of F-0027 does not need that. What the table does not show:
+choice of our scheduler. In the explorations with an erasure the model still let an operation that is ordered after
+it run next to one that is under way, which Pacemaker does not (`designInTurn`); it was corrected since, and they
+are to be repeated. The run of F-0027 does not need that. What the table does not show:
 
 - `StandbyEmpty`, `ErasedRechecked`, `expectStandbyEmpty` and `expectEraseHarmless` were violated nowhere. For
   standby that says little, as the scheduler that heeds it is ours ("Expected properties").

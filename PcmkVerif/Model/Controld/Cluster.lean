@@ -72,9 +72,8 @@ recorded as it is given to the executor. The time for a result is a timer like t
 
 As the scheduler runs, a client may have the resource moved, within a budget (`Budget.moves`). A client may
 also have the history of the resource on a node erased (`Budget.erases`). The executor then drops the
-resource, but goes on with an operation that is under way (`Exec.loose`), also next to what is ordered after
-that (an error that is still to be corrected: upstream that waits until the operation has ended,
-`services_action_async_fork_notify`). The deletion of the record is one step with what the controller does.
+resource, but goes on with an operation that is under way (`Exec.loose`), and what is ordered after that waits
+until it has ended (`Design.designInTurn`). The deletion of the record is one step with what the controller does.
 The result of an operation that was dropped goes to the DC as a message, which it may also take before it sees
 the deletion (`early`). Or a client puts a node in standby, or takes it out again (`Budget.standbys`): that is
 a change of the CIBs of a part, which a synchronization of the CIB copies. Loose runs have no resource.
@@ -163,8 +162,9 @@ inductive Delivery where
 
 /-- What there is of the resource on a node, whatever its controller knows.
 
-* `queue`: the operations that the executor has yet to end, the one that it carries out first;
-* `loose`: those that it still carries out though the resource was dropped since;
+* `queue`: the operations that the executor has yet to end, in the order in which it carries them out;
+* `loose`: those that are still to end though the resource was dropped since, also in that order; they come
+  before those of `queue`, and the first of all is the one that is carried out;
 * `dropped`: the resource was dropped, and has not been registered since;
 * `active`: the resource is active: from when a start begins until a stop has ended;
 * `last`: the operation that ended last since the node booted.
@@ -520,21 +520,29 @@ def Member.nextGraph (m : Member) : Nat := m.graphs + 1
 upstream: daemons/controld/controld_transition.c:do_te_control @ Pacemaker-2.1.11 (`te_uuid`) -/
 def freshName (names : List Nat) : Nat := 1 + names.foldl max 0
 
-/-- The executor of a node begins with the first operation in its queue: a start makes the resource
-active, whatever comes of it.
+/-- The operations on the resource that are still to end, in the order in which they are carried out: also those
+that were given before the resource was dropped.
 
-upstream: daemons/execd/execd_commands.c:execute_resource_action @ Pacemaker-2.1.11 -/
+upstream: lib/services/services.c:is_op_blocked @ Pacemaker-2.1.11 (`inflight_ops`, `blocked_ops`) -/
+def Exec.held (e : Exec) : List Order := e.loose ++ e.queue
+
+/-- The executor of a node begins with the first of the operations that are still to end: a start makes the
+resource active, whatever comes of it.
+
+upstream: daemons/execd/execd_commands.c:execute_resource_action @ Pacemaker-2.1.11 (and
+lib/services/services.c:handle_blocked_ops) -/
 def Exec.beginNext (e : Exec) : Exec × List Order :=
-  match e.queue with
+  match e.held with
   | [] => (e, [])
   | o :: _ => ({ e with active := e.active || o.task = .start, unchanged := false }, [o])
 
-/-- The executor gets an operation, and begins it if it has no other.
+/-- The executor gets an operation, and begins it if no other is to end first.
 
-upstream: daemons/execd/execd_commands.c:schedule_lrmd_cmd @ Pacemaker-2.1.11 -/
+upstream: daemons/execd/execd_commands.c:schedule_lrmd_cmd @ Pacemaker-2.1.11 (and
+lib/services/services.c:services_action_async_fork_notify) -/
 def Exec.push (e : Exec) (o : Order) : Exec × List Order :=
   let e' := { e with queue := e.queue ++ [o] }
-  if e.queue.isEmpty then e'.beginNext else (e', [])
+  if e.held.isEmpty then e'.beginNext else (e', [])
 
 /-- The operation `o` ends. Returns also how: a start and a stop do what they are for, and a check finds the
 state as it is.
@@ -551,30 +559,34 @@ def Exec.finish (e : Exec) (o : Order) : Exec × Done :=
       apart := if active then e.apart else [], probed := e.probed || o.task == Design.Task.other,
       stopFailed := e.stopFailed && active, cleared := false }, d)
 
-/-- The operation that the executor carries out ends, and the next begins. Returns also how it ended.
+/-- The operation that the executor carries out ends, and the next begins. Returns also how it ended. Nothing
+ends so while one is under way whose resource was dropped (`Exec.popLoose`).
 
 upstream: daemons/execd/execd_commands.c:action_complete @ Pacemaker-2.1.11 -/
 def Exec.pop (e : Exec) : Exec × Option Done × List Order :=
-  match e.queue with
-  | [] => (e, none, [])
-  | o :: queue =>
+  match e.loose, e.queue with
+  | _ :: _, _ | [], [] => (e, none, [])
+  | [], o :: queue =>
     let (e, d) := { e with queue }.finish o
     -- The resource was registered, so the operation was given after the history was erased last.
     let (e, began) := { e with unchecked := [] }.beginNext
     (e, some d, began)
 
-/-- The operation number `i` of those ends whose resource was dropped. It holds up no other.
+/-- The operation that is carried out ends, whose resource was dropped, and the next begins, which may have been
+given since. Returns also how it ended.
 
-upstream: daemons/execd/execd_commands.c:action_complete @ Pacemaker-2.1.11 (and `cmd_finalize`) -/
-def Exec.popLoose (e : Exec) (i : Nat) : Exec × Option Done :=
-  match e.loose[i]? with
-  | none => (e, none)
-  | some o =>
-    let (e, d) := { e with loose := e.loose.eraseIdx i }.finish o
-    (e, some d)
+upstream: daemons/execd/execd_commands.c:action_complete @ Pacemaker-2.1.11 (and `cmd_finalize`;
+lib/services/services.c:handle_blocked_ops) -/
+def Exec.popLoose (e : Exec) : Exec × Option Done × List Order :=
+  match e.loose with
+  | [] => (e, none, [])
+  | o :: loose =>
+    let (e, d) := { e with loose }.finish o
+    let (e, began) := e.beginNext
+    (e, some d, began)
 
-/-- The executor drops the resource: it goes on with the operation that it carries out, and not with those that
-it has not begun.
+/-- The executor drops the resource: it goes on with the operation that it carries out, or that waits only for
+one from before an earlier erasure, and not with those behind it.
 
 upstream: daemons/execd/execd_commands.c:process_lrmd_rsc_unregister @ Pacemaker-2.1.11 (and `free_rsc`) -/
 def Exec.unregister (e : Exec) : Exec :=
@@ -951,7 +963,7 @@ inductive Kind where
   | operationEnds (node : NodeId)
   | metadata (node : NodeId) (index : Nat)
   | restartScheduler (node : NodeId)
-  | looseEnds (node : NodeId) (index : Nat)
+  | looseEnds (node : NodeId)
   | erase (node : NodeId)
   | standby (part : List NodeId) (node : NodeId)
   | remove (node : NodeId)
@@ -972,8 +984,7 @@ def Cluster.syncEnd (s : Cluster) (n from_ : NodeId) : SyncEnd :=
 upstream: none (the transition relation of the model) -/
 def Member.work (m : Member) (n : NodeId) : List Kind :=
   let when (b : Bool) (k : Kind) : List Kind := if b then [k] else []
-  when (!m.exec.queue.isEmpty) (.operationEnds n) ++
-  (List.range m.exec.loose.length).map (.looseEnds n) ++
+  when (!m.exec.held.isEmpty) (if m.exec.loose.isEmpty then .operationEnds n else .looseEnds n) ++
   if m.joined && !m.outbox.isEmpty then [.order n]
   else if m.ctl.exited then when m.joined (.leave n) ++ when (!m.joined && !m.ctl.staysDown) (.spawn n)
   else
@@ -1355,13 +1366,14 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       if !s.hearsEnd n then [({ action := .operationEnds n d, began }, t)]
       else (t.steps n (.operationEnds n d) fun r => operationEnds r d).map fun (e, t) =>
         ({ e with began := began ++ e.began }, t)
-  | .looseEnds n i => match (s.member n).exec.popLoose i with
-    | (_, none) => []
-    | (x, some d) =>
+  | .looseEnds n => match (s.member n).exec.popLoose with
+    | (_, none, _) => []
+    | (x, some d, began) =>
       let t := s.modify n ({ · with exec := x })
-      if !s.hearsEnd n then [({ action := .looseEnds n d false }, t)]
+      if !s.hearsEnd n then [({ action := .looseEnds n d false, began }, t)]
       else (t.ways n x.dropped).flatMap fun early =>
-        t.steps n (.looseEnds n d early) fun r => looseEnds r (!x.dropped) d early
+        (t.steps n (.looseEnds n d early) fun r => looseEnds r (!x.dropped) d early).map fun (e, t) =>
+          ({ e with began := began ++ e.began }, t)
   | .erase n =>
     let x := (s.member n).exec
     let well := s.runsWell n

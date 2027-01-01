@@ -17,6 +17,8 @@ nodes nothing to do.
 settle, not that every fair run does; so does `transitionEndsB_sound`, for `expectTransitionEnds`.
 
 That a property holds in every state is a matter of the explorations: nothing here proves it.
+
+One theorem is on a design property instead, `design_inTurn`, as the executor is part of the model of the cluster.
 -/
 
 namespace PcmkVerif.Proofs.Controld
@@ -604,5 +606,44 @@ theorem transitionEndsB_sound (s : Cluster) (h : transitionEndsB s = true) :
     ∃ t, Runs s t ∧ t.inTransition = false := by
   simp only [transitionEndsB, List.all_eq_true] at h
   exact ⟨_, fairUntilOver_runs false _ s, by simpa using h false (by simp)⟩
+
+/-! ## The executor -/
+
+/-- The operation that is carried out ends, whether its resource was dropped (`Kind.looseEnds`) or not
+(`Kind.operationEnds`). -/
+def endFirst (e : Exec) : Exec × Option Done × List Order := if e.loose.isEmpty then e.pop else e.popLoose
+
+/-- What the executor `e` shows as it gets the operation `new`, or, without one, as one ends. -/
+def seenInTurn (e : Exec) (new : Option Order) : Design.InTurn Order :=
+  { held := e.held, given := new, mayEnd := (endFirst e).2.1.toList.map (·.order),
+    begins := match new with
+      | some o => (e.push o).2
+      | none => (endFirst e).2.2,
+    left := match new with
+      | some o => (e.push o).1.held
+      | none => (endFirst e).1.held }
+
+theorem design_inTurn (e : Exec) (new : Option Order) : Design.designInTurn (seenInTurn e new) := by
+  obtain ⟨queue, loose⟩ := e
+  refine ⟨?_, ?_, ?_⟩
+  · rcases loose with _ | ⟨a, l⟩ <;> rcases queue with _ | ⟨c, q⟩ <;> rfl
+  · cases new with
+    | some o => rcases loose with _ | ⟨a, l⟩ <;> rcases queue with _ | ⟨c, q⟩ <;> rfl
+    | none => rcases loose with _ | ⟨a, _ | ⟨b, l⟩⟩ <;> rcases queue with _ | ⟨c, _ | ⟨d, q⟩⟩ <;> rfl
+  · cases new with
+    | some o =>
+      rcases loose with _ | ⟨a, l⟩ <;> rcases queue with _ | ⟨c, q⟩ <;>
+        simp [seenInTurn, Exec.held, Exec.push, Exec.beginNext]
+    | none => rcases loose with _ | ⟨a, _ | ⟨b, l⟩⟩ <;> rcases queue with _ | ⟨c, _ | ⟨d, q⟩⟩ <;> rfl
+
+/-- A stop that is ordered after the history was erased waits for the start that was under way, and begins as
+that ends; if the history is erased once more meanwhile, it still does. -/
+theorem can_wait_after_erase :
+    let start : Order := ⟨.start, 1, ⟨1, 1, 0⟩, ⟨1, 1⟩⟩
+    let stop : Order := ⟨.stop, 1, ⟨1, 2, 0⟩, ⟨1, 1⟩⟩
+    let (e, first) := ({} : Exec).push start
+    let (e, then_) := e.unregister.push stop
+    first = [start] ∧ then_ = [] ∧ (endFirst e).2.2 = [stop] ∧ (endFirst e.unregister).2.2 = [stop] := by
+  decide +kernel
 
 end PcmkVerif.Proofs.Controld

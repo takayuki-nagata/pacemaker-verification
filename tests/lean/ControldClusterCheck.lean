@@ -452,6 +452,10 @@ def changed (n : Nat) (f : Member → Member) : Cluster := still.modify n f
 #guard !probedFirstB (changed 0 fun m => { m with exec := {} }) { action := .tick 0, began := [by1 .start 0] }
 #guard probedFirstB (changed 0 fun m => { m with exec := {} })
   { action := .operationEnds 0 ⟨by1 .other 0, .stopped⟩, began := [by1 .start 0] }
+-- Also if the probe was under way as the history was erased, and the start has waited for it.
+#guard (gen (changed 0 fun m => { m with exec := { loose := [by1 .other 0], queue := [by1 .start 0] } })
+  (.looseEnds 0)).any fun (e, _) => e.began == [by1 .start 0] && probedFirstB (changed 0 fun m =>
+    { m with exec := { loose := [by1 .other 0], queue := [by1 .start 0] } }) e
 def failedStop : Cluster := changed 1 fun m => { m with exec := { m.exec with stopFailed := true } }
 #guard !failedStopHoldsB { action := .tick 0, ordered := [by1 .start 0] } failedStop
 #guard failedStopHoldsB { action := .tick 0, ordered := [by1 .start 1, by1 .stop 0] } failedStop
@@ -513,13 +517,19 @@ def wrongEarly (ks : List Kind) (i : Nat) : Option (List String × Cluster) := w
 -- If the DC sees the erasure first, it starts nothing.
 #guard (wrong erasable (stopWanted ++ [.deliver 1, .erase 1]) [1]).any fun (l, s) =>
   l == [] && (s.member 0).inbox.length == 1 && (s.member 0).ctl.te.any (·.aborted ≠ 0)
--- If the stop comes after the erasure, the resource is registered again, and the stop is carried out next to the
--- start. It ends first, and the resource is started on node 0 while the start on node 1 goes on. Here the model
--- is wrong, which is still to be corrected: upstream the stop waits until the start has ended.
-#guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1]) [1]).any fun (_, s) =>
-  (s.member 1).exec.loose.map (·.task) == [.start] && (s.member 1).exec.queue.map (·.task) == [.stop]
-#guard (wrong erasable (stopWanted ++ [.erase 1, .deliver 1, .operationEnds 1, .metadata 0 0, .looseEnds 1 0])
-  [1]).any fun (l, s) => l == [] && wrongIn s == ["expect-not-active-twice"] && activeOn s == [0, 1]
+-- If the stop comes after the erasure, the resource is registered again, but the stop waits until the start has
+-- ended. It does not end before that, and the resource is started on node 0 only after it.
+def stopAfterErase : List Kind := stopWanted ++ [.erase 1, .deliver 1]
+#guard (wrong erasable stopAfterErase [1]).any fun (_, s) =>
+  (s.member 1).exec.loose.map (·.task) == [.start] && (s.member 1).exec.queue.map (·.task) == [.stop] &&
+    (kinds s).contains (.looseEnds 1) && !(kinds s).contains (.operationEnds 1) &&
+    (gen s (.operationEnds 1)).isEmpty
+#guard (wrong erasable (stopAfterErase ++ [.looseEnds 1]) [1]).any fun (l, s) =>
+  l == [] && wrongIn s == [] && activeOn s == [1] && (s.member 1).exec.loose == [] &&
+    (s.member 1).exec.queue.map (·.task) == [.stop]
+#guard (wrong erasable (stopAfterErase ++ [.looseEnds 1, .operationEnds 1]) [1]).any fun (l, s) =>
+  l == [] && wrongIn s == [] && activeOn s == [] && (s.member 1).exec.held == [] &&
+    activeOn (rest s) == [0] && fine (rest s)
 
 -- A start is on its way to node 0 as the history of the resource, which runs on node 1, is erased there. So it
 -- will be stopped as it runs twice, for which the erasure is not to blame.

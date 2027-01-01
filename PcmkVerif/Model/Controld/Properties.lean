@@ -278,7 +278,7 @@ only in the same step.
 upstream: none (the decision of a property of the specification) -/
 def probedBefore (s : Cluster) (e : Event) (n : NodeId) : Bool :=
   (s.member n).exec.probed || match e.action with
-    | .operationEnds m d => m = n && d.order.task = .other
+    | .operationEnds m d | .looseEnds m d _ => m = n && d.order.task = .other
     | _ => false
 
 /-- `Spec.Controld.ProbedFirst`, decided for the operations that begin in a step from `s`: before one that

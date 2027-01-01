@@ -1498,9 +1498,10 @@ that is.
 
 * `known`: the executor has the resource registered;
 * `erasable`: the CIB manager says that the entry of the resource could be deleted, which it is asked first;
-* `busy`: the executor counts an operation on the resource as active: one that it is carrying out, but of a
+* `busy`: the executor counts an operation on the resource as active: one that it is carrying out, or that it
+  has passed on and that waits for an earlier one (`designInTurn`), but of a
   repeated one only the first run (for a fence device, every run). That is cancelled too, but waited for;
-* `unregisters`: the executor drops the resource, with the operations on it that it has not begun, which end
+* `unregisters`: the executor drops the resource, with the operations on it that it has not passed on, which end
   as cancelled;
 * `forgets`: the controller drops at once what it knew of the resource, and asks for its entry in the CIB to
   be deleted;
@@ -1540,6 +1541,48 @@ def designEraseTaken (e : EraseTaken) : Prop :=
   (e.known = true → e.erasable = true → e.unregisters = true ∧ e.forgets = !e.busy ∧
     e.told = if e.busy then none else some true) ∧
   e.earlier = e.forgets
+
+/-- The executor gets an operation on a resource, or one on it ends.
+
+* `held`: the operations on the resource that the executor had before, and that have neither ended nor been
+  dropped, in the order in which they were given: also those that were given before the resource was dropped and
+  registered anew;
+* `given`: the operation that it gets, or `none` as one ends;
+* `mayEnd`: those of `held` that may end;
+* `begins`: those that it begins to carry out;
+* `left`: those that it has afterwards, as `held`.
+
+upstream: daemons/execd/execd_commands.c:execute_resource_action @ Pacemaker-2.1.11 (and
+lib/services/services.c:services_action_async_fork_notify) -/
+structure InTurn (Op : Type) where
+  held : List Op
+  given : Option Op
+  mayEnd : List Op
+  begins : List Op
+  left : List Op
+
+/-- **The operations on a resource are carried out one after another, also across an erasure.** While the
+resource is registered, the executor sees to that. If the resource was dropped and registered anew, the executor
+does not know any more that an operation is still under way, and passes the next one on; but the library that
+runs the agents has it wait until no other of the same resource is under way. An operation that waits there is
+no longer dropped with the resource, unlike one that the executor has not passed on (`designEraseTaken`).
+
+So a stop that is ordered after an erasure does not overtake the start that was under way. Its time runs from
+when it begins, but the DC's timer from when it is ordered.
+
+Not meant are the operations on fence devices, for which the library is not used, repeated checks, and
+operations with a delay (`start-delay`).
+
+upstream: lib/services/services.c:services_action_async_fork_notify @ Pacemaker-2.1.11 (and `is_op_blocked`,
+`handle_blocked_ops`; daemons/execd/execd_commands.c:execute_resource_action, `free_rsc`) -/
+def designInTurn {Op : Type} (t : InTurn Op) : Prop :=
+  t.mayEnd = t.held.take 1 ∧
+  t.begins = (match t.given with
+    | some o => if t.held.isEmpty then [o] else []
+    | none => (t.held.drop 1).take 1) ∧
+  t.left = match t.given with
+    | some o => t.held ++ [o]
+    | none => t.held.drop 1
 
 /-- An operation that the executor had, as the controller takes its end.
 
