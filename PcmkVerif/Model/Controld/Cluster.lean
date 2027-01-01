@@ -82,6 +82,16 @@ a change of the CIBs of a part, which a synchronization of the CIB copies. Loose
 configuration from the start. A client removes it (`Budget.removals`) in two steps: the controllers of the part
 are told to forget it, and then it is deleted from the CIBs of the part (`Removal`).
 
+**Fencing** (`Bounds.fencing`): the scheduler then has nodes fenced (`fencingPlans`), and a client may ask for it
+(`Budget.fenceRequests`). The device turns the node off, which is a crash outside of the budget for crashes; it may
+boot at once. After that the fencing ends, and then the DC that asked is answered and each controller of the
+executor's part gets the news (`Fencing`). That follows at once (`Cluster.urgent`), or within a budget
+(`Budget.lateNews`) at any time, to each controller in the order in which its fencer sent it, also after the node has
+booted. A fencing may fail, or the answer
+that it failed may come because it took too long, while its success comes to the controllers later
+(`Budget.fenceFailures`). The CIBs then have the states of the nodes (`Member.states`), and keep the records of all
+nodes.
+
 Left out: nodes that hang (a message may wait as long as one likes, but no timer runs out meanwhile,
 unless early), an orderly shutdown, and nodes with different feature sets.
 -/
@@ -105,7 +115,10 @@ deriving instance ReflBEq, LawfulBEq for Timer
 * `schedulerRestarts`: how often the scheduler of a node that is not the DC is started again;
 * `erases`: how often a client has the history of the resource on a node erased;
 * `standbys`: how often a client puts a node in standby, or takes it out;
-* `removals`: how often a client removes the node that is out of Corosync's configuration (`Bounds.removed`).
+* `removals`: how often a client removes the node that is out of Corosync's configuration (`Bounds.removed`);
+* `fenceRequests`: how often a client asks for the fencing of a node;
+* `fenceFailures`: fencings that fail, or whose success comes too late for the DC that asked;
+* `lateNews`: nodes turned off of which the controllers hear only some time later, each at its own.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Budget where
@@ -122,13 +135,20 @@ structure Budget where
   erases : Nat := 0
   standbys : Nat := 0
   removals : Nat := 0
+  fenceRequests : Nat := 0
+  fenceFailures : Nat := 0
+  lateNews : Nat := 0
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The bounds of an exploration: the number of nodes, whether it begins before any controller was
 started (`cold`) or in a cluster that has settled, whether a change of the membership comes to a
 controller right after that of the process group (`jointViews`) or on its own, whether there is a
 resource, whether the last node was stopped and taken out of Corosync's configuration before (`removed`, only
-in a cluster that has settled, without a resource), and the budgets.
+in a cluster that has settled, without a resource), whether nodes are fenced (`fencing`, only with a resource)
+and `stonith-max-attempts` (`fenceAttempts`), whether a node that was fenced stays off (`staysOff`, as with the
+`stonith-action` `off`), whether Corosync has `two_node` set (`twoNode`, only with two nodes:
+each then has quorum alone, once it has seen the other since it booted, as `wait_for_all` goes with it), and the
+budgets.
 
 upstream: none (the bounds of coverage/README.md) -/
 structure Bounds where
@@ -137,6 +157,10 @@ structure Bounds where
   jointViews : Bool := false
   resource : Bool := false
   removed : Bool := false
+  fencing : Bool := false
+  fenceAttempts : Nat := 10
+  staysOff : Bool := false
+  twoNode : Bool := false
   budget : Budget := {}
   deriving BEq, Repr, DecidableEq
 
@@ -222,7 +246,10 @@ structure Exec where
 * `standby`: the nodes that are in standby by the node's CIB;
 * `nodes`: the nodes that the node's CIB has, among the nodes or with a state, kept only if a node was taken out
   of Corosync's configuration (`Cluster.removal`); `purged`, for the properties only: a client has deleted that
-  node from this CIB, or from the one that it is a copy of.
+  node from this CIB, or from the one that it is a copy of;
+* `states`: what the node's CIB has of the state of each node, by index; empty unless nodes are fenced;
+* `alone`: with `Bounds.twoNode`, the node has not seen the other since it booted;
+* `off`: the node was fenced and does not come back (`Bounds.staysOff`).
 
 upstream: none (one node of the transition system) -/
 structure Member where
@@ -241,6 +268,37 @@ structure Member where
   standby : List NodeId := []
   nodes : List NodeId := []
   purged : Bool := false
+  states : List (Option NodeState) := []
+  alone : Bool := false
+  off : Bool := false
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- A request for the fencing of a node, as the fencers have it. Their own working is left out, but for that a
+request is merged with one of another client for the same node that is under way, and ends with it. The fencer of
+the node that asked carries it out, or that of another node of its part if it is that node which is to be fenced. The
+device is honest: a fencing succeeds only once the node was off.
+
+* `target`: the node; `asker`: the node on which it was asked for; `executor`: the node whose fencer carries it out,
+  or that with which it is merged; `order`: the action of a DC's transition that asked for it, or none for a client's
+  request;
+* `merged`: it ends with another; `off`: the device has turned the node off;
+* `waits`: the DC waits for the answer; `answer`: the answer that is on the way to it;
+* `ended`: whether it succeeded, once it has ended; `untold`: the nodes whose controllers are still to get the news;
+* `late`: other things may happen between that the node goes off and that the last controller hears of it.
+
+upstream: daemons/fenced/pacemaker-fenced.h:remote_fencing_op_t @ Pacemaker-2.1.11 -/
+structure Fencing where
+  target : NodeId
+  asker : NodeId
+  executor : NodeId
+  order : Option Order := none
+  merged : Bool := false
+  off : Bool := false
+  waits : Bool := false
+  answer : Option Bool := none
+  ended : Option Bool := none
+  untold : List NodeId := []
+  late : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- A node that is down, and was taken out of Corosync's configuration on all nodes. It does not come back. A
@@ -273,7 +331,9 @@ node), the number of the latest one, `Bounds.jointViews`, whether the runs are l
 standby, by the last request for each. A request counts only if all nodes were up and in one part as it was
 made, so that it reached every CIB. One that did not takes its node off the list: it may be lost as parts meet,
 and is left out also where a node was only down, which the expected properties would count.
-`removal` is the node that was taken out of Corosync's configuration, if one was.
+`removal` is the node that was taken out of Corosync's configuration, if one was. `fences` is
+`Bounds.fenceAttempts` if nodes are fenced, `fencings` are the requests for that under way, and `staysOff` and
+`twoNode` are those of `Bounds`.
 
 upstream: none (the global state of the transition system) -/
 structure Cluster where
@@ -286,6 +346,10 @@ structure Cluster where
   resource : Bool := false
   asked : List NodeId := []
   removal : Option Removal := none
+  fences : Option Nat := none
+  fencings : List Fencing := []
+  staysOff : Bool := false
+  twoNode : Bool := false
   budget : Budget
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -341,6 +405,12 @@ inductive Move where
   | metadata (node : NodeId) (index : Nat)
   | restartScheduler (node : NodeId)
   | plan (node : NodeId) (actions : List Planned) (moved : Bool)
+  | fenceAsk (node target : NodeId)
+  | fenceOff (index : Nat) (target : NodeId) (late : Bool)
+  | fenceReport (index : Nat) (target : NodeId) (ok : Bool)
+  | fenceLate (index : Nat) (target : NodeId)
+  | fenceAnswer (node target : NodeId) (ok : Bool)
+  | fenceTell (node target : NodeId) (ok : Bool)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- An event with what the exploration is to see of its step: whether the last loss of the node was
@@ -419,11 +489,13 @@ upstream: lib/cluster/corosync.c:pcmk__corosync_add_nodes @ Pacemaker-2.1.11 (wh
 def Cluster.configured (s : Cluster) : List NodeId :=
   (List.range s.members.length).filter fun p => !s.removal.any (·.node = p)
 
-/-- Whether a part has quorum: more than half of the nodes that Corosync's configuration has.
+/-- Whether a part has quorum: more than half of the nodes that Corosync's configuration has; or with `two_node`,
+any node that is not alone since it booted.
 
 upstream: none (corosync's quorum, assumed correct) -/
 def Cluster.quorate (s : Cluster) (part : List NodeId) : Bool :=
-  s.members.length - s.removal.toList.length < 2 * part.length
+  s.members.length - s.removal.toList.length < 2 * part.length ||
+    (s.twoNode && part.any fun n => !(s.member n).alone)
 
 /-- The nodes `ps` are written into the CIBs of the part of `n`, if they are to be kept there. An entry that is
 new makes the CIB a newer one.
@@ -443,6 +515,8 @@ def Cluster.newRing (s : Cluster) (part : List NodeId) : Cluster :=
   let seq := s.ring + 1
   let v : View := { seq, members := part, quorum := s.quorate part }
   let s := { s with ring := seq, rings := part.foldl (fun r n => r.set n seq) s.rings }
+  let s := if s.twoNode && part.length = s.members.length then
+    s.modifyAll part ({ · with alone := false }) else s
   if s.jointViews then s.enqueue part (.view v) else
   s.modifyAll (part.filter s.running) fun m => { m with views := m.views ++ [v] }
 
@@ -500,7 +574,11 @@ upstream: none (the effects of a step on the others) -/
 def Cluster.apply (s : Cluster) (n : NodeId) (st : Step) : Cluster :=
   let sends := st.out.filterMap fun | .send to m => some (to, m) | _ => none
   let s := s.modify n fun m =>
-    { m with ctl := { st.n with notes := [], writes := none }, outbox := m.outbox ++ sends }
+    { m with ctl := { st.n with notes := [], writes := none }.onFencing ({ · with writes := [] }),
+             outbox := m.outbox ++ sends }
+  let states := ((st.n.te.bind (·.fencing)).map (·.writes)).getD []
+  let s := if states.isEmpty then s else s.modifyAll (s.partOf n) fun m =>
+    { m with states := states.foldl (fun l w => w.apply l) m.states }
   let s := match st.n.writes with
     | some ps => s.addNodes n ps
     | none => s
@@ -610,7 +688,8 @@ def Cluster.setRecord (s : Cluster) (ns : List NodeId) (p : NodeId) (f : Record 
     { m with records }
 
 /-- What the controllers of a part see of what another does, besides its messages: in the CIB, that an operation
-ended, or that a record was deleted; and a result that is taken before that.
+ended, or that a record was deleted, or the operations on a node that was fenced; and a result that is taken
+before that.
 
 upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.1.11 (and
 `process_te_message`) -/
@@ -618,6 +697,7 @@ inductive Seen where
   | ended (d : Done)
   | erased
   | direct (d : Done)
+  | fenced (p : NodeId)
   deriving BEq, Repr, DecidableEq
 
 /-- What a DC does as it sees something.
@@ -628,6 +708,23 @@ def Seen.step (r : Reading) : Seen → Node → Step
   | .ended d => sees r d
   | .erased => seesErased r
   | .direct d => takes r d
+  | .fenced p => seesFenced r p
+
+/-- A request for a fencing comes to the fencer of node `n`, which carries it out, unless it is to be fenced itself
+and another is there. It is merged with one of another client for the same node that is under way in the part, unless
+the target itself asked for that one. All clients but the controllers count as one here, so their requests are not
+merged with each other.
+
+upstream: daemons/fenced/fenced_remote.c:initiate_remote_stonith_op @ Pacemaker-2.1.11 (and
+`merge_duplicates`) -/
+def Cluster.askFencing (s : Cluster) (n target : NodeId) (order : Option Order) : Cluster :=
+  let other := s.fencings.find? fun f => f.target = target && f.asker ≠ target && f.ended.isNone && !f.merged &&
+    (s.partOf n).contains f.executor && f.order.map (·.name.controller) ≠ order.map (·.name.controller)
+  let executor := match other with
+    | some f => f.executor
+    | none => if target ≠ n then n else (((s.partOf n).filter (· ≠ n)).head?).getD n
+  let merged := other.isSome
+  { s with fencings := s.fencings ++ [{ target, asker := n, executor, order, merged, waits := order.isSome }] }
 
 /-- Whether the DC sees an erasure in the CIB: for the entry, if there was one, or for the mark that the node's
 controller sets in the configuration as it tells a client.
@@ -676,6 +773,10 @@ def Cluster.perform (s : Cluster) (n : NodeId) (out : List Effect) :
       (s.setRecord part n fun _ => {}, began,
         if erasureShows told (had.any (· ≠ {})) then ended ++ [.erased] else ended)
     | .direct d => (s, began, ended ++ [.direct d])
+    | .fences o => (s.askFencing n o.node (some o), began, ended)
+    | .fenced p =>
+      let had := part.any fun q => recordOf (s.member q).records p ≠ {}
+      (s.setRecord part p fun _ => {}, began, if had then ended ++ [.fenced p] else ended)
     | _ => (s, began, ended)
 
 /-- Carry out a step of the controller of `n` with the transition that follows it, what it does to the
@@ -806,10 +907,13 @@ def Member.busy (m : Member) : Bool :=
     -- In a loose run: it has not joined the process group yet, or the state machine is to run or stopped.
     (m.ctl.deferred && (!m.joined || m.ctl.woken || !m.ctl.queue.isEmpty || !m.ctl.acts.isEmpty))
 
-/-- Whether nothing is left to do in a part but by a timer, a fault or a client.
+/-- Whether nothing is left to do in a part but by a timer, a fault or a client. A fencing that has not ended, or
+that was not told to all, is something left to do.
 
 upstream: none (the model's notion of a part at rest) -/
-def Cluster.quiet (s : Cluster) (part : List NodeId) : Bool := part.all fun n => !(s.member n).busy
+def Cluster.quiet (s : Cluster) (part : List NodeId) : Bool :=
+  (part.all fun n => !(s.member n).busy) &&
+    s.fencings.all fun f => !part.contains f.executor && !f.untold.any part.contains
 
 /-- The timers, the shortest first by their defaults: 20 seconds, 2, 3 and 30 minutes.
 
@@ -852,9 +956,10 @@ def Member.terms (m : Member) : List Term :=
 
 upstream: none (the names of the model's states) -/
 def Cluster.controllers (s : Cluster) : List Nat :=
-  (s.members.filterMap (·.ctl.te.map (·.uuid)) ++ s.members.flatMap fun m =>
+  (s.members.filterMap (·.ctl.te.map (·.uuid)) ++ s.members.flatMap (fun m =>
     (m.exec.joined.map (·.controller)).toList ++
-      m.orders.flatMap fun o => [o.name.controller, o.term.controller]).eraseDups
+      m.orders.flatMap (fun o => [o.name.controller, o.term.controller])) ++
+    (s.fencings.filterMap (·.order)).flatMap fun o => [o.name.controller, o.term.controller]).eraseDups
 
 /-- Rename in the state of node `n`.
 
@@ -880,7 +985,8 @@ def Member.rename (r : Renaming) (n : NodeId) (m : Member) : Member :=
 
 /-- Leave out of the state of a node what nothing reads any more: what a controller had that is gone,
 the actions of a transition that is over, and the record in the CIB of a node that is not the DC: when it
-becomes the DC, every node joins, which replaces its record there. That the resource was dropped matters only
+becomes the DC, every node joins, which replaces its record there. Where nodes are fenced, the records are kept: those
+of nodes that do not join count then. That the resource was dropped matters only
 to an operation that is still under way, or that waits for the metadata.
 
 upstream: none (the states of the exploration) -/
@@ -890,7 +996,7 @@ def Member.tidy (m : Member) : Member :=
   let dropped := m.exec.dropped && (!m.exec.loose.isEmpty || te.any (!·.asking.isEmpty))
   { m with
     exec := { m.exec with dropped }, ctl := { m.ctl with te },
-    records := if m.ctl.dc && !m.ctl.exited then m.records else [] }
+    records := if !m.states.isEmpty || (m.ctl.dc && !m.ctl.exited) then m.records else [] }
 
 /-- A state in which the numbers are as low as they can be: those of the controllers, those of the
 transitions of each, those of its terms, those of the rounds of the join, and those of the votes of each
@@ -906,9 +1012,10 @@ def Cluster.tidy (s : Cluster) : Cluster :=
   let ms := ms.mapIdx fun n m => { m with exec := { m.exec with
     apart := m.exec.apart.filter fun p => (s.member p).exec.apart.contains n } }
   let controllers := ({ s with members := ms } : Cluster).controllers
-  let orders := ms.flatMap (·.orders)
+  let asked := s.fencings.filterMap (·.order)
+  let orders := ms.flatMap (·.orders) ++ asked
   let graphs := (orders.map fun o => (o.name.controller, o.name.graph)).eraseDups
-  let takes := ((ms.flatMap (·.terms)).map fun t => (t.controller, t.takes)).eraseDups
+  let takes := ((ms.flatMap (·.terms) ++ asked.map (·.term)).map fun t => (t.controller, t.takes)).eraseDups
   let msgs := (ms.mapIdx fun n m => m.messages n).flatten
   let rounds := (ms.flatMap fun m => m.ctl.joinId :: m.ctl.query.toList) ++
     msgs.flatMap (·.2.rounds)
@@ -919,7 +1026,8 @@ def Cluster.tidy (s : Cluster) : Cluster :=
   let r : Renaming :=
     { controller := fun c => controllers.idxOf c + 1, graph := rank graphs, takes := rank takes,
       round := squeeze rounds, vote := fun p => squeeze ((votes.filter (·.1 == p)).map (·.2)) }
-  { s with members := ms.mapIdx fun n m => m.rename r n }
+  { s with members := ms.mapIdx fun n m => m.rename r n,
+           fencings := s.fencings.map fun f => { f with order := f.order.map (·.rename r) } }
 
 /-- The state as the exploration keeps it: tidy where there is a resource, as only then it has numbers.
 
@@ -968,6 +1076,12 @@ inductive Kind where
   | standby (part : List NodeId) (node : NodeId)
   | remove (node : NodeId)
   | purge (ok : Bool)
+  | fenceAsk (node target : NodeId)
+  | fenceOff (index : Nat) (late : Bool)
+  | fenceReport (index : Nat) (ok : Bool)
+  | fenceLate (index : Nat)
+  | fenceAnswer (index : Nat)
+  | fenceTell (index : Nat) (node : NodeId)
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- How a synchronization that `n` asked `from_` for ends if nothing else goes wrong: it fails if
@@ -999,6 +1113,49 @@ def Member.work (m : Member) (n : NodeId) : List Kind :=
     when (m.ctl.graph = .running && m.ctl.te.isNone) (.graphEnds n false) ++
     (List.range ((m.ctl.te.map (·.asking.length)).getD 0)).map (.metadata n)
 
+/-- The node whose controller waits for the answer to a request for a fencing, if it runs still.
+
+upstream: none (access to the requests) -/
+def Cluster.askerOf (s : Cluster) (f : Fencing) : Option NodeId := f.order.bind fun o =>
+  (List.range s.members.length).find? fun n =>
+    s.running n && (s.member n).ctl.te.any (·.uuid = o.name.controller)
+
+/-- What the fencer tells the controller of `n` next: the answers and the news of the requests that have ended, which
+come over one connection, in the order in which these ended (`Cluster.endedFirst`), each answer before the news. The
+answer that a request took too long is the controller's own, and waits for nothing until the request ends.
+
+upstream: daemons/fenced/fenced_remote.c:handle_local_reply_and_notify @ Pacemaker-2.1.11 (and
+lib/fencing/st_client.c:stonith_dispatch_internal) -/
+def Cluster.toldNext (s : Cluster) (n : NodeId) : Option Kind :=
+  (s.fencings.zipIdx.filter (·.1.ended.isSome)).findSome? fun (f, i) =>
+    if f.answer.isSome && s.askerOf f = some n then some (.fenceAnswer i)
+    else if f.untold.contains n then some (.fenceTell i n) else none
+
+/-- What the fencers and the fence device may do next that needs no fault: turn a node off, end a request, and tell
+the controllers. A controller with messages left in its outbox is told later.
+
+upstream: none (the transition relation of the model) -/
+def Cluster.fenceWork (s : Cluster) : List Kind :=
+  let free (n : NodeId) : Bool := (s.member n).outbox.isEmpty
+  (s.fencings.zipIdx.flatMap fun (f, i) => if f.ended.isSome then [] else
+    (if f.merged then [] else [if f.off then .fenceReport i true else .fenceOff i false]) ++
+    (if f.answer.isSome && (s.askerOf f).any free then [.fenceAnswer i] else [])) ++
+  if s.fencings.isEmpty then [] else ((List.range s.members.length).filter free).filterMap s.toldNext
+
+/-- What comes before anything else, if there is such a thing: the end of a fencing whose device has turned the node
+off, the answer to the DC that asked and then the news to each controller, where these are not late. Late ones that
+were sent to the same controller before come first.
+
+upstream: daemons/fenced/fenced_remote.c:handle_local_reply_and_notify @ Pacemaker-2.1.11 (the order; that nothing
+comes between is a bound of the explorations, `Budget.lateNews`) -/
+def Cluster.urgent (s : Cluster) : List Kind :=
+  let told (n : NodeId) : List Kind :=
+    if (s.member n).outbox.isEmpty then (s.toldNext n).toList else [.order n]
+  ((s.fencings.zipIdx.filter (!·.1.late)).findSome? fun (f, i) =>
+    if f.ended.isNone && !f.merged && f.off then some [.fenceReport i true]
+    else if f.ended.isNone then none
+    else ((if f.answer.isSome then s.askerOf f else none).or f.untold.head?).map told).getD []
+
 /-- Whether a message that has a node forgotten waits somewhere.
 
 upstream: none (access to the messages) -/
@@ -1017,7 +1174,8 @@ def kinds (s : Cluster) : List Kind :=
   let free := run.filter fun n => (s.member n).outbox.isEmpty
   let dcs := free.filter fun n => (s.member n).ctl.dc
   let within (k : Nat) (l : List Kind) : List Kind := if k = 0 then [] else l
-  up.flatMap (fun n => (s.member n).work n) ++
+  if !s.urgent.isEmpty then s.urgent else
+  up.flatMap (fun n => (s.member n).work n) ++ s.fenceWork ++
   s.parts.flatMap (fun p =>
     let early := !s.quiet p
     if early && b.earlyTimers = 0 then [] else
@@ -1041,9 +1199,17 @@ def kinds (s : Cluster) : List Kind :=
   within b.removals (if s.removal.any (!·.pending) && !s.forgetting then (free.filter fun n => (s.member n).joined).map .remove
     else []) ++
   (if s.removal.any (·.pending) then .purge true :: within b.cibFailures [.purge false] else []) ++
+  (if s.fences.isNone then [] else
+    within b.fenceRequests (up.flatMap fun n => (ids.filter (· ≠ n)).map (.fenceAsk n)) ++
+    within b.fenceFailures (s.fencings.zipIdx.flatMap fun (f, i) =>
+      (if f.ended.isNone && !f.merged && !f.off then [.fenceReport i false] else []) ++
+      if f.ended.isNone && f.waits then [.fenceLate i] else []) ++
+    within b.lateNews ((s.fencings.zipIdx.filter fun (f, _) => f.ended.isNone && !f.merged && !f.off).map fun (_, i) =>
+      .fenceOff i true)) ++
   within b.daemonCrash (run.map .kill) ++
   within b.crashReboot (up.map .crash) ++
-  (s.configured.filter (!up.contains ·)).flatMap (fun n => .boot n [] :: s.parts.map (.boot n)) ++
+  (s.configured.filter fun n => !up.contains n && !(s.member n).off).flatMap
+    (fun n => .boot n [] :: s.parts.map (.boot n)) ++
   within b.partition (s.parts.flatMap fun p => (splits p).map (.partition p)) ++
   s.parts.flatMap fun p => (s.parts.filter fun q => p.head! < q.head!).map (.merge p)
 
@@ -1139,13 +1305,44 @@ def Cluster.ways (s : Cluster) (n : NodeId) (results : Bool) : List Bool :=
 upstream: none (the events of the transition system) -/
 def Move.disturbs : Move → Bool
   | .partition .. | .merge .. | .crash _ | .boot .. | .kill _ | .change _ | .tick _
+  | .fenceAsk .. | .fenceOff .. | .fenceLate .. => true
   | .recalculate _ | .restartScheduler _ | .erase .. | .standby .. | .remove _ | .purge .. => true
   | .plan _ _ moved => moved
   | .timer _ _ early => early
   | .graphEnds _ again => again
-  | .record _ ok => !ok
+  | .record _ ok | .fenceReport _ _ ok => !ok
   | .sync _ _ result => result ≠ .ok
   | _ => false
+
+/-- The requests with those first that have ended, in the order in which they did: `before` tells of each of the present
+ones whether it had ended before the last change.
+
+upstream: none (the order of the messages of a fencer) -/
+def Cluster.endedFirst (s : Cluster) (before : List Bool) : Cluster :=
+  let l := s.fencings.zip before
+  { s with fencings := ((l.filter (·.2)) ++ (l.filter fun (f, b) => !b && f.ended.isSome) ++
+      l.filter fun (f, b) => !b && f.ended.isNone).map (·.1) }
+
+/-- What a change makes of the requests for fencings: one whose executor is down ends without success, as do those
+that were merged with it; where the node that asked is parted from the executor, the answer to its DC is that it failed,
+and a merged request ends so; only controllers that run are still told, and answered; and one of which nobody is to be
+told is forgotten.
+
+upstream: none (approximates daemons/fenced/fenced_remote.c, whose requests end by a timeout then) -/
+def Cluster.tendFencings (s : Cluster) : Cluster :=
+  if s.fencings.isEmpty then s else
+  let up := s.parts.flatten
+  let before := s.fencings.map (·.ended.isSome)
+  let fencings := s.fencings.map fun f =>
+    let f := if f.ended.isNone && !up.contains f.executor then
+      { f with ended := some false, answer := if f.waits then some false else f.answer, waits := false } else f
+    let f := if f.ended.isNone && !(s.partOf f.asker).contains f.executor then
+      { f with ended := if f.merged then some false else none, waits := false,
+               answer := if f.waits then some false else f.answer } else f
+    let f := if (s.askerOf f).isNone then { f with waits := false, answer := none } else f
+    { f with untold := f.untold.filter s.running }
+  let s := ({ s with fencings } : Cluster).endedFirst before
+  { s with fencings := s.fencings.filter fun f => f.ended.isNone || f.answer.isSome || !f.untold.isEmpty }
 
 /-- Keep the marks for the properties after an event: another request or a fault ends `Exec.calm`, and a
 partition `Exec.able`; and once an operation has ended that began after an erasure, no DC is `Engine.unsure`
@@ -1163,6 +1360,7 @@ def Cluster.mark (e : Event) (s : Cluster) : Cluster :=
       { s with removal := some { r with
           pending := r.pending && !part.isEmpty, reach := r.reach.filter part.contains } }
   if !s.resource then s else
+  let s := s.tendFencings
   let checks (x : Engine) (n : NodeId) : Bool := match e.action with
     | .looseEnds p d _ => p = n && d.order.name.controller = x.uuid && d.order.name.graph = x.graph
     | _ => false
@@ -1172,6 +1370,29 @@ def Cluster.mark (e : Event) (s : Cluster) : Cluster :=
         calm := m.exec.calm && (!e.action.disturbs || e.action matches .erase ..),
         able := m.exec.able && !(e.action matches .partition ..) },
       ctl := { m.ctl with te := m.ctl.te.map fun x => { x with unsure := x.unsure.filter (unsure x) } } } }
+
+/-- Change the request number `i` for the fencing of `p`, and those that were merged with it.
+
+upstream: daemons/fenced/fenced_remote.c:finalize_op_duplicates @ Pacemaker-2.1.11 -/
+def Cluster.onRequest (s : Cluster) (i : Nat) (p : NodeId) (f : Fencing → Fencing) : Cluster :=
+  let executor := s.fencings[i]?.map (·.executor)
+  { s with fencings := s.fencings.mapIdx fun j g =>
+      if j = i || (g.merged && g.target = p && g.ended.isNone && some g.executor = executor) then f g else g }
+
+/-- Node `n` goes down at once, in each way in which the nodes of its part may miss its latest messages.
+
+upstream: none (the fault model) -/
+def Cluster.goesDown (s : Cluster) (n : NodeId) : List (Cluster × List (NodeId × Nat)) :=
+  let rest := (s.partOf n).erase n
+  (s.cuts rest [n]).map fun (t, dropped) =>
+    let t := t.lose rest [n]
+    let t := t.modify n fun m =>
+      let m := m.gone
+      -- The status section of the CIB is not on the disk.
+      { m with ctl := { m.ctl with staysDown := false }, exec := {}, records := [], graphs := 0,
+               states := m.states.map fun _ => none, alone := s.twoNode }
+    let t := { t with parts := normParts (t.parts.map fun p => List.erase p n) }
+    ((if rest.isEmpty then t else t.newRing rest).normRanks, dropped)
 
 /-- The transitions of one kind of event from `s`.
 
@@ -1221,7 +1442,8 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
         let s := { s with removal := s.removal.map fun r : Removal => { r with told := r.told && !lost } }
         s.modifyAll (s.partOf n) fun m => if older m then
           { m with version := host.version, dcUuid := host.dcUuid, standby := host.standby,
-                   nodes := host.nodes, purged := host.purged } else m
+                   nodes := host.nodes, purged := host.purged, states := host.states,
+                   records := if host.states.isEmpty then m.records else host.records } else m
         else s
       s.steps n (.sync n i result) (syncDone · i result)
   | .record n ok =>
@@ -1234,8 +1456,13 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       let joined := (List.range s.members.length).filter fun p =>
         m.ctl.active p && m.ctl.phase p = .confirmed
       let graph := m.nextGraph
-      (plans joined (joined.length = s.members.length) m.ctl.quorum
-        (fun p => (recordOf m.records p).status) (m.standby.contains ·) (s.budget.moves ≠ 0)).flatMap fun (ps, moved) =>
+      let status (p : NodeId) := (recordOf m.records p).status
+      let moves := s.budget.moves ≠ 0
+      let answers := if s.fences.isSome then
+          fencingPlans (List.range s.members.length) n (fun p => m.states[p]?.join) m.ctl.quorum status
+            m.standby.contains moves
+        else plans joined (joined.length = s.members.length) m.ctl.quorum status (m.standby.contains ·) moves
+      answers.flatMap fun (ps, moved) =>
           let s := s.modify n ({ · with graphs := graph })
           let s := if moved then
             { s with budget := { s.budget with moves := s.budget.moves - 1 } } else s
@@ -1304,8 +1531,9 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
                  ({ · with known := true, online := true }), joined := !s.loose,
                views := if s.jointViews then [] else [view],
                rank := 1 + (s.members.map (·.rank)).foldl max 0 }
+    let te : Engine := { uuid, fencing := s.fences.map (FenceState.fresh s.members.length) }
     let s := if s.resource then
-      s.modify n fun m => { m with ctl := { m.ctl with te := some { uuid } }, graphs := 0 } else s
+      s.modify n fun m => { m with ctl := { m.ctl with te := some te }, graphs := 0 } else s
     let s := if s.loose then s else s.enqueue members (.group [] members)
     let s := s.addNodes n (((s.member n).ctl.nodesWritten .started s.configured).getD [])
     [({ action := .spawn n, notes := if s.loose then [{ kind := "start" }] else [] },
@@ -1314,17 +1542,8 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let s := { s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }
     [({ action := .kill n }, s.modify n fun m => { m with ctl := { m.ctl with exited := true } })]
   | .crash n =>
-    let rest := (s.partOf n).erase n
-    (s.cuts rest [n]).map fun (t, dropped) =>
-      let t := t.lose rest [n]
-      let t := t.modify n fun m =>
-        let m := m.gone
-        -- The status section of the CIB is not on the disk.
-        { m with ctl := { m.ctl with staysDown := false }, exec := {}, records := [], graphs := 0 }
-      let t := { t with parts := normParts (t.parts.map fun p => List.erase p n),
-                        budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } }
-      ({ action := .crash n, dropped },
-        (if rest.isEmpty then t else t.newRing rest).normRanks)
+    (s.goesDown n).map fun (t, dropped) => ({ action := .crash n, dropped },
+      { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
   | .boot n part =>
     let joined := insertNode n part
     let s := { s with parts := normParts (s.parts.erase part ++ [joined]) }
@@ -1386,6 +1605,52 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     [({ action := .restartScheduler n },
       { s.modify n ({ · with graphs := 0 }) with
         budget := { s.budget with schedulerRestarts := s.budget.schedulerRestarts - 1 } })]
+  | .fenceAsk n p =>
+    let s := { s with budget := { s.budget with fenceRequests := s.budget.fenceRequests - 1 } }
+    [({ action := .fenceAsk n p }, s.askFencing n p none)]
+  | .fenceOff i late => match s.fencings[i]? with
+    | none => []
+    | some f =>
+      let p := f.target
+      let s := if late then { s with budget := { s.budget with lateNews := s.budget.lateNews - 1 } } else s
+      let s := s.onRequest i p ({ · with off := true, late })
+      if s.parts.flatten.contains p then
+        (s.goesDown p).map fun (t, dropped) =>
+          ({ action := .fenceOff i p late, dropped }, t.modify p ({ · with off := s.staysOff }))
+      else [({ action := .fenceOff i p late }, s)]
+  | .fenceReport i ok => match s.fencings[i]? with
+    | none => []
+    | some f =>
+      let p := f.target
+      let s := if ok then s else
+        { s with budget := { s.budget with fenceFailures := s.budget.fenceFailures - 1 } }
+      let before := s.fencings.map (·.ended.isSome)
+      -- Of a request that was merged only the fencer knows to which it came, and so tells only its own controller.
+      let untold (g : Fencing) := ((s.partOf f.executor).filter s.running).filter fun n => !g.merged || n = g.asker
+      let s := s.onRequest i p fun g =>
+        { g with ended := some ok, untold := untold g, late := f.late, waits := false,
+                 answer := if g.waits then some ok else g.answer }
+      [({ action := .fenceReport i p ok }, s.endedFirst before)]
+  | .fenceLate i => match s.fencings[i]? with
+    | none => []
+    | some f =>
+      [({ action := .fenceLate i f.target },
+        { s with fencings := s.fencings.set i { f with waits := false, answer := some false },
+                 budget := { s.budget with fenceFailures := s.budget.fenceFailures - 1 } })]
+  | .fenceAnswer i => match s.fencings[i]? with
+    | none => []
+    | some f => match f.order, f.answer, s.askerOf f with
+      | some o, some ok, some n =>
+        let s := { s with fencings := s.fencings.set i { f with answer := none } }
+        s.steps n (.fenceAnswer n f.target ok) fun r => fenceAnswered r o ok
+      | _, _, _ => []
+  | .fenceTell i n => match s.fencings[i]? with
+    | none => []
+    | some f =>
+      let ok := f.ended = some true
+      let own := f.order.any fun o => (s.member n).ctl.te.any (·.uuid = o.name.controller)
+      let s := { s with fencings := s.fencings.set i { f with untold := f.untold.erase n } }
+      s.steps n (.fenceTell n f.target ok) fun r => fenceTold r f.target ok own (f.executor = n)
 
 /-- Every event enabled in `s`, with the state it leads to.
 
@@ -1440,6 +1705,20 @@ def Cluster.withResource (s : Cluster) (d holder : NodeId) : Cluster :=
     { m with ctl := { m.ctl with te := some te }, exec, records, graphs := takes }
   ({ s with resource := true, members } : Cluster).tidy
 
+/-- With nodes that are fenced, after `attempts` failures no more at once; `d`: the DC, if the cluster has settled. It
+expects every node to be a member, and the others expect that of it. Every CIB has the records of the DC's.
+
+upstream: none (a settled cluster, as after the start of every node and a join) -/
+def Cluster.withFencing (s : Cluster) (attempts : Nat) (d : Option NodeId) : Cluster :=
+  let nodes := s.members.length
+  let state : NodeState := { member := true, online := true, joined := true, expected := .member }
+  let records := (d.map fun d => (s.member d).records).getD []
+  { s with fences := some attempts, members := s.members.mapIdx fun n m =>
+    let fencing := { FenceState.fresh nodes attempts with
+      expected := (List.range nodes).map fun p => if d = some n || d = some p then .member else .none }
+    { m with states := List.replicate nodes (d.map fun _ => state), records,
+             ctl := { m.ctl with te := m.ctl.te.map ({ · with fencing := some fencing }) } } }
+
 /-- The initial states: every node is up, in one part. With `cold`, no controller was started yet;
 else the cluster has settled, with any node as the DC, and the others started after it in the order
 of their names. With a resource, that runs on any node of a cluster that has settled, and nowhere before.
@@ -1449,7 +1728,9 @@ def initial (b : Bounds) : List Cluster :=
   let ids := List.range b.nodes
   let state (members : List Member) : Cluster :=
     { members, parts := if ids.isEmpty then [] else [ids], rings := ids.map fun _ => 1,
-      jointViews := b.jointViews, budget := b.budget }
+      jointViews := b.jointViews, staysOff := b.staysOff, twoNode := b.twoNode, budget := b.budget }
+  let fenced (d : Option NodeId) (s : Cluster) : Cluster :=
+    if b.fencing then s.withFencing b.fenceAttempts d else s
   if b.removed then
     let last := b.nodes - 1
     (cpuOrders last).flatMap fun cpus => (List.range last).map fun d =>
@@ -1462,11 +1743,11 @@ def initial (b : Bounds) : List Cluster :=
   else (cpuOrders b.nodes).flatMap fun cpus =>
     let cpu n := cpus.getD n 0
     if b.cold then
-      [{ state (ids.map fun n => { Member.idle n b.nodes with cpu := cpu n }) with
+      [fenced none { state (ids.map fun n => { Member.idle n b.nodes with cpu := cpu n }) with
           resource := b.resource }]
     else ids.flatMap fun d =>
       let s := state (ids.map fun n => settledMember b.nodes d n (cpu n))
-      if b.resource then ids.map (s.withResource d) else [s]
+      if b.resource then ids.map fun h => fenced (some d) (s.withResource d h) else [s]
 
 /-- The transition system of a cluster of controllers within `b`.
 

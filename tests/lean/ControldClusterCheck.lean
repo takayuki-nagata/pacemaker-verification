@@ -637,3 +637,186 @@ def parted (n : Nat := 0) : Option Cluster := do
   (List.range 60).all fun k =>
     let t := fairRun false k s
     t.tidy == t.tidy.tidy && (kinds t).length == (kinds t.tidy).length
+
+/-! ## Fencing: the scheduler
+
+What `fencingPlans` decides for node 0, the DC, which is a member, and node 1. The states and the answers are those
+of a table that `crm_simulate` of Pacemaker 2.1.11 gave for two nodes, without what it says of the fence device
+and of the operations that a fencing stands for. -/
+
+def node (member online joined : Bool) (expected : Expected) : Option NodeState :=
+  some { member, online, joined, expected }
+/-- Node 1: one that is up; one that is lost, or whose controller is gone, where that is not expected; the same where
+it is expected; and one that is up but was recorded as fenced. -/
+def good := node true true true .member
+def lost := node false false false .member
+def noController := node true false false .member
+def downAsExpected := node false false false .down
+def backTooEarly := node true true false .down
+
+/-- The nodes that are fenced, those on which the resource is probed and stopped, and where it is started, if its
+records have the statuses `a` and `b`. -/
+def decides (a : Status) (x : Option NodeState) (b : Status) (quorum : Bool := true) :
+    List (List Nat × List Nat × List Nat × List Nat) :=
+  (fencingPlans [0, 1] 0 (fun n => if n = 0 then good else x) quorum (fun n => if n = 0 then a else b)
+    (fun _ => false) false).map fun (ps, _) =>
+      let on (f : Planned → Bool) := (ps.filter f).map (·.node)
+      (on (·.fence), on fun p => p.task = .other && !p.fence, on (·.task = .stop), on (·.task = .start))
+
+#guard decides .stopped good .running == [([], [], [], [])]
+-- A node that is lost, was never seen or has no controller, and one on which a stop failed, is fenced.
+#guard [lost, noController, none].all fun x => decides .stopped x .running == [([1], [], [], [0])]
+#guard [Status.unknown, .stopped].all fun b => decides .running lost b == [([1], [], [], [])]
+#guard decides .stopped none .unknown == [([1], [], [], [0])]
+#guard decides .unknown lost .stopped == [([1], [0], [], [0])]
+#guard decides .running lost .running == [([1], [], [0], [0])]
+#guard decides .failed lost .stopped == [([1], [], [0], [0])]
+#guard decides .stopped good .stuck == [([1], [], [], [0])]
+-- Without quorum only a member is, and nothing starts.
+#guard decides .stopped lost .running false == [([], [], [], [])]
+#guard decides .stopped noController .running false == [([1], [], [], [])]
+#guard decides .stopped good .stuck false == [([1], [], [], [])]
+-- A node that is expected to be down is only fenced if the resource may run there.
+#guard [Status.running, .starting, .failed].all fun b => decides .stopped downAsExpected b == [([1], [], [], [0])]
+#guard decides .stopped downAsExpected .unknown == [([], [], [], [0])]
+#guard decides .stopped (node false false false .none) .unknown == [([], [], [], [0])]
+-- One that is back but was recorded as fenced is not fenced. Unless it is known that the resource does not run
+-- there, it is started nowhere.
+#guard [Status.unknown, .running, .starting, .failed].all fun b =>
+  decides .stopped backTooEarly b == [([], [], [], [])] && decides .unknown backTooEarly b == [([], [0], [], [])]
+#guard decides .stopped backTooEarly .stopped == [([], [], [], [0])]
+#guard decides .unknown backTooEarly .stopped == [([], [0], [], [0])]
+#guard [Status.unknown, .stopped].all fun b => decides .running backTooEarly b == [([], [], [], [])]
+#guard [Status.running, .starting, .failed].all fun b => decides .running backTooEarly b == [([], [], [0], [])]
+#guard decides .stopped backTooEarly .stuck == [([1], [], [], [0])]
+#guard decides .running backTooEarly .stuck == [([1], [], [0], [0])]
+#guard decides .stopped (node true true false .member) .running == [([], [], [], [])]
+#guard decides .stopped (node true false false .down) .unknown == [([], [], [], [])]
+#guard decides .stopped (node true false false .down) .stopped == [([], [], [], [0])]
+
+/-! ## Fencing: runs
+
+As above, these follow the C code as we read it, and the scheduler's rules. -/
+
+/-- A settled cluster whose nodes are fenced, with the resource on `holder`. Two nodes have `two_node` set. -/
+def fencing (b : Budget) (holder : Nat := 0) (nodes : Nat := 2) (attempts : Nat := 10) : Cluster :=
+  (initial { nodes, jointViews := true, resource := true, fencing := true, twoNode := nodes == 2,
+             fenceAttempts := attempts, budget := b }).getD holder (warm b)
+/-- Take steps that need no fault, but none that `hold` names, as long as there are any. -/
+def untilStill (hold : Kind → Bool) : Nat → Cluster → Cluster
+  | 0, s => s
+  | fuel + 1, s =>
+    let work := if !s.urgent.isEmpty then s.urgent else
+      ((s.parts.flatten.flatMap fun n => (s.member n).work n) ++ s.fenceWork).filter (!hold ·)
+    let timers := (s.parts.filter s.quiet).flatten.flatMap fun n => (s.member n).timers.map (Kind.timer n · false)
+    match (work ++ timers).head?.bind fun k => (gen s k).head? with
+    | some (e, t) => untilStill hold fuel (t.mark e).tidied
+    | none => s
+def noTell (k : Kind) : Bool := k matches .fenceTell ..
+def noOff (k : Kind) : Bool := k matches .fenceOff ..
+def nothing (_ : Kind) : Bool := false
+/-- `playNth` of steps that have one outcome each, and then `untilStill`. -/
+def go (ks : List (Kind × Nat)) (hold : Kind → Bool) (s : Cluster) : Option Cluster :=
+  (playNth s ks).map fun (_, s) => untilStill hold 400 s
+def joinedTo (s : Cluster) (d n : Nat) : Bool := (s.member d).ctl.phase n = .confirmed
+def expects (s : Cluster) (d n : Nat) : Expected := (s.member d).ctl.expected n
+
+-- In a settled cluster nothing is to be done, and every CIB has the states and the records.
+#guard [2, 3].all fun n => (List.range n).all fun h =>
+  let s := fencing {} h n
+  (kinds s).isEmpty && fine s && s.members.all fun m => m.states.length == n && m.records.length == n
+-- A node that crashed is fenced, and the resource starts on the other after that, and only then.
+def crashing : Option Cluster := go [(.crash 1, 0)] noOff (fencing { crashReboot := 1 } 1)
+#guard crashing.any fun s => activeOn s == [] &&
+  (s.fencings.map fun f => (f.target, f.executor, f.off)) == [(1, 0, false)]
+#guard (crashing.map (untilStill nothing 400)).any fun s =>
+  activeOn s == [0] && s.fencings.isEmpty && expects s 0 1 == .down && s.parts == [[0]]
+-- As the other boots, it has no quorum before it sees the first, and joins then.
+#guard ((crashing.map (untilStill nothing 400)).bind (go [(.boot 1 [0], 0)] nothing)).any fun s =>
+  activeOn s == [0] && joinedTo s 0 1 && fine s
+#guard (play (fencing { crashReboot := 2 }) [.crash 0, .crash 1, .boot 1 []]).any fun s => !s.quorate [1]
+
+-- A node is fenced without delay though it is a member, if only its controller is gone.
+#guard (go [(.kill 1, 0), (.leave 1, 0)] (fun k => noOff k || k matches .spawn _) (fencing { daemonCrash := 1 } 1)).any
+  fun s => activeOn s == [1] && s.parts == [[0, 1]] && s.fencings.map (·.target) == [1]
+
+-- After as many failures as are allowed, nothing is tried again. Before that, it is at once.
+def failing (attempts : Nat) : Option Cluster := do
+  let s ← go [(.crash 1, 0)] noOff (fencing { crashReboot := 1, fenceFailures := 1 } 1 2 attempts)
+  go [(.fenceReport 0 false, 0)] noOff s
+#guard (failing 1).any fun s => s.fencings.isEmpty && s.isDc 0 && (s.member 0).ctl.state = .idle && activeOn s == []
+#guard (failing 2).any fun s => s.fencings.map (·.target) == [1] && activeOn (untilStill nothing 400 s) == [0]
+
+-- The DC's request was merged with a client's. If that fails as its executor goes down, the DC's has failed too, and is
+-- made again.
+#guard ((go [(.fenceAsk 1 2, 0), (.crash 2, 0), (.crash 1, 0)] noOff
+    (fencing { crashReboot := 2, fenceRequests := 1 } 2 3)).bind (go [(.boot 1 [0], 0)] noOff)).any fun s =>
+  s.isDc 0 && !s.fencings.isEmpty && s.fencings.all (fun f => !f.merged && f.ended.isNone && f.asker == 0) &&
+    s.parts.all fun part => (untilStill nothing 400 s).settled part
+-- If it is parted from the executor, it does not get the result from there, but has to take it for failed.
+#guard ((go [(.fenceAsk 1 2, 0), (.crash 2, 0)] noOff
+    (fencing { crashReboot := 1, fenceRequests := 1, partition := 1 } 2 3)).bind
+    (go [(.partition [0, 1] [1], 0)] noOff)).any fun s =>
+  s.isDc 0 && s.fencings.map (fun f => (f.asker, f.executor, f.merged)) == [(1, 1, false)] &&
+    ((s.member 0).ctl.te.bind (·.fencing)).any (·.failures == [0, 0, 1]) && s.parts.all fun part =>
+      (untilStill nothing 400 s).settled part
+-- Only the controller of the node that made the request hears of it as well as of the one with which it was merged.
+#guard ((go [(.fenceAsk 0 1, 0), (.crash 1, 0)] noOff
+    (fencing { crashReboot := 1, fenceRequests := 1, fenceFailures := 1 } 1 3)).bind
+    (go [(.fenceReport 0 false, 0)] noOff)).any fun s =>
+  [0, 2].all fun n => ((s.member n).ctl.te.bind (·.fencing)).any (·.failures == [0, 1, 0])
+
+/-- A client has node 1 fenced, which boots at once. The DC, node 0, has the news of that, and the answer to a request
+of its own, which was merged with the client's, but the news of this one are on their way to it. The fencer sends these
+right after the answer, so its connection would have to be held up just there; that this happens is not shown. -/
+def back (b : Budget) : Option Cluster := do
+  let s ← go [(.fenceAsk 0 1, 0), (.fenceOff 0 true, 0)]
+    (fun k => noTell k || k matches .fenceReport .. | .spawn _) (fencing { b with fenceRequests := 1, lateNews := 1 })
+  go [(.boot 1 [0], 0), (.fenceReport 0 true, 0), (.fenceTell 0 0, 0), (.fenceAnswer 0, 0)] noTell s
+-- It joins. Then the news come: the DC takes it for down, and nothing has it join again.
+#guard (back {}).any fun s => joinedTo s 0 1 && statuses s == [.running, .stopped] && s.fencings.length == 1
+#guard ((back {}).map (untilStill nothing 400)).any fun s =>
+  !joinedTo s 0 1 && expects s 0 1 == .down && statuses s == [.running, .unknown] && s.parts == [[0, 1]] &&
+    (kinds s).isEmpty && (wrongIn s).contains "all-counted"
+-- If the resource was moved to it before the news came, its record is deleted while it runs. It is started nowhere
+-- then, as the node is there.
+def forgotten : Option Cluster := do
+  let s ← back { moves := 1, transitions := 1, partition := 1 }
+  let s ← go [(.recalculate 0, 0), (.graphStarts 0, 1)] noTell s
+  guard (activeOn s == [1] && statuses s == [.stopped, .running])
+  some (untilStill nothing 400 s)
+#guard forgotten.any fun s => activeOn s == [1] && statuses s == [.stopped, .unknown] && s.fencings.isEmpty
+-- But as the nodes are parted, the DC starts it without having the other fenced, where it still runs.
+#guard (forgotten.bind (go [(.partition [0, 1] [1], 0)] noOff)).any fun s =>
+  activeOn s == [0, 1] && (s.fencings.map (·.target)).all (· ≠ 1)
+
+-- The same where the DC is the node that is fenced, and the other becomes the DC, with the news held up for as long.
+def deposed : Option Cluster :=
+  go [(.fenceAsk 1 0, 0), (.fenceOff 0 true, 0), (.boot 0 [1], 0), (.fenceReport 0 true, 0)] noTell
+    (fencing { fenceRequests := 1, lateNews := 1 } 1)
+#guard deposed.any fun s => s.isDc 1 && joinedTo s 1 0 && statuses s == [.stopped, .running]
+#guard (deposed.map (untilStill nothing 400)).any fun s =>
+  s.isDc 1 && !joinedTo s 1 0 && statuses s == [.unknown, .running]
+
+/-- The DC, node 0, crashes, and a client has node 2 fenced. Node 1 gets the news while it still takes node 0 for the
+DC, so it records nothing. Node 0 boots, and node 1 becomes the DC. -/
+def unrecorded (holder : Nat) : Option Cluster := go [(.crash 0, 0), (.fenceAsk 1 2, 0), (.fenceOff 0 true, 0),
+  (.fenceReport 0 true, 0), (.fenceTell 0 1, 0), (.boot 0 [1], 0)] noOff
+  (fencing { crashReboot := 1, fenceRequests := 1, lateNews := 1 } holder 3)
+-- It has node 2 fenced once more if the resource ran there, and otherwise not.
+#guard (unrecorded 2).any fun s => s.isDc 1 && s.fencings.map (·.target) == [2] &&
+  statuses s == [.stopped, .stopped, .running]
+#guard (unrecorded 1).any fun s => s.isDc 1 && s.fencings.isEmpty && s.parts.all s.settled
+
+-- The DC and another node crash at once. The next DC takes that node for one that is meant to be down, and has it
+-- fenced only if the resource may run there.
+def lostWithDc (holder : Nat) : Option Cluster :=
+  go [(.crash 0, 0), (.crash 2, 0), (.boot 0 [1], 0)] noOff (fencing { crashReboot := 2 } holder 3)
+#guard (lostWithDc 0).any fun s => s.isDc 1 && s.fencings.isEmpty && expects s 1 2 == .down && (activeOn s).length == 1
+#guard (lostWithDc 2).any fun s => s.fencings.map (·.target) == [2] && activeOn s == []
+-- If only the controller of the DC dies as the other node crashes, it does not see that node when it starts
+-- again, and writes nothing of it: the CIB has it as a member, and the resource that ran there is not recovered.
+#guard (go [(.kill 0, 0), (.crash 1, 0), (.leave 0, 0)] noOff
+    (fencing { crashReboot := 1, daemonCrash := 1 } 1)).any fun s =>
+  s.isDc 0 && s.fencings.isEmpty && s.parts.all s.settled && activeOn s == [] &&
+    (s.member 0).states[1]? == some good && statuses s == [.stopped, .running]

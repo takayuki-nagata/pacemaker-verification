@@ -18,17 +18,16 @@ in loose runs the state machine has a step of its own (`resume`, `Node.deferred`
 set or not, and may run out whenever a cluster lets them (`timer`). A timer with a period of zero,
 which upstream never starts, is taken to run.
 
-**Left out**, besides what `PcmkVerif.Model.Controld.Design` leaves out: the exit of a node that
-gets an offer from a DC with an incompatible feature set (`verify_feature_set`), which here goes on;
-the shutdown; the fencing of nodes, but for what a trace tells of it (`Node.expectedDown`); Pacemaker
-Remote nodes; failures of the CIB manager other than of a synchronization and of the update of such a
-record, and of the executor; the messages that only teach a node the name of another; and that a node of
-the process group that was lost for a minute counts as a member of the cluster again
-(`pcmk__cpg_confchg_cb`).
+**Left out**, besides what `PcmkVerif.Model.Controld.Design` leaves out: the exit of a node that gets an offer from a
+DC with an incompatible feature set (`verify_feature_set`), which here goes on; the shutdown; Pacemaker Remote nodes;
+failures of the CIB manager other than of a synchronization and of the update of such a record, and of the executor;
+the messages that only teach a node the name of another; and that a node of the process group that was lost for a
+minute counts as a member of the cluster again (`pcmk__cpg_confchg_cb`).
 
-What a transition does, and the records of resources, are in the model only where a controller has an
-`Engine` (`PcmkVerif.Model.Controld.Transition`). Else `graphStarts`, `graphEnds` and `recalculate` only
-say that a transition runs, and that the scheduler is to run again. -/
+What a transition does, and the records of resources, are in the model only where a controller has an `Engine`
+(`PcmkVerif.Model.Controld.Transition`), and the fencing of nodes only where that has a `FenceState`; in a trace,
+`Node.expectedDown` tells what the DC is having fenced. Else `graphStarts`, `graphEnds` and `recalculate` only say
+that a transition runs, and that the scheduler is to run again. -/
 
 namespace PcmkVerif.Model.Controld
 
@@ -192,6 +191,72 @@ upstream: daemons/controld/controld_join_dc.c:crm_update_peer_join @ Pacemaker-2
 def Node.setPhase (n : Node) (p : NodeId) (phase : Phase) : Node :=
   n.setPeer p fun q => { q with join := nextPhase q.join phase }
 
+/-! ## What is expected of the nodes, and their states in the CIB -/
+
+/-- Whether the fencing of nodes is modelled for the controller.
+
+upstream: none (access to the fencing) -/
+def Node.fences (n : Node) : Bool := n.te.any (·.fencing.isSome)
+
+/-- Change what the controller has for the fencing of nodes, if it has it.
+
+upstream: none (access to the fencing) -/
+def Node.onFencing (n : Node) (f : FenceState → FenceState) : Node :=
+  { n with te := n.te.map fun e => { e with fencing := e.fencing.map f } }
+
+/-- What the controller expects of the node `p`.
+
+upstream: include/crm/cluster.h:crm_node_t @ Pacemaker-2.1.11 (`expected`) -/
+def Node.expected (n : Node) (p : NodeId) : Expected :=
+  ((n.te.bind (·.fencing)).bind (·.expected[p]?)).getD .none
+
+/-- Expect something of the node `p`.
+
+upstream: lib/cluster/membership.c:pcmk__update_peer_expected @ Pacemaker-2.1.11 -/
+def Node.expect (n : Node) (p : NodeId) (x : Expected) : Node :=
+  n.onFencing fun f => { f with expected := f.expected.set p x }
+
+/-- Write something of the states of nodes into the CIB.
+
+upstream: daemons/controld/controld_membership.c:create_node_state_update @ Pacemaker-2.1.11 -/
+def Node.writeStates (n : Node) (l : List StateWrite) : Node :=
+  n.onFencing fun f => { f with writes := f.writes ++ l }
+
+/-- What a controller writes of all nodes that it knows: whether they are members, whether their controllers are
+there, and what it expects of them; with `joins`, also whether they have joined.
+
+upstream: daemons/controld/controld_membership.c:populate_cib_nodes @ Pacemaker-2.1.11 -/
+def Node.allStates (n : Node) (joins : Bool) : List StateWrite :=
+  n.peers.zipIdx.filterMap fun (q, p) => if !q.known then none else
+    some { node := p, member := some q.member, online := some q.online, expected := some (n.expected p),
+           joined := if joins then some (phaseNumber q.join > 0) else none }
+
+/-- Take the node `p` for one that is down: it has not joined, and is meant to be down. (That it is not a member,
+where the controller did not know it, is so in the model from the start; that the DC sees this as a change, which may
+abort its transition, is left out.)
+
+upstream: daemons/controld/controld_utils.c:crmd_peer_down @ Pacemaker-2.1.11 -/
+def Node.peerDown (n : Node) (p : NodeId) : Node :=
+  ((n.setPeer p ({ · with known := true })).setPhase p .none).expect p .down
+
+/-- Record that the node `p` was fenced: take it for down, write that, and have the operations that the CIB has of it
+deleted. Whether it is a member is written only if the controller did not know it.
+
+upstream: daemons/controld/controld_fencing.c:update_node_state_after_fencing @ Pacemaker-2.1.11 -/
+def recordFenced (p : NodeId) (s : Step) : Step :=
+  let seen := (s.n.peers[p]?.map Peer.known).getD false
+  let w : StateWrite := { node := p, joined := some false, expected := some .down }
+  (s.map fun n => (n.peerDown p).writeStates
+    [if seen then w else { w with member := some false }]).emit (.fenced p)
+
+/-- No transition of this controller is having nodes fenced any more, where that is modelled.
+
+upstream: daemons/controld/controld_te_events.c:match_down_event @ Pacemaker-2.1.11 (the graph that it reads) -/
+def Node.noDowns (n : Node) : Node :=
+  { n with expectedDown := if n.fences then [] else n.expectedDown }
+
+/-! ## The DC that a controller takes -/
+
 /-- Forget who the DC is.
 
 upstream: daemons/controld/controld_utils.c:update_dc @ Pacemaker-2.1.11 (without a message) -/
@@ -208,7 +273,9 @@ def Node.updateDc (n : Node) (src : NodeId) : Node × Bool :=
     let n := n.say "dc-conflict" [.num src]
     ({ n.want (.table .query) with woken := true }.want (.table .dcTimerStart), false)
   else
-    let n := n.log (if n.dcName = some src then [] else [{ kind := "dc-set", args := [.num src] }])
+    let known := n.dcName = some src
+    let n := n.log (if known then [] else [{ kind := "dc-set", args := [.num src] }])
+    let n := n.onFencing fun f => if known then f else { f with expected := f.expected.set src .member }
     ({ n with dcName := some src }, true)
 
 /-! ## How far the join is -/
@@ -329,12 +396,21 @@ def doCheck (s : Step) : Step :=
       if won then n.raise .electionDc else n
   else s.say "not-electing"
 
-/-- Become the DC, with a transition graph in which nothing is left to do, if there is none.
+/-- Record the fencing of each node that the controller remembers as fenced, and forget them.
+
+upstream: daemons/controld/controld_fencing.c:execute_stonith_cleanup @ Pacemaker-2.1.11 -/
+def cleanUp (s : Step) : Step :=
+  let ps := ((s.n.te.bind (·.fencing)).map (·.cleanup)).getD []
+  (ps.foldl (fun s p => recordFenced p s) s).map (·.onFencing ({ · with cleanup := [] }))
+
+/-- Become the DC, with a transition graph in which nothing is left to do, if there is none. Before that the
+fencings that the controller remembers are recorded (`cleanUp`).
 
 upstream: daemons/controld/controld_election.c:do_dc_takeover @ Pacemaker-2.1.11 (and
 controld_transition.c:do_te_control, `A_TE_START`) -/
 def doTakeOver (s : Step) : Step :=
   s.map fun n =>
+    let n : Node := { n with expectedDown := if n.graph = .gone then n.noDowns.expectedDown else n.expectedDown }
     let n := (n.log (if n.graph = .gone then [{ kind := "te-active" }] else [])).say "dc-takeover"
     let te := n.te.map fun e =>
       let e := if n.dc then e else { e with takes := e.takes + 1 }
@@ -348,7 +424,7 @@ upstream: daemons/controld/controld_election.c:do_dc_release @ Pacemaker-2.1.11 
 and controld_transition.c:do_te_control, `A_TE_STOP`, which always comes with it) -/
 def doReleased (s : Step) : Step :=
   s.map fun n =>
-    { (n.say "dc-released").say "te-inactive" with
+    { ((n.say "dc-released").say "te-inactive").noDowns with
       graph := .gone, te := n.te.map Engine.blank }.raise .releaseSuccess
 
 /-- Start the timer of a node without a DC; a DC that does calls for an election.
@@ -426,8 +502,11 @@ upstream: daemons/controld/controld_join_dc.c:join_make_offer @ Pacemaker-2.1.11
 def makeOffer (unknownOnly : Bool) (s : Step) (p : NodeId) : Step :=
   let about := [Arg.num s.n.joinId, .num p]
   if !s.n.active p then
-    s.map (·.log (if (s.n.peers[p]?.map Peer.known).getD false then
-      [{ kind := "offer-inactive", args := about }] else []))
+    let known := (s.n.peers[p]?.map Peer.known).getD false
+    -- "any node that dies at the same time as the old DC and is not running resource (still) won't be fenced"
+    let lost := known && !(s.n.peers[p]?.map Peer.member).getD false && s.n.expected p = .none
+    (s.map (·.log (if known then [{ kind := "offer-inactive", args := about }] else []))).map
+      (·.onFencing fun f => if lost then { f with expected := f.expected.set p .down } else f)
   else
     let s := s.map (·.log (if s.n.membershipId ≠ s.n.peerSeq then
       [{ kind := "offer-membership", args := [.num s.n.joinId] }] else []))
@@ -549,8 +628,9 @@ def doTakeRequest (src : NodeId) (round : Nat) (version : Cib.Version) (feature 
     let (accepts, best) := s.n.judge src version feature schemaKnown
     let note := s.n.judgeNote src version accepts
     let better := if note.args.contains (.word "better") then [generationNote version] else []
-    let s := (s.map (·.log (note :: better))).map fun n => { n with best }.setPhase src
-      (if accepts then .integrated else if feature < featureNacked then .nackQuiet else .nack)
+    let s := (s.map (·.log (note :: better))).map fun n => ({ n with best }.setPhase src
+      (if accepts then .integrated else if feature < featureNacked then .nackQuiet else .nack)).expect src
+      (if accepts then .member else .nack)
     s.say "accepted-count" [.num s.n.joinId, .num (s.n.phaseCount .integrated)]
   s.map fun n => (n.checkJoin n.state).1
 
@@ -598,13 +678,13 @@ def finalizeFor (s : Step) (p : NodeId) : Step :=
   | .integrated =>
     if s.n.active p then
       ((s.say "verdict-sent" [.num s.n.joinId, .num p, .word "ack"]).map
-        (·.setPhase p .finalized)).emit (.send (some p) (.ack s.n.joinId true))
-    else s
+        fun n => (n.setPhase p .finalized).expect p .member).emit (.send (some p) (.ack s.n.joinId true))
+    else s.map (·.expect p .pending)
   | .nack =>
     if s.n.active p then
       (s.say "verdict-sent" [.num s.n.joinId, .num p, .word "nack"]).emit
         (.send (some p) (.ack s.n.joinId false))
-    else s
+    else s.map (·.expect p .pending)
   | _ => s
 
 /-- How a synchronization ended: well; refused, as the CIB sent was older than one it met; or
@@ -705,7 +785,7 @@ def act (r : Reading) (data : Option (NodeId × Msg)) (s : Step) : Act → Step 
     | .vote | .voteLate => (doVote r s, false)
     | .query => (doQuery s, false)
     | .dcTimerStart => (doDcTimerStart s, false)
-    | .takeOver => (doTakeOver s, false)
+    | .takeOver => (doTakeOver (cleanUp s), false)
     | .release => ((s.say "dc-release").map ({ · with dc := false }), false)
     | .released => (doReleased s, false)
     | .recordDc => (updateQuorum s.n.quorum true (s.say "dc-recorded"), false)
@@ -730,7 +810,8 @@ def Node.enter (n : Node) (last : State) : Node :=
   let n := n.say "fsa-transition" [.word (stateName last), .word (stateName next)]
   let n := if next ≠ .election && last ≠ .releaseDc then
     { n with election := Election.timeoutStop n.election } else n
-  let n := if last = .finalizeJoin && next = .policyEngine then n.writeNodes .joined else n
+  let n := if last = .finalizeJoin && next = .policyEngine then
+    (n.writeNodes .joined).writeStates (n.allStates true) else n
   let n := n.want (if next = .integration then .integrationStart else .integrationStop)
   let n := n.want (if next = .finalizeJoin then .finalizationStart else .finalizationStop)
   let n := if next ≠ .pending then n.want (.table .dcTimerStop) else n
@@ -738,6 +819,7 @@ def Node.enter (n : Node) (last : State) : Node :=
     | .pending => { n.forgetDc with primary := false }
     | .election => n.forgetDc
     | .policyEngine => n.checkCounts
+    | .notDc => n.onFencing ({ · with cleanup := [] })
     | .finalizeJoin =>
       n.log [if n.phaseCount .welcomed > 0
         then { kind := "some-silent", args := [.num (n.phaseCount .welcomed)] }
@@ -911,6 +993,13 @@ def Node.dcSees (n : Node) (p : NodeId) (appeared : Bool) : Node :=
     let n := n.setPhase p .none
     ((n.checkJoin n.state).1.abort).loseActions p
 
+/-- The DC writes whether the controller of node `p` is there, after something of it changed.
+
+upstream: daemons/controld/controld_callbacks.c:peer_update_callback @ Pacemaker-2.1.11 (`node_update_peer`) -/
+def Node.stateSeen (n : Node) (p : NodeId) : Node :=
+  n.writeStates (if !n.dc then [] else
+    [{ node := p, online := some ((n.peers[p]?.map Peer.online).getD false) }])
+
 /-- The controller of node `p` joined the process group or left it.
 
 upstream: daemons/controld/controld_callbacks.c:peer_update_callback @ Pacemaker-2.1.11
@@ -927,7 +1016,7 @@ def Node.processChanged (n : Node) (p : NodeId) (online : Bool) : Node :=
         else if n.dcName = some p && !n.active p then
           (n.say "dc-died" [.num p]).raise .election
         else n
-      (n.dcSees p online).wake
+      ((n.dcSees p online).stateSeen p).wake
 
 /-- Corosync's membership has node `p` now, or no longer.
 
@@ -938,7 +1027,8 @@ def Node.memberChanged (n : Node) (p : NodeId) (member : Bool) : Node :=
   else
     let n := n.say "controller-node" [.num p, .word (if member then "member" else "lost")]
     let n := n.setPeer p ({ · with known := true, member })
-    ((if member then n else n.removeVoter p).dcSees p member).wake
+    let n := if member then n.onFencing fun f => { f with cleanup := f.cleanup.filter (· ≠ p) } else n.removeVoter p
+    ((n.dcSees p member).stateSeen p).wake
 
 /-- Look at node `p` after a change of the membership.
 
@@ -978,7 +1068,9 @@ def membershipChanged (r : Reading) (seq : Nat) (members : List NodeId) (quorum 
       (n.ids.filter (!members.contains ·)).foldl (·.memberChanged · false) n
     let s := updateQuorum quorum false s
     let s := s.map fun n => { n.say "membership-changed" with peerSeq := seq }
-    let s := s.map fun n => ((n.ids.foldl Node.reap n).writeNodes .membership |>.want .check).wake
+    let s := s.map fun n =>
+      let n := (n.ids.foldl Node.reap n).writeNodes .membership
+      (n.writeStates (if n.dc then n.allStates false else [])).want .check |>.wake
     s.emit (.send none (.noop s.n.dc))
 
 /-- The timers of a controller; `action`: that for the result of an action of the transition.
@@ -999,7 +1091,7 @@ def Node.runs (n : Node) : Timer → Bool
   | .finalization => n.finalizationTimer
   | .election => n.election.timer
   | .action i => n.graph = .running &&
-    ((n.te.bind (·.actions[i]?)).any fun a => a.ordered && !a.confirmed && !a.givenUp)
+    ((n.te.bind (·.actions[i]?)).any fun a => a.ordered && !a.confirmed && !a.givenUp && !a.fence)
 
 /-- What a timer does that runs out, before the state machine runs.
 

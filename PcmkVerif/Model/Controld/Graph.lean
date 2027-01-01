@@ -13,8 +13,8 @@ data, and the functions that need nothing of a controller but its transition (`E
 **The scheduler is ours** (`plans`). It stands for `pacemaker-schedulerd` with the default options, as far
 as one resource without constraints goes, and is much simpler. So whatever is found or not found with
 it holds relative to it. It gives every choice of the node on which to start the resource. Fencing is
-enabled, but no fencing ever ends: while a node of the cluster has not joined, or a stop failed, the
-resource is started nowhere.
+enabled. In `plans` no fencing ever ends: while a node of the cluster has not joined, or a stop failed, the
+resource is started nowhere. `fencingPlans` has nodes fenced, and starts the resource after that.
 
 **Results.** An operation does what it is for: a start or a stop does not fail by itself, and a check
 finds the state as it is. What fails is an order that the node refuses, or for which the DC gave up
@@ -140,6 +140,70 @@ def Record.status (r : Record) : Status :=
 upstream: none (access to the record) -/
 def recordOf (rs : List Record) (p : NodeId) : Record := rs.getD p {}
 
+/-! ## The nodes and their fencing -/
+
+/-- What a controller expects of a node: nothing yet, that it joins, that it is a member, that it is down, or
+that it was rejected.
+
+upstream: include/crm/cluster.h:crm_node_t @ Pacemaker-2.1.11 (`expected`) -/
+inductive Expected where
+  | none | pending | member | down | nack
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What a copy of the CIB has of the state of a node: whether it is a member (`in_ccm`), whether its controller is
+in the process group (`crmd`), whether it joined (`join`), and what is expected of it.
+
+upstream: daemons/controld/controld_membership.c:create_node_state_update @ Pacemaker-2.1.11 -/
+structure NodeState where
+  member : Bool := false
+  online : Bool := false
+  joined : Bool := false
+  expected : Expected := .none
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What a controller writes of the state of a node: those of its parts that are given.
+
+upstream: daemons/controld/controld_membership.c:create_node_state_update @ Pacemaker-2.1.11 (its flags) -/
+structure StateWrite where
+  node : NodeId
+  member : Option Bool := none
+  online : Option Bool := none
+  joined : Option Bool := none
+  expected : Option Expected := none
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- Change the states of the nodes in a copy of the CIB as `w` says.
+
+upstream: daemons/controld/controld_membership.c:create_node_state_update @ Pacemaker-2.1.11 -/
+def StateWrite.apply (w : StateWrite) (l : List (Option NodeState)) : List (Option NodeState) :=
+  l.modify w.node fun x =>
+    let x := x.getD {}
+    some { member := w.member.getD x.member, online := w.online.getD x.online,
+           joined := w.joined.getD x.joined, expected := w.expected.getD x.expected }
+
+/-- What a controller has for the fencing of nodes.
+
+* `expected`: what it expects of each node, by index;
+* `cleanup`: the nodes that it remembers as fenced (the "stonith cleanup list");
+* `failures`: how often each node could not be fenced, as it counts, by index; `max`: `stonith-max-attempts`;
+* `writes`: what it wrote of the states of nodes in this step, only within a step.
+
+upstream: daemons/controld/controld_fencing.c:add_stonith_cleanup @ Pacemaker-2.1.11 (`stonith_cleanup_list`,
+`stonith_failures`, `stonith_max_attempts`) -/
+structure FenceState where
+  expected : List Expected := []
+  cleanup : List NodeId := []
+  failures : List Nat := []
+  max : Nat := 10
+  writes : List StateWrite := []
+  deriving BEq, Hashable, Repr, DecidableEq
+
+/-- What a controller that was just started has for the fencing of `nodes` nodes.
+
+upstream: daemons/controld/controld_fencing.c:stonith_max_attempts @ Pacemaker-2.1.11 -/
+def FenceState.fresh (nodes attempts : Nat) : FenceState :=
+  { expected := List.replicate nodes .none, failures := List.replicate nodes 0, max := attempts }
+
 /-! ## The graph -/
 
 /-- An action of a transition.
@@ -150,7 +214,8 @@ def recordOf (rs : List Record) (p : NodeId) : Record := rs.getD p {}
 * `ordered`: the DC ordered it (`pcmk__synapse_executed`);
 * `confirmed`: it has ended for the DC (`pcmk__graph_action_confirmed`);
 * `failed`: it failed (`pcmk__graph_action_failed`);
-* `givenUp`: the DC gave it up as its node was lost (`pcmk__synapse_failed`).
+* `givenUp`: the DC gave it up as its node was lost (`pcmk__synapse_failed`);
+* `fence`: it is not an operation but the fencing of the node that `order` names, whose task means nothing then.
 
 upstream: include/pcmki/pcmki_transition.h:pcmk__graph_action_t @ Pacemaker-2.1.11 -/
 structure GraphAction where
@@ -161,6 +226,7 @@ structure GraphAction where
   confirmed : Bool := false
   failed : Bool := false
   givenUp : Bool := false
+  fence : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What a controller has for the transitions, as the DC and as a node that carries out orders.
@@ -175,7 +241,8 @@ structure GraphAction where
 * `unsure`, for the properties only: the nodes whose history had been erased as the scheduler made the
   transition, and on which no operation that began after that has ended since;
 * `standby`, for the properties only: the nodes that a client had put in standby as the scheduler made the
-  transition (`Cluster.asked`).
+  transition (`Cluster.asked`);
+* `fencing`: what it has for the fencing of nodes, if that is modelled.
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11
 (`transition_graph`, `te_uuid`; daemons/controld/controld_lrm.h, `lrm_state_t`) -/
@@ -192,6 +259,7 @@ structure Engine where
   waits : Bool := false
   unsure : List NodeId := []
   standby : List NodeId := []
+  fencing : Option FenceState := none
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- The present term of a controller that acts as the DC.
@@ -260,11 +328,11 @@ upstream: none (access to the graph) -/
 def Engine.setAction (e : Engine) (i : Nat) (f : GraphAction → GraphAction) : Engine :=
   { e with actions := e.actions.modify i f }
 
-/-- Whether an action is one that the DC gives up as node `p` is lost.
+/-- Whether an action is one that the DC gives up as node `p` is lost: not the fencing of it.
 
 upstream: daemons/controld/controld_te_events.c:fail_incompletable_actions @ Pacemaker-2.1.11 -/
 def GraphAction.lostWith (p : NodeId) (a : GraphAction) : Bool :=
-  a.order.node = p && !a.confirmed && !a.givenUp
+  a.order.node = p && !a.confirmed && !a.givenUp && !a.fence
 
 /-- Give up the actions on node `p`.
 
@@ -275,13 +343,15 @@ def Engine.lose (e : Engine) (p : NodeId) : Engine :=
 
 /-! ## The scheduler -/
 
-/-- An action as the scheduler gives it: the operation, the node, and the numbers of its inputs.
+/-- An action as the scheduler gives it: the operation, the node, and the numbers of its inputs; or the fencing
+of the node (`fence`).
 
 upstream: none (the scheduler is ours) -/
 structure Planned where
   task : Task
   node : NodeId
   inputs : List Nat := []
+  fence : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- What the scheduler may decide, one list of actions for each choice of the node to start on, and
@@ -322,6 +392,74 @@ def plans (joined : List NodeId) (all quorum : Bool) (status : NodeId → Status
         (joined.filter fun q => q ≠ p && !standby q).map fun q => (start (probes ++ stops [p]) q, true) else []
     | _, _ => anywhere (probes ++ stops (running ++ broken))
 
+/-- Whether the scheduler takes a node for one that has to be fenced, by its state in the CIB (none if there is
+none) and by what the record tells of it: it was never seen; or it is not a member, or its controller is gone,
+where it is expected to be up; or it is down by the CIB and the resource may run there; or a stop failed there.
+`node-pending-timeout` is not set.
+
+upstream: lib/pengine/unpack.c:determine_online_status_fencing @ Pacemaker-2.1.11 (and `handle_startup_fencing`,
+`process_rsc_state`, `unpack_rsc_op_failure`) -/
+def unclean (x : Option NodeState) (status : Status) : Bool :=
+  status = .stuck || match x with
+    | none => true
+    | some x =>
+      (x.expected ≠ .down && x.expected ≠ .none && !(x.member && x.online)) ||
+        (!x.member && (status = .running || status = .starting || status = .failed))
+
+/-- Whether the scheduler takes a node that is not to be fenced for one that is up but not ready to run resources.
+
+upstream: lib/pengine/unpack.c:determine_online_status_fencing @ Pacemaker-2.1.11 (`pending`) -/
+def pendingNode (x : NodeState) : Bool :=
+  x.member && (x.expected = .down || x.expected = .none || !x.joined)
+
+/-- What the scheduler may decide where nodes are fenced, as `plans` does.
+
+* `nodes`: all nodes of the cluster; `dc`: the DC; `state p`: what the CIB has of the state of `p`; the others as
+  for `plans`.
+
+A node that has to be fenced (`unclean`) is, if the part has quorum or the node is a member; the DC itself after the
+others, and these at once, as with `concurrent-fencing`. The resource is started only after all fencings of the
+transition, and not at all if a node has to be fenced that cannot be. On a node that is up but not ready nothing is
+done; where it is not known that the resource does not run there, it is started nowhere. A node that is down and needs
+no fencing counts for nothing. The rest is as in `plans`.
+
+These rules were read from the code, and compared with what `crm_simulate` answers for some forty states of two
+nodes.
+
+upstream: none (the scheduler is ours, in place of lib/pacemaker/pcmk_scheduler.c and
+lib/pacemaker/pcmk_sched_fencing.c) -/
+def fencingPlans (nodes : List NodeId) (dc : NodeId) (state : NodeId → Option NodeState) (quorum : Bool)
+    (status : NodeId → Status) (standby : NodeId → Bool) (moves : Bool) : List (List Planned × Bool) :=
+  let up (p : NodeId) : Bool := (state p).any (·.member)
+  let unclean (p : NodeId) : Bool := Controld.unclean (state p) (status p)
+  let pending (p : NodeId) : Bool := !unclean p && (state p).any pendingNode
+  let ready := nodes.filter fun p => !unclean p && up p && !pending p
+  let fenced := nodes.filter fun p => unclean p && (quorum || up p)
+  let fences : List Planned := (fenced.filter (· ≠ dc)).map fun p => { task := .other, node := p, fence := true }
+  let fences := fences ++ if fenced.contains dc then
+    [{ task := .other, node := dc, inputs := List.range fences.length, fence := true }] else []
+  let active (p : NodeId) : Bool := status p = .running || status p = .starting || status p = .failed
+  let probes : List Planned := (ready.filter (status · = .unknown)).map fun p => { task := .other, node := p }
+  let stops (ps : List NodeId) : List Planned := ps.map fun p => { task := .stop, node := p }
+  let start (before : List Planned) (p : NodeId) : List Planned :=
+    before ++ [{ task := .start, node := p, inputs := List.range before.length }]
+  let blocked := nodes.any fun p => (unclean p && !fenced.contains p) ||
+    (pending p && status p ≠ .stopped)
+  let anywhere (before : List Planned) : List (List Planned × Bool) :=
+    match ready.filter (!standby ·) with
+    | [] => [(before, false)]
+    | ps => if blocked then [(before, false)] else ps.map fun p => (start before p, false)
+  let here := ready.filter active
+  let first := fences ++ probes
+  if !quorum then [(first ++ stops here, false)]
+  else if 1 < (nodes.filter fun p => active p || status p = .stuck).length then anywhere (first ++ stops here)
+  else match here with
+    | [p] =>
+      if status p = .failed || standby p then anywhere (first ++ stops [p]) else
+      (if status p = .starting && !blocked then start first p else first, false) :: if moves && !blocked then
+        (ready.filter fun q => q ≠ p && !standby q).map fun q => (start (first ++ stops [p]) q, true) else []
+    | _ => anywhere (first)
+
 /-- The actions of a transition, named and in the term of the DC.
 
 upstream: lib/pacemaker/pcmk_graph_producer.c:pcmk__create_graph @ Pacemaker-2.1.11 (and
@@ -329,7 +467,7 @@ lib/common/actions.c:pcmk__transition_key) -/
 def Engine.unpack (e : Engine) (graph : Nat) (ps : List Planned) : List GraphAction :=
   ps.zipIdx.map fun (p, i) =>
     { order := { task := p.task, node := p.node, name := ⟨e.uuid, graph, i⟩, term := e.term },
-      inputs := p.inputs }
+      inputs := p.inputs, fence := p.fence }
 
 /-! ## Names -/
 

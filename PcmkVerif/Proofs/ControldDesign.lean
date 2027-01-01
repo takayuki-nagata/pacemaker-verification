@@ -85,6 +85,54 @@ variable (n : Node) (l : List Note)
 @[simp] theorem log_phaseCount (ph : Phase) : (n.log l).phaseCount ph = n.phaseCount ph := rfl
 end
 
+/-! What a controller expects of the nodes, and writes of their states, changes nothing else either. -/
+
+attribute [local simp] Node.expect Node.writeStates Node.stateSeen Node.noDowns
+
+section
+variable (n : Node) (f : FenceState → FenceState)
+@[simp] theorem onFencing_self : (n.onFencing f).self = n.self := rfl
+@[simp] theorem onFencing_feature : (n.onFencing f).feature = n.feature := rfl
+@[simp] theorem onFencing_state : (n.onFencing f).state = n.state := rfl
+@[simp] theorem onFencing_queue : (n.onFencing f).queue = n.queue := rfl
+@[simp] theorem onFencing_acts : (n.onFencing f).acts = n.acts := rfl
+@[simp] theorem onFencing_woken : (n.onFencing f).woken = n.woken := rfl
+@[simp] theorem onFencing_deferred : (n.onFencing f).deferred = n.deferred := rfl
+@[simp] theorem onFencing_table : (n.onFencing f).table = n.table := rfl
+@[simp] theorem onFencing_expectedDown : (n.onFencing f).expectedDown = n.expectedDown := rfl
+@[simp] theorem onFencing_notes : (n.onFencing f).notes = n.notes := rfl
+@[simp] theorem onFencing_exited : (n.onFencing f).exited = n.exited := rfl
+@[simp] theorem onFencing_staysDown : (n.onFencing f).staysDown = n.staysDown := rfl
+@[simp] theorem onFencing_starting : (n.onFencing f).starting = n.starting := rfl
+@[simp] theorem onFencing_dc : (n.onFencing f).dc = n.dc := rfl
+@[simp] theorem onFencing_haveCib : (n.onFencing f).haveCib = n.haveCib := rfl
+@[simp] theorem onFencing_dcName : (n.onFencing f).dcName = n.dcName := rfl
+@[simp] theorem onFencing_election : (n.onFencing f).election = n.election := rfl
+@[simp] theorem onFencing_dcTimer : (n.onFencing f).dcTimer = n.dcTimer := rfl
+@[simp] theorem onFencing_integrationTimer : (n.onFencing f).integrationTimer = n.integrationTimer := rfl
+@[simp] theorem onFencing_finalizationTimer : (n.onFencing f).finalizationTimer = n.finalizationTimer := rfl
+@[simp] theorem onFencing_primary : (n.onFencing f).primary = n.primary := rfl
+@[simp] theorem onFencing_quorum : (n.onFencing f).quorum = n.quorum := rfl
+@[simp] theorem onFencing_peers : (n.onFencing f).peers = n.peers := rfl
+@[simp] theorem onFencing_joinId : (n.onFencing f).joinId = n.joinId := rfl
+@[simp] theorem onFencing_membershipId : (n.onFencing f).membershipId = n.membershipId := rfl
+@[simp] theorem onFencing_peerSeq : (n.onFencing f).peerSeq = n.peerSeq := rfl
+@[simp] theorem onFencing_highestSeq : (n.onFencing f).highestSeq = n.highestSeq := rfl
+@[simp] theorem onFencing_best : (n.onFencing f).best = n.best := rfl
+@[simp] theorem onFencing_failedSyncs : (n.onFencing f).failedSyncs = n.failedSyncs := rfl
+@[simp] theorem onFencing_graph : (n.onFencing f).graph = n.graph := rfl
+@[simp] theorem onFencing_query : (n.onFencing f).query = n.query := rfl
+@[simp] theorem onFencing_syncs : (n.onFencing f).syncs = n.syncs := rfl
+@[simp] theorem onFencing_records : (n.onFencing f).records = n.records := rfl
+@[simp] theorem onFencing_writes : (n.onFencing f).writes = n.writes := rfl
+@[simp] theorem onFencing_active (p : NodeId) : (n.onFencing f).active p = n.active p := rfl
+@[simp] theorem onFencing_ids : (n.onFencing f).ids = n.ids := rfl
+@[simp] theorem onFencing_phase (p : NodeId) : (n.onFencing f).phase p = n.phase p := rfl
+@[simp] theorem onFencing_phaseCount (ph : Phase) : (n.onFencing f).phaseCount ph = n.phaseCount ph := rfl
+@[simp] theorem onFencing_held : (n.onFencing f).te.bind (·.held) = n.te.bind (·.held) := by
+  cases h : n.te <;> simp [Node.onFencing, h]
+end
+
 /-! ## The states -/
 
 /-- The input `i` in the queue, alone. -/
@@ -379,13 +427,13 @@ theorem design_fromDc (n : Node) (src : NodeId) (h : n.acts = []) :
       simp_all [Node.want, addAct, Act.priority]
 
 /-- A node that takes the sender of a message for the DC does so from then on, and nothing else
-changes but what it logs. -/
+changes but what it logs, and what it expects of nodes. -/
 theorem fromDc_taken (n : Node) (src : NodeId) (h : (n.updateDc src).2 = true) :
-    ∃ l, (n.updateDc src).1 = { n.log l with dcName := some src } := by
+    ∃ l f, (n.updateDc src).1 = { (n.log l).onFencing f with dcName := some src } := by
   unfold Node.updateDc at *
   split
   · simp_all
-  · exact ⟨_, rfl⟩
+  · exact ⟨_, _, rfl⟩
 
 /-- The answer of the CIB manager is always for the last offer: the node forgets the query for an
 earlier one (`query_forgotten`). `answered_out` has the request itself. -/
@@ -717,7 +765,7 @@ theorem takeRequest_phase (n : Node) (src : NodeId) (v : Cib.Version) (f : Nat) 
       else if f < featureNacked then .nackQuiet else .nack := by
   unfold doTakeRequest
   simp only [ne_eq, not_true_eq_false, ite_false, map_n, checkJoin_phase, Step.say, Node.say,
-    log_phase]
+    log_phase, Node.expect, onFencing_phase]
   rw [setPhase_phase _ _ _ _ (by exact h)]
   have hb (b) (l : List Note) : ({ n.log l with best := b } : Node).phase src = n.phase src := rfl
   rw [hb]

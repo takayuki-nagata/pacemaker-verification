@@ -107,7 +107,7 @@ no loss is recent. With `answersFirst`, the answers of the CIB managers come bef
 upstream: none (a run of the model, for the properties) -/
 def fairStep (answersFirst : Bool) (s : Cluster) (late : Bool := false) : Option Cluster :=
   let up := s.parts.flatten
-  let work := up.flatMap fun n => (s.member n).work n
+  let work := if !s.urgent.isEmpty then s.urgent else (up.flatMap fun n => (s.member n).work n) ++ s.fenceWork
   let work := if answersFirst then work.filter Kind.isAnswer ++ work else work
   let quiet := (s.parts.filter s.quiet).flatten
   -- An operation has some 80 s by default, less than all timers of the join but the first.

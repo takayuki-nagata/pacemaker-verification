@@ -27,6 +27,7 @@ import PcmkVerif.Proofs.ControldDesign
 import PcmkVerif.Proofs.ControldTransition
 import PcmkVerif.Proofs.ControldClients
 import PcmkVerif.Proofs.ControldCluster
+import PcmkVerif.Proofs.ControldFencing
 import PcmkVerif.Proofs.ControldTrace
 import PcmkVerif.Proofs.Validate
 import PcmkVerif.Proofs.AttrdTrace

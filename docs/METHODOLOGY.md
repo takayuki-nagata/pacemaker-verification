@@ -597,7 +597,7 @@ has with `Bounds.resource`, and no loose run:
 | Whether the last loss of an election is recent is a free choice at each step | more | - (a line tells it where it matters) | `Election` (`Reading`) |
 | One event and all that follows from it in the state machine is one step; changes of the membership and answers of the CIB manager that are ready at the same time come after it, where upstream several can come before the state machine runs | fewer | - (the state machine runs in a step of its own, `resume`), but each run of it is one step: fewer | `Controld.Node` (`step`) |
 | A controller that finalizes without a transition graph, which upstream reads through a null pointer, is gone | fewer | fewer | `Controld.Node` (`doFinalize`) |
-| No shutdown, no nodes that are being fenced, and no Pacemaker Remote nodes | fewer | fewer, but for the nodes that the DC is having fenced and those that were, which the trace gives (`downs`, `fenced`) | `Controld.Node` |
+| No shutdown, no Pacemaker Remote nodes, and no nodes that are being fenced unless `Bounds.fencing` is set | fewer | fewer, but for the nodes that the DC is having fenced and those that were, which the trace gives (`downs`, `fenced`) | `Controld.Node` |
 | A node that gets an offer from a DC with an incompatible feature set goes on with the join, where upstream it exits | more, but for the exit | more, but for the exit | `Controld.Node` |
 | A node of the process group that was lost for a minute does not count as a member again | fewer | fewer | `Controld.Node` (`groupChanged`) |
 | Without `Bounds.resource`, the scheduler and the transitions are left out, but for whether one is running: it may end at any time, and the scheduler may be asked to run again while none does (`Budget.transitions`). What else has the state machine run, so that what waits in its queue goes on (the scheduler, the executor, the options of the cluster), is left out | more, and fewer | more: a transition may end, the scheduler may be asked again and the state machine may be woken whenever the trace has lines for it (`wake`); and fewer: as the scheduler answers or is asked to run again the state machine runs at once (`atOnce`), where upstream something else may come before it | `Controld.Node` (`graphStarts`, `graphEnds`, `recalculate`) |
@@ -617,7 +617,7 @@ has with `Bounds.resource`, and no loose run:
 | Parts merge two at a time, and a node that boots joins at most one part | fewer | fewer | `Controld.Cluster` (`gen`) |
 | A client's change gives a part a version newer than any other, so two parts that both changed never have equal versions | fewer | - | `Controld.Cluster` (`gen`) |
 | A cluster that has settled at the start had its DC started first and the others in the order of their names, the same CIB everywhere, and one join | fewer | - (every node starts down) | `Controld.Cluster` (`initial`) |
-| Quorum is more than half of the nodes: no `two_node` of corosync, so a cluster of two nodes loses it at every split | fewer | fewer | `Controld.Cluster` (`Cluster.quorate`) |
+| Quorum is more than half of the nodes, so a cluster of two nodes loses it at every split. With `Bounds.twoNode`, for two nodes, each has it alone once it has seen the other since it booted, as with Corosync's `two_node` and `wait_for_all` | fewer | fewer | `Controld.Cluster` (`Cluster.quorate`) |
 | The CIB manager of a node whose controller gave up for good goes on, where upstream `pacemakerd` stops all of Pacemaker there | more, and fewer | - (the reducer has the node leave the membership) | `Controld.Cluster` (`gen`) |
 | `pacemakerd` does not kill a controller that does not answer it | more | more, and fewer: a kill that the driver did not make is rejected | `Controld.Cluster` |
 | No node hangs, and all controllers have the same feature set | fewer | fewer; a hang is a partition that leaves the node alone | `Controld.Cluster` |
@@ -629,7 +629,12 @@ has with `Bounds.resource`, and no loose run:
 | Approximation (with `Bounds.resource`) | Exploration | Where |
 |---|---|---|
 | The scheduler is a small function of ours, not Pacemaker's: it probes the nodes of which the record tells nothing before it starts the resource, starts it on any node that has joined, also where a start failed before, orders a start again of which the record says that it is under way, and stops it where it runs twice, where an operation failed, or without quorum or on a node in standby. **What is explored with it holds only for this scheduler** | more, and fewer | `Controld.Graph` (`plans`) |
-| No fencing ends: the resource is started nowhere while a node of the cluster has not joined, or after a stop that failed | fewer | `Controld.Graph` (`plans`) |
+| Without `Bounds.fencing` no fencing ends: the resource is started nowhere while a node of the cluster has not joined, or after a stop that failed | fewer | `Controld.Graph` (`plans`) |
+| With `Bounds.fencing`, which nodes are fenced, and what waits for that, is decided by a small function of ours, which was compared with the answers of `crm_simulate` for some forty states of two nodes. It knows no `node-pending-timeout`, `priority-fencing-delay` or `no-quorum-policy` but the default, and has several nodes fenced at once, as with `concurrent-fencing`, which is off by default | more, and fewer | `Controld.Graph` (`fencingPlans`) |
+| The fence device turns the node off, at once and always, unless the fencing fails within `Budget.fenceFailures`; then the node boots again at any time, or never with `Bounds.staysOff`. Devices that only cut a node off, watchdogs, topologies, unfencing and a DC without a device or a connection to its fencer are left out | fewer | `Controld.Cluster` (`Fencing`) |
+| The fencer of the node that asks carries a fencing out, or that of another node of the part if that node is the target. A request is merged with one of another client for the same node that is under way in the part; all clients but the controllers count as one, whose requests are not merged with each other. If the executor goes down, the fencing has failed, and those merged with it too; if it is parted from the node that asked, a merged one has failed, and the DC that waits has the answer that it failed | fewer | `Controld.Cluster` (`Cluster.askFencing`, `Cluster.tendFencings`) |
+| As a node was turned off, the DC that asked has the answer and then every controller the news before anything else happens, but for as many fencings as `Budget.lateNews` allows. Then these come at any time, to each controller in the order in which its fencer sent them; upstream two that are sent one after the other come apart only as far as the fencer's connection is held up, which has no bound here | more, and fewer | `Controld.Cluster` (`Cluster.urgent`) |
+| With `Bounds.fencing`, the CIBs have the states of the nodes. What a controller writes of them, and of a node that was fenced, reaches all copies of its part at once and never fails; the transient attributes are left out. These writes do not make the CIB newer, so as parts meet, other states may win than upstream | more, and fewer | `Controld.Cluster` (`Member.states`) |
 | There is one resource, which runs on one node at a time, without repeated checks, notifications, promotion, migration, or a limit on how many actions are under way | fewer | `Controld.Graph` |
 | A start and a stop do what they are for, and a check finds the state as it is; an operation fails only if the node refuses it or the DC gives up waiting for it, or if its resource was erased | fewer | `Controld.Cluster` (`Exec.finish`) |
 | The scheduler reads the CIB and answers in one step, so no answer is outdated as it comes | fewer | `Controld.Cluster` (`gen`) |
@@ -637,7 +642,7 @@ has with `Bounds.resource`, and no loose run:
 | Where two parts met and there are two DCs for a while, neither does anything on what the other writes of a node that joined or of a result that did not come; upstream that may abort its transition, or end an action of it | more, and fewer | `Controld.Cluster` (`Cluster.applyAll`) |
 | A controller learns how operations end as soon as it was started, where upstream it joins the process group before it connects to the executor | fewer | `Controld.Cluster` (`Cluster.hearsEnd`) |
 | The DC goes on with its transition at once after each step, where upstream something else may come before it | fewer | `Controld.Transition` (`drive`) |
-| Only the DC's copy of the record is kept, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own | fewer | `Controld.Cluster` (`Member.tidy`) |
+| Only the DC's copy of the record is kept without `Bounds.fencing`, as every node replaces its record there when it joins a new DC; a DC that synchronizes the CIB from another node keeps its own then | fewer | `Controld.Cluster` (`Member.tidy`) |
 | The numbers of the controllers, their terms, the transitions, the rounds of the join and the votes are lowered after each step, so one that starts from the beginning again, or falls behind another, may come to a number that is in use sooner than upstream | more, and fewer | `Controld.Cluster` (`Cluster.tidy`) |
 | The scheduler is started again only on a node that is not the DC (`Budget.schedulerRestarts`) | fewer | `Controld.Cluster` (`kinds`) |
 | A client asks to have the history of the resource on one node erased (`Budget.erases`), of a controller that has joined the process group and has sent all that it had to send; the entry can always be deleted | fewer | `Controld.Cluster` (`kinds`) |
@@ -692,8 +697,8 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
-but one of them, and but for those of fencing, by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
-`PcmkVerif.Proofs.ControldClients`, `PcmkVerif.Proofs.ControldCluster` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
+but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
+`PcmkVerif.Proofs.ControldClients`, `PcmkVerif.Proofs.ControldFencing`, `PcmkVerif.Proofs.ControldCluster` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
 a step; they start in one state that we chose, and most run a whole step. Neither says anything of the
@@ -724,7 +729,8 @@ the removal of a node: which controllers forget it, and which nodes a controller
 The last seven are on the fencing of a node, as the controllers see it: which answer of the fencer the DC takes,
 what each controller makes of the news that a node was fenced, what is recorded of such a node, which fencings a
 new DC records that an earlier one may not have, how failures are counted, when the DC tries again, and that it does
-not decide anew as the node goes down. Nothing compares them with the model, in which no fencing ever ends.
+not decide anew as the node goes down. They were written before the model had nodes fenced. The theorems on them are
+about a controller that is connected to its fencer and knows every node; `limits` in the record says what else they leave out.
 
 But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken`,
 `designReconnect` and `designInTurn`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
@@ -877,8 +883,8 @@ Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
-The seven on fencing, the last in the table, are only stated so far. In the model no fencing ever ends
-("Approximations of the models"), so nothing decides them, and no check of the logs looks for violations of
+The seven on fencing, the last in the table, are only stated so far. The model can have nodes fenced
+("Approximations of the models"), but nothing decides them yet, and no check of the logs looks for violations of
 them. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
 was fenced can come back was drafted with them, but says no more than `expectAllCounted`; the explorations of
 that one have no node that was fenced, so they say nothing of this case. (The check `exclusive` of the test bed
@@ -1485,7 +1491,7 @@ Explained*, `requires`):
   fenced, and the partition has quorum unless `no-quorum-policy` is `ignore` or `freeze`. This is meant also of a
   node on which the resource never ran.
 
-Nothing compares it with the model, in which no fencing ever ends, or with Pacemaker. It was written after the C
+Nothing decides it yet on the model, which can have nodes fenced, or compares it with Pacemaker. It was written after the C
 code of the controllers on fencing had been read.
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
@@ -1550,7 +1556,7 @@ process group apart.
 **Explored with a resource** at commit `8ec0488`: the statements on the transitions above, and the expected
 properties on the records and the transitions ("Expected properties"), with two nodes, `joint_views`, and one
 resource that runs on one of them at the start. This holds only for the scheduler that the model assumes,
-which is a small function of ours, and with no fencing ever ending, so that nothing starts while a node that
+which is a small function of ours, and without `Bounds.fencing`, so that no fencing ever ends and nothing starts while a node that
 was lost has not joined again. A "move" is a client that has the resource moved, "another transition" one
 that is asked for without a reason, and an "early timer" one that runs out, that of an operation included,
 though the nodes have something to do. The properties of the election and the join were asked as well.

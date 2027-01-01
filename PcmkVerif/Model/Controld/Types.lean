@@ -234,7 +234,8 @@ structure Note where
 
 /-- What a controller knows of a node: whether it has met it at all, so that it is in the cache,
 whether corosync's membership has it (`state`), whether its controller is in the process group
-(`processes`), and how far it is in the join.
+(`processes`), and how far it is in the join. A node that was seen only in the process group
+counts as met, though upstream its state in the membership is unknown until the membership has it.
 
 upstream: include/crm/cluster.h:crm_node_t @ Pacemaker-2.1.11 -/
 structure Peer where
@@ -273,8 +274,9 @@ def Peer.active (p : Peer) : Bool := p.member && p.online
   reacted to;
 * `best`: whose CIB is the best offer, and its version; `failedSyncs`: `failed_sync_nodes`;
 * `graph`: `transition_graph`;
-* `expectedDown`: in a trace, the nodes that the DC's transition is having fenced (a node that
-  it shuts down counts here too, though upstream resets its phase at once: no trace has one so far);
+* `expectedDown`: the nodes that the DC's transition is having fenced, also if it is over, where fencing is
+  modelled; in a trace, as that tells (a node that it shuts down counts here too, though upstream resets its phase
+  at once: no trace has one so far);
 * `query`: the round of the offer for which it waits for the version of its CIB;
 * `syncs`: the synchronizations it asked for that have not ended, by the node asked;
 * `records`: how many of its updates of the record of a node that joined have not ended;
@@ -338,6 +340,8 @@ structure Node where
 * `erased`: it deletes the record of its node in the CIB, and, if `told`, tells clients that it did, and marks
   that in the configuration;
 * `direct`: as the message `result`, where the DC takes that before it sees the deletion that follows;
+* `fences`: as the DC, it asks for the fencing of the node of that action;
+* `fenced`: it deletes what the CIB has of the operations on that node, which was fenced;
 * `undefined`: it reads the transition graph through a null pointer, and is taken to be gone then;
 * `outOfFuel`: the model did not finish the step (`run`), which must not happen.
 
@@ -359,6 +363,8 @@ inductive Effect where
   | notBegun (o : Order)
   | erased (told : Bool)
   | direct (d : Done)
+  | fences (o : Order)
+  | fenced (p : NodeId)
   | undefined
   | outOfFuel
   deriving BEq, Hashable, Repr, DecidableEq

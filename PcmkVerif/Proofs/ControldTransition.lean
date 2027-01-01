@@ -118,7 +118,7 @@ theorem design_answerTaken (n : Node) (e : Engine) (current : Bool) (graph : Nat
   unfold Design.designAnswerTaken seenAnswer begins abortedNow Node.abort
   by_cases hs : n.state = .policyEngine
   · cases current <;> cases h : n.graph <;>
-      simp_all [State.leavesGraph, Node.push, graphStarts, Node.onEngine, Engine.unpack,
+      simp_all [State.leavesGraph, Node.push, graphStarts, Node.noDowns, Node.onEngine, Engine.unpack,
         Engine.term, topPriority]
   · simp [hs, he, ha]
 
@@ -366,18 +366,71 @@ theorem unpack_named (e : Engine) (graph : Nat) (ps : List Planned) (a : GraphAc
   obtain ⟨_, _, rfl⟩ := h
   exact ⟨rfl, rfl, rfl⟩
 
+/-- What a fencer tells a controller does not start a scheduler again. -/
+theorem restart_not_told (s : Cluster) (p n : NodeId) : s.toldNext p ≠ some (.restartScheduler n) := by
+  intro h
+  unfold Cluster.toldNext at h
+  obtain ⟨⟨f, i⟩, _, hf⟩ := List.exists_of_findSome?_eq_some h
+  dsimp only at hf
+  repeat' split at hf
+  all_goals simp at hf
+
+/-- The scheduler of a node is never started again between the steps of a fencing. -/
+theorem restart_not_urgent (s : Cluster) (n : NodeId) : Kind.restartScheduler n ∉ s.urgent := by
+  have getD_mem (l : List (Fencing × Nat)) (g : Fencing × Nat → Option (List Kind))
+      (hg : ∀ x ∈ l, ∀ ks, g x = some ks → Kind.restartScheduler n ∉ ks) :
+      Kind.restartScheduler n ∉ (l.findSome? g).getD [] := by
+    cases hx : l.findSome? g with
+    | none => simp
+    | some ks =>
+      obtain ⟨x, hm, hf⟩ := List.exists_of_findSome?_eq_some hx
+      exact hg x hm ks hf
+  refine getD_mem _ _ fun ⟨f, i⟩ _ ks hf => ?_
+  dsimp only at hf
+  have told (p : NodeId) :
+      Kind.restartScheduler n ∉ if (s.member p).outbox.isEmpty then (s.toldNext p).toList else [.order p] := by
+    split
+    · simpa using restart_not_told s p n
+    · simp
+  split at hf
+  · cases hf; simp
+  split at hf
+  · cases hf
+  obtain ⟨p, _, rfl⟩ := Option.map_eq_some_iff.1 hf
+  exact told p
+
+theorem restart_not_work (m : Member) (a n : NodeId) : Kind.restartScheduler n ∉ m.work a := by
+  have when (b : Bool) (k : Kind) (hk : Kind.restartScheduler n ≠ k) :
+      Kind.restartScheduler n ∉ if b then [k] else [] := by cases b <;> simp [hk]
+  have mapped (l : List Nat) (f : Nat → Kind) (hf : ∀ i, Kind.restartScheduler n ≠ f i) :
+      Kind.restartScheduler n ∉ l.map f := by
+    simp only [List.mem_map, not_exists, not_and]; exact fun i _ h => hf i h.symm
+  unfold Member.work
+  simp only [List.mem_append, not_or]
+  refine ⟨when _ _ (by split <;> simp), ?_⟩
+  split
+  · simp
+  split <;> simp only [List.mem_append, not_or]
+  · exact ⟨when _ _ (by simp), when _ _ (by simp)⟩
+  · refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩ <;>
+      first | exact when _ _ (by simp) | exact mapped _ _ (by simp)
+
 theorem restart_unnoticed (s : Cluster) (n : NodeId) (h : Kind.restartScheduler n ∈ kinds s) :
     (s.member n).ctl.dc = false := by
-  simp [kinds, Member.work, List.mem_flatMap] at h
-  rcases h with ⟨a, _, h⟩ | ⟨_, a, _, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ | h
-  · exfalso; repeat' split at h
-    all_goals simp at h
-  · exfalso; repeat' split at h
-    all_goals simp at h
-  · simp at h
-  · simp at h; exact h.2.1.1
-  · rcases h with ⟨_, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, _, ⟨a, _, rfl⟩, h⟩ | ⟨_, _, ⟨a, _, rfl⟩, h⟩ |
-      ⟨_, _, ⟨a, _, rfl⟩, h⟩ <;> simp at h
+  unfold kinds at h
+  dsimp only at h
+  split at h
+  · exact absurd h (restart_not_urgent s n)
+  simp only [List.mem_append] at h
+  repeat' rcases h with h | h
+  all_goals first
+    | (obtain ⟨a, _, h⟩ := List.mem_flatMap.1 h
+       exact absurd h (restart_not_work _ a n))
+    | (simp only [Cluster.fenceWork] at h; grind [restart_not_told])
+    | grind
+    | (exfalso
+       try simp only [Cluster.fenceWork, List.mem_flatMap] at h
+       grind)
 
 theorem foldl_max_ge (l : List Nat) (k : Nat) : k ≤ l.foldl max k ∧ ∀ x ∈ l, x ≤ l.foldl max k := by
   induction l generalizing k with
@@ -456,6 +509,7 @@ theorem numbers_perform (s : Cluster) (n : NodeId) (out : List Effect) :
   dsimp only at h ⊢
   repeat' split
   all_goals simp only [numbers_setRecord, numbers_modify, implies_true, h]
+  exact h
 
 theorem numbers_applyAll (s : Cluster) (n : NodeId) (st : Step) :
     numbers (s.applyAll n st).1 = numbers s := by
@@ -588,12 +642,13 @@ theorem design_timeUp (n : Node) (e : Engine) (i : Nat) (a : GraphAction) (he : 
 
 /-- What the DC shows of the action `a`, not given up before, as node `p` is lost. -/
 def seenLost (p : NodeId) (a : GraphAction) : Design.NodeLost :=
-  { onNode := a.order.node = p, pseudo := false, fencing := false, ended := a.confirmed,
+  { onNode := a.order.node = p, pseudo := false, fencing := a.fence, ended := a.confirmed,
     fails := a.lostWith p }
 
 theorem design_nodeLost (p : NodeId) (a : GraphAction) (h : a.givenUp = false) :
     Design.designNodeLost (seenLost p a) := by
   simp [Design.designNodeLost, seenLost, GraphAction.lostWith, h]
+  grind
 
 /-- As the DC hears that node `p` left the process group and did not expect it, or finds that it left
 the membership, it gives up those actions. -/
@@ -741,7 +796,10 @@ theorem design_history (s : Cluster) (d src : NodeId) (m : Node) (e : Engine)
   have hr : confirmed (doAnswerVerdict d (s.member d).ctl.joinId true { n := m }).out =
       m.te.bind (·.held) := by
     have h1 : (!m.dc && d == m.self) = false := by rcases hm with h | h <;> simp [h]
-    have h2 : (m.updateDc d).1.te = m.te := by unfold Node.updateDc; split <;> rfl
+    have h2 : (m.updateDc d).1.te.bind (·.held) = m.te.bind (·.held) := by
+      unfold Node.updateDc; split
+      · rfl
+      · simp
     unfold doAnswerVerdict
     simp only [h1, ht, h2, Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
     split <;> simp [confirmed]

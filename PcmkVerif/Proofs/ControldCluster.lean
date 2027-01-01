@@ -47,7 +47,7 @@ theorem settled_kinds (s : Cluster) (part : List NodeId) (h : s.settled part = t
     (n : NodeId) (hn : n ∈ part) :
     (s.member n).busy = false ∧ (s.member n).timers = [] := by
   simp only [Cluster.settled, Cluster.quiet, Bool.and_eq_true, List.all_eq_true] at h
-  exact ⟨by simpa using h.1 n hn, by simpa using h.2 n hn⟩
+  exact ⟨by simpa using h.1.1 n hn, by simpa using h.2 n hn⟩
 
 /-- Where `oneDcB` holds of a part, `OneDc` does. -/
 theorem oneDcB_sound (s : Cluster) (part : List NodeId) (h : oneDcB s part = true) :
@@ -125,8 +125,8 @@ inductive Runs : Cluster → Cluster → Prop
 /-- A node of a part at rest has nothing to send. -/
 theorem quiet_outbox {s : Cluster} {p : List NodeId} (h : s.quiet p = true) {n : NodeId}
     (hn : n ∈ p) (ht : (s.member n).timers ≠ []) : (s.member n).outbox.isEmpty = true := by
-  simp only [Cluster.quiet, List.all_eq_true] at h
-  have hb := h n hn
+  simp only [Cluster.quiet, Bool.and_eq_true, List.all_eq_true] at h
+  have hb := h.1 n hn
   unfold Member.timers at ht
   unfold Member.busy at hb
   split at ht
@@ -147,28 +147,42 @@ theorem fairStep_next (a late : Bool) (s t : Cluster) (h : fairStep a s late = s
     · exact List.mem_of_mem_head? hg
     · exact List.mem_of_mem_getLast? hg
   refine ⟨e, List.mem_map.2 ⟨(e, u), List.mem_flatMap.2 ⟨k, ?_, hg⟩, rfl⟩⟩
-  have hwork : ∀ k, k ∈ s.parts.flatten.flatMap (fun n => (s.member n).work n) → k ∈ kinds s := by
-    intro k hk
-    simp only [kinds, List.mem_append]
-    simp [hk]
-  have hall : ∀ k, k ∈ (if a then
-      (s.parts.flatten.flatMap fun n => (s.member n).work n).filter Kind.isAnswer ++
-        s.parts.flatten.flatMap fun n => (s.member n).work n
-      else s.parts.flatten.flatMap fun n => (s.member n).work n) → k ∈ kinds s := by
+  have hw : ∃ W : List Kind, (∀ k ∈ W, k ∈ kinds s) ∧ (W = [] → s.urgent = []) ∧
+      (if !s.urgent.isEmpty then s.urgent else
+        (s.parts.flatten.flatMap fun n => (s.member n).work n) ++ s.fenceWork) = W := by
+    refine ⟨_, ?_, ?_, rfl⟩
+    · intro k hk
+      by_cases hu : s.urgent = []
+      · simp only [hu, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false,
+          List.mem_append] at hk
+        simp only [kinds, hu, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false,
+          List.mem_append]
+        rcases hk with hk | hk <;> simp [hk]
+      · simpa [kinds, hu] using hk
+    · intro h
+      by_cases hu : s.urgent = [] <;> simp_all
+  obtain ⟨W, hwork, hurgent, hW⟩ := hw
+  rw [hW] at hk
+  have hall : ∀ k, k ∈ (if a then W.filter Kind.isAnswer ++ W else W) → k ∈ kinds s := by
     intro k hk
     cases a
     · exact hwork k hk
     · rcases List.mem_append.1 hk with hk | hk
       · exact hwork k (List.mem_filter.1 hk).1
       · exact hwork k hk
-  revert hk hall
-  generalize (if a then
-      (s.parts.flatten.flatMap fun n => (s.member n).work n).filter Kind.isAnswer ++
-        s.parts.flatten.flatMap fun n => (s.member n).work n
-      else s.parts.flatten.flatMap fun n => (s.member n).work n) = work
-  intro hk hall
+  have hnone : (if a then W.filter Kind.isAnswer ++ W else W) = [] → s.urgent = [] := by
+    intro h
+    refine hurgent ?_
+    cases a
+    · exact h
+    · exact (List.append_eq_nil_iff.1 h).2
+  revert hk hall hnone
+  generalize (if a then W.filter Kind.isAnswer ++ W else W) = work
+  intro hk hall hnone
   split at hk
   · -- a timer
+    rename_i he
+    have hu := hnone (List.isEmpty_iff.1 he)
     simp only [List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_flatten] at hk
     obtain ⟨_, _, _, ⟨⟨n, ⟨p, ⟨hp, hq⟩, hn⟩, tm, ht, rfl⟩, _⟩, rfl⟩ := hk
     have ho := quiet_outbox hq hn (List.ne_nil_of_mem ht)
@@ -180,7 +194,8 @@ theorem fairStep_next (a late : Bool) (s t : Cluster) (h : fairStep a s late = s
       refine List.mem_flatMap.2 ⟨p, hp, ?_⟩
       simp only [hq, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       exact List.mem_flatMap.2 ⟨n, List.mem_filter.2 ⟨hn, ho⟩, List.mem_map.2 ⟨tm, ht, rfl⟩⟩
-    simp only [kinds, List.mem_append]
+    simp only [kinds, hu, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false,
+      List.mem_append]
     simp only [this, or_true, true_or]
   · exact hall k hk
 

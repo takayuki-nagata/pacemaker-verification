@@ -16,7 +16,8 @@ states with upstream's (`tests/scripts/test_design_controld.py`), and all but on
 of runs of the test bed (`testbed/design_controld.py`). Those of the transitions were written before the
 model of these too, and compared with both (`PcmkVerif.Proofs.ControldTransition`). Those of what clients
 ask for are compared with the model (`PcmkVerif.Proofs.ControldClients`), and most of them with the logs.
-Those of fencing (the last part) are compared with the logs only: in the model no fencing ever ends.
+Those of fencing (the last part) were written before the model had nodes fenced, and are compared with both
+(`PcmkVerif.Proofs.ControldFencing`).
 `coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 

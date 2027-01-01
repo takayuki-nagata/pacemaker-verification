@@ -51,7 +51,7 @@ documentation and the C code were read for that, though with the specification o
 nearly so. They were put in this form after both had been read. An eighth, that a node which was fenced can
 come back, says no more than `expectAllCounted`, whose docstring names it. The cases that the docstrings
 leave out were named then, each with its reason; none is left out because Pacemaker seems to violate it.
-Nothing decides these seven yet: in the model no fencing ever ends. The fencer (`pacemaker-fenced`) and the
+The model can have nodes fenced, but nothing decides these seven yet. The fencer (`pacemaker-fenced`) and the
 fence devices are taken as they come: that a device says a node is off when it is not is no violation, nor is
 what follows from a device that turned a node off and reports a failure.
 

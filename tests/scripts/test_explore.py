@@ -201,6 +201,31 @@ class Explore(unittest.TestCase):
         self.assertEqual(result["applicable"]["expect-not-active-twice"], 0)
 
     @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
+    def test_controld_fencing(self) -> None:
+        """The built model where nodes are fenced, and what the bounds of that refuse."""
+        bounds = {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1}
+        # Nobody has a node fenced, until a client does.
+        states = []
+        for more in ({}, {"stays_off": 1, "fence_requests": 1},
+                     {"stays_off": 1, "fence_requests": 1, "late_news": 1}):
+            rc, result = self.explored("controld", {**bounds, **more})
+            self.assertEqual((rc, result["exhausted"], result["violations"]), (0, True, 0), more)
+            states.append(result["states"])
+        self.assertEqual(states[0], 12)
+        self.assertEqual(states, sorted(set(states)))
+        # A failure is a budget of its own, and a node that was fenced may come back.
+        for more in ({"fence_requests": 1, "fence_failures": 1, "stays_off": 1}, {"fence_requests": 1}):
+            rc, result = self.explored("controld", {**bounds, "depth": 6, **more})
+            self.assertEqual(rc, 0, more)
+            self.assertGreater(result["states"], 12, more)
+        for bad in ({"resource": 0}, {"fencing": 2}, {"two_node": 2}, {"stays_off": 2}, {"fence_attempts": 0},
+                    {"nodes": 3}, {"fencing": 0, "fence_requests": 1}, {"fencing": 0, "fence_attempts": 1},
+                    {"fencing": 0, "stays_off": 1}, {"fencing": 0, "late_news": 1}):
+            rc, _, err = self.main("controld", "--bounds", json.dumps({**bounds, **bad}))
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("bounds: ", err)
+
+    @unittest.skipUnless(run.MODEL.exists(), "pcmk-model is not built")
     def test_controld_bounds(self) -> None:
         """What the bounds of the controllers' model refuse, and that each budget adds states."""
         for bad in ('{"faults": {"hang": 1}}', '{"cold": 2}', '{"joint_views": 2}',

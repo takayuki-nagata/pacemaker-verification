@@ -142,14 +142,21 @@ def reportEnd (d : Done) (s : Step) : Step :=
 
 /-! ## The graph, on the DC -/
 
-/-- Order the action number `i`: by a message, or to the controller itself at once.
+/-- Order the action number `i`: by a message, or to the controller itself at once; or ask for the fencing of its
+node.
 
-upstream: daemons/controld/controld_te_actions.c:execute_rsc_action @ Pacemaker-2.1.11 -/
+upstream: daemons/controld/controld_te_actions.c:execute_rsc_action @ Pacemaker-2.1.11 (and
+daemons/controld/controld_fencing.c:controld_execute_fence_action) -/
 def orderAction (i : Nat) (s : Step) : Step :=
   match s.n.te.bind (·.actions[i]?) with
   | none => s
   | some a =>
-    let s := (s.map (·.onEngine (·.setAction i ({ · with ordered := true })))).emit (.ordered a.order)
+    let s := s.map (·.onEngine (·.setAction i ({ · with ordered := true })))
+    if a.fence then
+      let downs (n : Node) := n.ids.filter fun p => p = a.order.node || n.expectedDown.contains p
+      (s.map fun n => { n with expectedDown := downs n }).emit (.fences a.order)
+    else
+    let s := s.emit (.ordered a.order)
     if a.order.node = s.n.self then invoked a.order s
     else s.emit (.send (some a.order.node) (.order a.order))
 
@@ -192,7 +199,7 @@ def begins (current : Bool) (graph : Nat) (ps : List Planned) (n : Node) : Node 
   else if n.graph = .running then n.abort
   else
     let n := if current then n else n.abort
-    graphStarts (n.onEngine fun e =>
+    graphStarts (n.noDowns.onEngine fun e =>
       { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [], standby := [] })
 
 /-- An order or a result is delivered. A result is for the DC, another node drops it.
@@ -254,6 +261,81 @@ def seesErased (r : Reading) (n : Node) : Step := step r n lookAnew
 upstream: daemons/controld/controld_te_callbacks.c:te_update_diff @ Pacemaker-2.1.11 (and
 `te_update_diff_element_v2`) -/
 def seesChange (r : Reading) (n : Node) : Step := step r n lookAnew
+
+/-! ## The fencing of nodes -/
+
+/-- What a DC does as the operations on the node `p` were deleted from the CIB: it aborts its transition, unless
+that is having the node fenced.
+
+upstream: daemons/controld/controld_te_callbacks.c:abort_unless_down @ Pacemaker-2.1.11 -/
+def lookUnlessDown (p : NodeId) (s : Step) : Step :=
+  if s.n.expectedDown.contains p then s else lookAnew s
+
+/-- The DC sees that the operations on the node `p`, which was fenced, were deleted from the CIB.
+
+upstream: daemons/controld/controld_te_callbacks.c:process_delete_diff @ Pacemaker-2.1.11 -/
+def seesFenced (r : Reading) (p : NodeId) (n : Node) : Step := step r n (lookUnlessDown p)
+
+/-- Count that the node `p` could not be fenced, or, if it was, begin anew.
+
+upstream: daemons/controld/controld_fencing.c:st_fail_count_increment @ Pacemaker-2.1.11 (and
+`st_fail_count_reset`) -/
+def Node.countFencing (n : Node) (p : NodeId) (ok : Bool) : Node :=
+  n.onFencing fun f => { f with failures := f.failures.modify p fun k => if ok then 0 else k + 1 }
+
+/-- Whether the node `p` could not be fenced too often for another transition to follow at once.
+
+upstream: daemons/controld/controld_fencing.c:too_many_st_failures @ Pacemaker-2.1.11 -/
+def Node.tooManyFailures (n : Node) (p : NodeId) : Bool :=
+  (n.te.bind (·.fencing)).any fun f => f.max ≤ f.failures.getD p 0
+
+/-- What a controller does with the fencer's answer to its request `o`. The action of its transition is done, or
+failed; any other answer is dropped. That there is no device for the node is left out.
+
+upstream: daemons/controld/controld_fencing.c:tengine_stonith_callback @ Pacemaker-2.1.11 (and
+`abort_for_stonith_failure`) -/
+def takeAnswer (o : Order) (ok : Bool) (s : Step) : Step :=
+  let action := if s.n.dc && s.n.graph = .running then s.n.te.bind (·.named o.name) else none
+  let setAction (s : Step) (f : GraphAction → GraphAction) := s.map (·.onEngine (·.setAction o.name.action f))
+  let p := o.node
+  match action with
+  | none => s
+  | some a =>
+    if ok then
+      let s := if a.confirmed then s else recordFenced p (setAction s ({ · with confirmed := true }))
+      s.map (·.countFencing p true)
+    else
+      (setAction s ({ · with confirmed := true, failed := true })).map fun n =>
+        let n := n.countFencing p false
+        n.abort topPriority (!n.tooManyFailures p)
+
+/-- The step of a controller that gets the fencer's answer to its request.
+
+upstream: daemons/controld/controld_fencing.c:tengine_stonith_callback @ Pacemaker-2.1.11 -/
+def fenceAnswered (r : Reading) (o : Order) (ok : Bool) (n : Node) : Step := step r n (takeAnswer o ok)
+
+/-- What a controller does with the news that the node `p` was fenced, or could not be: one whose own node that is
+exits, for good. `own`: the controller had asked for it; `executed`: the fencer of its node did it.
+
+upstream: daemons/controld/controld_fencing.c:handle_fence_notification @ Pacemaker-2.1.11 -/
+def takeNews (p : NodeId) (ok own executed : Bool) (s : Step) : Step :=
+  if ok && p = s.n.self then s.map ({ · with exited := true, staysDown := true, queue := [], acts := [] })
+  else
+    let s := if s.n.dc then s else s.map (·.countFencing p ok)
+    if !ok then s else
+      let s := if s.n.dc then
+          let s := recordFenced p s
+          if own then s else s.map (·.abort)
+        else if s.n.dcName.all (· = p) then
+          (if executed then recordFenced p s else s).map (·.onFencing fun f => { f with cleanup := f.cleanup ++ [p] })
+        else s
+      s.map (·.peerDown p)
+
+/-- The step of a controller that gets the news of a fencing.
+
+upstream: daemons/controld/controld_fencing.c:handle_fence_notification @ Pacemaker-2.1.11 -/
+def fenceTold (r : Reading) (p : NodeId) (ok own executed : Bool) (n : Node) : Step :=
+  step r n (takeNews p ok own executed)
 
 /-! ## The removal of a node -/
 
