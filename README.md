@@ -10,7 +10,10 @@ reviewed it. It is developed with AI coding agents (see "How this project is mad
 **Status:** score arithmetic (`lib/common/scores.c`) is modeled, specified, proved and
 tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epoch`,
 `num_updates`) is modeled, specified, proved and tested; the version check of a patchset is
-modeled and tested, with proved properties beyond the documentation. The attribute manager
+modeled and tested, with proved properties beyond the documentation. Dates, times and
+durations (`lib/common/iso8601.c`, without rules) are modeled; how a date
+is read is specified: proved for dates in UTC and for the form of the documentation's example,
+and violated by the model for the form of ISO 8601 with another distance from UTC. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,
@@ -114,7 +117,7 @@ run, in that image (with the work tree mounted, as `testbed/README.md` shows):
 - first `lake build pcmk-model`, which the differential tests, the explorer and the trace
   validator run;
 - a differential test: `oracle/harness/build.sh .lake/harness`, then
-  `python3 -I difftest/run.py <scores|cib> --harness .lake/harness --seed 0 --count 100000`;
+  `python3 -I difftest/run.py <scores|dates|cib> --harness .lake/harness --seed 0 --count 100000`;
 - an exploration (needs only Lean): `python3 -I explore/run.py <attrd|cib> --bounds '<bounds>'
   --properties <properties> --max-states <n>`, with the values the campaign records;
 - test bed runs: `python3 -I testbed/run.py run <scenario> --seed <first seed> --runs <n>`

@@ -7,6 +7,7 @@ import PcmkVerif.Spec.Cib
 import PcmkVerif.Spec.Controld
 import PcmkVerif.Model.Basic
 import PcmkVerif.Model.Score
+import PcmkVerif.Model.Date
 import PcmkVerif.Model.Date.Design
 import PcmkVerif.Model.Date.Expect
 import PcmkVerif.Model.Explore
@@ -21,6 +22,9 @@ import PcmkVerif.Model.Controld.Design
 import PcmkVerif.Model.Controld.Expect
 import PcmkVerif.Proofs.Basic
 import PcmkVerif.Proofs.Score
+import PcmkVerif.Proofs.Date
+import PcmkVerif.Proofs.DateRead
+import PcmkVerif.Proofs.DateReadDesign
 import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib

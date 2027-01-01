@@ -100,8 +100,10 @@ Which method a property gets depends on its kind:
 The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: small C
 harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools such as
 `crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
-compare them. So far there are two differential tests: of score arithmetic, through
-`oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them,
+compare them. So far there are three differential tests: of score arithmetic, through
+`oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
+of dates, times and durations, through `oracle/harness/dates.c`, with inputs of the same kinds
+(the node's distance from UTC is one of them);
 and of the CIB, through `oracle/harness/cib.c`, with generated inputs: its version checks, and what
 sequences of requests make of its content and version. Of the latter, the loop that applies the
 requests of a transaction is the harness's own code, which follows the daemon's, as no library has
@@ -675,8 +677,7 @@ about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Three areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, and dates and
-times (`PcmkVerif.Model.Date.Design`), for which there is no model yet, so that nothing is compared
-with them. They differ
+times (`PcmkVerif.Model.Date.Design`), written before the model of them. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -784,7 +785,7 @@ been read, and put in Lean after the rest. Seven are on what an administrator as
 (to erase the history of a resource, to remove a node, standby): they were drafted in words before the
 documentation and the code were read for that, and put in Lean after both. Seven are on the fencing of nodes,
 written in the same way. See the end of this section. Dates and times have three
-(`PcmkVerif.Model.Date.Expect`), not compared with anything yet: two were thought of in words before the C
+(`PcmkVerif.Model.Date.Expect`): two were thought of in words before the C
 code of dates was read and put in Lean after it, and the third was added because of what the code does.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
@@ -989,6 +990,42 @@ tests agree on such inputs with the build in the oracle image.
 Not covered (as `out_of_scope` in `coverage/scores.json`): how the scheduler sets `red`,
 `yellow` and `green` from the node health options (they are inputs here), strings that are
 not ASCII or contain NUL, and integers beyond a C `int`.
+
+### Dates and times (`lib/common/iso8601.c`)
+
+Modeled (`PcmkVerif.Model.Date`): the calendar, adding to a date/time, comparing two, the seconds
+since the epoch, and reading date/times and durations from texts.
+
+**Proved** (`PcmkVerif.Proofs.Date`, `PcmkVerif.Proofs.DateRead`), against the calendar and the
+instants of the specification (`PcmkVerif.Spec.Date`):
+
+- `read_utc`, `read_spaced`: a valid date/time of the years 1583 to 9999 that ends in `Z`, or that
+  has a space before its distance from UTC as in the documentation's example, is read as the instant
+  it names, whatever the time zone of the node;
+- `read_iso_ignores_zone`, `not_isDateReader`: with the distance right after the time
+  (`2024-01-01T00:00:00+09:00`), as ISO 8601 writes it, the distance is ignored, and the time gets the
+  one that the code takes for the node's own (for a node less than a day from UTC). That one is wrong
+  by twice the minutes for a node that is hours and minutes west of UTC: -02:30 for -03:30
+  (`localOffset_west`). So the model does **not** meet the specification
+  (`PcmkVerif.Spec.Date.IsDateReader`), which asks for both forms;
+- beyond the documentation: years and months have the lengths of the calendar, and days its numbers
+  (`yearDays_eq`, `monthDays_eq`, `ordinalDay_eq`, `gregorian_eq`); adding days moves the day by exactly as
+  many, unless that leads before year 1 or to the last year that a C `int` holds (`addDays_number`);
+- also beyond it, for date/times of the years 2 to 9999, on a day that the year has, before 24:00:00
+  and less than a day from UTC: the seconds since the epoch are those of the instant
+  (`sinceEpoch_eq`; `sinceEpoch_instant` ties it to the instants of the specification, for the years
+  1583 to 9999), and two of them compare as the instants they name if neither comes to 24:00:00 in UTC
+  (`compare_instants`); if one does, they need not (`compare_same_instant`).
+
+That the model has the design properties of this area is proved for all but that of durations; of our
+three expectations, one is proved for days and seconds only (additions never go back), and two are
+refuted by examples
+(`expect_sameInstant_violated`, `expect_yearKeepsDate_violated`). Neither is a proved claim ("Design
+properties", "Expected properties").
+
+Not covered (as `out_of_scope` in `coverage/dates.json`): among others, a time without a date,
+periods, how dates are displayed, and the rules of time zones. Nothing is proved about the ISO week,
+which is modeled and has a differential test.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 

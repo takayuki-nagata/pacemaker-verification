@@ -164,6 +164,35 @@
       "goal": {
         "compared": 90000
       }
+    },
+    {
+      "id": "dates/proofs",
+      "kind": "proof",
+      "description": "the calendar, the additions and the comparison of the model against the instants of the specification, which texts it reads as the specification asks, and where it does not meet the specification and our expectations",
+      "upstream": [],
+      "goal": {
+        "theorems": [
+          "PcmkVerif.Proofs.Date.yearDays_eq",
+          "PcmkVerif.Proofs.Date.monthDays_eq",
+          "PcmkVerif.Proofs.Date.ordinalDay_eq",
+          "PcmkVerif.Proofs.Date.gregorian_eq",
+          "PcmkVerif.Proofs.Date.addDays_number",
+          "PcmkVerif.Proofs.Date.toUtc_spec",
+          "PcmkVerif.Proofs.Date.sinceEpoch_eq",
+          "PcmkVerif.Proofs.Date.sinceEpoch_instant",
+          "PcmkVerif.Proofs.Date.compare_instants",
+          "PcmkVerif.Proofs.Date.compare_same_instant",
+          "PcmkVerif.Proofs.Date.expect_sameInstant_violated",
+          "PcmkVerif.Proofs.Date.expect_addDays_forward",
+          "PcmkVerif.Proofs.Date.expect_addSeconds_forward",
+          "PcmkVerif.Proofs.Date.expect_yearKeepsDate_violated",
+          "PcmkVerif.Proofs.Date.read_utc",
+          "PcmkVerif.Proofs.Date.read_spaced",
+          "PcmkVerif.Proofs.Date.read_iso_ignores_zone",
+          "PcmkVerif.Proofs.Date.not_isDateReader",
+          "PcmkVerif.Proofs.Date.localOffset_west"
+        ]
+      }
     }
   ],
   "out_of_scope": [

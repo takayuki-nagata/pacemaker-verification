@@ -7,10 +7,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designAddSeconds",
       "statement": "adding seconds moves the clock by exactly that much",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_addSeconds"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -24,10 +26,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designDayEnd",
       "statement": "an addition of seconds that ends exactly at midnight, coming from before it, stays on the old day at 24:00:00",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_dayEnd"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -41,10 +45,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designAddDays",
       "statement": "adding days moves the date by exactly that many and keeps the time of day",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_addDays"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -58,10 +64,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designYearOne",
       "statement": "days that lead before year 1 lead to its first day",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_yearOne"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -75,10 +83,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designAddMonths",
       "statement": "adding months counts months of the calendar and keeps the day of the month, or takes the last day of a shorter month",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_addMonths"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -92,10 +102,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designAddYears",
       "statement": "adding years keeps the day of the year, a number, and not the month and day",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_addYears"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -109,10 +121,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designCompare",
       "statement": "times are compared in UTC by year, day and seconds, without regard to 24:00:00 being the next day",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_compare"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -126,10 +140,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designDateOnly",
       "statement": "a date without a time is midnight UTC",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_dateOnly"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -141,10 +157,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designZone",
       "statement": "with a time, Z anywhere means UTC, and a distance from UTC is seen only after a space",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_zone"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -158,10 +176,12 @@
       "lean": "PcmkVerif.Model.Date.Design.designLocalOffset",
       "statement": "west of UTC, the minutes of the node's own distance are counted the wrong way",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_localOffset"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
@@ -175,16 +195,19 @@
       "lean": "PcmkVerif.Model.Date.Design.designWrittenTime",
       "statement": "a time 24:00:00 that is written is the start of the next day, and an ordinary time is the one written",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Date.design_writtenTime"
+        ]
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
       },
       "limits": [
-        "times that are not written as hours, minutes and seconds in two digits with colons"
+        "times that are not written as hours, minutes and seconds in two digits with colons",
+        "dates before year 1, in the last two years that a C int holds, or on a day that their year does not have"
       ]
     },
     {
@@ -192,10 +215,10 @@
       "lean": "PcmkVerif.Model.Date.Design.designDuration",
       "statement": "weeks count as days and hours and minutes as seconds, and these add up; of years and months the last amount counts",
       "satisfied": {
-        "gap": "there is no model of dates yet"
+        "gap": "no theorem relates the text of a duration to its parts; there is a differential test (dates/date_duration)"
       },
       "happens": {
-        "gap": "there is no model of dates yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
