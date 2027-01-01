@@ -301,7 +301,7 @@
   "cib-agree": true,
   "cib-replace-split": true,
   "cib-failed-create": true,
-  "removed-gone": true, "dc-missing": true,
+  "removed-gone": true, "dc-missing": true, "lost-noticed": true,
   "attrd-converge": true,
   "wait-local": true,
   "wait-cluster-stable": true,

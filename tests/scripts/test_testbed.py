@@ -886,6 +886,37 @@ class ChecksTest(unittest.TestCase):
                 got = judge(at(10), at(161), more=({**ev, "begun": begun * s, "t": t * s},))
                 self.assertEqual(got, (True, []) if ok else problem, (typ, begun, t))
 
+    def test_lost_noticed(self) -> None:
+        """A node that is off for 60 s is still a member in the CIB."""
+        s = 10**9
+        ask = ("cibadmin", "-Q", "-l", "-n", "-A", "//node_state[@uname='n2']")
+
+        def at(t: int, member: str | None = "17", argv: tuple[str, ...] = ask, rc: int = 0) -> tuple[Any, ...]:
+            out = f'<node_state uname="n2" in_ccm="{member}"/>' if member is not None else '<node_state uname="n2"/>'
+            return "n1", argv, rc, out, t * s, t * s + 1
+
+        def driver(typ: str, t: int, **rest: Any) -> dict[str, Any]:
+            return {"src": "driver", "type": typ, "t": t * s, "node": "n2", **rest}
+
+        def judge(*cmds: tuple[Any, ...], more: tuple[dict[str, Any], ...]) -> tuple[bool, list[str]]:
+            return checks.lost_noticed([*more, *self.commands(*cmds)])
+
+        problem = (False, ["n2 is a member in the CIB of n1 60 s after it went down"])
+        for down, up in ((driver("power", 10, state="off"), driver("power", 90, state="on")),
+                         (driver("fault", 10, id="crash-reboot"), driver("heal", 90, id="crash-reboot"))):
+            self.assertEqual(judge(at(70), more=(down,)), problem)
+            self.assertEqual(judge(at(70), at(80), more=(down, up)), problem)
+            for cmd in (at(69), at(70, "0"), at(70, "false"), at(70, None), at(70, rc=105), at(91), at(5),
+                        at(70, argv=(*ask[:-1], "//node_state[@uname='n3']")),
+                        at(70, argv=("cibadmin", "-D", *ask[2:]))):
+                self.assertEqual(judge(cmd, more=(down, up)), (True, []), cmd)
+            # a boot counts from when it began; one before the node went down again is another
+            self.assertEqual(judge(at(70), more=(down, {**up, "begun": 65 * s})), (True, []))
+            self.assertEqual(judge(at(160), more=(down, up, {**down, "t": 100 * s}))[0], False)
+            self.assertEqual(judge(at(159), more=(down, up, {**down, "t": 100 * s})), (True, []))
+        cut = ("n1", ask, 0, 'in_ccm="17"/></node_state>', 70 * s, 70 * s + 1)
+        self.assertEqual(judge(cut, more=(driver("power", 10, state="off"),)), (True, []))
+
     REMOVE = ("crm_node", "--remove", "x", "--force")
     ASK = ("cibadmin", "-Q", "-l", "-A", "//nodes/node[@uname='x']")
     LIST = ("crm_node", "-l")

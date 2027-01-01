@@ -41,6 +41,9 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     controller that waits starts an election, and after the other the one that
                     started an election takes itself for the winner. That there is a DC then is this
                     project's expectation
+    lost-noticed    a node that the driver turned off or crashed 60 s ago or earlier, and did not boot
+                    since, is no member of the cluster in the CIB. Judged only by the driver's queries
+                    for its node_state. That the cluster knows by then is this project's expectation
     attrd-converge  at the end every node gives the same value of every attribute used
     wait-local      a client of attrd_updater --wait=local is answered only while its node
                     applies an update of its own, never one that came from another node:
@@ -531,6 +534,38 @@ def dc_missing(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     return not found, sorted(found.values())
 
 
+LOST_WAIT = 60 * 10**9  # ns; Corosync takes a few seconds here (testbed/lab.py, token)
+NODE_STATE = re.compile(r"//node_state\[@uname='([^']+)'\]")
+
+
+def lost_noticed(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Nodes that are off and still members in the CIB, by the answers to the driver's `cibadmin --query` for
+    `//node_state[@uname='NODE']` that began LOST_WAIT or longer after the node went down, and ended before the
+    driver boots it. The trace keeps only the end of a long answer, and one that is no whole element tells nothing:
+    `-n` keeps it short. The CIB gives since when a node is a member (in_ccm), or 0."""
+    off: dict[str, list[tuple[int, float]]] = defaultdict(list)  # node -> when it went down and was booted
+    for ev in events:
+        if ev.get("src") != "driver":
+            continue
+        typ, crash = ev.get("type"), ev.get("id") == "crash-reboot"
+        if (typ == "power" and ev.get("state") == "off") or (typ == "fault" and crash):
+            off[ev["node"]].append((ev["t"], float("inf")))
+        elif (typ == "power" and ev.get("state") == "on") or (typ == "heal" and crash):
+            booted = ev.get("begun", ev["t"])
+            off[ev["node"]] = [(down, min(up, booted)) for down, up in off[ev["node"]]]
+    found: dict[tuple[str, str], str] = {}
+    for c in _commands(events):
+        asked = NODE_STATE.fullmatch(c.argv[-1]) if _cibadmin(c, "-Q", "--query") else None
+        state = _xml(c.stdout) if asked and c.rc == 0 and c.end is not None else None
+        if asked is None or state is None or state.get("in_ccm") in (None, "0", "false"):
+            continue
+        for down, up in off[asked[1]]:
+            if c.start - down >= LOST_WAIT and (c.end or 0) < up:
+                found.setdefault((asked[1], c.node), f"{asked[1]} is a member in the CIB of {c.node} "
+                                 f"{(c.start - down) // 10**9} s after it went down")
+    return not found, sorted(found.values())
+
+
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Clients waiting for the local sync point answered while their node applied an update
     from another node. The attribute manager logs each value it applies (`Setting ...` or,
@@ -770,6 +805,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
     results["removed-gone"] = {"ok": ok, "details": d}
     ok, d = dc_missing(events)
     results["dc-missing"] = {"ok": ok, "details": d}
+    ok, d = lost_noticed(events)
+    results["lost-noticed"] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
     ok, d = wait_cluster(events)

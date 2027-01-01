@@ -420,6 +420,8 @@ A run is judged by these checks:
   controllers until it is booted again, judged only where the scenario asks (`removed-gone`);
 - no node goes without a DC for 150 s in which no fault begins or is healed, by its answers to `crmadmin -D`, judged
   only where the scenario asks (`dc-missing`);
+- a node that has been off for 60 s is no member of the cluster in the CIB, judged only where the scenario asks
+  (`lost-noticed`);
 - an `attrd_updater --wait=local` client is answered only while its node applies an update
   of its own (`wait-local`);
 - an `attrd_updater --wait=cluster` client is answered successfully only after every peer

@@ -426,6 +426,14 @@ crashes 3 s later. Node2 has given up the role and waits. The run is expected to
 reached it before node1's: one that comes after it gave up the role has it start an election 20 s later, and the
 run passes, which the scenario does not prevent. A run that passes did not reproduce the finding. The stop needs `host-probe.sh`.
 
+`controld-dc-restarts-blind` (target `cluster/controld-dc-restarts-blind`): two nodes with `two_node`, and fencing
+enabled. Node1 is the DC and `p1` runs on node2. Node1's controller is paused, node2 crashes, and 8 s later the
+controller is killed, so that the one started in its place never sees node2 as a member, nor leave. It knows node2
+from Corosync's list of nodes, but without a state, and writes no `node_state` for such a node. So when it is the DC,
+node2 stays in the CIB as the member that it was, is not fenced, and `p1` counts as running there: the run is
+expected to fail `lost-noticed`. If Corosync notices the loss only after the kill, the run passes and did not
+reproduce this. It needs no `host-probe.sh`.
+
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists
 already.
@@ -637,6 +645,11 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
     (`controld-winner-dies`).
   - The time is longer than `dc-deadtime` and `election-timeout` by default (20 s and 2 min). That a cluster
     has a DC by then is our expectation.
+- **`lost-noticed`:** a node that the driver turned off or crashed 60 s ago or earlier, and did not boot since, is no
+  member of the cluster in the CIB.
+  - It is judged only by the driver's queries `cibadmin -Q -A "//node_state[@uname='NODE']"` whose answer the trace
+    has whole, which `-n` makes sure of (`controld-dc-restarts-blind` is written for it).
+  - Corosync takes a few seconds to notice here. That the cluster knows after 60 s is our expectation.
 - **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
   applies an update of its own. The attribute manager logs each value it applies with the
   node the update came from, then answers the waiting client, then `Processed <operation>
