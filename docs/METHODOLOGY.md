@@ -750,13 +750,14 @@ not a proof that it has a bug. Each names the harm of a violation and the faults
 expected. `AGENTS.md` ("Order of writing") has them written first, before the specification, which
 then takes those that the documentation supports. The copies of the CIB have four
 (`PcmkVerif.Model.Cib.Expect`), written after the specification, the model and the findings, so
-that they say little of what such statements find when written first. The controllers have sixteen
+that they say little of what such statements find when written first. The controllers have twenty-three
 (`PcmkVerif.Model.Controld.Expect`). Four are on the election of the DC and the join, written before
 the documentation and the code were read for them, though with the outline known from the model of the
 CIB's copies. Five are on the transitions: they were drafted in words after one file of that code had
 been read, and put in Lean after the rest. Seven are on what an administrator asks for with the clients
 (to erase the history of a resource, to remove a node, standby): they were drafted in words before the
-documentation and the code were read for that, and put in Lean after both. See the end of this section.
+documentation and the code were read for that, and put in Lean after both. Seven are on the fencing of nodes,
+written in the same way. See the end of this section.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -831,7 +832,7 @@ has the results: most of the six are violated. Their docstrings say what the doc
 `PcmkVerif.Spec.Controld` give the part that is definite enough ("The DC of a cluster" below). (The check `exclusive` of the test
 bed comes near `expectNotActiveTwice`, but also counts nodes that were parted.)
 
-Of the seven on the clients, the last in the table, the first three are on the erasure of the history of a
+Of the seven on the clients, the next in the table, the first three are on the erasure of the history of a
 resource. They are decided in explorations with a resource in which clients ask for that (`Budget.erases`),
 and theorems relate what is decided to the statements, as for the five. `expectCheckedAfterErase` is violated
 ("The DC of a cluster" below), and runs of the model that violate it and `expectNotActiveTwice` are replayed in
@@ -841,7 +842,7 @@ before it was started again; in the other the node was fenced. Of the failures
 that `expectFailureErased` is about, the model has only that a DC gave up waiting for an operation, which no
 result and no report of a node brings back into the record; so that nothing violates it there would say little.
 
-The last two, on standby, are decided and related to the statements in the same way, where clients put nodes in
+The last two of these, on standby, are decided and related to the statements in the same way, where clients put nodes in
 standby (`Budget.standbys`). A request counts only if it was made while all nodes were up and could
 communicate: others may be lost by design when parts meet, and one made while a node was down is left out too.
 One that counts is in every copy of the CIB, so it cannot be lost in the model, and the scheduler, which is
@@ -864,6 +865,13 @@ Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
+The seven on fencing, the last in the table, are only stated so far. In the model no fencing ever ends
+("Approximations of the models"), so nothing decides them, and no check of the logs looks for violations of
+them. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
+was fenced can come back was drafted with them, but says no more than `expectAllCounted`; the explorations of
+that one have no node that was fenced, so they say nothing of this case. (The check `exclusive` of the test bed
+also counts nodes that were parted, and so comes near what `expectFencedBeforeStart` is to prevent.)
+
 | Property | Statement, in short |
 |---|---|
 | `expectOneDc` | a part of the cluster that has settled has one DC, and all its nodes agree which |
@@ -882,6 +890,13 @@ is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 | `expectRemovesOnlyNamed` | to remove a node leaves the others as they are |
 | `expectStandbyEmpty` | in a settled part, no resource runs on a node in standby, unless it cannot be stopped |
 | `expectNoStartInStandby` | a transition that is decided after a DC of the part knew that a node is in standby starts nothing there |
+| `expectFencedBeforeStart` | nothing is started while it may still run on another node: that node is fenced first, or the resource known to have stopped there |
+| `expectFencingReal` | a node that the DC takes for fenced was really off since there was a reason to fence it |
+| `expectFencedForCause` | no node that is well is fenced, unless somebody wants it |
+| `expectFencedOnce` | a node is not fenced twice for the same reason |
+| `expectLateNewsHarmless` | late news of a fencing do not touch a node that is back in the cluster, nor what is recorded of it |
+| `expectFencingRetried` | a fencing that failed is tried again as long as there is a reason for it |
+| `expectFencedStops` | a node that learns that it was fenced, and still runs, stops its resources and its part in the cluster |
 
 ## Inventory
 

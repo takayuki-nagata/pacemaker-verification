@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 /-!
-# The controllers: expected properties of the election, the join, the transitions and the clients
+# The controllers: expected properties of the election, the join, the transitions, the clients and fencing
 
 The controllers (`pacemaker-controld`) of the nodes elect one of them, the DC, which decides for the
 cluster, and the DC takes the nodes into the cluster one join at a time. These are statements of
@@ -33,16 +33,27 @@ parted, a resource that somebody starts by hand, and a check that is repeated wi
 documentation was searched for them last: each docstring says what the documentation supports, and what
 is definite enough is in four statements of `PcmkVerif.Spec.Controld`.
 
-The last seven are about what an administrator asks of the cluster with the *clients*: to erase the
+Seven more are about what an administrator asks of the cluster with the *clients*: to erase the
 history of a resource (`crm_resource --cleanup`, which does it where there is a failure, and
 `--refresh`), to remove a node (`crm_node --remove`), and to keep a node free of resources (standby).
 They were drafted in words before the documentation and the C code were read for these requests, though
 with the outline of the transitions known, and put in this form after both had been read. The cases that
 the docstrings leave out were named then, each with its reason; none is left out because Pacemaker seems
 to violate it. What the documentation supports of three of them is in `PcmkVerif.Spec.Controld`, written
-last. All are decided (`PcmkVerif.Model.Controld.Properties`) but `expectRemovesOnlyNamed`, which a theorem
-shows of the functions that remove a node (`PcmkVerif.Proofs.ControldClients`). They are not about how the
+last. All seven are decided (`PcmkVerif.Model.Controld.Properties`) but `expectRemovesOnlyNamed`, which a
+theorem shows of the functions that remove a node (`PcmkVerif.Proofs.ControldClients`). They are not about how the
 attribute manager counts failures, which `--cleanup` and `--refresh` also reset.
+
+The last seven are about *fencing*: that the cluster has a node turned off, or cut off from what its
+resources need, as it cannot tell otherwise that nothing runs there. They were drafted in words before the
+documentation and the C code were read for that, though with the specification of a stop that failed
+(`PcmkVerif.Spec.Controld.FailedStopHolds`) known, and two runs of the test bed in which a node was fenced or
+nearly so. They were put in this form after both had been read. An eighth, that a node which was fenced can
+come back, says no more than `expectAllCounted`, whose docstring names it. The cases that the docstrings
+leave out were named then, each with its reason; none is left out because Pacemaker seems to violate it.
+Nothing decides these seven yet: in the model no fencing ever ends. The fencer (`pacemaker-fenced`) and the
+fence devices are taken as they come: that a device says a node is off when it is not is no violation, nor is
+what follows from a device that turned a node off and reports a failure.
 
 The properties are the definitions with the prefix `expect`.
 -/
@@ -58,7 +69,8 @@ no other node. `Node` has only nodes that are meant to run a controller of their
   feature set is older: "If the CRM feature set is changing in the Pacemaker version you are
   upgrading to", then "If one of the older nodes drops out of the cluster for any reason, it will
   not be able to rejoin until it is upgraded" (*Pacemaker Administration*, "Rolling (node by
-  node)");
+  node)"). Nor is a node one that was told of a fencing of it which had not turned it off, and stopped for
+  that: it is to "stay stopped" (`fence-reaction` in *Pacemaker Explained*, "Cluster Options");
 * `settled`: no step is left that would start an election or a join or change any of the following,
   without a new request or fault: no message is on its way that would, no timer will run out that
   would, and no node is starting or stopping. A node that waits for something that will never come
@@ -115,6 +127,9 @@ the cluster wait without end unless told otherwise (`node-pending-timeout` in *P
 
 Example: a node that restarts, joins and is counted again satisfies it; one whose join the DC
 dropped halfway, and that waits for an offer that never comes, violates it.
+
+A node that was fenced and has booted again, with the cluster started on it, is there like any other, also if
+its controller has stopped since because it was told only then of the fencing that had turned it off.
 
 upstream: none (an expectation of ours) -/
 def expectAllCounted {Node : Type} (p : Part Node) : Prop :=
@@ -675,5 +690,284 @@ stops the resource again satisfies it; one that decides anew after the request a
 upstream: none (an expectation of ours) -/
 def expectNoStartInStandby {Node : Type} (s : StartOrdered Node) : Prop :=
   ¬ s.standby s.node
+
+/-! ## Fencing -/
+
+/-- One start that a DC orders of a resource which is meant to run on one node at a time.
+
+* `asDefault`: the configuration leaves it to fencing to make the start safe: `stonith-enabled` and
+  `startup-fencing` are true, and the resource needs fencing (`requires`) and has no failure of a stop
+  ignored (`on-fail`);
+* `node`: the node on which it is to start;
+* `mayRun n`: for all that the part of the DC can know, the resource may be active on the node `n`:
+  `n` was lost, that is, it ceased to answer and did not shut down in order, and has not joined since, or no
+  node of the part has heard of it since these were started; or the last operation there of which a node of the
+  part knows does not show that the resource is inactive, as only a stop that succeeded and a check that did not
+  find it running do (so a start that failed or timed out counts, and a stop that did); or a start there is
+  under way. What a node reported as it joined is known of it;
+* `fenced n`: since the last moment at which that arose, the cluster was told that a fencing of `n` succeeded. A
+  node that is gone because a fencing turned it off was not lost by that;
+* `stopped n`: since then, a stop or a check on `n` has shown that the resource is inactive there, or `n` has
+  shut down in order. What was known of a node before it was lost is not enough until it has joined again.
+
+Not meant is a node of the part on which no operation on the resource is known: that it has to be checked first is
+for `PcmkVerif.Spec.Controld.ProbedFirst` and `expectCheckedAfterErase`.
+
+The start on the target of a live migration, while the resource still runs on the source, is not meant.
+
+upstream: none (what our expectations are about) -/
+structure StartElsewhere (Node : Type) where
+  asDefault : Prop
+  node : Node
+  mayRun : Node → Prop
+  fenced : Node → Prop
+  stopped : Node → Prop
+
+/-- **Nothing is started while it may still run on another node**: that node is fenced first, or the resource
+is known to have stopped there.
+
+Expected under every fault, also of nodes that are parted, and also when the DC changes while a node is being
+fenced. The harm: two instances that write to the same storage may destroy the data.
+
+`expectNotActiveTwice` is about what really runs, and leaves out nodes that were parted, for which this one
+is meant; this one is about what the DC may order. Whether the node was really off is for
+`expectFencingReal`. Where the administrator has the cluster do without fencing, it is for them to answer
+(`asDefault`).
+
+The documentation says so: with `requires` set to `fencing`, "The cluster can start this resource only if a
+majority of the configured nodes are active *and* any failed or unknown nodes have been fenced" (*Pacemaker
+Explained*, "Resource Meta-Attributes"), and of a stop that failed, `PcmkVerif.Spec.Controld.FailedStopHolds`.
+This adds an operation that is still under way or failed, and that it is enough if the resource is known to
+have stopped since.
+
+Example: a database on a node that is cut off, which is started elsewhere after that node was fenced,
+satisfies it; if it is started as soon as the node is gone, or as the fencing is ordered, it violates it, also
+if the database had been stopped there right before the node was cut off: the node may have started it since.
+
+upstream: none (an expectation of ours) -/
+def expectFencedBeforeStart {Node : Type} (s : StartElsewhere Node) : Prop :=
+  s.asDefault → ∀ n, n ≠ s.node → s.mayRun n → s.fenced n ∨ s.stopped n
+
+/-- One time that a DC takes a node for fenced: it records that nothing runs there any more. Moments are
+numbered in the order in which they come.
+
+* `honest`: no fence device reported a success without having turned its target off (or having cut it off
+  from what the resources need, which counts as off here), and nobody confirmed by hand a fencing that was
+  not done;
+* `needed`: the moment at which the latest reason arose why the node has to be fenced. That is when it happened,
+  as when the node ceased to answer or the stop failed, and not when the cluster noticed; that the node is
+  gone because a fencing turned it off is no reason. If there is none, as when somebody else had it fenced, the
+  moment at which this fencing was asked for;
+* `off t`: the node was turned off at the moment `t`, or was off then;
+* `counted`: the moment at which the DC takes the node for fenced.
+
+upstream: none (what our expectations are about) -/
+structure CountedFenced where
+  honest : Prop
+  needed : Nat
+  off : Nat → Prop
+  counted : Nat
+
+/-- **A node that the DC takes for fenced was really off since there was a reason to fence it.**
+
+Expected under every fault, however late the news of a fencing comes. The harm: the resources of a node that
+is up are started elsewhere too.
+
+So the DC may take neither the fencing of another node for it, nor an earlier one of the same node that ended
+before the reason arose, be it that an earlier DC had asked for it.
+
+We found nothing in the documentation on what the cluster makes of news that come late.
+
+Example: a node that hangs, is turned off, and is then taken for fenced satisfies it. A node that was fenced
+and booted again, and on which a stop fails then, violates it if the news of the first fencing, arriving only
+now, has the DC take it for fenced.
+
+upstream: none (an expectation of ours) -/
+def expectFencingReal (f : CountedFenced) : Prop :=
+  f.honest → ∃ t, f.needed ≤ t ∧ t ≤ f.counted ∧ f.off t
+
+/-- One time that a fence device is asked to turn a node off.
+
+* `well`: at that moment the node is up and in the part of the DC, the DC has taken it into the cluster by a
+  join that is complete, its controller has run and the two could communicate since, and since the node last
+  booted no operation has failed there in a way that calls for fencing, but for failures that were erased or
+  have expired;
+* `wanted`: somebody asked for it: an administrator, a program other than Pacemaker, or the configuration, by
+  an option that has nodes fenced that are well (such as `no-quorum-policy` or the `loss-policy` of a
+  ticket).
+
+upstream: none (what our expectations are about) -/
+structure TurnedOff where
+  well : Prop
+  wanted : Prop
+
+/-- **No node is fenced without a reason**: none that is well, unless somebody wants it.
+
+Expected under every fault, also when the reason has gone before the node is turned off, as when a node that
+was lost is back and has joined. The harm: services that run well are interrupted.
+
+A node that is back and has not joined yet is not meant, as the DC cannot know yet what runs there.
+
+The documentation says what nodes are fenced, "for example, failed nodes and nodes with resources that can't
+be stopped" (`stonith-enabled` in *Pacemaker Explained*, "Cluster Options"), but not that no others are, nor
+what becomes of a fencing whose reason has gone.
+
+Example: a node that hangs and is fenced satisfies it; a node that was parted for a moment, has joined again
+and is turned off then violates it.
+
+upstream: none (an expectation of ours) -/
+def expectFencedForCause (t : TurnedOff) : Prop :=
+  t.well → t.wanted
+
+/-- Two times that one node was turned off by fencing, one after the other, between which it booted.
+
+* `told`: before the second was asked for, a DC or another controller of the part that asked for it was told that
+  the first one succeeded, also if that controller has failed since;
+* `booted`: the moment at which the node booted after the first;
+* `arose`: the moment at which the latest reason for the second arose, as in `CountedFenced.needed`; if
+  somebody asked for it, the moment at which they did.
+
+upstream: none (what our expectations are about) -/
+structure FencedTwice where
+  told : Prop
+  booted : Nat
+  arose : Nat
+
+/-- **A node is not fenced twice for the same reason**: once it was turned off and has booted, only something
+that happens after that is a reason to fence it again.
+
+Expected under every fault, also when the DC changes before it has recorded that the node was fenced. The
+harm: a node that comes back is turned off again, perhaps each time, and the cluster goes on without it.
+
+`expectFencedForCause` is about a node that has joined again; this one also about the time before that. That
+a fencing is repeated which was reported as failed is not meant, though it may have turned the node off: the
+cluster cannot know better, and has to try again (`expectFencingRetried`).
+
+We found nothing in the documentation on it.
+
+Example: a node that is lost, fenced, boots, and is lost and fenced again satisfies it; one that is fenced,
+boots, and is fenced again as a new DC does not know of the first fencing, and only that the node is gone,
+violates it.
+
+upstream: none (an expectation of ours) -/
+def expectFencedOnce (f : FencedTwice) : Prop :=
+  f.told → f.booted ≤ f.arose
+
+/-- One step in which a DC acts on the news that a node was fenced, be it as the news comes or later, as it
+remembers them.
+
+* `back`: the node has booted since that fencing, and a DC of this part had taken it into the cluster by a
+  join that was complete before this step; since then the node has stayed in the part with its controller
+  running;
+* `joinedBefore p`, `joinedAfter p`: right before the step, and after all that the step asks for is done, the
+  node has joined by what the place `p` says: what the DC itself knows, or the CIB from which it decides;
+* `before r`, `after r`: what the record from which the DC decides has of the resource `r` on the node, right
+  before the step and after all that the step asks for is done;
+* `changed r`: something else changed that meanwhile; `left`: something else ended the node's membership or its
+  join meanwhile, as when it crashed.
+
+upstream: none (what our expectations are about) -/
+structure FencedNews (Place Resource State : Type) where
+  back : Prop
+  left : Prop
+  joinedBefore : Place → Prop
+  joinedAfter : Place → Prop
+  before : Resource → State
+  after : Resource → State
+  changed : Resource → Prop
+
+/-- **Late news of a fencing do not touch a node that is back**: it stays in the cluster, and what is recorded
+of it since it booted stays.
+
+Expected under every fault, also when the DC changes. The harm: a resource that runs on the node is taken for
+stopped and started on a second one; or the node is not used any more though it is well.
+
+`expectRecordMatches` is about the time from the node's join to the first decision after it; this one also
+about later.
+
+The documentation does not speak of it.
+
+Example: a node is turned off and boots again at once, its fence device takes a minute longer to report
+success, and the node has joined and runs a database by then. If the DC then only notes the success, that
+satisfies it; if it deletes the record of the database, it violates it.
+
+upstream: none (an expectation of ours) -/
+def expectLateNewsHarmless {Place Resource State : Type} (w : FencedNews Place Resource State) : Prop :=
+  w.back → ¬ w.left →
+    (∀ p, w.joinedBefore p → w.joinedAfter p) ∧ ∀ r, ¬ w.changed r → w.after r = w.before r
+
+/-- A node that could not be fenced, step by step from the failure on.
+
+* `needed k`: after `k` steps, the cluster still has the reason to fence the node;
+* `able k`: after `k` steps it may do so: the part has a DC, and has quorum or needs none;
+* `tried k`: in the step `k`, a fence device is asked to turn the node off, or is looked for;
+* `fair`: as in `Remaining`, and the cluster looks at its state from time to time (`cluster-recheck-interval`
+  is not 0).
+
+upstream: none (what our expectations are about) -/
+structure Unfenced where
+  needed : Nat → Prop
+  able : Nat → Prop
+  tried : Nat → Prop
+  fair : Prop
+
+/-- **A fencing that failed is tried again**, if the reason for it stays and the cluster is able to from some
+time on. A try before that time counts too.
+
+Expected however often it failed, and also when the DC changes. The harm: once the device works again, the
+resources of the node still stay down until somebody notices. That nothing is started meanwhile is
+`expectFencedBeforeStart`.
+
+It does not say how soon. The documentation has the cluster wait at some point: `stonith-max-attempts` is "How
+many times fencing can fail for a target before the cluster will no longer immediately re-attempt it"
+(*Pacemaker Explained*, "Cluster Options"). That it is tried again later is how we read "immediately", and not
+said. Of several devices for one node the documentation says that "fencing loops back to the first fencing
+method, `fence_ipmilan`, and so on, until the node is fenced or the fencing action is cancelled" (*Pacemaker
+Explained*, "Fencing"), which is about the tries of one fencing action, and not about a later one.
+
+Example: a cluster whose fence device does not answer for an hour, and that fences the node some time after
+that, satisfies it; one that never asks the device again violates it.
+
+upstream: none (an expectation of ours) -/
+def expectFencingRetried (u : Unfenced) : Prop :=
+  u.fair → (∀ k, u.needed k) → (∃ k₀, ∀ k, k₀ ≤ k → u.able k) → ∃ k, u.tried k
+
+/-- A node that runs on though it was fenced, step by step from when its controller is told that a fencing of
+it succeeded, until somebody starts the cluster on it again or it boots. From then on nothing counts as active
+on it, and its controller as not acting.
+
+* `same`: that fencing is from the time since the node last booted, and did not end it, as the device only cut
+  the node off from something or did nothing;
+* `active k r`: after `k` steps the resource `r` is active on the node;
+* `acts k`: after `k` steps a controller runs on it that takes part in elections or joins or carries out
+  orders;
+* `fair`: as in `Remaining`.
+
+upstream: none (what our expectations are about) -/
+structure ToldFenced (Resource : Type) where
+  same : Prop
+  active : Nat → Resource → Prop
+  acts : Nat → Prop
+  fair : Prop
+
+/-- **A node that learns that it was fenced stops**: its resources, and its part in the cluster.
+
+Expected under every fault of the nodes and the network. The harm: the others take the node for one on which
+nothing runs, and start its resources themselves.
+
+It does not say how soon; until then, and for a node that does not learn of it, only the device can keep the
+two instances apart. A resource that cannot be stopped there is not left out: the node may still be booted.
+
+The documentation has such a node "attempt to immediately stop Pacemaker and stay stopped", or "attempt to
+immediately reboot the local node, falling back to stop on failure" (`fence-reaction` in *Pacemaker
+Explained*, "Cluster Options"). It does not say what becomes of the resources as Pacemaker stops in this way;
+that they stop too is added here.
+
+Example: a node whose access to the storage was cut, and that stops its database and its controller or boots
+once it is told, satisfies it; one whose controller stops while the database runs on violates it.
+
+upstream: none (an expectation of ours) -/
+def expectFencedStops {Resource : Type} (t : ToldFenced Resource) : Prop :=
+  t.same → t.fair → ∃ k, ∀ j, k ≤ j → ¬ t.acts j ∧ ∀ r, ¬ t.active j r
 
 end PcmkVerif.Model.Controld.Expect
