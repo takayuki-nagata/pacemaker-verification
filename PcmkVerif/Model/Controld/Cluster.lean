@@ -261,7 +261,11 @@ structure Watch where
 * `ctl`: the controller; `ctl.exited` also before it is started first;
 * `joined`: it is in the process group, which a controller that is gone leaves a moment later;
 * `inbox`, `views`, `outbox`: what it has yet to process, and to send;
-* `version`, `dcUuid`: the version of the node's CIB, and the DC that this names;
+* `version`, `dcUuid`: the version of the node's CIB, and the DC that this names. With `Bounds.fencing`, its
+  `num_updates` is 1, and 0 after the node went down: it starts then from its copy on the disk, which is written only as
+  the configuration changes and read without the status section (the writes to that section are not counted here, so it
+  stays 0 until the node gets the CIB of another, or a change; upstream the CIB of a node that booted alone may win over
+  that of the others all the same, if it wrote to that section often enough);
 * `rank`: its place in the order in which the running controllers were started, from 1; 0 if it is
   gone;
 * `cpu`: the processor time that it used;
@@ -527,6 +531,12 @@ def Cluster.quorate (s : Cluster) (part : List NodeId) : Bool :=
   s.members.length - s.removal.toList.length < 2 * part.length ||
     (s.twoNode && part.any fun n => !(s.member n).alone)
 
+/-- The version of a CIB that is newer than every other.
+
+upstream: none (the versions as the model keeps them: `Member.version`) -/
+def Cluster.newVersion (s : Cluster) : Version :=
+  ⟨0, 1 + (s.members.map (·.version.epoch)).foldl max 0, if s.fences.isSome then 1 else 0⟩
+
 /-- The nodes `ps` are written into the CIBs of the part of `n`, if they are to be kept there. An entry that is
 new makes the CIB a newer one.
 
@@ -535,8 +545,8 @@ def Cluster.addNodes (s : Cluster) (n : NodeId) (ps : List NodeId) : Cluster :=
   if s.removal.isNone then s else
     let part := s.partOf n
     if part.all fun q => ps.all (s.member q).nodes.contains then s else
-      let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
-      s.modifyAll part fun m => { m with version := ⟨0, epoch, 0⟩, nodes := ps.foldl (fun l p => insertNode p l) m.nodes }
+      let version := s.newVersion
+      s.modifyAll part fun m => { m with version, nodes := ps.foldl (fun l p => insertNode p l) m.nodes }
 
 /-- The nodes of `part` get a new membership, numbered anew.
 
@@ -1511,6 +1521,7 @@ def Cluster.goesDown (s : Cluster) (n : NodeId) : List (Cluster × List (NodeId 
       let m := m.gone
       -- The status section of the CIB is not on the disk.
       { m with ctl := { m.ctl with staysDown := false }, exec := {}, records := [], graphs := 0,
+               version := if s.fences.isSome then { m.version with numUpdates := 0 } else m.version,
                states := m.states.map fun _ => none, alone := s.twoNode }
     let t := { t with parts := normParts (t.parts.map fun p => List.erase p n) }
     ((if rest.isEmpty then t else t.newRing rest).normRanks, dropped)
@@ -1606,15 +1617,15 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       { s.modify n fun m => { m with cpu := m.cpu + 1 } with
         budget := { s.budget with cpuTicks := s.budget.cpuTicks - 1 } })]
   | .change p =>
-    let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
+    let version := s.newVersion
     [({ action := .change p },
-      { s.modifyAll p ({ · with version := ⟨0, epoch, 0⟩ }) with
+      { s.modifyAll p ({ · with version }) with
         budget := { s.budget with changes := s.budget.changes - 1 } })]
   | .standby p n =>
     let on := !p.any fun q => (s.member q).standby.contains n
     let put (l : List NodeId) := if on then insertNode n l else l.erase n
-    let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
-    let t := s.modifyAll p fun m => { m with version := ⟨0, epoch, 0⟩, standby := put m.standby }
+    let version := s.newVersion
+    let t := s.modifyAll p fun m => { m with version, standby := put m.standby }
     let t := { t with
       asked := if p.length = s.members.length then put s.asked else s.asked.erase n
       budget := { s.budget with standbys := s.budget.standbys - 1 } }
@@ -1632,9 +1643,9 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
   | .purge ok => match s.removal with
     | none => []
     | some r =>
-      let epoch := 1 + (s.members.map (·.version.epoch)).foldl max 0
+      let version := s.newVersion
       let t := if ok then s.modifyAll (s.partOf r.asker) fun m =>
-          { m with version := ⟨0, epoch, 0⟩, nodes := m.nodes.erase r.node, purged := true }
+          { m with version, nodes := m.nodes.erase r.node, purged := true }
         else { s with budget := { s.budget with cibFailures := s.budget.cibFailures - 1 } }
       -- The tool does not say that the change of the CIB failed as it was to be committed.
       [({ action := .purge r.asker ok }, { t with removal := some { r with pending := false, told := true } })]
@@ -1838,7 +1849,8 @@ def Cluster.withFencing (s : Cluster) (attempts : Nat) (d : Option NodeId) : Clu
   { s with fences := some attempts, members := s.members.mapIdx fun n m =>
     let fencing := { FenceState.fresh nodes attempts with
       expected := (List.range nodes).map fun p => if d = some n || d = some p then .member else .none }
-    { m with states := List.replicate nodes (d.map fun _ => state), records,
+    { m with version := { m.version with numUpdates := if d.isSome then 1 else 0 },
+             states := List.replicate nodes (d.map fun _ => state), records,
              ctl := { m.ctl with te := m.ctl.te.map ({ · with fencing := some fencing }) } } }
 
 /-- The initial states: every node is up, in one part. With `cold`, no controller was started yet;

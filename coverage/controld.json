@@ -744,6 +744,68 @@
       }
     },
     {
+      "id": "controld/fenced-first",
+      "kind": "explore",
+      "description": "before a DC starts the resource, the nodes that it knows to have been lost after they had joined, or on which a stop failed, were fenced (Spec.Controld.FencedFirst, but for quorum), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "update_node_state_after_fencing"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "join_make_offer"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "faults": {"crash-reboot": 1, "daemon-crash": 1}}
+    },
+    {
+      "id": "controld/expect-fenced-before-start",
+      "kind": "explore",
+      "description": "a DC does not start the resource while it may run on another node that was not fenced (Expect.expectFencedBeforeStart), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "update_node_state_after_fencing"},
+        {"path": "daemons/controld/controld_join_dc.c", "function": "join_make_offer"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "late_news": 1, "fence_requests": 1, "faults": {"partition": 1}}
+    },
+    {
+      "id": "controld/expect-fencing-real",
+      "kind": "explore",
+      "description": "a node that a DC records as fenced was off since the latest reason to fence it arose (Expect.expectFencingReal), in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "execute_stonith_cleanup"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "fence_requests": 1, "late_news": 1, "faults": {"partition": 1}}
+    },
+    {
+      "id": "controld/expect-fenced-for-cause",
+      "kind": "explore",
+      "description": "no node that is well is turned off unless a client asked for it (Expect.expectFencedForCause), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "tengine_stonith_callback"},
+        {"path": "daemons/controld/controld_te_callbacks.c", "function": "te_update_diff"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "faults": {"partition": 1}}
+    },
+    {
+      "id": "controld/expect-fenced-once",
+      "kind": "explore",
+      "description": "a node that has booted after it was fenced is not turned off again without a new reason by a part that was told (Expect.expectFencedOnce), assuming the model's scheduler, in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "tengine_stonith_callback"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "fence_requests": 1, "faults": {"crash-reboot": 1}}
+    },
+    {
+      "id": "controld/expect-late-news-harmless",
+      "kind": "explore",
+      "description": "the news of a fencing change nothing of a node that is back, nor of what is recorded of it (Expect.expectLateNewsHarmless), in the model of PcmkVerif.Model.Controld.Cluster with a resource, in which nodes are fenced",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "update_node_state_after_fencing"}
+      ],
+      "goal": {"nodes": 2, "depth": 600, "joint_views": 1, "resource": 1, "fencing": 1, "two_node": 1, "fence_requests": 1, "late_news": 1, "faults": {}}
+    },
+    {
       "id": "controld/trace-cib-partitions",
       "kind": "trace",
       "description": "the traces of the election and the join under partitions, delays and restarts of the attribute manager, with fencing disabled so that no node restarts (test bed scenario cib-partitions) are behaviours of the model of the controllers",
@@ -859,7 +921,7 @@
     "agent-failure"
   ],
   "out_of_scope": [
-    "the scheduler: explorations with a resource have a small one of ours in its place, and so what fencing does once it is needed, and what a resource agent that fails brings about",
+    "the scheduler: explorations with a resource have a small one of ours in its place, and so when a node has to be fenced, and what a resource agent that fails brings about",
     "the contents of the transitions in trace validation: there a transition only runs or not",
     "how a controller starts and shuts down, but for the states and inputs of the join",
     "Pacemaker Remote nodes and guest nodes",

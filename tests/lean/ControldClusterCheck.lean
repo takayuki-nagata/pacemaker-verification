@@ -736,6 +736,11 @@ def crashing : Option Cluster := go [(.crash 1, 0)] noOff (fencing { crashReboot
   activeOn s == [0] && joinedTo s 0 1 && fine s
 #guard (play (fencing { crashReboot := 2 }) [.crash 0, .crash 1, .boot 1 []]).any fun s => !s.quorate [1]
 
+-- If it boots alone, becomes a DC itself, and they meet, its CIB, which has no states, does not replace that of the
+-- other in the model (`Member.version`), which would have both nodes fenced then as they were never seen.
+#guard ((((crashing.map (untilStill nothing 400)).bind (go [(.boot 1 [], 0)] nothing)).map fun s =>
+    { s with budget := { s.budget with partition := 1 } }).bind (go [(.merge [0] [1], 0)] nothing)).any fun s =>
+  (s.member 1).version == (s.member 0).version && activeOn s == [0] && joinedTo s 0 1 && s.fencings.isEmpty && fine s
 -- A node is fenced without delay though it is a member, if only its controller is gone.
 #guard (go [(.kill 1, 0), (.leave 1, 0)] (fun k => noOff k || k matches .spawn _) (fencing { daemonCrash := 1 } 1)).any
   fun s => activeOn s == [1] && s.parts == [[0, 1]] && s.fencings.map (·.target) == [1]
@@ -820,6 +825,15 @@ def lostWithDc (holder : Nat) : Option Cluster :=
     (fencing { crashReboot := 1, daemonCrash := 1 } 1)).any fun s =>
   s.isDc 0 && s.fencings.isEmpty && s.parts.all s.settled && activeOn s == [] &&
     (s.member 0).states[1]? == some good && statuses s == [.stopped, .running]
+
+-- Two parts meet, and the DC of one, node 1, loses the election and gives up the role. If the winner goes down before it
+-- offers a join, node 1 waits for a DC without a timer, though it is alone and there is none. An
+-- offer or a second vote of the winner would have spared it that. No fencing is needed for that.
+#guard (((initial { nodes := 2, jointViews := true, budget := { partition := 1, crashReboot := 1 } })[1]?).bind fun s =>
+    play s [.partition [0, 1] [1], .deliver 1, .deliver 1, .deliver 1, .merge [0] [1], .deliver 0, .deliver 1, .deliver 1,
+      .order 1, .deliver 1, .deliver 1, .crash 0]).any fun s => let t := rest s
+  s.isDc 1 == false && t.parts == [[1]] && (t.member 1).ctl.state == .pending && (t.member 1).ctl.dcName == none &&
+    t.settled [1] && wrongIn t == ["one-dc", "expect-one-dc", "all-counted"]
 
 /-! ## Fencing: the properties -/
 
