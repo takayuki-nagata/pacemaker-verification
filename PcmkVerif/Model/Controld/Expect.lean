@@ -734,11 +734,11 @@ is meant; this one is about what the DC may order. Whether the node was really o
 `expectFencingReal`. Where the administrator has the cluster do without fencing, it is for them to answer
 (`asDefault`).
 
-The documentation says so: with `requires` set to `fencing`, "The cluster can start this resource only if a
-majority of the configured nodes are active *and* any failed or unknown nodes have been fenced" (*Pacemaker
-Explained*, "Resource Meta-Attributes"), and of a stop that failed, `PcmkVerif.Spec.Controld.FailedStopHolds`.
-This adds an operation that is still under way or failed, and that it is enough if the resource is known to
-have stopped since.
+What the documentation says of it is stated in `PcmkVerif.Spec.Controld`: `FencedFirst` of nodes that failed or
+were never seen, and `FailedStopHolds` of a stop that failed, also if that failure was only cleared.
+`FencedFirst` asks for more in two ways: a start waits also for a failed node on which the resource is known to
+have stopped, and for quorum. This adds an operation other than a stop that failed, or one that is still under
+way.
 
 Example: a database on a node that is cut off, which is started elsewhere after that node was fenced,
 satisfies it; if it is started as soon as the node is gone, or as the fencing is ordered, it violates it, also

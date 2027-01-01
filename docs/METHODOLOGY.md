@@ -1477,6 +1477,17 @@ to the statements (`PcmkVerif.Proofs.ControldCluster`). The explorations are bel
 That the model probes first and holds a resource after a failed stop comes from its scheduler, which is
 ours, so it says nothing of Pacemaker's. They were written after the C code of the transitions had been read, so they do not come from ignorance of it.
 
+And of the fencing that comes before a start, approved in the same way, of cluster nodes only (*Pacemaker
+Explained*, `requires`):
+
+- `FencedFirst`: before a resource that requires fencing is started, every node that was lost, on which a resource
+  failed to stop, or that was not seen since the cluster started (unless `startup-fencing` is false) has been
+  fenced, and the partition has quorum unless `no-quorum-policy` is `ignore` or `freeze`. This is meant also of a
+  node on which the resource never ran.
+
+Nothing compares it with the model, in which no fencing ever ends, or with Pacemaker. It was written after the C
+code of the controllers on fencing had been read.
+
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code
 had been read for these requests. Functions decide `ErasedRechecked` and `StandbyEmpty` on the states of the
 model with a resource, and `RemovedGone` on those without one, and theorems relate them to the statements. The explorations are below;

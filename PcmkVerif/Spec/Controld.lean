@@ -18,8 +18,8 @@ the decisions of a cluster, the Designated Controller (DC):
   that the longest-running node is the cluster's DC. This ensures new features are not enabled until
   all nodes are upgraded to support them."
 
-The last two sections are about what the DC orders and what is recorded of it, and about what clients
-ask for, and name their own texts.
+The last three sections are about what the DC orders and what is recorded of it, about the fencing that
+has to come before a start, and about what clients ask for, and name their own texts.
 
 The statements below are our reading of these, not their words; each says what it reads into them.
 What the texts say and no statement here does:
@@ -154,7 +154,7 @@ should the cluster do if it ever finds the resource active on more than one node
 avoids it, we found for a stop that failed, which is stated below, and for nodes that failed: with
 `requires` set to `fencing`, "The cluster can start this resource only if a majority of the
 configured nodes are active *and* any failed or unknown nodes have been fenced" (*Pacemaker
-Explained*, "Resource Meta-Attributes"). The second is not stated here. -/
+Explained*, "Resource Meta-Attributes"). The second is stated in the next section. -/
 
 /-- One action on a resource that the DC required another node to execute and whose result it waits
 for, at one moment while the DC still is the DC and the transition with the action still runs. Not
@@ -357,6 +357,83 @@ fenced, even if node 1 is fenced afterwards; or if fencing is disabled, node 1 i
 cluster, and the database is started on node 2 after no more than a clearing of the failure. -/
 def FailedStopHolds (s : StartAfterFailedStop) : Prop :=
   s.asDefault → s.fenced ∨ s.stopped ∨ s.lost
+
+/-! ## Fencing before a start
+
+*Pacemaker Explained*, "Resource Meta-Attributes", `requires`: "Conditions under which the resource can be
+started", with the value `fencing`: "The cluster can start this resource only if a majority of the configured
+nodes are active *and* any failed or unknown nodes have been fenced". The value `unfencing` has the same words
+and more. The default is "`quorum` for resources with a `class` of `stonith`, otherwise `unfencing` if
+unfencing is active in the cluster, otherwise `fencing` if `stonith-enabled` is true, otherwise `quorum`". -/
+
+/-- One start that the DC orders of a resource with `requires` set to `fencing` or `unfencing`, while fencing
+is enabled. `quorate`, `failed` and `unknown` are meant as the DC knew the cluster when it decided on the
+start, `fenced` as it knew when it ordered it, since one decision may contain both the fencing and the start
+that waits for it.
+
+* `quorumCounts`: `no-quorum-policy` is neither `ignore` nor `freeze`;
+* `quorate`: the partition of the DC has quorum;
+* `failed n`: the cluster node `n` is configured, and one of these holds. It left the cluster after its
+  Pacemaker had joined, without shutting down in order, and has not joined again. Or a resource failed to stop
+  on it, where the stop has the default `on-fail`, and since then neither is the resource known to have
+  stopped there, nor was the failure cleared or has it expired (`failure-timeout`). A node that is gone
+  because a fencing turned it off did not fail by that;
+* `unknown n`: the cluster node `n` is configured, `startup-fencing` is true, and the DC's partition has not
+  seen `n` in the membership since the cluster started;
+* `fenced n`: since the last moment at which `n` became failed in this sense or, if it is unknown, since the
+  cluster started, the DC was told that a fencing of `n` succeeded, or an administrator confirmed that `n` is
+  down (`stonith_admin --confirm`).
+
+The nodes of Pacemaker Remote are not meant, neither as `n` nor by the start of their connection. -/
+structure StartWithFencing (Node : Type) where
+  quorumCounts : Prop
+  quorate : Prop
+  failed : Node → Prop
+  unknown : Node → Prop
+  fenced : Node → Prop
+
+/-- Before a resource that requires fencing is started, every failed or unknown node has been fenced, and the
+partition has quorum.
+
+What this reads into the words quoted above, beyond them:
+
+* *any* failed or unknown node is taken to the letter: also one on which the resource was never active or is
+  known to be stopped. So this asks for more than that the resource cannot be active twice;
+* a *failed* node: the text does not say what that is. We take it from `stonith-enabled`, which has as
+  examples "failed nodes and nodes with resources that can't be stopped", and from "What Is Fencing?", which
+  speaks of a node that "is unresponsive to cluster commands". It is our reading that a lost node is not
+  failed, or is so no longer, if it shut down in order or joined again; that a stop that failed no longer
+  counts if the resource was stopped there after all or the failure was cleared or expired; and that neither
+  counts for a node that was removed from the configuration. For the resource that failed to stop,
+  `FailedStopHolds` says that the clearing is not enough;
+* an *unknown* node: we take it for the "unseen nodes" that the cluster fences at start-up by default
+  (`startup-fencing`). A node that is in the membership but whose Pacemaker never joined is not meant;
+* *a majority of the configured nodes are active*: read as the quorum that corosync tells, which its options
+  can give to fewer nodes (`two_node`). The text on `requires` names no exception. We take it from
+  `no-quorum-policy`, of which `ignore` is to "continue all resource management" and `freeze` to "continue
+  resource management, but don't recover resources from nodes not in the affected partition". The nodes have
+  to be fenced under these two as well;
+* *can start*: read as that the DC orders the start. What it knew when it decided counts, also where it was
+  wrong, and not a failure that it learned of later; the fencing has to have succeeded by the time of the
+  order. A start again on the same node is meant, and so is the start on the target of a live migration, but
+  not a promotion;
+* *have been fenced*: read as that the DC was told of the success. That the node was really off is not said
+  here. That a confirmation by hand counts is our reading, and so is that, where a watchdog is relied on
+  (`stonith-watchdog-timeout`), the DC is told of a success once that time has passed;
+* *nodes*: only cluster nodes. The text has no such exception for the nodes of Pacemaker Remote, but the
+  cluster finds out whether one is up by starting its connection, and may move that connection as the cluster
+  node that held it is lost, without having the remote node fenced.
+
+It does not say that the nodes are fenced at all, that the resource is started after that, or, for
+`unfencing`, that the node on which it starts was unfenced.
+
+Example: node 3 loses power. The DC has it fenced, is told that this succeeded, and then starts a database on
+node 2 that ran on node 3, and a web server that never ran there: both satisfy this. So does a start after
+nodes 1 and 2 of three were started, node 3 stayed off, and node 3 was fenced. It is violated if the DC starts
+the web server on node 1 while the fencing of node 3 has not ended, or after it failed; or if node 1, alone of
+the three, starts anything that requires fencing with the default `no-quorum-policy`. -/
+def FencedFirst {Node : Type} (s : StartWithFencing Node) : Prop :=
+  (s.quorumCounts → s.quorate) ∧ ∀ n, s.failed n ∨ s.unknown n → s.fenced n
 
 /-! ## What clients ask for
 
