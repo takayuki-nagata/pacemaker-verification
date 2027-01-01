@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # node-stop.sh: stop Pacemaker and then corosync on this node in good order, as an administrator
-# does before the node is removed from the cluster. A command step of the scenarios
-# controld-remove-*. The node's first process goes on, so a crash-reboot fault follows, which ends
-# it and has the test bed boot the node again at the heal.
+# does before the node is removed from the cluster or rebooted. A command step of the scenarios
+# controld-remove-* and controld-fence-news-*. The node's first process goes on, so a crash-reboot
+# fault follows, which ends it and has the test bed boot the node again at the heal, or a fencing.
 set -eu
 
 # stop PROGRAM SECONDS: ask it to end, and wait until it has

@@ -464,7 +464,8 @@ def carry_out(s: dict[str, Any], seed: int, run_dir: Path,
     snapshot and whether the cluster settled. Adds to `summary` as it goes: `nodes` as soon
     as the lab exists, so that a run that ends in an error still has its trace collected."""
     plan = workload.plan(s, seed)
-    lab = Lab(run_dir, nodes=len(plan["nodes"]), env=s.get("env", {}))
+    lab = Lab(run_dir, nodes=len(plan["nodes"]), env=s.get("env", {}),
+              two_node=s.get("two_node", False))
     rec = trace.Recorder(run_dir / "driver.jsonl")
     fence = None
     try:

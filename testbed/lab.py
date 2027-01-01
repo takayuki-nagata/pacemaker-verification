@@ -108,13 +108,16 @@ def node_name(i: int) -> str:
     return f"node{i}"
 
 
-def corosync_conf(nodes: int, token_ms: int = 3000) -> str:
+def corosync_conf(nodes: int, token_ms: int = 3000, two_node: bool = False) -> str:
     """corosync.conf of an n-node cluster over UDP unicast.
 
     Not knet, corosync 3's default: knet insists on socket buffers larger than an unprivileged
     socket may have (SO_RCVBUFFORCE needs CAP_NET_ADMIN in the initial user namespace) and
     stops. The membership and ordering protocol (totem) is the same; udpu has no encryption,
-    which an isolated test network does not need."""
+    which an isolated test network does not need.
+
+    With `two_node`, one node of two has quorum alone, once it has seen the other (votequorum
+    then sets wait_for_all)."""
     entries = "".join(
         f"    node {{\n        ring0_addr: {SUBNET}{i}\n        name: {node_name(i)}\n"
         f"        nodeid: {i}\n    }}\n"
@@ -126,7 +129,7 @@ def corosync_conf(nodes: int, token_ms: int = 3000) -> str:
         "    crypto_cipher: none\n    crypto_hash: none\n"
         f"    token: {token_ms}\n}}\n\n"
         f"nodelist {{\n{entries}}}\n\n"
-        "quorum {\n    provider: corosync_votequorum\n}\n\n"
+        "quorum {\n    provider: corosync_votequorum\n" + ("    two_node: 1\n" if two_node else "") + "}\n\n"
         # corosync would move itself to the root cgroup (for real-time scheduling) and so
         # escape the node's cgroup, through which the test bed freezes and kills the node.
         "system {\n    move_to_root_cgroup: no\n    sched_rr: no\n}\n\n"
@@ -188,10 +191,11 @@ class Lab:
     """A cluster of `nodes` nodes whose disks are under `run_dir`."""
 
     def __init__(self, run_dir: Path, nodes: int = 3, env: dict[str, str] | None = None,
-                 token_ms: int = 3000):
+                 token_ms: int = 3000, two_node: bool = False):
         self.dir = run_dir
         self.ctl = run_dir / "ctl"
         self.token_ms = token_ms
+        self.two_node = two_node
         self.extra_env = env or {}
         self.nodes = [
             Node(i, run_dir / node_name(i), f"pcmk-n{i}", CGROUP / node_name(i))
@@ -281,7 +285,7 @@ class Lab:
         d = n.disk
         etc = d / "etc-corosync"
         etc.mkdir(parents=True, exist_ok=True)
-        (etc / "corosync.conf").write_text(corosync_conf(len(self.nodes), self.token_ms))
+        (etc / "corosync.conf").write_text(corosync_conf(len(self.nodes), self.token_ms, self.two_node))
         (d / "var-lib-corosync").mkdir(exist_ok=True)
         for sub in ("cib", "pengine", "blackbox", "cores"):
             (d / "var-lib-pacemaker" / sub).mkdir(parents=True, exist_ok=True)

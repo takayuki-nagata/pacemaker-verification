@@ -1,0 +1,29 @@
+{
+  "name": "controld-fence-news-prompt",
+  "description": "The same as controld-fence-news-late, but the fencer of node1 is not paused, so that the DC gets the news before node2 is back. As node2 hangs, the DC has it fenced, and starts p1 elsewhere after that (fencing enabled)",
+  "target": "cluster/controld-fence-news-prompt",
+  "nodes": 3,
+  "attributes": ["a1"],
+  "steps": [
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-p1-node2\" rsc=\"p1\" node=\"node2\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["cibadmin", "-C", "-o", "constraints", "-X", "<rsc_location id=\"tb-fence-node3\" rsc=\"fence\" node=\"node3\" score=\"100\"/>"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/controld-busy.sh", "15"], "node": "node1"},
+    {"command": ["cibadmin", "-M", "-o", "status", "-X", "<node_state id=\"1\" uname=\"node1\"><transient_attributes id=\"1\"><instance_attributes id=\"status-1\"><nvpair id=\"status-1-w\" name=\"w\" value=\"x\"/></instance_attributes></transient_attributes></node_state>"], "node": "node1"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"wait": "settled", "timeout": 120},
+    {"command": ["sh", "-c", "crmadmin -D | grep -w node1"], "node": "node1"},
+    {"command": ["sh", "/testbed-ctl/clients/node-stop.sh"], "node": "node2"},
+    {"command": ["sleep", "5"], "node": "node1"},
+    {"command": ["stonith_admin", "--reboot", "node2", "-t", "30"], "node": "node3"},
+    {"wait": "log", "node": "node2", "daemon": "pacemaker-controld", "text": "Result of start operation for p1 on node2: ok", "timeout": 40},
+    {"command": ["sleep", "4"], "node": "node1"},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@uname='node2']"], "node": "node1", "rc": [0, 105]},
+    {"fault": {"id": "hang", "node": "node2"}},
+    {"command": ["sleep", "18"], "node": "node1"},
+    {"command": ["cibadmin", "-Q", "-l", "-A", "//node_state[@uname='node2']"], "node": "node1", "rc": [0, 105]},
+    {"command": ["crm_mon", "-1"], "node": "node1"},
+    {"heal": "hang"},
+    {"wait": "settled", "timeout": 240}
+  ],
+  "quiesce_timeout": 180
+}

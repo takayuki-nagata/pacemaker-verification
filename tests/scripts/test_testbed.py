@@ -61,6 +61,13 @@ class ScenarioTest(unittest.TestCase):
         with self.assertRaises(workload.ScenarioError):
             workload.check({"name": "x", "duration": 1, "bogus": 1}, "x")
 
+    def test_two_node_is_for_two_nodes(self) -> None:
+        workload.check({"name": "x", "two_node": True, "nodes": 2}, "x")
+        for s in ({"two_node": True}, {"two_node": True, "nodes": 3}, {"two_node": 1, "nodes": 2},
+                  {"two_node": False, "nodes": 2}):
+            with self.assertRaisesRegex(workload.ScenarioError, "two_node"):
+                workload.check({"name": "x", **s}, "x")
+
     def test_properties_map_names_to_strings(self) -> None:
         workload.check({"name": "x", "duration": 1, "properties": {"stonith-enabled": "false"}}, "x")
         for bad in ({"stonith-enabled": False}, ["stonith-enabled"], {"stonith-enabled": None}):
@@ -248,6 +255,10 @@ class LabConfigTest(unittest.TestCase):
             self.assertIn(f"name: node{i}", conf)
         self.assertIn("transport: udpu", conf)
         self.assertIn("move_to_root_cgroup: no", conf)
+        self.assertNotIn("two_node", conf)
+        two = lab.corosync_conf(2, two_node=True)
+        self.assertIn("quorum {\n    provider: corosync_votequorum\n    two_node: 1\n}\n", two)
+        self.assertEqual(two.replace("    two_node: 1\n", ""), lab.corosync_conf(2))
 
     def test_sanitizer_environment(self) -> None:
         """Both sanitizers get AddressSanitizer's log_path; the preloaded library gives UBSan its

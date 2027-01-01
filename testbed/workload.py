@@ -4,7 +4,8 @@
 A scenario (testbed/scenarios/<name>.json) says how long the activity lasts, which client
 operations each node issues and how often, which faults are injected and how, and which
 inventory target its runs count for; `properties` overrides cluster properties the driver
-sets (testbed/run.py PROPERTIES, for example stonith-enabled). `plan(scenario, seed, nodes)` turns it into a
+sets (testbed/run.py PROPERTIES, for example stonith-enabled); `two_node` sets Corosync's
+option of that name, for two nodes. `plan(scenario, seed, nodes)` turns it into a
 schedule of commands and faults, deterministic for a seed; running the schedule is not
 deterministic (the cluster's timing is not).
 
@@ -75,7 +76,7 @@ from testbed.probe import STOP_WAIT, point_problem
 HERE = Path(__file__).resolve().parent
 SCENARIO_KEYS = {
     "name", "description", "target", "nodes", "duration", "think", "ops", "attributes",
-    "waits", "faults", "quiesce_timeout", "env", "expect_failure", "properties", "steps",
+    "waits", "faults", "quiesce_timeout", "env", "expect_failure", "properties", "steps", "two_node",
 }
 OPS = (
     "attrd-update", "attrd-update-both", "attrd-update-delay", "attrd-delete", "attrd-query",
@@ -138,6 +139,8 @@ def check(s: dict[str, Any], name: str) -> None:
     props = s.get("properties", {})
     if not isinstance(props, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in props.items()):
         raise ScenarioError(f"scenario {name}: 'properties' must map cluster property names to strings")
+    if "two_node" in s and (s["two_node"] is not True or s.get("nodes", 3) != 2):
+        raise ScenarioError(f"scenario {name}: 'two_node' must be true, with 2 nodes")
     if "steps" in s:
         check_steps(s, name)
 

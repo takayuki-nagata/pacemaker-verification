@@ -108,7 +108,9 @@ Pacemaker is configured with:
 - a clone `c1` of `Probe`.
 
 A scenario may override the cluster properties the driver sets (`PROPERTIES` in
-`testbed/run.py`, for example `stonith-enabled`) with its `properties`. `cib-partitions`
+`testbed/run.py`, for example `stonith-enabled`) with its `properties`, and may have Corosync's
+`two_node` set if it has two nodes (`"two_node": true`): one of them has quorum alone then, once
+it has seen the other. `cib-partitions`
 disables fencing that way: random commands that change the CIB's status and configuration, under
 two partitions, a delay and a kill of the attribute manager, without a node that restarts,
 as the validation of its runs against the model of the CIB managers (below) needs. Without
@@ -396,8 +398,26 @@ and need no `host-probe.sh`. Again, a run that passes did not reproduce the find
   nodes of the CIB on node1"; that node2 still knows it is only what the partition brings about. Neither part
   has quorum meanwhile, so no node is fenced.
 
-In the last two, node3 is put back into `corosync.conf` and booted before the run is judged, since the
+In the last two of these, node3 is put back into `corosync.conf` and booted before the run is judged, since the
 other checks expect all nodes. While it is away, no step can wait for the cluster to settle.
+
+Three scenarios are about a node that was fenced and is back. Fencing is enabled, and none needs
+`host-probe.sh`.
+
+- `controld-fence-news-late` (target `cluster/controld-fence-news-late`): node1 is the DC, and the device runs on
+  node3. Node2 is stopped in good order and then rebooted by `stonith_admin` on node3, so that the DC
+  does not ask for a fencing itself. The fencer of node1 is paused meanwhile, for about 9 s, until node2 has
+  joined and started `p1`. The news that node2 was fenced come to the DC then, which erases its records of node2
+  and expects it to be down. Node2 hangs 4 s later, and the DC starts `p1` elsewhere without having it fenced:
+  the run is expected to fail `exclusive`. As node2 goes on again, a run may also fail `cib-replace-split` (F-0010).
+  A hang is used as a node that is only parted loses quorum and stops
+  `p1` at about the time that the DC starts it.
+- `controld-fence-news-prompt` (target `cluster/controld-fence-news-prompt`): the same without the pause, for
+  comparison. Node2 is fenced before `p1` is started elsewhere, and the run is expected to pass.
+- `controld-fenced-back-parted` (target `cluster/controld-fenced-back-parted`): two nodes with `two_node`. Node2 is
+  rebooted by `stonith_admin` and parted from node1 when its controller has started but not joined; the
+  controller of node1, the DC, is paused for that. Both parts have quorum. Neither has the other fenced, and both
+  run `p1` and `p2`: the run is expected to fail `exclusive`.
 
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists

@@ -299,6 +299,36 @@
       }
     },
     {
+      "id": "cluster/controld-fence-news-late",
+      "kind": "testbed",
+      "description": "The DC gets the news that a node was fenced only when the node is back and runs a resource, and the node then hangs (testbed/scenarios/controld-fence-news-late.json: a delay and a hang, fencing enabled). Runs that show the suspected bug fail the exclusive check",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "update_node_state_after_fencing"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "cluster/controld-fence-news-prompt",
+      "kind": "testbed",
+      "description": "The same where the news are not late: the node that hangs is fenced before its resource is started elsewhere, and the runs pass the external checks (testbed/scenarios/controld-fence-news-prompt.json: a hang, fencing enabled)",
+      "upstream": [
+        {"path": "daemons/controld/controld_fencing.c", "function": "handle_fence_notification"},
+        {"path": "daemons/controld/controld_fencing.c", "function": "update_node_state_after_fencing"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
+      "id": "cluster/controld-fenced-back-parted",
+      "kind": "testbed",
+      "description": "A node that was fenced boots, and is parted from the other of two before it has joined; each has quorum (testbed/scenarios/controld-fenced-back-parted.json: a delay and a partition, fencing enabled). Runs that show the suspected bug fail the exclusive check",
+      "upstream": [
+        {"path": "daemons/controld/controld_join_dc.c", "function": "join_make_offer"},
+        {"path": "lib/pengine/unpack.c", "function": "determine_online_status_fencing"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

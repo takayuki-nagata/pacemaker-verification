@@ -751,8 +751,10 @@ waits, and the erasure of all that a node has. Of fencing, the runs that we look
 that succeeded or failed, up to the number at which it gives up; fencings that the other controllers
 remembered as they had no DC, and that the one whose fencer did it also recorded; what a new DC then makes
 good, and that the others forget it; a controller that heard of the fencing of its own node; and answers that
-came to a controller which was not the DC any more. Tests on made-up logs alone cover, among others, a fencing
-that the DC hears of and did not ask for, one for which there is no device, the fencing of a node that a
+came to a controller which was not the DC any more. The scenarios `controld-fence-news-late`,
+`controld-fence-news-prompt` and `controld-fenced-back-parted` bring about a fencing that the DC hears of and did
+not ask for: in the first when the node has joined again and runs a resource, in the third when it has booted
+but not joined. Tests on made-up logs alone cover, among others, a fencing for which there is no device, that of a node that a
 controller still has for its DC, a node that the controller had never seen, a change that the CIB refuses at
 once, and an answer of an earlier transition.
 
