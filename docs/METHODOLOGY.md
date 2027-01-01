@@ -1045,7 +1045,8 @@ first four, so the test agrees on them:
 - `findings/F-0035.md`: a distance from UTC without a space before it is ignored (against the
   specification; fixed on upstream's development branch);
 - `findings/F-0036.md`: a time that comes to midnight stays at 24:00:00 of the day before, and compares
-  as earlier than the same instant (against an expectation of ours);
+  as earlier than the same instant (against an expectation of ours, and for rules against the
+  specification: see "Conditions of rules on the date and time");
 - `findings/F-0037.md`: a node hours and minutes west of UTC reads times without a distance from UTC an
   hour early (against what the code means to do);
 - `findings/F-0038.md`: logging a duration of `INT_MIN` seconds is undefined behaviour in C; the model
@@ -1086,7 +1087,26 @@ years 1 to 2147483645), and
 violates our one expectation in the same example (`expect_notMissed_violated`). Neither is a proved claim
 ("Design properties", "Expected properties").
 
-The differential test is `python3 -I difftest/run.py rules`, with the harness `oracle/harness/rules.c`.
+**Tested** (`python3 -I difftest/run.py rules`, harness `oracle/harness/rules.c` linked with
+Pacemaker 2.1.11's libcrmcommon and libpe_status; campaign `C-0263`, commit `2c89175`, image
+`c3b9afde49ea`): with `--seed 0 --count 100000`, 312,155 requests compared, all in agreement; 264 requests
+outside the modeled subset skipped.
+<!-- inv {"C-0263": {"params.seed": 0, "params.count": 100000, "result.compared": 312155, "result.disagree": 0, "result.skipped": 264}} -->
+The requests cover the documentation's examples and some of upstream's tests, each start and end a second
+before, at and after it on nodes at several distances from UTC, missing and refused attributes, the numbers
+around those that each attribute of a `date_spec` can have, and random requests; of the random conditions about
+a third have a start at midnight UTC.
+
+Suspected bugs of Pacemaker, found while the model was written. The model follows Pacemaker in all but the
+last, so the test agrees on them:
+
+- `findings/F-0036.md`: at the start of a window at midnight UTC a node west of UTC takes the window for one
+  that has not begun, and no re-check is scheduled (against the specification; `crm_simulate` shows it, too);
+- `findings/F-0039.md`: a date without a time is read in UTC, and the same date with a time in the time zone of
+  the node (against the specification);
+- `findings/F-0034.md`: a duration of a year from 1 March of a leap year ends a day late;
+- `findings/F-0040.md`: large hours, minutes or weeks of a duration overflow a C `int`, which is undefined
+  behaviour; the model answers `unsupported` (fixed on upstream's development branch).
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, how the conditions of a rule are
 combined, the other conditions, daylight saving time, and the timer of the controller that wakes the

@@ -33,8 +33,8 @@ if it does not. (Something that is wrong all the time and looks again every seco
 not the specified one.)
 
 The harm: the cluster, woken at the moment the window begins, finds that it has not begun, and looks
-again only at the next event or after `cluster-recheck-interval` (15 minutes by default, never if it is
-0). Resources stay where they should not be for that long.
+again only at the next event or after `cluster-recheck-interval` (15 minutes by default). Resources
+stay where they should not be for that long.
 
 Example: being wrong at 09:00:00 with a re-check at 09:00:01 satisfies it; being wrong at 09:00:00 with no
 re-check scheduled violates it.

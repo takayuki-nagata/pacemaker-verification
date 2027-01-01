@@ -72,6 +72,8 @@ class Times(unittest.TestCase):
 
 
 class Requests(unittest.TestCase):
+    """Long lists are compared with assertTrue: the difference that assertEqual prints takes long to make."""
+
     def setUp(self) -> None:  # not setUpClass, whose calls mutation testing credits to one test only
         self.fixed = list(rules.requests(seed=0, count=0))
 
@@ -115,7 +117,7 @@ class Requests(unittest.TestCase):
                     for t in times for s in (-1, 0, 1) for o in rules.CLOCKS}
 
         for expr, times in rules.EXAMPLES:
-            self.assertEqual(tried.pop(json.dumps(expr)), near(*times))
+            self.assertTrue(tried.pop(json.dumps(expr)) == near(*times), expr)
         by_expression: dict[str, list[dict[str, int]]] = {}
         for t in rules.EDGES:
             for form in ("utc", "spaced", "local", "date"):
@@ -123,7 +125,7 @@ class Requests(unittest.TestCase):
                 for op, start, end, duration in rules.AROUND_EDGES:
                     expr = rules.expression(op, text if start else None, text if end else None, duration)
                     by_expression.setdefault(json.dumps(expr), []).append(t)
-        self.assertEqual(tried, {e: near(*times) for e, times in by_expression.items()})
+        self.assertTrue(tried == {e: near(*times) for e, times in by_expression.items()})
 
     def test_what_is_missing_or_refused_is_tried_for_each_operation(self) -> None:
         reqs = [r["input"] for r in rules.form_requests()]
@@ -134,8 +136,8 @@ class Requests(unittest.TestCase):
             wanted += [rules.expression(op, "2024-02-01"), rules.expression(op, date_spec={})]
         self.assertTrue(reqs[:len(wanted)] == [
             {"expression": e, "now": rules.NOON, "clock": 0, "next": None} for e in wanted])
-        self.assertEqual([(r["next"], r["expression"], r["now"], r["clock"]) for r in reqs if r["next"]],
-                         [(held, expr, rules.NOON, 0) for held in rules.HELD for expr in rules.MEETING_HELD])
+        self.assertTrue([(r["next"], r["expression"], r["now"], r["clock"]) for r in reqs if r["next"]]
+                        == [(held, expr, rules.NOON, 0) for held in rules.HELD for expr in rules.MEETING_HELD])
 
     def test_every_amount_and_range_is_tried_for_every_attribute(self) -> None:
         reqs = [r["input"] for r in rules.form_requests()]
@@ -145,12 +147,12 @@ class Requests(unittest.TestCase):
             most = rules.MOST.get(unit, 0)
             self.assertEqual(got, [*rules.AMOUNT_TEXTS, str(most), str(most + 1), str(-most)])
         last = reqs[-len(rules.DATE_SPEC) * len(rules.RANGE_TEXTS):]
-        self.assertEqual(last, [
+        self.assertTrue(last == [
             {"expression": rules.expression("date_spec", date_spec={name: text}), "now": rules.NOON, "clock": 0,
              "next": None} for name in rules.DATE_SPEC for text in rules.RANGE_TEXTS])
 
     def test_durations_that_would_go_below_year_1_are_tried(self) -> None:
-        self.assertEqual([r["input"] for r in rules.form_requests() if r["input"]["now"]["year"] < 2024], [
+        self.assertTrue([r["input"] for r in rules.form_requests() if r["input"]["now"]["year"] < 2024] == [
             {"expression": rules.expression(None, start, None, duration), "now": now, "clock": 0, "next": None}
             for start, duration in rules.BELOW_YEAR_1 for now in rules.FIRST_YEARS])
 
@@ -159,7 +161,7 @@ class Requests(unittest.TestCase):
         self.assertTrue(all(r["clock"] == r["now"]["offset"] for r in reqs))
         for now in rules.END_OF_DAY:
             exprs = [r["expression"] for r in reqs if r["now"] == now]
-            self.assertEqual(exprs[:7], [rules.expression("date_spec", date_spec=s) for s in rules.END_OF_DAY_SPECS])
+            self.assertTrue(exprs[:7] == [rules.expression("date_spec", date_spec=s) for s in rules.END_OF_DAY_SPECS])
             self.assertEqual([(e["operation"], e["start"], e["end"]) for e in exprs[7:]], [
                 (op, t if start else None, t if end else None)
                 for t in (f"2024-03-01 00:00:00 {z}" for z in ("+00:00:00", "+01:00:00", "-01:00:00"))
@@ -167,7 +169,7 @@ class Requests(unittest.TestCase):
 
     def test_the_calendar_requests_try_every_number_at_every_time(self) -> None:
         self.assertEqual(list(rules.CALENDAR_NUMBERS), rules.DATE_SPEC)
-        self.assertEqual([r["input"] for r in rules.calendar_requests()], [
+        self.assertTrue([r["input"] for r in rules.calendar_requests()] == [
             {"expression": rules.expression("date_spec", date_spec={name: str(n)}), "now": t, "clock": 0, "next": None}
             for name, numbers in rules.CALENDAR_NUMBERS.items() for n in numbers for t in rules.CALENDAR_TIMES])
 
@@ -211,8 +213,8 @@ class Requests(unittest.TestCase):
         operations = Counter(r["expression"]["operation"] for r in dates)
         for op in rules.OPERATIONS:
             self.assertGreater(operations[op], 5, op)
-        self.assertGreater(sum(r["next"] is not None for r in dates), 600)
-        self.assertGreater(sum(r["clock"] != r["now"]["offset"] for r in dates), 300)
+        self.assertTrue(600 < sum(r["next"] is not None for r in dates) < 1500)
+        self.assertTrue(300 < sum(r["clock"] != r["now"]["offset"] for r in dates) < 1000)
         self.assertGreater(sum((r["now"]["seconds"] - r["now"]["offset"]) % DAY == 0 for r in dates), 200)  # 0:00 UTC
         durations = [r["expression"]["duration"] for r in dates if r["expression"]["duration"]]
         for unit in rules.DURATION:

@@ -43,11 +43,13 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # 2026-12-30, when testbed/reduce_group.py (817 of 877) was taken out of testbed/reduce_attrd.py
 # and testbed/reduce_cib.py, and testbed/reduce_controld.py (1,063 of 1,147) was added; of those
 # left there, many change what a field holds before the start of the process sets it.
-# difftest/dates.py was measured on 2027-01-01 (438 of 442)
+# difftest/dates.py was measured on 2027-01-01 (438 of 442), difftest/rules.py on 2027-01-02 (564 of 581;
+# those left change which random numbers are drawn, or a name that stands for every other value)
 FLOORS: dict[str, int] = {
     "difftest/cib.py": 100,
     "difftest/dates.py": 99,
     "difftest/driver.py": 95,
+    "difftest/rules.py": 97,
     "difftest/scores.py": 96,
     "scripts/inventory/checks.py": 95,
     "scripts/inventory/cli.py": 83,

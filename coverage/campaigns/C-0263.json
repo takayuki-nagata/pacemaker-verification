@@ -1,0 +1,44 @@
+{
+  "id": "C-0263",
+  "date": "2027-01-01",
+  "kind": "difftest",
+  "area": "rules",
+  "targets": [
+    "rules/rule_date",
+    "rules/rule_range",
+    "rules/rule_recheck"
+  ],
+  "commit": "2c891753f862971713b0a36aea407c8053af5dda",
+  "pacemaker": "2.1.11",
+  "params": {
+    "seed": 0,
+    "count": 100000
+  },
+  "result": {
+    "compared": 312155,
+    "agree": 312155,
+    "disagree": 0,
+    "skipped": 264,
+    "by_target": {
+      "rules/rule_date": {
+        "compared": 111432,
+        "agree": 111432,
+        "disagree": 0,
+        "skipped": 264
+      },
+      "rules/rule_range": {
+        "compared": 100063,
+        "agree": 100063,
+        "disagree": 0,
+        "skipped": 0
+      },
+      "rules/rule_recheck": {
+        "compared": 100660,
+        "agree": 100660,
+        "disagree": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "image": "c3b9afde49ea"
+}
