@@ -30,7 +30,7 @@ SECONDS = [0, 1, 43200, DAY - 1, DAY]
 AMOUNTS = [0, 1, -1, 2, 11, 12, 13, -12, -13, 59, 60, 365, 366, -365, -366, 1461, DAY - 1, DAY, DAY + 1,
            1 - DAY, -DAY, 2 * DAY, 1000000, 1000001, 306783378, 306783379, INT_MAX, INT_MIN, INT_MIN + 1]
 
-# Date/times of upstream's unit tests and of cts/cts-cli.in @ Pacemaker-2.1.11.
+# Some date/times of upstream's unit tests and of cts/cts-cli.in @ Pacemaker-2.1.11.
 UPSTREAM_TEXTS = [
     "2024-01-01 00:30:00 +01:00", "2024-12-31 01:40:50 +02:00", "2024-01-01 15:00:00", "01-01-01 00:00:00 +00:00",
     "2014-01-01 00:30:00Z", "2020-02-29 00:00:00Z",

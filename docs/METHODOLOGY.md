@@ -1023,6 +1023,29 @@ refuted by examples
 (`expect_sameInstant_violated`, `expect_yearKeepsDate_violated`). Neither is a proved claim ("Design
 properties", "Expected properties").
 
+**Tested** (`python3 -I difftest/run.py dates`, harness `oracle/harness/dates.c` linked with
+Pacemaker 2.1.11's libcrmcommon; campaign `C-0262`, commit `eea8d5a`, image `c3b9afde49ea`):
+with `--seed 0 --count 100000`, 806,667 requests compared, all in agreement; 16,333 requests
+outside the modeled subset skipped.
+<!-- inv {"C-0262": {"params.seed": 0, "params.count": 100000, "result.compared": 806667, "result.disagree": 0, "result.skipped": 16333}} -->
+The requests cover some dates of upstream's tests, hand-written texts that a lenient reader may take
+otherwise, the boundaries of years, months and days with every unit, amounts up to the limits of a C
+`int`, nodes at several distances from UTC, and random requests.
+
+Suspected bugs of Pacemaker, found while the model was written. The model follows Pacemaker in the
+first four, so the test agrees on them:
+
+- `findings/F-0034.md`: adding years keeps the day of the year, so 1 March 2024 plus a year is
+  2 March 2025, and 31 December of a leap year gives a day that does not exist (against an expectation of ours);
+- `findings/F-0035.md`: a distance from UTC without a space before it is ignored (against the
+  specification; fixed on upstream's development branch);
+- `findings/F-0036.md`: a time that comes to midnight stays at 24:00:00 of the day before, and compares
+  as earlier than the same instant (against an expectation of ours);
+- `findings/F-0037.md`: a node hours and minutes west of UTC reads times without a distance from UTC an
+  hour early (against what the code means to do);
+- `findings/F-0038.md`: logging a duration of `INT_MIN` seconds is undefined behaviour in C; the model
+  answers `unsupported` (also fixed on the development branch).
+
 Not covered (as `out_of_scope` in `coverage/dates.json`): among others, a time without a date,
 periods, how dates are displayed, and the rules of time zones. Nothing is proved about the ISO week,
 which is modeled and has a differential test.

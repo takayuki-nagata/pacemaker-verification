@@ -105,6 +105,7 @@ do_not_mutate = ["scripts/inventory/__main__.py"]
 also_copy = ["scripts/", "difftest/", "testbed/", "coverage/", "findings/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
+    "tests/scripts/test_difftest_dates.py",
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
     "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py",
     "tests/scripts/test_reduce_attrd.py", "tests/scripts/test_reduce_cib.py",
@@ -112,6 +113,7 @@ pytest_add_cli_args_test_selection = [
     "tests/scripts/test_testbed_validate.py", "tests/properties/",
 ]
 pytest_add_cli_args = [
+    "--deselect", "tests/scripts/test_difftest_dates.py::ModelAnswers",  # runs pcmk-model
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",
     "--deselect", "tests/scripts/test_fork_issue.py::LeaksTest::test_committed_findings_make_clean_issues",
     # the checks of the catalog against the submodule, which is not copied

@@ -42,9 +42,11 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # for two events in the same millisecond or nanosecond. The reducers were measured again on
 # 2026-12-30, when testbed/reduce_group.py (817 of 877) was taken out of testbed/reduce_attrd.py
 # and testbed/reduce_cib.py, and testbed/reduce_controld.py (1,063 of 1,147) was added; of those
-# left there, many change what a field holds before the start of the process sets it
+# left there, many change what a field holds before the start of the process sets it.
+# difftest/dates.py was measured on 2027-01-01 (438 of 442)
 FLOORS: dict[str, int] = {
     "difftest/cib.py": 100,
+    "difftest/dates.py": 99,
     "difftest/driver.py": 95,
     "difftest/scores.py": 96,
     "scripts/inventory/checks.py": 95,

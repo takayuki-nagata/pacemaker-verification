@@ -43,11 +43,8 @@ class Lines(unittest.TestCase):
 
 
 class Requests(unittest.TestCase):
-    fixed: list[dict[str, Any]]
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.fixed = list(dates.requests(seed=0, count=0))
+    def setUp(self) -> None:  # not setUpClass, whose calls mutation testing credits to one test only
+        self.fixed = list(dates.requests(seed=0, count=0))
 
     def inputs(self, op: str) -> list[Any]:
         return [r["input"] for r in self.fixed if r["op"] == op]
@@ -67,6 +64,59 @@ class Requests(unittest.TestCase):
             "date_duration": len(dates.DURATION_TEXTS), "date_seconds": 1470, "date_calendar": 1470,
             "date_add": 54 * 7 * 29 - 52 * 10, "date_add_duration": 54 * 36 - 52 * 4 + 6,
             "date_subtract_duration": 54 * 36 - 52 * 4 + 6, "date_compare": 54 * 54}))
+
+    def test_each_request_is_one_of_its_operation(self) -> None:
+        """The members of every request, fixed and random, and the line that the harness gets."""
+        time = {"year", "day", "seconds", "offset"}
+        shapes = {"date_parse": {"text": None, "clock": None}, "date_duration": {"text": None},
+                  "date_add": {"time": time, "unit": None, "amount": None}, "date_compare": {"a": time, "b": time},
+                  "date_seconds": {"time": time}, "date_calendar": {"time": time}}
+        for op in ("date_add_duration", "date_subtract_duration"):
+            shapes[op] = {"time": time, "duration": {"years", "months", "days", "seconds"}}
+        number = r"-?\d+"
+        lines = {"date_parse": rf"parse {number} x\w*", "date_duration": r"duration x\w*",
+                 "date_add": rf"add ({'|'.join(dates.UNITS)}) {number}( {number}){{4}}",
+                 "date_add_duration": rf"plus( {number}){{8}}", "date_subtract_duration": rf"minus( {number}){{8}}",
+                 "date_compare": rf"compare( {number}){{8}}", "date_seconds": rf"seconds( {number}){{4}}",
+                 "date_calendar": rf"calendar( {number}){{4}}"}
+        for r in dates.requests(seed=0, count=500):
+            shape = {k: set(v) if isinstance(v, dict) else None for k, v in r["input"].items()}
+            if shape != shapes[r["op"]] or not re.fullmatch(lines[r["op"]], dates.to_oracle(r)):
+                self.fail(f"malformed: {r}")
+
+    def test_the_seed_decides_the_random_requests(self) -> None:
+        def tail(seed: int) -> list[dict[str, Any]]:
+            return list(dates.requests(seed=seed, count=5))[len(self.fixed):]
+
+        self.assertEqual(tail(1), tail(1))
+        self.assertNotEqual(tail(1), tail(2))
+
+    def test_the_times_that_are_added_to_are_compared_with_each_other(self) -> None:
+        def key(t: dict[str, int]) -> tuple[int, ...]:
+            return tuple(t.values())
+
+        times = {(y, d, s, o) for y, d in ((1, 1), (2023, 365), (2024, 60), (2024, 61), (2024, 366), (9999, 365))
+                 for s in (0, dates.DAY - 1, dates.DAY) for o in (0, 3600, -3600)}
+        for op in ("date_add", "date_add_duration", "date_subtract_duration"):
+            self.assertEqual({key(r["time"]) for r in self.inputs(op)}, times)
+        self.assertTrue({(key(r["a"]), key(r["b"])) for r in self.inputs("date_compare")}
+                        == {(a, b) for a in times for b in times})
+
+    def test_huge_amounts_are_added_to_two_times_only(self) -> None:
+        """Each takes the C code a good part of a second."""
+        def times(huge: bool, op: str) -> set[tuple[int, ...]]:
+            return {tuple(r["time"].values()) for r in self.inputs(op) if huge == (
+                abs(r["amount"] * dates.UNITS[r["unit"]]) > 10**8 and r["unit"] in ("days", "weeks")
+                if op == "date_add" else abs(r["duration"]["days"]) > 10**8)}
+
+        for op in ("date_add", "date_add_duration", "date_subtract_duration"):
+            self.assertEqual(times(True, op), {(1, 1, 0, 0), (9999, 365, dates.DAY, -3600)})
+            self.assertEqual(len(times(False, op)), 54)
+        combined = {(d["years"], d["months"], d["days"], d["seconds"]) for d in (
+            r["duration"] for r in self.inputs("date_add_duration")) if sum(v != 0 for v in d.values()) > 1}
+        values = (1, -1, 13, INT_MAX, INT_MIN)
+        self.assertEqual(combined, {(1, n, 0, 0) for n in values} | {(0, 1, n, n) for n in values}
+                         | {(INT_MAX, 0, n, 0) for n in (1, 366, -1)})
 
     def test_additions_reach_every_unit_amount_and_end_of_the_range(self) -> None:
         adds = self.inputs("date_add")

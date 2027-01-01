@@ -11,7 +11,7 @@ reviewed it. It is developed with AI coding agents (see "How this project is mad
 tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epoch`,
 `num_updates`) is modeled, specified, proved and tested; the version check of a patchset is
 modeled and tested, with proved properties beyond the documentation. Dates, times and
-durations (`lib/common/iso8601.c`, without rules) are modeled; how a date
+durations (`lib/common/iso8601.c`, without rules) are modeled and tested; how a date
 is read is specified: proved for dates in UTC and for the form of the documentation's example,
 and violated by the model for the form of ISO 8601 with another distance from UTC. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
