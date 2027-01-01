@@ -418,6 +418,8 @@ A run is judged by these checks:
   makes the same query before and after it (`cib-failed-create`);
 - a node that `crm_node --remove` removed with success is gone from the CIB and unknown to the
   controllers until it is booted again, judged only where the scenario asks (`removed-gone`);
+- no node goes without a DC for 150 s in which no fault begins or is healed, by its answers to `crmadmin -D`, judged
+  only where the scenario asks (`dc-missing`);
 - an `attrd_updater --wait=local` client is answered only while its node applies an update
   of its own (`wait-local`);
 - an `attrd_updater --wait=cluster` client is answered successfully only after every peer

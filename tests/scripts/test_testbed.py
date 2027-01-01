@@ -855,6 +855,37 @@ class ChecksTest(unittest.TestCase):
             ok, d = self.failed_create(*cmds)
             self.assertEqual((ok, len(d)), (not left, 3 * len(left)))
 
+    def test_dc_missing(self) -> None:
+        """Two answers without a DC, 150 s apart, with nothing between them that says or does otherwise."""
+        ask = ("crmadmin", "-D")
+        none, one = "Designated Controller is: not yet elected\n", "Designated Controller is: n1\n"
+        s = 10**9
+
+        def at(t: int, out: str = none, node: str = "n1", rc: int = 0) -> tuple[Any, ...]:
+            return node, ask, rc, out, t * s, t * s + 1
+
+        def judge(*cmds: tuple[Any, ...], more: tuple[dict[str, Any], ...] = ()) -> tuple[bool, list[str]]:
+            return checks.dc_missing([*more, *self.commands(*cmds)])
+
+        problem = (False, ["n1 named no DC in its answers over 150 s"])
+        self.assertEqual(judge(at(0), at(151)), problem)
+        self.assertEqual(judge(at(0), at(60), at(151)), problem)
+        self.assertEqual(judge(at(0), at(60, one, "n2"), at(151)), problem)
+        self.assertEqual(judge(at(0), at(60, "", rc=1), at(151)), problem)
+        self.assertEqual(judge(at(0), at(60, ""), at(151)), problem)
+        self.assertEqual(judge(at(0), at(150)), (True, []))  # the first ended a moment after 0
+        self.assertEqual(judge(at(0), at(60, one), at(151)), (True, []))
+        self.assertEqual(judge(at(0), at(151, node="n2")), (True, []))
+        self.assertEqual(judge(at(0), at(151, one)), (True, []))
+        for typ in ("fault", "heal", "heal-all", "power"):
+            ev = {"src": "driver", "type": typ, "t": 60 * s}
+            self.assertEqual(judge(at(0), at(151), more=(ev,)), (True, []))
+            self.assertEqual(judge(at(0), at(151), at(302), more=(ev,)), problem)
+            # a fault counts from when it began until it was recorded
+            for begun, t, ok in ((5, 9, False), (5, 12, True), (100, 101, True), (161, 170, True), (162, 170, False)):
+                got = judge(at(10), at(161), more=({**ev, "begun": begun * s, "t": t * s},))
+                self.assertEqual(got, (True, []) if ok else problem, (typ, begun, t))
+
     REMOVE = ("crm_node", "--remove", "x", "--force")
     ASK = ("cibadmin", "-Q", "-l", "-A", "//nodes/node[@uname='x']")
     LIST = ("crm_node", "-l")

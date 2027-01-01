@@ -329,6 +329,16 @@
       "goal": {"runs": 10}
     },
     {
+      "id": "cluster/controld-winner-dies",
+      "kind": "testbed",
+      "description": "A DC that lost an election waits without a DC when the winner crashes before a second vote or its offer (testbed/scenarios/controld-winner-dies.json: a partition, a delay and a crash; finding F-0030). Runs that reproduce it fail the dc-missing check",
+      "upstream": [
+        {"path": "daemons/controld/controld_election.c", "function": "do_election_count_vote"},
+        {"path": "daemons/controld/controld_callbacks.c", "function": "peer_update_callback"}
+      ],
+      "goal": {"runs": 10}
+    },
+    {
       "id": "cluster/cib-transaction-invalid",
       "kind": "testbed",
       "description": "A CIB transaction whose intermediate result fails schema validation aborts pacemaker-based on every node (testbed/scenarios/cib-transaction-invalid.json: a client commits a transaction that creates a schema-invalid resource, fencing disabled; finding F-0015). Runs fail the crash and bad-news checks",

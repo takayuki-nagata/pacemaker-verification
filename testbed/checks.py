@@ -35,6 +35,12 @@ snapshot the driver took after every fault had healed and the cluster had settle
                     (findings F-0028 and F-0029), and no `crm_node --list`, which gives what the
                     controller of its node knows, names it. Judged only by such queries of the driver.
                     That the node also stays away is this project's expectation
+    dc-missing      no node goes without a DC for 150 s in which the driver injects and heals nothing
+                    (finding F-0030). Judged only by the driver's `crmadmin -D`. The time is longer
+                    than dc-deadtime and election-timeout by default (20 s and 2 min): after the one a
+                    controller that waits starts an election, and after the other the one that
+                    started an election takes itself for the winner. That there is a DC then is this
+                    project's expectation
     attrd-converge  at the end every node gives the same value of every attribute used
     wait-local      a client of attrd_updater --wait=local is answered only while its node
                     applies an update of its own, never one that came from another node:
@@ -494,6 +500,37 @@ def removed_gone(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     return not found, found[:50]
 
 
+DC_ANSWER = re.compile(r"^Designated Controller is: (.*\S)", re.MULTILINE)
+DC_WAIT = 150 * 10**9  # ns; longer than dc-deadtime (20 s) and election-timeout (2 min)
+
+
+def dc_missing(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Nodes that knew of no DC for DC_WAIT, by the answers to the driver's `crmadmin -D` there.
+
+    Of the answers of one node without a DC, with none between them that names one, and no fault, heal or change
+    of a node's power by the driver under way, the first ended DC_WAIT or longer before the last began. What the
+    node knew between its answers is not seen. A query that fails, or answers something else, tells nothing."""
+    disturbed = [(ev.get("begun", ev["t"]), ev["t"]) for ev in events if ev.get("src") == "driver"
+                 and ev.get("type") in ("fault", "heal", "heal-all", "power")]
+    since: dict[str, int] = {}  # node -> when its first answer without a DC ended
+    found: dict[str, str] = {}
+    for c in _commands(events):
+        if c.argv != ["crmadmin", "-D"] or c.end is None or c.rc != 0:
+            continue
+        answer = DC_ANSWER.search(c.stdout)
+        if answer is None:
+            continue
+        if answer[1] != "not yet elected":
+            since.pop(c.node, None)
+            continue
+        start = since.get(c.node)
+        if start is None or any(begun <= c.end and start <= t for begun, t in disturbed):
+            since[c.node] = c.end
+        elif c.start - start >= DC_WAIT:
+            found[c.node] = f"{c.node} named no DC in its answers over {(c.start - start) // 10**9} s"
+    return not found, sorted(found.values())
+
+
 def wait_local(events: list[dict[str, Any]]) -> tuple[bool, list[str]]:
     """Clients waiting for the local sync point answered while their node applied an update
     from another node. The attribute manager logs each value it applies (`Setting ...` or,
@@ -731,6 +768,8 @@ def run_all(run_dir: Path, nodes: list[str], events: list[dict[str, Any]], snaps
     results["cib-failed-create"] = {"ok": ok, "details": d}
     ok, d = removed_gone(events)
     results["removed-gone"] = {"ok": ok, "details": d}
+    ok, d = dc_missing(events)
+    results["dc-missing"] = {"ok": ok, "details": d}
     ok, d = wait_local(events)
     results["wait-local"] = {"ok": ok, "details": d}
     ok, d = wait_cluster(events)

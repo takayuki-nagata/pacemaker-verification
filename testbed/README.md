@@ -419,6 +419,13 @@ Three scenarios are about a node that was fenced and is back. Fencing is enabled
   controller of node1, the DC, is paused for that. Both parts have quorum. Neither has the other fenced, and both
   run `p1` and `p2`: the run is expected to fail `exclusive`.
 
+`controld-winner-dies` (target `cluster/controld-winner-dies`, `findings/F-0030.md`): two nodes are parted until each
+is a DC, and meet again. Node1's controller, which was made to win, is stopped where it counts the first vote
+(`do_election_count_vote`), so that it has sent a vote but sends no second one and no offer to join, and node1
+crashes 3 s later. Node2 has given up the role and waits. The run is expected to fail `dc-missing` if node2's own vote
+reached it before node1's: one that comes after it gave up the role has it start an election 20 s later, and the
+run passes, which the scenario does not prevent. A run that passes did not reproduce the finding. The stop needs `host-probe.sh`.
+
 `cib-failed-create` (target `cluster/cib-failed-create`) reproduces `findings/F-0017.md`
 without faults: three creates of two objects each, which fail because the second object exists
 already.
@@ -622,6 +629,14 @@ These checks are listed in `testbed/checks.py`; a run passes when all of them pa
   - By that help, `--remove` removes the node "from Pacemaker's configuration and caches". That it also stays
     away is our expectation. The help of `--list` speaks of "all known members (past and present)", which we
     do not take to include a node that was removed.
+- **`dc-missing`:** no node goes without a DC for 150 s in which the driver injects and heals nothing (finding
+  F-0030).
+  - It is judged only by the answers to the driver's commands that are exactly `crmadmin -D`, of which two that
+    name no DC have to be that far apart, with none between them that names one. A command that stops or
+    starts Pacemaker does not count as a fault. So it says something only of scenarios written for it
+    (`controld-winner-dies`).
+  - The time is longer than `dc-deadtime` and `election-timeout` by default (20 s and 2 min). That a cluster
+    has a DC by then is our expectation.
 - **`wait-local`:** a client of `attrd_updater --wait=local` is answered only while its node
   applies an update of its own. The attribute manager logs each value it applies with the
   node the update came from, then answers the waiting client, then `Processed <operation>
