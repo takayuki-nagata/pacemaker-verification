@@ -724,11 +724,10 @@ the removal of a node: which controllers forget it, and which nodes a controller
 The last seven are on the fencing of a node, as the controllers see it: which answer of the fencer the DC takes,
 what each controller makes of the news that a node was fenced, what is recorded of such a node, which fencings a
 new DC records that an earlier one may not have, how failures are counted, when the DC tries again, and that it does
-not decide anew as the node goes down. Nothing compares them with anything yet: in the model no fencing ever
-ends, and no check of the logs reads the lines on fencing. So they are our reading of the code and no more.
+not decide anew as the node goes down. Nothing compares them with the model, in which no fencing ever ends.
 
 But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken`,
-`designReconnect`, `designInTurn` and those of fencing, all are also compared with Pacemaker, by checking the logs of runs of the test bed
+`designReconnect` and `designInTurn`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
 (`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
 `limits` in the record what it leaves out. What the log does not tell is counted apart from the
@@ -741,8 +740,15 @@ under way as its node joins, and one that begins for an earlier DC. Of what clie
 `controld-client-ops` brings about that the history of one resource is erased, also during an operation,
 `controld-erase-awaited` that an operation begins on a resource that is gone, and `controld-remove-refused` and
 `controld-remove-returns` that a node is removed (when a node is removed a second time, the controllers no longer
-know it, and the check leaves that open). The rest is covered by tests on made-up logs only, such as an operation
-that is ordered while an erasure waits, and the erasure of all that a node has.
+know it, and the check leaves that open). The rest is covered by tests on made-up logs only, such as an operation that is ordered while an erasure
+waits, and the erasure of all that a node has. Of fencing, the runs that we looked at have requests of the DC
+that succeeded or failed, up to the number at which it gives up; fencings that the other controllers
+remembered as they had no DC, and that the one whose fencer did it also recorded; what a new DC then makes
+good, and that the others forget it; a controller that heard of the fencing of its own node; and answers that
+came to a controller which was not the DC any more. Tests on made-up logs alone cover, among others, a fencing
+that the DC hears of and did not ask for, one for which there is no device, the fencing of a node that a
+controller still has for its DC, a node that the controller had never seen, a change that the CIB refuses at
+once, and an answer of an earlier transition.
 
 ## Expected properties
 

@@ -828,9 +828,10 @@ estimates nothing about errors that nobody thought of.
 - `design_cib.py`: checks the logs of finished runs against the design properties of the CIB
   ("Design properties" in `docs/METHODOLOGY.md`). It is run by hand on run directories and has no
   part in a run's verdict.
-- `design_controld.py`, with `design_controld_join.py`, `design_controld_orders.py` and
-  `design_controld_clients.py`: the same for the design properties of the election of the DC, of the join, of
-  the transitions and of what clients ask of the controllers. It also lists
+- `design_controld.py`, with `design_controld_join.py`, `design_controld_orders.py`,
+  `design_controld_clients.py` and `design_controld_fencing.py`: the same for the design properties of the
+  election of the DC, of the join, of the transitions, of what clients ask of the controllers and of what they
+  make of the fencing of a node. It also lists
   situations that violate nothing and may lead to a problem, such as an operation that is under way as
   its node joins.
 - `expect_cib.py`: the same for two of the expected properties of the CIB ("Expected properties"

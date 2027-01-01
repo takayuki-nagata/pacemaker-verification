@@ -1181,7 +1181,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "fence-answered"
+        ]
       },
       "limits": [
         "unfencing",
@@ -1199,7 +1201,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "fence-news"
+        ]
       },
       "limits": [
         "Pacemaker Remote nodes, and unfencing",
@@ -1219,7 +1223,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "fenced-written"
+        ]
       },
       "limits": [
         "Pacemaker Remote nodes",
@@ -1237,7 +1243,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "cleanup"
+        ]
       },
       "limits": [
         "a node that is on the list more than once counts once",
@@ -1255,7 +1263,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "fence-counted"
+        ]
       },
       "limits": [
         "that a request to forget a node resets the number is only in the docstring"
@@ -1272,10 +1282,13 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "fence-failed"
+        ]
       },
       "limits": [
-        "what follows if something else aborts the same transition, and a connection that is lost after the transition is over, are only in the docstring"
+        "what follows if something else aborts the same transition, and a connection that is lost after the transition is over, are only in the docstring",
+        "the check of the logs does not see that the connection to the fencer is lost"
       ]
     },
     {
@@ -1289,7 +1302,9 @@
         "gap": "the model has no fencing that ends"
       },
       "logs": {
-        "gap": "no check of the logs reads the lines on fencing yet"
+        "checks": [
+          "down-expected"
+        ]
       },
       "limits": [
         "nodes that shut down",

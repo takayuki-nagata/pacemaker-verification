@@ -67,7 +67,10 @@ class JoinTest(LogCase):
         for what in ("peer", "node"):
             self.fine(dc().gone(what).add("join-1: node2=none"))
         fenced = "Peer node2 was{} terminated (reboot) by node1 on behalf of x@node1: OK | event=e"
-        self.fine(dc().add(fenced.format(""), "join-1: node2=none"))
+        recorded = ("Updating node state for node2 after fencing (call 9)",
+                    "Deleting all state for node node2 (via CIB call 10) | xpath=//x",
+                    "External fencing operation from x fenced node2")
+        self.fine(dc().add(fenced.format(""), *recorded, "join-1: node2=none"))
         self.broken(dc().add(fenced.format(" not"), "join-1: node2=none"), "phase", "node2 is none")
         # so too as the membership changes, if it is not active any more
         self.broken(dc().add("Updated cache after membership event 6.", "join-1: node2=none"), "phase", "node2 is none")

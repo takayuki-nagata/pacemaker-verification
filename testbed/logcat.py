@@ -324,6 +324,7 @@ def _design_sites() -> list[Site]:
     timers = "daemons/controld/controld_timers.c"
     dc_election = "daemons/controld/controld_election.c"
     dc_peers = "daemons/controld/controld_callbacks.c"
+    fencing = "daemons/controld/controld_fencing.c"
     join_dc = "daemons/controld/controld_join_dc.c"
     te_actions = "daemons/controld/controld_te_actions.c"
     te_events = "daemons/controld/controld_te_events.c"
@@ -424,10 +425,49 @@ def _design_sites() -> list[Site]:
         Site("down-unexpected", "daemons/controld/controld_te_events.c", "match_down_event", 417,
              "No reason to expect node %s to be down", ("node",)),
         # a node was fenced
-        Site("fenced", "daemons/controld/controld_fencing.c", "handle_fence_notification", 571,
+        Site("fenced", fencing, "handle_fence_notification", 571,
              "Peer %s was%s terminated (%s) by %s on behalf of %s@%s: %s%s%s%s | event=%s",
              ("target", "not", "action", "executioner", "client", "origin", "result", "open", "reason",
               "close", "event"), {"not": ("", " not")}),
+        # what the DC asks of the fencer, and what it makes of the answers
+        Site("fence-requested", fencing, "controld_execute_fence_action", 986,
+             "Requesting fencing (%s) targeting node %s | action=%s timeout=%i%s%s",
+             ("type", "node", "action", "timeout", "delayed", "delay"), {"delayed": (" priority_delay=", "")}),
+        Site("fence-told", fencing, "tengine_stonith_callback", 803,
+             "Result of fence operation %d: %d (%s) | key=%s", ("call", "rc", "reason", "key")),
+        Site("fence-outdated", fencing, "tengine_stonith_callback", 816,
+             "Ignoring fence operation %d result: Not from current transition | "
+             "complete=%s action=%d uuid=%s (vs %s) transition=%d (vs %d)",
+             ("call", "complete", "action", "uuid", "ours", "graph", "current")),
+        Site("fence-succeeded", fencing, "tengine_stonith_callback", 849,
+             "Fence operation %d for %s succeeded", ("call", "node")),
+        Site("fence-failed", fencing, "tengine_stonith_callback", 907,
+             "Fence operation %d for %s failed: %s (aborting transition and giving up for now)",
+             ("call", "node", "reason")),
+        Site("fence-retried", fencing, "tengine_stonith_callback", 912,
+             "Fence operation %d for %s failed: %s (aborting transition)", ("call", "node", "reason")),
+        Site("fence-limit", fencing, "too_many_st_failures", 130,
+             "Too many failures (%d) to fence %s, giving up", ("count", "node")),
+        # what follows its transition
+        Site("te-ended", te_actions, "notify_crmd", 753, "Transition %d status: %s - %s", ("graph", "next", "why"),
+             {"next": ("stop", "done", "restart", "shutdown")}),
+        # what a controller makes of the news, and what it remembers in case it becomes the DC
+        Site("fenced-self", fencing, "handle_fence_notification", 549,
+             "We were allegedly just fenced by %s for %s!", ("executioner", "origin")),
+        Site("fenced-external", fencing, "handle_fence_notification", 611,
+             "External fencing operation from %s fenced %s", ("client", "node")),
+        Site("fenced-dc", fencing, "handle_fence_notification", 623, "Fencing target %s was our DC", ("node",)),
+        Site("fenced-maybe-dc", fencing, "handle_fence_notification", 625,
+             "Fencing target %s may have been our DC", ("node",)),
+        Site("fenced-purged", fencing, "purge_stonith_cleanup", 356,
+             "Purging %s from stonith cleanup list", ("node",)),
+        Site("fenced-cleanup", fencing, "execute_stonith_cleanup", 379,
+             "Marking %s, target of a previous stonith action, as clean", ("node",)),
+        # the two changes of the CIB for a node that was fenced (the second for other nodes too)
+        Site("fenced-recorded", fencing, "update_node_state_after_fencing", 267,
+             "Updating node state for %s after fencing (call %d)", ("node", "call")),
+        Site("state-deleted", "daemons/controld/controld_cib.c", "controld_delete_node_state", 382,
+             "Deleting %s (via CIB call %d) | xpath=%s", ("what", "call", "xpath")),
         # the join as the DC sees it: its offers, and whom it makes none
         Site("offer-inactive", join_dc, "join_make_offer", 209,
              "Not making join-%d offer to inactive node %s", ("join", "node")),

@@ -414,7 +414,6 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "cib_op_timeout": {OUTSIDE: (224, 232)},
         "crmd_cib_smart_opt": {OUTSIDE: (253,)},
         "cib_delete_callback": {REPEATS: (267, 269)},
-        "controld_delete_node_state": {REPEATS: (382,)},
         "controld_delete_resource_history": {FAILURE: (421, 435), OUTSIDE: (446, 448, 453)},
         "build_parameter_list": {OUTSIDE: (524, 533, 540, 545)},
         "append_restart_list": {OUTSIDE: (603, 605)},
@@ -509,7 +508,7 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
         "execute_rsc_action": {FAILURE: (376, 445, 462), OUTSIDE: (452, 458)},
         "te_update_job_count_on": {OUTSIDE: (524,)},
         "allowed_on_node": {OUTSIDE: (600, 607, 613)},
-        "notify_crmd": {REPEATS: (707,), FAILURE: (748,), GAP: (753,)},
+        "notify_crmd": {REPEATS: (707,), FAILURE: (748,)},
     },
     "daemons/controld/controld_te_events.c": {
         "fail_incompletable_actions": {REPEATS: (156,)},
@@ -568,19 +567,16 @@ UNREAD: dict[str, dict[str, dict[str, tuple[int, ...]]]] = {
     "daemons/controld/controld_fencing.c": {
         "update_stonith_max_attempts": {OUTSIDE: (55,)},
         "set_fence_reaction": {FAILURE: (75,)},
-        "too_many_st_failures": {OUTSIDE: (130,)},
         "cib_fencing_updated": {FAILURE: (199, 201), OUTSIDE: (206,)},
-        "update_node_state_after_fencing": {OUTSIDE: (245, 267)},
+        "update_node_state_after_fencing": {OUTSIDE: (245,)},
         "remove_stonith_cleanup": {OUTSIDE: (336,)},
-        "purge_stonith_cleanup": {OUTSIDE: (356,)},
-        "execute_stonith_cleanup": {OUTSIDE: (379,)},
         "fail_incompletable_stonith": {OUTSIDE: (431, 438)},
         "tengine_stonith_connection_destroy": {PLUMBING: (452, 457)},
-        "handle_fence_notification": {FAILURE: (498,), OUTSIDE: (524, 527, 549, 611, 623, 625)},
+        "handle_fence_notification": {FAILURE: (498,), OUTSIDE: (524, 527)},
         "controld_timer_fencer_connect": {PLUMBING: (676, 701, 710, 729), FAILURE: (670, 684)},
         "do_stonith_history_sync": {OUTSIDE: (776,)},
-        "tengine_stonith_callback": {FAILURE: (791, 828, 837), OUTSIDE: (803, 816, 849, 907, 912)},
-        "controld_execute_fence_action": {FAILURE: (979,), OUTSIDE: (986,)},
+        "tengine_stonith_callback": {FAILURE: (791, 828, 837)},
+        "controld_execute_fence_action": {FAILURE: (979,)},
         "tengine_stonith_history_synced": {OUTSIDE: (1060,)},
         "te_trigger_stonith_history_sync": {OUTSIDE: (1103, 1112)},
     },
@@ -630,7 +626,11 @@ CATALOG_ONLY: dict[str, tuple[str, ...]] = {
               "action-unordered", "agent-asked", "op-requested", "op-refused", "op-pending", "op-result",
               # and what they do as clients have histories erased and nodes removed
               "erase-all", "erase-executor", "erase-pending", "erase-answered", "erase-marked", "erase-complete",
-              "result-unrecorded", "result-unrecordable", "op-unstarted", "node-forgotten", "node-kept"),
+              "result-unrecorded", "result-unrecordable", "op-unstarted", "node-forgotten", "node-kept",
+              # and what they make of the fencing of a node
+              "fence-requested", "fence-told", "fence-outdated", "fence-succeeded", "fence-failed", "fence-retried",
+              "fence-limit", "fenced-recorded", "fenced-cleanup", "fenced-purged", "fenced-self", "fenced-external",
+              "fenced-dc", "fenced-maybe-dc", "te-ended"),
     REPEATS: ("offer-raised", "verdict-raised", "node-state", "cib-changed", "cib-lost"),
 }
 # pragma: no mutate end

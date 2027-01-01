@@ -336,6 +336,10 @@ class Given(unittest.TestCase):
         ev.log("node1", "No reason to expect node 2 to be down", 62)
         self.assertEqual(obs(ev, 0), [*first, ("downs", []), ("group", [1], [0]),
                                       ("controller-peer", 1, "no longer")])
+        # the DC may have the attributes of the node deleted in between
+        ev = two().group("node1", 50, ["node1"], left={"node2": "cluster exit"}).log("node1", lost, 51)
+        ev.log("node1", "Deleting transient attributes for node node2 (via CIB call 9) | xpath=//x", 52)
+        self.assertEqual(obs(ev.log("node1", "Shutdown action 8 (x) found for node 2", 53), 0), first)
 
     def test_two_nodes_lost_at_once(self) -> None:
         """What the DC expected of the second goes before the step, too, though it logs more between."""

@@ -27,9 +27,9 @@ time after it joined, and one that is killed in between never does, so that line
   the phases) show it, in full or in part. A process has one order here, put at its start; one that
   shows two of which neither contains the other makes the run unsupported;
 * `downs`, the nodes that the transition of the DC is to take down, as the DC finds when it loses one
-  (`down-expected`, `down-unexpected` right after the line about the loss, not where the DC asks that
-  for a change of the CIB or an answer to its offer; the model takes the nodes to be fenced), and
-  `fenced`, that a node was fenced.
+  (`down-expected`, `down-unexpected` right after the line about the loss, or after that of the node's
+  attributes, which are deleted then, not where the DC asks that for a change of the CIB or an answer to
+  its offer; the model takes the nodes to be fenced), and `fenced`, that a node was fenced.
 `cpu` and `downs` come before the step that uses them: before its first line (BEGINS). Two readings of
 the processor time with no such line between them make the run unsupported.
 
@@ -269,6 +269,8 @@ class Node:
     def read(self, ev: dict[str, Any], line: logcat.Line) -> None:
         """A line of the node's controller."""
         kind, f = line.kind, line.fields
+        if kind == "state-deleted":
+            return  # also between the line about the loss of a node and whether that was expected
         changed, self.changed = self.changed, f["node"] if kind in CHANGES else None
         if kind == "dir-changed":
             self.finish_table()

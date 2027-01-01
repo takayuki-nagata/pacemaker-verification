@@ -372,6 +372,10 @@ class Catalog(unittest.TestCase):
                                     {"verdict": "Acknowledg", "join": "1", "node": "node2"}),
             ("fenced", 571): ("Peer node3 was terminated (reboot) by node1 on behalf of pacemaker-controld.29@node1: "
                               "OK | event=ec8a7b44", {"target": "node3", "not": "", "origin": "node1"}),
+            ("fence-requested", 986): ("Requesting fencing (reboot) targeting node node2 | action=1 timeout=40",
+                                       {"type": "reboot", "node": "node2", "action": "1", "delayed": ""}),
+            ("te-ended", 753): ("Transition 7 status: restart - Stonith failed",
+                                {"graph": "7", "next": "restart", "why": "Stonith failed"}),
             ("te-cancels", 110): ("Cancelling the transition: inactive", {"in": "in"}),
             ("action-ordered", 404): ("Initiating stop operation pc_stop_0 locally on node2 | action 2",
                                       {"task": "stop", "key": "pc_stop_0", "locally": " locally",

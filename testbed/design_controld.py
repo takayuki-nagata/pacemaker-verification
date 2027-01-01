@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check runs of the test bed against the design properties of the controllers' election, join and
-transitions, and of what clients ask of them (PcmkVerif/Model/Controld/Design.lean), straight from the
-logs: no model takes part.
+transitions, of what clients ask of them and of the fencing of nodes
+(PcmkVerif/Model/Controld/Design.lean), straight from the logs: no model takes part.
 
     python3 -I testbed/design_controld.py RUN_DIR...
 
@@ -130,6 +130,30 @@ does not have the requests themselves, so one that nothing is done for does not 
     forget      a node that is forgotten by its name is not active. Open if it is named by its ID, or none
                 is forgotten
 
+What the controllers make of the fencing of a node (design_controld_fencing.py checks these):
+
+    fence-answered  the DC asks, and takes an answer only for a node whose fencing its present transition asked
+                for and while that runs; a success is recorded at once (open for a second one); an answer that
+                is dropped is for another transition, or comes when none runs or to a controller that is not the
+                DC. Not that the action ends
+    fence-news  after the news of a success the DC records it, and minds a fencing that it did not ask for (open
+                for one that the controller of another node asked for, whose name may be the same); another
+                controller says that the target was its DC, or may have been, when and only when it had that one
+                or none, and then records it if its own fencer did it. Not that it goes on or exits as its own
+                node was fenced, but that it has no news of that as of another. Open for a node that the process did
+                not see, which it may not know, and as an earlier process of the node may have asked
+    fenced-written  the node's state is deleted after each such record, and neither comes without a cause.
+                Not what the record says
+    cleanup     a new DC records each node that it remembers and no other (open once a node was forgotten); a
+                node that joined a DC forgets them
+    fence-counted  the number of failures, where the DC gives up for it. Open once a node was forgotten
+    fence-failed   the transition is aborted after each failure, and as it ends another is to follow, unless the
+                DC gives up. Open if it gives up and another follows, which something else may have asked for.
+                Not that the connection to the fencer is lost
+    down-expected  as the controller of a node leaves, that is expected when and only when the present
+                transition asked for its fencing. Not for a node that shuts down, nor for a deletion in the CIB,
+                whose line gives no name
+
 Situations, which violate no property and may lead to a problem:
 
     join-underway   a node confirms a join while an operation that is not repeated is under way, or an
@@ -147,6 +171,13 @@ Situations, which violate no property and may lead to a problem:
                 repeated is under way
     registered-anew an operation is ordered on a resource whose erasure waits
     begun-unregistered  an operation begins on a resource that the executor does not have
+    fenced-back a node is recorded as fenced that came back after the DC asked for its fencing or, if the DC did
+                not, after it left at any time before
+    listed-back a node is remembered as fenced that came back after it left at any time before
+    fenced-unrecorded   news that a third node was fenced come while the DC is gone and not yet forgotten, so
+                that this controller neither records nor remembers it
+    fencing-given-up    a fencing failed for want of a device or too often, so that no other transition follows
+    fencing-taken-for-own  the DC does not mind a fencing that the controller of another node asked for
 
 What a process that ends had still to do is open. An error that is raised outside a step puts off
 the actions of the step before too, so that one missing there is open and no violation.
@@ -163,12 +194,19 @@ from typing import Any, NamedTuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from testbed import design_controld_clients, design_controld_join, design_controld_orders, logcat  # noqa: E402
+from testbed import (  # noqa: E402
+    design_controld_clients,
+    design_controld_fencing,
+    design_controld_join,
+    design_controld_orders,
+    logcat,
+)
 from testbed.design_cib import Report, run_checks  # noqa: E402
 
 PROPERTIES = ("table", "entered", "role", "raised", "preferred", "cpu-kept", "counted", "reaction",
               "voting", "won", "stopped", *design_controld_join.PROPERTIES,
-              *design_controld_orders.PROPERTIES, *design_controld_clients.PROPERTIES)
+              *design_controld_orders.PROPERTIES, *design_controld_clients.PROPERTIES,
+              *design_controld_fencing.PROPERTIES)
 DAEMON = "pacemaker-controld"
 
 STATES = ("S_IDLE", "S_ELECTION", "S_INTEGRATION", "S_FINALIZE_JOIN", "S_NOT_DC", "S_POLICY_ENGINE",
@@ -377,6 +415,7 @@ class Controller:
         self.join = design_controld_join.Join(self)
         self.orders = design_controld_orders.Orders(self)
         self.clients = design_controld_clients.Clients(self)
+        self.fencing = design_controld_fencing.Fencing(self)
         self.uncounted: str | None = None  # where it recorded an answer, before it counts them
 
     def judge(self, prop: str, ok: bool, where: str, what: str) -> None:
@@ -395,7 +434,7 @@ class Controller:
         if self.step is not None:
             due += ["entered" for timer, state in JOIN_TIMERS.items()
                     if self.step.to == state != self.step.state and timer not in self.step.seen]
-        for prop in due + self.join.end() + self.orders.end() + self.clients.end():
+        for prop in due + self.join.end() + self.orders.end() + self.clients.end() + self.fencing.end():
             self.report.open[prop] += 1
 
     def tick(self, t: int) -> None:
@@ -403,6 +442,9 @@ class Controller:
         self.now = t
 
     def line(self, kind: str, f: dict[str, str], where: str) -> None:
+        self.fencing.line(kind, f, where)
+        if kind in design_controld_fencing.KINDS:
+            return
         self.clients.line(kind, f, where)
         if kind in design_controld_clients.KINDS:
             return
