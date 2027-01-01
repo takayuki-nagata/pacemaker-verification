@@ -3,9 +3,9 @@ import PcmkVerif.Spec.Date
 import PcmkVerif.Model.Rule.Types
 
 /-!
-# Rules, conditions on the date and time: design properties
+# Rules: design properties
 
-Statements of what the C code does with a `date_expression` (`lib/common/rules.c`, with what it calls),
+Statements of what the C code does with a rule and its conditions (`lib/common/rules.c`, with what it calls),
 read from the code and written without a procedure: each relates what goes in to what comes out. They
 are our reading of the implementation, **not** what Pacemaker should do ("Design properties" in
 `docs/METHODOLOGY.md`); some of them say things that the specification (`PcmkVerif.Spec.Rule`) does not
@@ -342,5 +342,402 @@ def designDateSpec (s : Specified) : Prop :=
   (∀ before c after, s.checks = before ++ c :: after → (∀ b ∈ before, ¬ Below b ∧ ¬ Above b) →
     (Below c → s.outcome = .before) ∧ (Above c → s.outcome = .after)) ∧
   s.nextAfter = s.nextHeld
+
+/-! ## Combining conditions -/
+
+/-- A name that is compared without regard to upper and lower case.
+
+upstream: lib/common/strings.c:pcmk__strcmp @ Pacemaker-2.1.11 (with `pcmk__str_casei`) -/
+def Named (text : Option (List Char)) (name : String) : Prop :=
+  ∃ t, text = some t ∧ t.map Char.toLower = name.toList
+
+/-- The evaluation of a rule.
+
+* `combine`: its attribute `boolean-op`;
+* `passes`: for each of its conditions, in order, whether it would pass;
+* `looked`: how many of them, from the first, are evaluated;
+* `held`: the time of the next change before the first, and then after each that is evaluated;
+* `outcome`: whether the rule passes; `nextAfter`: the time of the next change afterwards.
+
+upstream: lib/common/rules.c:pcmk_evaluate_rule @ Pacemaker-2.1.11 -/
+structure Combined where
+  combine : Option (List Char)
+  passes : List Bool
+  looked : Nat
+  held : List (Option Time)
+  outcome : Bool
+  nextAfter : Option Time
+
+/-- **A rule with `or` passes if one of its conditions does, and any other if all do**, a missing or an unknown
+`boolean-op` included. So one without conditions passes, unless it has `or`.
+
+upstream: lib/common/rules.c:pcmk_evaluate_rule @ Pacemaker-2.1.11 -/
+def designCombine (c : Combined) : Prop :=
+  (Named c.combine "or" → (c.outcome = true ↔ true ∈ c.passes)) ∧
+  (¬ Named c.combine "or" → (c.outcome = true ↔ false ∉ c.passes))
+
+/-- **The first condition that decides is the last one evaluated**: one that passes of a rule with `or`, one
+that does not of any other. The conditions after it offer no time for the next change.
+
+upstream: lib/common/rules.c:pcmk_evaluate_rule @ Pacemaker-2.1.11 (its loop) -/
+def designStopsEarly (c : Combined) : Prop :=
+  ∃ decides : Bool, (decides = true ↔ Named c.combine "or") ∧
+    c.looked ≤ c.passes.length ∧
+    (∀ i, i + 1 < c.looked → c.passes[i]? = some (!decides)) ∧
+    (c.looked < c.passes.length → 0 < c.looked ∧ c.passes[c.looked - 1]? = some decides) ∧
+    c.held.length = c.looked + 1 ∧ c.held.getLast? = some c.nextAfter
+
+/-- **Of several rules in one element one that passes is enough**, and with none the element passes.
+
+`passes` is for each of its rules whether it passes.
+
+upstream: lib/common/rules.c:pcmk__evaluate_rules @ Pacemaker-2.1.11 -/
+def designAnyRule (passes : List Bool) (outcome : Bool) : Prop :=
+  outcome = true ↔ passes = [] ∨ true ∈ passes
+
+/-- **A condition that is an element of no known kind does not pass.**
+
+upstream: lib/common/rules.c:pcmk__evaluate_condition @ Pacemaker-2.1.11 (and `pcmk__condition_type`) -/
+def designUnknownCondition (element : String) (passes : Bool) : Prop :=
+  element ∉ ["rule", "expression", "date_expression", "rsc_expression", "op_expression"] → passes = false
+
+/-! ## Node attributes -/
+
+/-- The operations of an `expression`.
+
+upstream: lib/common/rules.c:pcmk__parse_comparison @ Pacemaker-2.1.11 -/
+inductive AttributeOperation where
+  | defined
+  | notDefined
+  | eq
+  | ne
+  | lt
+  | lte
+  | gt
+  | gte
+  deriving DecidableEq, Repr
+
+/-- The name of an operation in the configuration.
+
+upstream: lib/common/rules.c:pcmk__parse_comparison @ Pacemaker-2.1.11 -/
+def AttributeOperation.name : AttributeOperation → String
+  | .defined => "defined"
+  | .notDefined => "not_defined"
+  | .eq => "eq"
+  | .ne => "ne"
+  | .lt => "lt"
+  | .lte => "lte"
+  | .gt => "gt"
+  | .gte => "gte"
+
+/-- The types as which values are compared; `unknown` is any other that is named.
+
+upstream: lib/common/rules.c:pcmk__parse_type @ Pacemaker-2.1.11 -/
+inductive ComparedAs where
+  | string
+  | integer
+  | number
+  | version
+  | unknown
+  deriving DecidableEq, Repr
+
+/-- The name of a type in the configuration.
+
+upstream: lib/common/rules.c:pcmk__parse_type @ Pacemaker-2.1.11 -/
+def ComparedAs.name : ComparedAs → Option String
+  | .string => some "string"
+  | .integer => some "integer"
+  | .number => some "number"
+  | .version => some "version"
+  | .unknown => none
+
+/-- An evaluation of an `expression`.
+
+* `hasAttribute`: whether the attribute `attribute` is there;
+* `operationText`, `typeText`, `sourceText`, `value`: the attributes `operation`, `type`, `value-source` and
+  `value`;
+* `operation`: the operation that is named, if it is one of those above;
+* `parameter`, `metaAttribute`: what the resource has as the parameter and as the meta-attribute of the name
+  `value`, if anything;
+* `reference`: the reference value; `actual`: the value of the node attribute;
+* `type`: the type as which they are compared;
+* `order`: how the actual value compares with the reference, by that type (negative, zero or positive); it
+  means nothing unless there are both;
+* `passes`: whether the expression passes.
+
+upstream: lib/common/rules.c:pcmk__evaluate_attr_expression @ Pacemaker-2.1.11 -/
+structure Tested where
+  hasAttribute : Bool
+  operationText : Option (List Char)
+  typeText : Option (List Char)
+  sourceText : Option (List Char)
+  value : Option (List Char)
+  operation : Option AttributeOperation
+  parameter : Option (List Char)
+  metaAttribute : Option (List Char)
+  reference : Option (List Char)
+  actual : Option (List Char)
+  type : ComparedAs
+  order : Int
+  passes : Bool
+
+/-- **The operation is the one named, in upper or lower case; without one, or without `attribute`, the
+expression does not pass.**
+
+upstream: lib/common/rules.c:pcmk__evaluate_attr_expression @ Pacemaker-2.1.11 (and
+`pcmk__parse_comparison`) -/
+def designAttributeOperation (t : Tested) : Prop :=
+  (∀ o, t.operation = some o ↔ Named t.operationText o.name) ∧
+  (t.hasAttribute = false ∨ t.operation = none → t.passes = false)
+
+/-- **The reference value is that of the source named, in upper or lower case, and the text itself for any
+other**, be it missing or unknown. **An empty text is no value**, whatever the source: a comparison with it is
+one with nothing.
+
+upstream: lib/common/rules.c:value_from_source @ Pacemaker-2.1.11 (and `pcmk__parse_source`) -/
+def designReference (t : Tested) : Prop :=
+  (t.value = none ∨ t.value = some [] → t.reference = none) ∧
+  (t.value ≠ none → t.value ≠ some [] →
+    (Named t.sourceText "param" → t.reference = t.parameter) ∧
+    (Named t.sourceText "meta" → t.reference = t.metaAttribute) ∧
+    (¬ Named t.sourceText "param" → ¬ Named t.sourceText "meta" → t.reference = t.value))
+
+/-- **The type is the one named, in upper or lower case. Without one, `lt`, `lte`, `gt` and `gte` compare
+numbers if either value has a decimal point, and integers otherwise; the others compare strings.**
+
+upstream: lib/common/rules.c:pcmk__parse_type @ Pacemaker-2.1.11 -/
+def designType (t : Tested) : Prop :=
+  (t.typeText ≠ none →
+    (∀ name, t.type.name = some name → Named t.typeText name) ∧
+    (t.type = .unknown → ∀ k : ComparedAs, ∀ name ∈ k.name, ¬ Named t.typeText name)) ∧
+  (t.typeText = none →
+    (t.operation ∈ [some .lt, some .lte, some .gt, some .gte] →
+      t.type = if (∃ v, t.actual = some v ∧ '.' ∈ v) ∨ ∃ v, t.reference = some v ∧ '.' ∈ v then .number
+        else .integer) ∧
+    (t.operation ∈ [some .eq, some .ne] → t.type = .string))
+
+/-- **What each operation asks for.** A value that is missing is unlike any that is there, and like another that
+is missing: on a node without the attribute, `ne` passes if there is a reference value, and `eq` if there is
+none. `lt`, `lte`, `gt` and `gte` pass only if there are both.
+
+upstream: lib/common/rules.c:evaluate_attr_comparison @ Pacemaker-2.1.11 (and `pcmk__cmp_by_type`, for a
+value that is `NULL`) -/
+def designPasses (t : Tested) : Prop :=
+  t.hasAttribute = true →
+    let equal := (t.actual = none ∧ t.reference = none) ∨
+      (t.actual ≠ none ∧ t.reference ≠ none ∧ t.order = 0)
+    let both := t.actual ≠ none ∧ t.reference ≠ none
+    (t.operation = some .defined → (t.passes = true ↔ t.actual ≠ none)) ∧
+    (t.operation = some .notDefined → (t.passes = true ↔ t.actual = none)) ∧
+    (t.operation = some .eq → (t.passes = true ↔ equal)) ∧
+    (t.operation = some .ne → (t.passes = true ↔ ¬ equal)) ∧
+    (t.operation = some .lt → (t.passes = true ↔ both ∧ t.order < 0)) ∧
+    (t.operation = some .lte → (t.passes = true ↔ both ∧ t.order ≤ 0)) ∧
+    (t.operation = some .gt → (t.passes = true ↔ both ∧ 0 < t.order)) ∧
+    (t.operation = some .gte → (t.passes = true ↔ both ∧ 0 ≤ t.order))
+
+/-- How two values compare.
+
+* `first`, `second`: the texts; `type`: the type;
+* `integers`: what each is read as by `designInteger`, `none` if it is refused. What follows the number is
+  ignored, so `12abc` is 12 and `1.9` is 1;
+* `numbers`: how the numbers in double precision at the start of each compare, `none` if either is refused; 0 if
+  one is not a number ("nan");
+* `strings`: how they compare as strings, without regard to upper and lower case;
+* `order`: how they compare by the type, `none` if the comparison never comes to an end.
+
+upstream: lib/common/rules.c:pcmk__cmp_by_type @ Pacemaker-2.1.11 -/
+structure Ordered where
+  first : List Char
+  second : List Char
+  type : ComparedAs
+  integers : Option Int × Option Int
+  numbers : Option Int
+  strings : Int
+  order : Option Int
+
+/-- Two comparisons have the same sign.
+
+upstream: none (C functions like `strcasecmp` promise only the sign) -/
+def SameSign (a b : Int) : Prop := (a < 0 ↔ b < 0) ∧ (0 < a ↔ 0 < b)
+
+/-- **Strings compare without regard to case, integers and numbers as such, and as strings if either cannot be
+read; by an unknown type all values are equal.**
+
+upstream: lib/common/rules.c:pcmk__cmp_by_type @ Pacemaker-2.1.11 -/
+def designOrder (o : Ordered) : Prop :=
+  (o.strings = 0 ↔ o.first.map Char.toLower = o.second.map Char.toLower) ∧
+  (o.type = .string → ∃ n, o.order = some n ∧ SameSign n o.strings) ∧
+  (o.type = .integer → ∃ n, o.order = some n ∧
+    match o.integers with
+    | (some a, some b) => SameSign n (a - b)
+    | _ => SameSign n o.strings) ∧
+  (o.type = .number → ∃ n, o.order = some n ∧ SameSign n (o.numbers.getD o.strings)) ∧
+  (o.type = .unknown → o.order = some 0)
+
+/-- **Strings compare by the first character in which they differ**, in lower case, and one that the other
+continues is less.
+
+upstream: C library `strcasecmp` (C locale), used by lib/common/rules.c:pcmk__cmp_by_type -/
+def designStrings (o : Ordered) : Prop :=
+  ∀ same a b, o.first.map Char.toLower = same ++ a → o.second.map Char.toLower = same ++ b →
+    (a = [] → b ≠ [] → o.strings < 0) ∧ (b = [] → a ≠ [] → 0 < o.strings) ∧
+    (∀ x y a' b', a = x :: a' → b = y :: b' → x.toNat < y.toNat → o.strings < 0) ∧
+    (∀ x y a' b', a = x :: a' → b = y :: b' → y.toNat < x.toNat → 0 < o.strings)
+
+/-- **A zero that is written with anything but `0`, `.`, `e` and `E` is refused as a number**, with a sign
+or white space before it, or an exponent that is not 0, for example `-0` or `0e5`: it is taken for a number too
+small to be told from 0. Then the values are compared as strings.
+
+* `text`: the text up to where the number ends; `zero`: whether its value is 0; `refused`: whether it is refused.
+
+upstream: lib/common/strings.c:pcmk__scan_double @ Pacemaker-2.1.11 -/
+def designZero (text : List Char) (zero refused : Bool) : Prop :=
+  zero = true → (refused = true ↔ ∃ c ∈ text, c ∉ ['0', '.', 'e', 'E'])
+
+/-- There is no integer at the start of a text: no digits after white space and a sign, which both may be
+missing.
+
+upstream: C library `strtol` (base 10, in the C locale; the same for `strtoll`) -/
+def NoInteger (text : List Char) : Prop :=
+  ∀ space sign digits after, text = space ++ sign ++ digits ++ after →
+    (∀ c ∈ space, c ∈ [' ', '\t', '\n', '\x0B', '\x0C', '\r']) → sign ∈ [[], ['+'], ['-']] →
+    (∀ c ∈ digits, c.isDigit) → digits = []
+
+/-- What a step of the comparison does with one version.
+
+* `rest`: what is left of its text, `none` once it is used up;
+* `number`: the number that it counts as in this step;
+* `next`: what is left for the next step.
+
+upstream: lib/common/utils.c:compare_version @ Pacemaker-2.1.11 (its `ver1_iter` and `digit1`) -/
+structure VersionPart where
+  rest : Option (List Char)
+  number : Int
+  next : Option (List Char)
+
+/-- What is left after a number: one dot is skipped.
+
+upstream: lib/common/utils.c:compare_version @ Pacemaker-2.1.11 -/
+def AfterPart (after : List Char) (next : Option (List Char)) : Prop :=
+  (after = [] ∨ after = ['.'] → next = none) ∧
+  (∀ t, t ≠ [] → after = '.' :: t → next = some t) ∧
+  (after ≠ [] → after.head? ≠ some '.' → next = some after)
+
+/-- **Each version counts as the integer at the start of what is left of it, which may have a sign**: `-1` after
+`1.0` is minus one. It counts as 0 where there is none or nothing is left, and the whole text as -1 if it is empty.
+Then the integer and one dot after it are skipped, and nothing else.
+
+upstream: lib/common/utils.c:version_helper @ Pacemaker-2.1.11 (for numbers that fit a C `int`) -/
+def designVersionPart (p : VersionPart) : Prop :=
+  (p.rest = none → p.number = 0 ∧ p.next = none) ∧
+  (p.rest = some [] → p.number = -1 ∧ p.next = none) ∧
+  (∀ text, p.rest = some text → text ≠ [] → NoInteger text → p.number = 0 ∧ AfterPart text p.next) ∧
+  (∀ space sign digits after, p.rest = some (space ++ sign ++ digits ++ after) →
+    (∀ c ∈ space, c ∈ [' ', '\t', '\n', '\x0B', '\x0C', '\r']) → sign ∈ [[], ['+'], ['-']] →
+    digits ≠ [] → (∀ c ∈ digits, c.isDigit) → (∀ c, after.head? = some c → c.isDigit = false) →
+    let n : Int := Nat.ofDigitChars 10 digits 0
+    n ≤ 2147483647 → p.number = (if sign = ['-'] then -n else n) ∧ AfterPart after p.next)
+
+/-- **The first numbers that differ decide, and two versions that are used up together are equal.** So `1` and
+`1.0` are equal, and `1.0-2` is less than `1.0-1`, and that less than `1.0`.
+
+* `order`: the result for the rests `a.rest` and `b.rest`, `next` for `a.next` and `b.next`; `none` if there
+  never is one.
+
+upstream: lib/common/utils.c:compare_version @ Pacemaker-2.1.11 -/
+def designVersionStep (a b : VersionPart) (next order : Option Int) : Prop :=
+  (a.rest = none ∧ b.rest = none → order = some 0) ∧
+  (a.rest ≠ none ∨ b.rest ≠ none →
+    (a.number < b.number → order = some (-1)) ∧ (b.number < a.number → order = some 1) ∧
+    (a.number = b.number → order = next))
+
+/-- Nothing of this rest is ever skipped.
+
+upstream: lib/common/utils.c:version_helper @ Pacemaker-2.1.11 (where `strtol` finds no digits) -/
+def Stuck (rest : List Char) : Prop := rest ≠ [] ∧ rest.head? ≠ some '.' ∧ NoInteger rest
+
+/-- **The comparison of two versions never ends once one rest is stuck and the other is stuck or used up**:
+each then counts as 0, and neither moves on. So `1.0-rc1` is compared for ever with itself, and `1.0` with
+`1.0a`. `order` is the result for these rests, `none` if there never is one.
+
+upstream: lib/common/utils.c:compare_version @ Pacemaker-2.1.11 (its `while`) -/
+def designVersionStuck (first second : Option (List Char)) (order : Option Int) : Prop :=
+  ((∃ a, first = some a ∧ Stuck a) ∨ ∃ b, second = some b ∧ Stuck b) →
+  (∀ a, first = some a → Stuck a) → (∀ b, second = some b → Stuck b) → order = none
+
+/-- **Each `%` with a digit after it is replaced by the submatch of that number**, `%0` by all that the pattern
+matched, and left out if there is no such submatch or it is empty. Any other `%` stays.
+
+* `submatches`: what the pattern matched, then its submatches; `none` for one that took no part;
+* `before`, `after`: the text before and after, in pieces: a character that stays (`inl`) or the digit after a
+  `%` (`inr`).
+
+Where the constraint has no pattern that the resource matched (`hasPattern`), nothing is replaced: `%1` stays.
+
+upstream: lib/common/rules.c:process_submatches @ Pacemaker-2.1.11 (and `pcmk__replace_submatches`) -/
+def designSubmatches (hasPattern : Bool) (submatches : List (Option (List Char)))
+    (pieces : List (Char ⊕ Nat)) (before after : List Char) : Prop :=
+  (∀ d, .inr d ∈ pieces → d < 10) →
+  (∀ l r, pieces = l ++ .inl '%' :: r → ∀ c, r.head? = some (.inl c) → c.isDigit = false) →
+  before = pieces.flatMap (fun | .inl c => [c] | .inr d => '%' :: Nat.toDigits 10 d) →
+    (hasPattern = true →
+      after = pieces.flatMap fun
+        | .inl c => [c]
+        | .inr d => (submatches[d]?.join).getD []) ∧
+    (hasPattern = false → after = before)
+
+/-! ## Resources and operations -/
+
+/-- **A resource expression passes if each of `class`, `provider` and `type` that is there is the resource's, in
+the same case.** A resource without a provider does not match any, not even an empty one.
+
+`pairs`: for each of the three, what the expression and the resource have.
+
+upstream: lib/common/rules.c:pcmk__evaluate_rsc_expression @ Pacemaker-2.1.11 -/
+def designResource (pairs : List (Option (List Char) × Option (List Char))) (passes : Bool) : Prop :=
+  passes = true ↔ ∀ p ∈ pairs, p.1 = none ∨ p.1 = p.2
+
+/-- **An operation expression passes if the name is the operation's, in the same case, and the interval, if
+one is given, can be read and is the operation's.** Without a name it does not pass.
+
+* `name`, `interval`: the attributes, the interval as `designInterval` reads it (`some none` if it is refused);
+* `actualName`, `actualInterval`: those of the operation, in milliseconds.
+
+upstream: lib/common/rules.c:pcmk__evaluate_op_expression @ Pacemaker-2.1.11 -/
+def designOperationExpression (name : Option (List Char)) (interval : Option (Option Nat))
+    (actualName : Option (List Char)) (actualInterval : Nat) (passes : Bool) : Prop :=
+  passes = true ↔ name ≠ none ∧ name = actualName ∧
+    (interval = none ∨ interval = some (some actualInterval))
+
+/-- The unit that begins a text, in lower case: how many microseconds it has. It is enough that the text begins
+like one, so that `months` are minutes.
+
+upstream: lib/common/strings.c:crm_get_msec @ Pacemaker-2.1.11 -/
+def UnitOf (text : List Char) (microseconds : Nat) : Prop :=
+  (text = [] ∧ microseconds = 1000000) ∨ (text.head? = some 's' ∧ microseconds = 1000000) ∨
+  (text.take 2 = ['m', 's'] ∧ microseconds = 1000) ∨ (text.take 2 = ['u', 's'] ∧ microseconds = 1) ∨
+  (text.head? = some 'm' ∧ text.take 2 ≠ ['m', 's'] ∧ microseconds = 60000000) ∨
+  (text.head? = some 'h' ∧ microseconds = 3600000000)
+
+/-- **An interval is a number with a unit, or an ISO 8601 duration if it begins with `P`.** The decimals of the
+number are ignored, and one without a unit is in seconds. What is less than a millisecond is cut off, and what 32
+bits cannot hold is the most that they can. Without a number or a known unit, or if it is negative, the interval is
+refused.
+
+* `text`: the interval, which does not begin with `P`;
+* `number`: what `designInteger` reads at the start of it (`none` if that is refused); `unit`: what follows the
+  number, any further digits and dots, and white space, in lower case;
+* `result`: the milliseconds, `none` if it is refused.
+
+A number that 64 bits cannot hold is left out here.
+
+upstream: lib/common/strings.c:pcmk_parse_interval_spec @ Pacemaker-2.1.11 (and `crm_get_msec`) -/
+def designInterval (text : List Char) (number : Option Int) (unit : List Char) (result : Option Nat) : Prop :=
+  text.head? ≠ some 'P' →
+    (∀ n us, number = some n → 0 ≤ n → UnitOf unit us →
+      result = some (min (n.toNat * us / 1000) 4294967295)) ∧
+    (∀ n, number = some n → n < 0 ∨ (¬ ∃ us, UnitOf unit us) → result = none) ∧
+    (NoInteger text → result = none)
 
 end PcmkVerif.Model.Rule.Design

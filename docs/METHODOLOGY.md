@@ -678,8 +678,9 @@ about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
-times (`PcmkVerif.Model.Date.Design`) and the conditions of rules on the date and time
-(`PcmkVerif.Model.Rule.Design`), both written before the model of them. They differ
+times (`PcmkVerif.Model.Date.Design`) and rules
+(`PcmkVerif.Model.Rule.Design`), both written before the model of them (that of rules has only the conditions
+on the date and time so far). They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -789,9 +790,12 @@ documentation and the code were read for that, and put in Lean after both. Seven
 written in the same way. See the end of this section. Dates and times have three
 (`PcmkVerif.Model.Date.Expect`): two were thought of in words before the C
 code of dates was read and put in Lean after it, and the third was added because of what the code does.
-The conditions of rules on the date and time have one (`PcmkVerif.Model.Rule.Expect`), written after the
-code was read and because of it; the model violates it. Unlike the others it is weaker than
-the specification: it tells the violations that last from those of a moment.
+Rules have five (`PcmkVerif.Model.Rule.Expect`). One, on the conditions on the date and time, was written after
+the code was read and because of it; the model violates it. It is weaker than
+the specification: it tells the violations that last from those of a moment. The other four, on how conditions
+are combined and on those on node attributes, were thought of in words before the documentation and the code were
+read for that and put in Lean after both; there is no model of that part yet. Two of them (the order of
+conditions, and one condition more) follow from the specification but for rules that it leaves open.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -1082,9 +1086,9 @@ that the scheduler asks for then.
 - `not_impliesMidnight`: nor is a date without a time read as the date at 00:00:00, which the specification
   asks for: the first is read in UTC, the second in the time zone of the node.
 
-The model has the design properties of this area (for the next change, if the start and the end are in the
-years 1 to 2147483645), and
-violates our one expectation in the same example (`expect_notMissed_violated`). Neither is a proved claim
+The model has the design properties of these conditions (for the next change, if the start and the end are in
+the years 1 to 2147483645), and
+violates our expectation on them in the same example (`expect_notMissed_violated`). Neither is a proved claim
 ("Design properties", "Expected properties").
 
 **Tested** (`python3 -I difftest/run.py rules`, harness `oracle/harness/rules.c` linked with
@@ -1109,7 +1113,8 @@ last, so the test agrees on them:
   behaviour; the model answers `unsupported` (fixed on upstream's development branch).
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, how the conditions of a rule are
-combined, the other conditions, daylight saving time, and the timer of the controller that wakes the
+combined and the other conditions (specified in `PcmkVerif.Spec.RuleConditions`, with design properties and
+expectations, but without a model: nothing is proved or tested of them yet), daylight saving time, and the timer of the controller that wakes the
 scheduler for a re-check.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)

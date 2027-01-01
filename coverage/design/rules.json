@@ -218,6 +218,315 @@
       "limits": [
         "the values of the current time are inputs"
       ]
+    },
+    {
+      "id": "rules/combine",
+      "lean": "PcmkVerif.Model.Rule.Design.designCombine",
+      "statement": "a rule with or passes if one of its conditions does, and any other if all do, one with an unknown boolean-op included",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "which of its conditions pass is an input"
+      ]
+    },
+    {
+      "id": "rules/stops-early",
+      "lean": "PcmkVerif.Model.Rule.Design.designStopsEarly",
+      "statement": "the first condition that decides is the last one evaluated, and those after it offer no time for the next change",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "which of its conditions pass, and the times they offer, are inputs"
+      ]
+    },
+    {
+      "id": "rules/any-rule",
+      "lean": "PcmkVerif.Model.Rule.Design.designAnyRule",
+      "statement": "of several rules in one element one that passes is enough, and with none the element passes",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "which of the rules pass is an input"
+      ]
+    },
+    {
+      "id": "rules/unknown-condition",
+      "lean": "PcmkVerif.Model.Rule.Design.designUnknownCondition",
+      "statement": "a condition that is an element of no known kind does not pass",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how an id-ref is resolved is not covered"
+      ]
+    },
+    {
+      "id": "rules/attribute-operation",
+      "lean": "PcmkVerif.Model.Rule.Design.designAttributeOperation",
+      "statement": "the operation of an expression is the one named, in upper or lower case; without one, or without attribute, it does not pass",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/reference",
+      "lean": "PcmkVerif.Model.Rule.Design.designReference",
+      "statement": "the reference value is that of the source named, and the text itself for any other; an empty text is no value",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/type",
+      "lean": "PcmkVerif.Model.Rule.Design.designType",
+      "statement": "the type is the one named; without one, lt, lte, gt and gte compare numbers if either value has a decimal point and integers otherwise, and the others strings",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/passes",
+      "lean": "PcmkVerif.Model.Rule.Design.designPasses",
+      "statement": "a missing value is unlike any that is there and like another that is missing; lt, lte, gt and gte need both",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how two values compare is an input"
+      ]
+    },
+    {
+      "id": "rules/order",
+      "lean": "PcmkVerif.Model.Rule.Design.designOrder",
+      "statement": "strings compare without regard to case, integers and numbers as such, and as strings if either cannot be read; by an unknown type all values are equal",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "what is read as a number in double precision is an input",
+        "versions are rules/version-part and rules/version-step",
+        "how an integer is read is rules/integer"
+      ]
+    },
+    {
+      "id": "rules/strings",
+      "lean": "PcmkVerif.Model.Rule.Design.designStrings",
+      "statement": "strings compare by the first character in which they differ, in lower case",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/zero",
+      "lean": "PcmkVerif.Model.Rule.Design.designZero",
+      "statement": "a zero that is written with anything but 0, . and e is refused as a number",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "what else is read as a number is not covered"
+      ]
+    },
+    {
+      "id": "rules/version-part",
+      "lean": "PcmkVerif.Model.Rule.Design.designVersionPart",
+      "statement": "a version counts in each step as the integer, which may have a sign, at the start of what is left of it, and 0 where there is none",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "numbers that fit a C int"
+      ]
+    },
+    {
+      "id": "rules/version-stuck",
+      "lean": "PcmkVerif.Model.Rule.Design.designVersionStuck",
+      "statement": "the comparison of two versions never ends once one rest begins with no number and the other does not either or is used up",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "one step of the comparison"
+      ]
+    },
+    {
+      "id": "rules/version-step",
+      "lean": "PcmkVerif.Model.Rule.Design.designVersionStep",
+      "statement": "the first numbers of two versions that differ decide, and two that are used up together are equal",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "one step of the comparison"
+      ]
+    },
+    {
+      "id": "rules/submatches",
+      "lean": "PcmkVerif.Model.Rule.Design.designSubmatches",
+      "statement": "each % with a digit after it is replaced by that submatch, and left out if there is none",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "what the pattern matches is an input"
+      ]
+    },
+    {
+      "id": "rules/resource",
+      "lean": "PcmkVerif.Model.Rule.Design.designResource",
+      "statement": "a resource expression passes if each of class, provider and type that is there is the resource's",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "the values of the resource are inputs"
+      ]
+    },
+    {
+      "id": "rules/operation-expression",
+      "lean": "PcmkVerif.Model.Rule.Design.designOperationExpression",
+      "statement": "an operation expression passes if the name is the operation's and the interval, if given, can be read and is the operation's",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how an interval is read is rules/interval"
+      ]
+    },
+    {
+      "id": "rules/interval",
+      "lean": "PcmkVerif.Model.Rule.Design.designInterval",
+      "statement": "an interval is a number with a unit that begins like a known one; its decimals are ignored",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ISO 8601 durations are not covered by this property",
+        "numbers that 64 bits hold"
+      ]
     }
   ]
 }
