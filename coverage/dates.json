@@ -1,0 +1,179 @@
+{
+  "area": "dates",
+  "targets": [
+    {
+      "id": "dates/date_parse",
+      "kind": "difftest",
+      "description": "reading a date/time from a text, with the distance from UTC of the node given",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "parse_date"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_parse"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_parse_sec"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_parse_offset"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_duration",
+      "kind": "difftest",
+      "description": "reading a duration from a text",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_parse_duration"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "parse_int"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_add",
+      "kind": "difftest",
+      "description": "adding an amount of one unit to a date/time",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_seconds"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_minutes"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_hours"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_days"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_weeks"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_months"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add_years"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_add_duration",
+      "kind": "difftest",
+      "description": "adding a duration to a date/time",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_add"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_subtract_duration",
+      "kind": "difftest",
+      "description": "subtracting a duration from a date/time",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_subtract"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_compare",
+      "kind": "difftest",
+      "description": "comparing two date/times",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_compare"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_get_utc_time"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_seconds",
+      "kind": "difftest",
+      "description": "the seconds since the Unix epoch of a date/time",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_get_seconds_since_epoch"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_get_seconds"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "dates/date_calendar",
+      "kind": "difftest",
+      "description": "the month and day, and the ISO week, of a date/time",
+      "upstream": [
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_get_gregorian"
+        },
+        {
+          "path": "lib/common/iso8601.c",
+          "function": "crm_time_get_isoweek"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    }
+  ],
+  "out_of_scope": [
+    "a time without a date, which means the current date",
+    "how a date/time is displayed, and high-resolution times",
+    "periods (crm_time_parse_period)",
+    "the rules of time zones, daylight saving time among them: the node's distance from UTC is an input here",
+    "texts that are not ASCII, and numbers in a text that do not fit 32 bits",
+    "amounts for which a C int overflows",
+    "how the clock of the node is read (ha_set_tm_time), and the difference of two date/times (crm_time_calculate_duration)",
+    "amounts given as attributes of XML (pcmk__add_time_from_xml), which belong to the rules"
+  ]
+}

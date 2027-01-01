@@ -1,0 +1,208 @@
+{
+  "area": "dates",
+  "module": "PcmkVerif.Model.Date.Design",
+  "properties": [
+    {
+      "id": "dates/add-seconds",
+      "lean": "PcmkVerif.Model.Date.Design.designAddSeconds",
+      "statement": "adding seconds moves the clock by exactly that much",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "dates from year 2 to 9999, and amounts that no C int overflows"
+      ]
+    },
+    {
+      "id": "dates/day-end",
+      "lean": "PcmkVerif.Model.Date.Design.designDayEnd",
+      "statement": "an addition of seconds that ends exactly at midnight, coming from before it, stays on the old day at 24:00:00",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "dates from year 2 to 9999, and amounts that no C int overflows"
+      ]
+    },
+    {
+      "id": "dates/add-days",
+      "lean": "PcmkVerif.Model.Date.Design.designAddDays",
+      "statement": "adding days moves the date by exactly that many and keeps the time of day",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "dates from year 2 to 9999, and amounts that no C int overflows"
+      ]
+    },
+    {
+      "id": "dates/year-one",
+      "lean": "PcmkVerif.Model.Date.Design.designYearOne",
+      "statement": "days that lead before year 1 lead to its first day",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "an addition of seconds or months that leads there"
+      ]
+    },
+    {
+      "id": "dates/add-months",
+      "lean": "PcmkVerif.Model.Date.Design.designAddMonths",
+      "statement": "adding months counts months of the calendar and keeps the day of the month, or takes the last day of a shorter month",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "dates from year 2 to 9999, and amounts that no C int overflows"
+      ]
+    },
+    {
+      "id": "dates/add-years",
+      "lean": "PcmkVerif.Model.Date.Design.designAddYears",
+      "statement": "adding years keeps the day of the year, a number, and not the month and day",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "years from 1 to 9999"
+      ]
+    },
+    {
+      "id": "dates/compare",
+      "lean": "PcmkVerif.Model.Date.Design.designCompare",
+      "statement": "times are compared in UTC by year, day and seconds, without regard to 24:00:00 being the next day",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "dates from year 2 to 9999, and amounts that no C int overflows"
+      ]
+    },
+    {
+      "id": "dates/date-only",
+      "lean": "PcmkVerif.Model.Date.Design.designDateOnly",
+      "statement": "a date without a time is midnight UTC",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": []
+    },
+    {
+      "id": "dates/zone",
+      "lean": "PcmkVerif.Model.Date.Design.designZone",
+      "statement": "with a time, Z anywhere means UTC, and a distance from UTC is seen only after a space",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "of what follows a space, only a distance in hours and minutes as ISO 8601 writes it, and what is none at all"
+      ]
+    },
+    {
+      "id": "dates/local-offset",
+      "lean": "PcmkVerif.Model.Date.Design.designLocalOffset",
+      "statement": "west of UTC, the minutes of the node's own distance are counted the wrong way",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "a node whose distance from UTC has seconds"
+      ]
+    },
+    {
+      "id": "dates/written-time",
+      "lean": "PcmkVerif.Model.Date.Design.designWrittenTime",
+      "statement": "a time 24:00:00 that is written is the start of the next day, and an ordinary time is the one written",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "times that are not written as hours, minutes and seconds in two digits with colons"
+      ]
+    },
+    {
+      "id": "dates/duration",
+      "lean": "PcmkVerif.Model.Date.Design.designDuration",
+      "statement": "weeks count as days and hours and minutes as seconds, and these add up; of years and months the last amount counts",
+      "satisfied": {
+        "gap": "there is no model of dates yet"
+      },
+      "happens": {
+        "gap": "there is no model of dates yet"
+      },
+      "logs": {
+        "gap": "the code logs how it computes with dates only at the trace level, which no run of the test bed records"
+      },
+      "limits": [
+        "what follows a slash or white space is no part of the duration"
+      ]
+    }
+  ]
+}

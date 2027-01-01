@@ -672,9 +672,11 @@ A correct model may violate the specification, when Pacemaker does, so the speci
 tell an error of the model from one of Pacemaker. A third kind of statement is for that: *design
 properties*, which say what the C code does, read from it and written without a procedure, each
 about one step. `AGENTS.md` ("Order of writing") has them written
-before the model. Two areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
-they were written after the model, and the controllers (`PcmkVerif.Model.Controld.Design`): the election
-of the DC and the join, and the transitions, both written before the model of them. They differ
+before the model. Three areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
+they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
+of the DC and the join, and the transitions, both written before the model of them, and dates and
+times (`PcmkVerif.Model.Date.Design`), for which there is no model yet, so that nothing is compared
+with them. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -781,7 +783,9 @@ CIB's copies. Five are on the transitions: they were drafted in words after one 
 been read, and put in Lean after the rest. Seven are on what an administrator asks for with the clients
 (to erase the history of a resource, to remove a node, standby): they were drafted in words before the
 documentation and the code were read for that, and put in Lean after both. Seven are on the fencing of nodes,
-written in the same way. See the end of this section.
+written in the same way. See the end of this section. Dates and times have three
+(`PcmkVerif.Model.Date.Expect`), not compared with anything yet: two were thought of in words before the C
+code of dates was read and put in Lean after it, and the third was added because of what the code does.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
