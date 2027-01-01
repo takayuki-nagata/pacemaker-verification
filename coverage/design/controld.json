@@ -1169,6 +1169,132 @@
         "an entry that is deleted as its name conflicts is only in the docstring",
         "what is written of a single node, as after its fencing, is only in the docstring"
       ]
+    },
+    {
+      "id": "controld/fence-answered",
+      "lean": "PcmkVerif.Model.Controld.Design.designFenceAnswered",
+      "statement": "the DC takes only an answer to a request of its running transition; any other answer is dropped",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "unfencing",
+        "an answer without a name of a transition, or for an action that the transition does not have"
+      ]
+    },
+    {
+      "id": "controld/fence-news",
+      "lean": "PcmkVerif.Model.Controld.Design.designFenceNews",
+      "statement": "the DC records a fencing that it has news of; another controller only if the target was its DC or it has none; one that hears of its own fencing exits",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "Pacemaker Remote nodes, and unfencing",
+        "what the alerts tell",
+        "whether the controller's node is booted or only its controller exits (fence-reaction)",
+        "what the next DC writes of a node whose fencing nobody recorded is only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/fenced-written",
+      "lean": "PcmkVerif.Model.Controld.Design.designFencedWritten",
+      "statement": "whoever records a fencing takes the node for down and not joined and has its history and attributes deleted, also if it is back",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "Pacemaker Remote nodes",
+        "that the scheduler does not have such a node fenced, and what follows if the CIB refuses one of the two changes, are only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/cleanup",
+      "lean": "PcmkVerif.Model.Controld.Design.designCleanup",
+      "statement": "a new DC records the fencings that it remembers; a node that becomes a member is taken off that list, but may be put on it after that",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "a node that is on the list more than once counts once",
+        "a node that was forgotten meanwhile, whose ID the new DC may not know, and which it then does not record"
+      ]
+    },
+    {
+      "id": "controld/fence-counted",
+      "lean": "PcmkVerif.Model.Controld.Design.designFenceCounted",
+      "statement": "the DC counts the failures of its own requests by the answers, the other controllers all failures by the news, and a success resets the number",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "that a request to forget a node resets the number is only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/fence-failed",
+      "lean": "PcmkVerif.Model.Controld.Design.designFenceFailed",
+      "statement": "after a failure the DC has a new transition, unless there is no device or the node could not be fenced stonith-max-attempts times",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "what follows if something else aborts the same transition, and a connection that is lost after the transition is over, are only in the docstring"
+      ]
+    },
+    {
+      "id": "controld/down-expected",
+      "lean": "PcmkVerif.Model.Controld.Design.designDownExpected",
+      "statement": "a DC whose transition has asked for the fencing of a node does not abort it as the node goes down",
+      "satisfied": {
+        "gap": "the model has no fencing that ends"
+      },
+      "happens": {
+        "gap": "the model has no fencing that ends"
+      },
+      "logs": {
+        "gap": "no check of the logs reads the lines on fencing yet"
+      },
+      "limits": [
+        "nodes that shut down",
+        "what else follows as the membership loses the node (the end of its phase, and an abort for other actions on it) is only in the docstring"
+      ]
     }
   ]
 }

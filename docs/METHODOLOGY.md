@@ -692,7 +692,7 @@ records them, so this document claims no result of them.
 
 Those of the controllers are listed in `coverage/design/controld.json`. The model of one controller
 (`PcmkVerif.Model.Controld`, with that of the elections, `PcmkVerif.Model.Election`) is compared with all
-but one of them by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
+but one of them, and but for those of fencing, by theorems (`PcmkVerif.Proofs.ControldDesign`, `PcmkVerif.Proofs.ControldTransition`,
 `PcmkVerif.Proofs.ControldClients`, `PcmkVerif.Proofs.ControldCluster` and `PcmkVerif.Proofs.Election`) like those of the CIB. That the model has a property is shown of its
 function for one action or event, mostly for a node with nothing else to do; the record gives the
 conditions. For the properties that name something that can happen, examples show that the model has such
@@ -712,7 +712,7 @@ which action it ends, how long the names of the actions last, and
 what becomes of an action whose result does not come, whose node is lost or whose DC stops being it. The
 theorems on them do not depend on the scheduler, for which the model has only a stand-in.
 
-The last nine are on what clients ask for. Seven are on the erasure of the history of a resource, and what
+Nine are on what clients ask for. Seven are on the erasure of the history of a resource, and what
 follows from it: what the node does with the request and with the operations of the resource, what the DC
 makes of an operation that was dropped before it began and of the erasure, and what a controller does if a
 start fails as its resource is gone. Four of them were written before the model of that; `designDroppedTaken`
@@ -721,8 +721,14 @@ and `designReconnect` were added while the model was written, as the code was re
 ordered after an erasure go on next to the one that was still under way. Two are on
 the removal of a node: which controllers forget it, and which nodes a controller writes into the CIB.
 
+The last seven are on the fencing of a node, as the controllers see it: which answer of the fencer the DC takes,
+what each controller makes of the news that a node was fenced, what is recorded of such a node, which fencings a
+new DC records that an earlier one may not have, how failures are counted, when the DC tries again, and that it does
+not decide anew as the node goes down. Nothing compares them with anything yet: in the model no fencing ever
+ends, and no check of the logs reads the lines on fencing. So they are our reading of the code and no more.
+
 But for `designNodesWritten`, `designHistory`, `designRecordSpread`, `designEndTold`, `designDroppedTaken`,
-`designReconnect` and `designInTurn`, all are also compared with Pacemaker, by checking the logs of runs of the test bed
+`designReconnect`, `designInTurn` and those of fencing, all are also compared with Pacemaker, by checking the logs of runs of the test bed
 (`testbed/design_controld.py`) like those of the CIB: no model is involved, no campaign records the checks, and this document claims no result of them.
 The logs show less than the properties say. The docstring of the script says what each check sees, and
 `limits` in the record what it leaves out. What the log does not tell is counted apart from the

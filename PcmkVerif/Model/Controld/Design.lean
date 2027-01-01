@@ -3,11 +3,11 @@
 # The controllers: design properties
 
 Statements of what the C code of the controller (`pacemaker-controld`) and of the elections
-(`lib/cluster/election.c`) does when the nodes elect the DC, when the DC takes nodes into the cluster,
-and when it has them carry out a transition, and of what they do on the requests of clients, read from
-the code and written without a procedure: each says what holds of one step, or what a step can lead to.
-They are our reading of the implementation, **not** what Pacemaker should do, and a disagreement with the
-documentation is no error here.
+(`lib/cluster/election.c`) does when the nodes elect the DC, when the DC takes nodes into the cluster, when
+it has them carry out a transition, of what they do on the requests of clients, and of what they make of the
+fencing of a node, read from the code and written without a procedure: each says what holds of one step, or
+what a step can lead to. They are our reading of the implementation, **not** what Pacemaker should do, and a
+disagreement with the documentation is no error here.
 
 Those of the election and the join were written before a model of the controllers, as `AGENTS.md`
 ("Order of writing") asks. The model of one controller (`PcmkVerif.Model.Controld`) was compared with
@@ -15,7 +15,8 @@ them afterwards (`PcmkVerif.Proofs.Election` and `PcmkVerif.Proofs.ControldDesig
 states with upstream's (`tests/scripts/test_design_controld.py`), and all but one of them with the logs
 of runs of the test bed (`testbed/design_controld.py`). Those of the transitions were written before the
 model of these too, and compared with both (`PcmkVerif.Proofs.ControldTransition`). Those of what clients
-ask for (the last part) are not compared with a model, as none has it, but all but one of them with the logs.
+ask for are compared with the model (`PcmkVerif.Proofs.ControldClients`), and most of them with the logs.
+Those of fencing (the last part) are compared with neither yet: in the model no fencing ever ends.
 `coverage/design/controld.json` lists them all, and what is missing for each. The properties are the
 definitions with the prefix `design`.
 
@@ -23,20 +24,24 @@ Two properties of the join are with those of the CIB and not repeated here: whic
 (`PcmkVerif.Model.Cib.Design.designBestOffer`), and whose CIB the DC asks for
 (`designFinalized` there).
 
-Scope: cluster nodes on Corosync that run the same version of Pacemaker, but for the feature set in a
-vote and in a request to join; messages that are well formed. Left out: how the controller starts, shuts
-down and gives up, beyond the table; the exit for good of one that gets an offer from a DC with a feature
-set incompatible with its own; that a takeover makes the CIB manager the primary and writes options into
-the CIB; the order of the queue of inputs, into which some are put at the front; Pacemaker Remote nodes;
-the state in the CIB of nodes that fail; the scheduler's `I_ELECTION` when it is asked without a
-synchronized CIB. Of the transitions: what the scheduler decides; the fencing of nodes and what a DC does
-with its result; how many actions the DC allows at once (`batch-limit`, the load of the nodes) and the
-time between them; how repeated checks are cancelled and their later results taken; live migration. Of
-what clients ask for: all but the erasure of the history of one resource on a cluster node that is up,
-and what the controllers do as a node is removed. So the erasure of all that a node has (`crm_resource
---refresh` for a node and no resource), that for a node that is down (`shutdown-lock`), a failure that a
-client reports (`crm_resource --fail`), and what the attribute manager, the fencer and `crm_node` itself
-do are left out.
+Scope: cluster nodes on Corosync that run the same version of Pacemaker, but for the feature set in a vote
+and in a request to join; messages that are well formed. Left out: how the controller starts, shuts down and
+gives up, beyond the table; the exit for good of one that gets an offer from a DC with a feature set
+incompatible with its own; that a takeover makes the CIB manager the primary and writes options into the
+CIB; the order of the queue of inputs, into which some are put at the front; Pacemaker Remote nodes; the
+state in the CIB of nodes that fail, until they are fenced; the scheduler's `I_ELECTION` when it is asked
+without a synchronized CIB. Of the transitions: what the scheduler decides, and so which nodes are to be
+fenced; how many actions the DC allows at once (`batch-limit`, the load of the nodes) and the time between
+them; how repeated checks are cancelled and their later results taken; live migration. Of what clients ask
+for: all but the erasure of the history of one resource on a cluster node that is up, and what the
+controllers do as a node is removed. So the erasure of all that a node has (`crm_resource --refresh` for a
+node and no resource), that for a node that is down (`shutdown-lock`), a failure that a client reports
+(`crm_resource --fail`), and what the attribute manager, the fencer and `crm_node` itself do are left out.
+Of fencing: the fencer, which is taken as one that tells of a success or a failure at any time, to each
+controller at another, and how the controllers have it synchronize its history; that a node is let in again
+by its device (unfencing); fencing by a watchdog; the delay by the priority of resources; that a DC without
+a connection to the fencer waits for one before it asks, up to about a minute; and that a node may be had to
+fence itself when no other has joined.
 -/
 
 namespace PcmkVerif.Model.Controld.Design
@@ -1827,5 +1832,261 @@ def designNodesWritten {Node : Type} (w : NodesWritten Node) : Prop :=
   (w.writes = true → ∀ p,
     (w.node p ↔ if w.occasion = .started ∧ w.usable = true then w.configured p else w.known p) ∧
     (w.state p ↔ w.isDc = true ∧ w.seen p))
+
+/-! ## Fencing -/
+
+/-- The fencer's answer to a request for a fencing, as the controller that made it takes it. An answer that
+does not come in time counts as a failure.
+
+* `isDc`: the controller acts as the DC now;
+* `running`: its transition has not ended; `named`: the request was made for that transition, by its number
+  and the name of the controller (`designNumbered`);
+* `succeeded`: the answer says so; `done`: the DC has taken the action for done before;
+* `confirms`, `fails`: the DC takes the action of its transition for done, or for failed;
+* `writes`: it records that the node is down (`designFencedWritten`).
+
+upstream: daemons/controld/controld_fencing.c:tengine_stonith_callback @ Pacemaker-2.1.11 -/
+structure FenceAnswered where
+  isDc : Bool
+  running : Bool
+  named : Bool
+  succeeded : Bool
+  done : Bool
+  confirms : Bool
+  fails : Bool
+  writes : Bool
+
+/-- **Which answer counts**: only one to a request of the transition that runs, to a controller that is still
+the DC. Any other answer is dropped, whether the node was fenced or not. What a success changes then comes
+only from the news that every controller gets (`designFenceNews`).
+
+upstream: daemons/controld/controld_fencing.c:tengine_stonith_callback @ Pacemaker-2.1.11 (and
+`controld_execute_fence_action`; lib/fencing/st_client.c:stonith_async_timeout_handler) -/
+def designFenceAnswered (a : FenceAnswered) : Prop :=
+  let counts := a.isDc && a.running && a.named
+  a.confirms = (counts && a.succeeded && !a.done) ∧ a.writes = a.confirms ∧
+    a.fails = (counts && !a.succeeded)
+
+/-- The news that a node was fenced, or could not be, as they come to one controller. Its fencer sends them to
+every controller that is connected to one, whoever asked for the fencing.
+
+* `succeeded`: the fencing did; `self`: the target is the node of this controller; `known`: the controller
+  knows the target;
+* `isDc`: it acts as the DC; `own`: the request was its own, by its name and the number of its process;
+* `dcTarget`: it takes the target for the DC; `noDc`: it takes no node for the DC;
+* `executed`: the fencer of this node had the device do it;
+* `exits`: the controller exits, or has its node boot (`fence-reaction`);
+* `forgets`: it takes the target for a node that has not joined and is meant to be down;
+* `writes`: it records that the node is down (`designFencedWritten`);
+* `remembers`: it puts the target on the list of those to record if it becomes the DC (`designCleanup`);
+* `aborts`: it aborts its transition.
+
+upstream: daemons/controld/controld_fencing.c:handle_fence_notification @ Pacemaker-2.1.11 -/
+structure FenceNews where
+  succeeded : Bool
+  self : Bool
+  known : Bool
+  isDc : Bool
+  own : Bool
+  dcTarget : Bool
+  noDc : Bool
+  executed : Bool
+  exits : Bool
+  forgets : Bool
+  writes : Bool
+  remembers : Bool
+  aborts : Bool
+
+/-- **What a controller makes of the news of a fencing**: the DC records it, also if it has already taken the
+answer to its own request. Of the others, only those do something for the cluster that had taken the target for
+the DC, or that have no DC: each remembers it, and the one whose fencer carried it out records it at once.
+
+So if the news come while the other controllers still take one for the DC that has just died, and the target is
+a third node, **nobody has its history and its attributes deleted** for this fencing. Each of them still takes the
+target for down (`forgets`), and the next DC writes that into the CIB as its first join ends
+(`designNodesWritten`). But with the history of a resource that was active there, the scheduler has the node
+fenced once more. And none looks at whether the target is back by then. A controller that hears that its own
+node was fenced exits in every case, also if the node has booted since.
+
+That the request was the DC's own is told by a name that is the same for two controllers on different nodes
+whose processes have the same number. The transition of the DC is then aborted only by the change of the CIB,
+if at all (`designDownExpected`).
+
+upstream: daemons/controld/controld_fencing.c:handle_fence_notification @ Pacemaker-2.1.11 -/
+def designFenceNews (w : FenceNews) : Prop :=
+  let taken := w.succeeded && !w.self && w.known
+  let late := taken && !w.isDc && (w.dcTarget || w.noDc)
+  w.exits = (w.succeeded && w.self) ∧ w.forgets = taken ∧ w.remembers = late ∧
+    w.writes = ((taken && w.isDc) || (late && w.executed)) ∧ w.aborts = (taken && w.isDc && !w.own)
+
+/-- What a controller does as it records that a node was fenced.
+
+* `back`: the node has booted since and is a member, or has joined, as this controller sees it;
+* `seen`: the controller knows a state of the node, that it is a member or was lost;
+* `phaseNone`: the controller takes the node for one that has not joined, and so does the CIB (`join`);
+* `expectedDown`: the same of its being meant to be down (`expected`);
+* `membership`: it writes into the CIB too whether the node is a member;
+* `history`, `attributes`: it has what the CIB has of the node's operations and of its transient attributes
+  deleted;
+* `offers`: it offers the node to join, or has another join begin.
+
+upstream: daemons/controld/controld_fencing.c:update_node_state_after_fencing @ Pacemaker-2.1.11 -/
+structure FencedWritten where
+  back : Bool
+  seen : Bool
+  phaseNone : Bool
+  expectedDown : Bool
+  membership : Bool
+  history : Bool
+  attributes : Bool
+  offers : Bool
+
+/-- **What is recorded of a node that was fenced**: that it has not joined and is meant to be down, and nothing
+of its operations and its transient attributes.
+
+That holds whatever `back` is. So if the node has already joined again, its new history goes too, the DC no
+longer counts it, and nothing here has it join once more. Only whether it is a member is left to the
+membership, as the C code says "because the node might have already rejoined before we get the stonith
+result here".
+
+The scheduler takes a node of which the CIB says that it is a member and meant to be down for one that is not
+ready to run resources, and by default does not have it fenced (lib/pengine/unpack.c,
+`determine_online_status_fencing`; with `node-pending-timeout` it does after that time).
+
+These are two changes of the CIB. If it refuses the first, of the join and of what is expected, while a
+transition of the DC runs, that transition ends with the DC's own stop, for which nobody had asked
+(`cib_fencing_updated`); if none runs, the scheduler is only asked again.
+
+upstream: daemons/controld/controld_fencing.c:update_node_state_after_fencing @ Pacemaker-2.1.11 (and
+daemons/controld/controld_utils.c:crmd_peer_down; daemons/controld/controld_cib.c:controld_delete_node_state) -/
+def designFencedWritten (w : FencedWritten) : Prop :=
+  w.phaseNone = true ∧ w.expectedDown = true ∧ w.membership = !w.seen ∧ w.history = true ∧
+    w.attributes = true ∧ w.offers = false
+
+/-- What changes the list of the nodes that a controller remembers as fenced.
+
+* `news p`: news of a fencing of `p`, which it remembers (`designFenceNews`);
+* `member p`: `p` becomes a member, which it was not, as far as the controller knows;
+* `follows`: the controller enters the state `notDc`, having joined a DC;
+* `takesOver`: it becomes the DC.
+
+upstream: daemons/controld/controld_fencing.c:add_stonith_cleanup @ Pacemaker-2.1.11 (and the other functions of
+the "stonith cleanup list") -/
+inductive CleanupEvent (Node : Type) where
+  | news (p : Node) | member (p : Node) | follows | takesOver
+
+/-- The list of the nodes that a controller remembers as fenced, at one such event.
+
+* `before p`, `after p`: `p` is on it, before and after;
+* `written p`: the controller records that `p` was fenced (`designFencedWritten`), for being on the list.
+
+upstream: daemons/controld/controld_fencing.c:execute_stonith_cleanup @ Pacemaker-2.1.11 -/
+structure Cleanup (Node : Type) where
+  event : CleanupEvent Node
+  before : Node → Prop
+  after : Node → Prop
+  written : Node → Prop
+
+/-- **What a new DC makes good**: as it takes over, it records the fencing of every node that it remembers,
+before any join. A node that becomes a member is taken off the list, so that its new state is not deleted. But
+if the news come only after that, it is put on the list and stays there until the controller has a DC or is it.
+
+upstream: daemons/controld/controld_fencing.c:execute_stonith_cleanup @ Pacemaker-2.1.11 (and
+`remove_stonith_cleanup`, `purge_stonith_cleanup`; daemons/controld/controld_callbacks.c:peer_update_callback,
+daemons/controld/controld_fsa.c:do_state_transition, daemons/controld/controld_election.c:do_dc_takeover) -/
+def designCleanup {Node : Type} (c : Cleanup Node) : Prop :=
+  ∀ q, match c.event with
+    | .news p => (c.after q ↔ c.before q ∨ q = p) ∧ ¬ c.written q
+    | .member p => (c.after q ↔ c.before q ∧ q ≠ p) ∧ ¬ c.written q
+    | .follows => ¬ c.after q ∧ ¬ c.written q
+    | .takesOver => ¬ c.after q ∧ (c.written q ↔ c.before q)
+
+/-- How often one node could not be fenced, as one controller counts it.
+
+* `isDc`: the controller acts as the DC;
+* `answer`: it takes an answer that counts (`designFenceAnswered`), and otherwise news (`designFenceNews`);
+  `succeeded`: these say that the node was fenced;
+* `before`, `after`: the number, before and after.
+
+upstream: daemons/controld/controld_fencing.c:st_fail_count_increment @ Pacemaker-2.1.11 (and
+`st_fail_count_reset`) -/
+structure FenceCounted where
+  isDc : Bool
+  answer : Bool
+  succeeded : Bool
+  before : Nat
+  after : Nat
+
+/-- **Every controller counts the failures, the DC only those of its own requests**: the DC by the answers, the
+others by the news, so that a new DC goes on with the number. A success sets it to 0, and so does the request
+to forget the node (`designForget`). A DC does not count a fencing that somebody else asked for, whether
+it failed or not.
+
+upstream: daemons/controld/controld_fencing.c:handle_fence_notification @ Pacemaker-2.1.11 (and
+`tengine_stonith_callback`, `st_fail_count_increment`, `st_fail_count_reset`) -/
+def designFenceCounted (c : FenceCounted) : Prop :=
+  c.after = if c.answer != c.isDc then c.before else if c.succeeded then 0 else c.before + 1
+
+/-- A fencing of the DC's transition, which runs, that failed: by an answer that counts, or as the DC lost its
+connection to the fencer, by which those fail too that it has not asked for yet.
+
+* `lost`: the connection was lost; `noDevice`: the answer is that there is no device for the node;
+* `failures`: how often the node could not be fenced, this time included; where the connection was lost, which
+  is not counted, the largest such number of any node;
+* `max`: `stonith-max-attempts`;
+* `again`: the DC has the transition end with a new one; otherwise with nothing (`designAborted`).
+
+upstream: daemons/controld/controld_fencing.c:abort_for_stonith_failure @ Pacemaker-2.1.11 -/
+structure FenceFailed where
+  lost : Bool
+  noDevice : Bool
+  failures : Nat
+  max : Nat
+  again : Bool
+
+/-- **When a DC tries again after a fencing failed**: at once, unless there is no device or it failed too often.
+Then the transition ends and nothing follows it, until something else has the scheduler run, such as
+`cluster-recheck-interval`. If something else aborts the same transition meanwhile so that a new one is to
+follow, that one follows.
+
+If the connection is lost after the transition is over, with a fencing that it never came to, the scheduler is
+asked whatever the numbers are.
+
+The number is not set back by waiting. So after `max` failures each further attempt needs such an occasion,
+until one succeeds.
+
+upstream: daemons/controld/controld_fencing.c:abort_for_stonith_failure @ Pacemaker-2.1.11 (and
+`too_many_st_failures`, `tengine_stonith_callback`, `fail_incompletable_stonith`;
+daemons/controld/controld_te_utils.c:update_abort_priority) -/
+def designFenceFailed (f : FenceFailed) : Prop :=
+  f.again = true ↔ (f.lost = true ∨ f.noDevice = false) ∧ f.failures < f.max
+
+/-- A change by which a DC sees that a cluster node goes down, where the node is not shutting down.
+
+* `left`: its controller left the process group, or the node the membership; otherwise its history or its
+  transient attributes were deleted from the CIB;
+* `fencing`: the DC's present transition, be it over or not, has asked for the fencing of the node;
+* `aborts`: the DC aborts its transition for this;
+* `forgets`: it takes the node for one that has not joined, for this.
+
+upstream: daemons/controld/controld_te_events.c:match_down_event @ Pacemaker-2.1.11 -/
+structure DownSeen where
+  left : Bool
+  fencing : Bool
+  aborts : Bool
+  forgets : Bool
+
+/-- **A DC that is having a node fenced does not decide anew as the node goes down**, and leaves the node's
+phase of the join as it is until the fencing is done. If the node is lost to the membership, that ends its
+phase too, and the transition is aborted if it has another action on that node that has not ended
+(`reap_dead_nodes`, `designNodeLost`); neither is meant here.
+
+That the node comes up again is not held back: the DC has it join also while the fencing has not ended.
+
+upstream: daemons/controld/controld_callbacks.c:peer_update_callback @ Pacemaker-2.1.11 (and
+daemons/controld/controld_te_callbacks.c:abort_unless_down;
+daemons/controld/controld_te_events.c:match_down_event) -/
+def designDownExpected (d : DownSeen) : Prop :=
+  d.aborts = !d.fencing ∧ d.forgets = (d.left && !d.fencing)
 
 end PcmkVerif.Model.Controld.Design
