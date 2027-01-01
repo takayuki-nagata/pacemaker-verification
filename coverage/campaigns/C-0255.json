@@ -1,0 +1,80 @@
+{
+  "id": "C-0255",
+  "date": "2027-01-01",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/all-counted",
+    "controld/expect-fenced-before-start",
+    "controld/expect-fenced-for-cause",
+    "controld/expect-fencing-real",
+    "controld/expect-one-dc",
+    "controld/fenced-first",
+    "controld/one-dc"
+  ],
+  "commit": "7203dec4decbec05c9442efca0f6d97ba18fd845",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "expect-one-dc",
+      "all-counted",
+      "fenced-first",
+      "expect-fenced-before-start",
+      "expect-fencing-real",
+      "expect-fenced-for-cause",
+      "expect-fenced-once",
+      "expect-late-news-harmless",
+      "in-fuel"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 600,
+      "early_timers": 0,
+      "erases": 0,
+      "faults": {
+        "delay": 1
+      },
+      "fence_attempts": 10,
+      "fence_failures": 0,
+      "fence_requests": 1,
+      "fencing": 1,
+      "joint_views": 1,
+      "late_news": 0,
+      "moves": 0,
+      "nodes": 2,
+      "removals": 0,
+      "removed": 0,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "standbys": 0,
+      "stays_off": 1,
+      "transitions": 0,
+      "two_node": 1
+    },
+    "max_states": 480000
+  },
+  "result": {
+    "states": 260,
+    "complete": true,
+    "exhausted": true,
+    "violations": 0,
+    "applicable": {
+      "all-counted": 28,
+      "expect-fenced-before-start": 12,
+      "expect-fenced-for-cause": 24,
+      "expect-fenced-once": 0,
+      "expect-fencing-real": 16,
+      "expect-late-news-harmless": 0,
+      "expect-one-dc": 28,
+      "fenced-first": 12,
+      "in-fuel": 288,
+      "one-dc": 28
+    }
+  },
+  "image": "c3b9afde49ea"
+}

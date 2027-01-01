@@ -1,0 +1,79 @@
+{
+  "id": "C-0247",
+  "date": "2027-01-01",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-fenced-once"
+  ],
+  "commit": "4f76b16a5890f32f4b9eecd6e19a4446b84fbf20",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "expect-one-dc",
+      "all-counted",
+      "fenced-first",
+      "expect-fenced-before-start",
+      "expect-fencing-real",
+      "expect-fenced-for-cause",
+      "expect-fenced-once",
+      "expect-late-news-harmless",
+      "in-fuel"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 20,
+      "early_timers": 0,
+      "erases": 0,
+      "faults": {
+        "delay": 1
+      },
+      "fence_attempts": 10,
+      "fence_failures": 0,
+      "fence_requests": 1,
+      "fencing": 1,
+      "joint_views": 1,
+      "late_news": 0,
+      "moves": 0,
+      "nodes": 2,
+      "removals": 0,
+      "removed": 0,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "standbys": 0,
+      "stays_off": 0,
+      "transitions": 0,
+      "two_node": 1
+    },
+    "max_states": 480000
+  },
+  "result": {
+    "states": 202384,
+    "complete": true,
+    "exhausted": false,
+    "violations": 24,
+    "applicable": {
+      "all-counted": 148,
+      "expect-fenced-before-start": 2168,
+      "expect-fenced-for-cause": 48,
+      "expect-fenced-once": 24,
+      "expect-fencing-real": 2192,
+      "expect-late-news-harmless": 0,
+      "expect-one-dc": 148,
+      "fenced-first": 2168,
+      "in-fuel": 378652,
+      "one-dc": 148
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "corpus": "explore/corpus/controld-booted-cib-replaces.json"
+    }
+  ]
+}

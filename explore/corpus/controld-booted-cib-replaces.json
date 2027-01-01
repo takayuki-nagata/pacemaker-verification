@@ -1,0 +1,267 @@
+{
+ "class": "model-bug",
+ "campaign": "C-0247",
+ "note": "The model took the CIB of a node that had been fenced and had booted alone for as new as that of the survivor. As the two met, it replaced the survivor's CIB, and as it has no states of the nodes, the DC had both nodes fenced as if they had never been seen. In Pacemaker the copy on the disk, with which a node starts, is written without the status section and with num_updates 0, and an older copy is refused. Fixed by letting the CIB of a node that went down count as older than one with the same configuration, where nodes are fenced. After the fix this run is gone. It is not the only kind of violation in the campaign: within the same bounds the corrected model has 16 violations of the property where the campaign has 24, all of another kind that is undecided (docs/METHODOLOGY.md, \"Explored with fencing\"), so most of the 24 are probably of that kind and no error of the model that we know of.",
+ "events": [
+  {
+   "event": "Move.fenceAsk 0 1"
+  },
+  {
+   "event": "Move.fenceOff 0 1 false"
+  },
+  {
+   "event": "Move.fenceReport 0 1 true"
+  },
+  {
+   "event": "Move.fenceTell 0 1 true"
+  },
+  {
+   "event": "Move.boot 1 []"
+  },
+  {
+   "event": "Move.spawn 1"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.group [] [1])"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.view { seq := 3, members := [1], quorum := false })"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.msg 1 (Msg.noop false) false)"
+  },
+  {
+   "event": "Move.start 1"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.msg 1 (Msg.announce) false)"
+  },
+  {
+   "event": "Move.timer 1 (Timer.dc) false"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.msg 1 (Msg.election (Election.Msg.vote 1 3019006 0)) false)"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.msg 1 (Msg.offer 1) true)"
+  },
+  {
+   "event": "Move.query 1"
+  },
+  {
+   "event": "Move.deliver 1 (Delivery.msg 1 (Msg.request 1 { adminEpoch := 0, epoch := 1, numUpdates := 0 } 3019006 true) true)"
+  },
+  {
+   "event": "Move.merge [0] [1]"
+  },
+  {
+   "event": "Move.sync 1 0 (SyncEnd.ok)"
+  },
+  {
+   "event": "Move.plan 0 [{ task := Design.Task.other, node := 1, inputs := [], fence := true }, { task := Design.Task.other, node := 0, inputs := [0], fence := true }] false"
+  },
+  {
+   "event": "Move.fenceOff 0 1 false"
+  }
+ ],
+ "last": {
+  "downs": [
+   [
+    1
+   ],
+   []
+  ],
+  "fencings": [
+   "{ target := 1, asker := 0, executor := 0, order := some { task := Design.Task.other, node := 1, name := { controller := 1, graph := 2, action := 0 }, term := { controller := 1, takes := 1 } }, merged := false, off := true, waits := true, answer := none, ended := none, untold := [], late := false, knew := true }"
+  ],
+  "node_states": [
+   [
+    "none",
+    "none"
+   ],
+   [
+    "none",
+    "none"
+   ]
+  ],
+  "nodes": [
+   {
+    "actions": [],
+    "cpu": 1,
+    "dc": true,
+    "dc_name": 0,
+    "dc_uuid": 0,
+    "election": "{ state := Election.Standing.won, count := 1, voted := none, timer := false, lossSet := false }",
+    "epoch": 1,
+    "graph": "Design.Graph.running",
+    "inbox": [
+     "Delivery.group [1] [0]",
+     "Delivery.view { seq := 2, members := [0], quorum := true }",
+     "Delivery.group [] [0, 1]",
+     "Delivery.view { seq := 4, members := [0, 1], quorum := true }",
+     "Delivery.group [1] [0]",
+     "Delivery.view { seq := 5, members := [0], quorum := true }"
+    ],
+    "join_id": 1,
+    "outbox": [],
+    "peers": [
+     {
+      "join": "Design.Phase.confirmed",
+      "member": true,
+      "online": true
+     },
+     {
+      "join": "Design.Phase.none",
+      "member": true,
+      "online": true
+     }
+    ],
+    "query": null,
+    "queue": [],
+    "rank": 1,
+    "records": 0,
+    "state": "Design.State.transitionEngine",
+    "syncs": [],
+    "timers": [],
+    "views": []
+   },
+   {
+    "controller": "gone",
+    "dc_uuid": 0,
+    "in_group": false,
+    "stays_down": false
+   }
+  ],
+  "parts": [
+   [
+    0
+   ]
+  ],
+  "resource": [
+   {
+    "engine": "some { uuid := 1, takes := 1, graph := 2, actions := [{ order := { task := Design.Task.other, node := 1, name := { controller := 1, graph := 2, action := 0 }, term := { controller := 1, takes := 1 } }, inputs := [], priority := 0, ordered := true, confirmed := false, failed := false, givenUp := false, fence := true }, { order := { task := Design.Task.other, node := 0, name := { controller := 1, graph := 2, action := 1 }, term := { controller := 1, takes := 1 } }, inputs := [0], priority := 0, ordered := false, confirmed := false, failed := false, givenUp := false, fence := true }], aborted := 0, restart := false, held := some { order := { task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.running }, asking := [], cached := true, waits := false, unsure := [], standby := [], unfenced := [], fencing := some { expected := [Expected.member, Expected.down], cleanup := [], failures := [0, 0], max := 10, writes := [] } }",
+    "executor": "{ queue := [], loose := [], dropped := false, active := true, last := some { order := { task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.running }, apart := [], unchanged := false, probed := true, stopFailed := false, joined := some { controller := 1, takes := 1 }, cleared := false, unchecked := [], able := false, forgiven := none, calm := false }",
+    "graphs": 2,
+    "records": []
+   },
+   {
+    "engine": "none",
+    "executor": "{ queue := [], loose := [], dropped := false, active := false, last := none, apart := [], unchanged := false, probed := false, stopFailed := false, joined := none, cleared := false, unchecked := [], able := false, forgiven := none, calm := false }",
+    "graphs": 0,
+    "records": []
+   }
+  ]
+ },
+ "property": "expect-fenced-once",
+ "start": {
+  "downs": [
+   [],
+   []
+  ],
+  "fencings": [],
+  "node_states": [
+   [
+    "some { member := true, online := true, joined := true, expected := Expected.member }",
+    "some { member := true, online := true, joined := true, expected := Expected.member }"
+   ],
+   [
+    "some { member := true, online := true, joined := true, expected := Expected.member }",
+    "some { member := true, online := true, joined := true, expected := Expected.member }"
+   ]
+  ],
+  "nodes": [
+   {
+    "actions": [],
+    "cpu": 1,
+    "dc": true,
+    "dc_name": 0,
+    "dc_uuid": 0,
+    "election": "{ state := Election.Standing.won, count := 1, voted := none, timer := false, lossSet := false }",
+    "epoch": 1,
+    "graph": "Design.Graph.done",
+    "inbox": [],
+    "join_id": 1,
+    "outbox": [],
+    "peers": [
+     {
+      "join": "Design.Phase.confirmed",
+      "member": true,
+      "online": true
+     },
+     {
+      "join": "Design.Phase.confirmed",
+      "member": true,
+      "online": true
+     }
+    ],
+    "query": null,
+    "queue": [],
+    "rank": 1,
+    "records": 0,
+    "state": "Design.State.idle",
+    "syncs": [],
+    "timers": [],
+    "views": []
+   },
+   {
+    "actions": [],
+    "cpu": 1,
+    "dc": false,
+    "dc_name": 0,
+    "dc_uuid": 0,
+    "election": "{ state := Election.Standing.lost, count := 0, voted := none, timer := false, lossSet := true }",
+    "epoch": 1,
+    "graph": "Design.Graph.gone",
+    "inbox": [],
+    "join_id": 0,
+    "outbox": [],
+    "peers": [
+     {
+      "join": "Design.Phase.none",
+      "member": true,
+      "online": true
+     },
+     {
+      "join": "Design.Phase.none",
+      "member": true,
+      "online": true
+     }
+    ],
+    "query": null,
+    "queue": [],
+    "rank": 2,
+    "records": 0,
+    "state": "Design.State.notDc",
+    "syncs": [],
+    "timers": [],
+    "views": []
+   }
+  ],
+  "parts": [
+   [
+    0,
+    1
+   ]
+  ],
+  "resource": [
+   {
+    "engine": "some { uuid := 1, takes := 1, graph := 0, actions := [], aborted := 0, restart := false, held := some { order := { task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.running }, asking := [], cached := true, waits := false, unsure := [], standby := [], unfenced := [], fencing := some { expected := [Expected.member, Expected.member], cleanup := [], failures := [0, 0], max := 10, writes := [] } }",
+    "executor": "{ queue := [], loose := [], dropped := false, active := true, last := some { order := { task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.running }, apart := [], unchanged := false, probed := true, stopFailed := false, joined := some { controller := 1, takes := 1 }, cleared := false, unchecked := [], able := false, forgiven := none, calm := false }",
+    "graphs": 1,
+    "records": [
+     "{ last := some ({ task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, some (Outcome.running)), gaveUp := none }",
+     "{ last := some ({ task := Design.Task.other, node := 1, name := { controller := 1, graph := 1, action := 1 }, term := { controller := 1, takes := 1 } }, some (Outcome.stopped)), gaveUp := none }"
+    ]
+   },
+   {
+    "engine": "some { uuid := 2, takes := 0, graph := 0, actions := [], aborted := 0, restart := false, held := some { order := { task := Design.Task.other, node := 1, name := { controller := 1, graph := 1, action := 1 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.stopped }, asking := [], cached := true, waits := false, unsure := [], standby := [], unfenced := [], fencing := some { expected := [Expected.member, Expected.none], cleanup := [], failures := [0, 0], max := 10, writes := [] } }",
+    "executor": "{ queue := [], loose := [], dropped := false, active := false, last := some { order := { task := Design.Task.other, node := 1, name := { controller := 1, graph := 1, action := 1 }, term := { controller := 1, takes := 1 } }, outcome := Outcome.stopped }, apart := [], unchanged := false, probed := true, stopFailed := false, joined := some { controller := 1, takes := 1 }, cleared := false, unchecked := [], able := false, forgiven := none, calm := false }",
+    "graphs": 0,
+    "records": [
+     "{ last := some ({ task := Design.Task.start, node := 0, name := { controller := 1, graph := 1, action := 2 }, term := { controller := 1, takes := 1 } }, some (Outcome.running)), gaveUp := none }",
+     "{ last := some ({ task := Design.Task.other, node := 1, name := { controller := 1, graph := 1, action := 1 }, term := { controller := 1, takes := 1 } }, some (Outcome.stopped)), gaveUp := none }"
+    ]
+   }
+  ]
+ }
+}

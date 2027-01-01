@@ -893,9 +893,9 @@ that was not, or the reverse, so `expectFencedOnce` may be found violated where 
 partition. For a start, lost nodes do not count while the DC has yet to hear of any change of the membership, nor does a
 node whose history was erased, or a start that was given up and never began. As the fence device of the model is honest,
 only the news of an earlier fencing violate `expectFencingReal` there. Nothing decides `expectFencingRetried` and `expectFencedStops`, for which
-the model lacks what they are about: a DC that looks again after a time, and a device that leaves a node running. No
-campaign has explored the five yet, though single runs that violate `expectFencedBeforeStart`,
-`expectFencingReal` and `expectLateNewsHarmless` are replayed, and no check of the logs looks for violations of the seven. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
+the model lacks what they are about: a DC that looks again after a time, and a device that leaves a node running. The
+explorations are in "The DC of a cluster"; `expectLateNewsHarmless` had nothing to apply to in any of them, and single runs
+that violate it, `expectFencedBeforeStart` and `expectFencingReal` are replayed. No check of the logs looks for violations of the seven. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
 was fenced can come back was drafted with them, but says no more than `expectAllCounted`; the explorations of
 that one have no node that was fenced, so they say nothing of this case. (The check `exclusive` of the test bed
 also counts nodes that were parted, and so comes near what `expectFencedBeforeStart` is to prevent.)
@@ -1503,7 +1503,7 @@ Explained*, `requires`):
 
 A function decides it on the starts that a DC of the model orders with `Bounds.fencing`, for the nodes that the DC had to
 have fenced as far as it knew when its transition was made, and a theorem relates that to the statement, where quorum is
-taken for given, as the scheduler is ours. No campaign has explored it yet, though runs that violate it are replayed
+taken for given, as the scheduler is ours. The explorations with fencing below found it kept within their bounds, but runs that violate it are replayed
 (`tests/lean/ControldClusterCheck.lean`), and nothing compares it with Pacemaker. It was written after the C
 code of the controllers on fencing had been read.
 
@@ -1563,8 +1563,12 @@ violate a property of settled states. So `C-0152` says little of three nodes: th
 nodes, a controller that dies, one more transition, one use of processor time and one early
 timer: 5,190,482 states (all), and it is violated (45 steps).
 <!-- inv {"C-0156": {"result.states": 5190482, "result.exhausted": true, "result.violations": 28}} -->
-Nothing was explored of two faults of the environment in one run, or with the membership and the
-process group apart.
+None of these has two faults of the environment in one run, or the membership and the process group apart.
+
+`C-0248`, at commit `7203dec`, has a partition and a crash in one run, of two nodes that are settled at the start: `OneDc`,
+`expectOneDc` and `expectAllCounted` are violated in 15 steps (F-0030). It was stopped at 1,300,000 states, before it had all to
+a depth of 15, so it shows the violation and no more.
+<!-- inv {"C-0248": {"result.states": 1300000, "result.complete": false, "params.bounds.depth": 15, "result.violations": 6}} -->
 
 **Explored with a resource** at commit `8ec0488`: the statements on the transitions above, and the expected
 properties on the records and the transitions ("Expected properties"), with two nodes, `joint_views`, and one
@@ -1669,6 +1673,46 @@ has no such operation, so the others were not repeated. What the table does not 
   a removal in one part is undone when the parts meet (F-0029).
   <!-- inv {"C-0242": {"result.applicable.expect-failure-erased": 231}, "C-0228": {"result.applicable.expect-standby-empty": 24}, "C-0233": {"result.applicable.expect-removed-stays-out": 12}, "C-0240": {"result.applicable.expect-checked-after-erase": 0, "result.applicable.expect-failure-erased": 0}, "C-0243": {"result.applicable.expect-checked-after-erase": 0}, "C-0245": {"result.applicable.expect-checked-after-erase": 0}} -->
 
+**Explored with fencing** at commit `7203dec`: `FencedFirst` but for quorum, the first four of the expected properties on
+fencing, `OneDc`, `expectOneDc` and `expectAllCounted`, with two nodes, `joint_views`, Corosync's `two_node`, and one resource
+that runs on one of them at the start. This holds only for the scheduler and the fence device of the model, which are
+small functions of ours ("Approximations of the models"): the device never reports a success while the node is on, and nothing
+here compares the scheduler with Pacemaker's. A "request" is a client that has a node fenced, and "stays off" means that a
+node that is fenced does not boot again. Unless the table says otherwise, the news of a fencing come before anything else happens.
+
+| Campaign | Bounds | States | Violated |
+|---|---|---|---|
+| `C-0255` | 1 request, stays off | 260 (all) | none |
+| `C-0256` | 1 controller dies, stays off | 218,672 (all) | none |
+| `C-0250` | 1 request | 157,968 (to a depth of 19 steps) | none |
+| `C-0251` | 1 controller dies, 1 fencing fails | 253,420 (to a depth of 20 steps) | none |
+| `C-0252` | 1 node crashes and boots | 344,260 (to a depth of 17 steps) | none |
+| `C-0253` | 1 partition | 326,899 (to a depth of 18 steps) | none |
+| `C-0254` | 1 request, news of 1 fencing late | 395,436 (to a depth of 14 steps) | none |
+| `C-0249` | 1 partition, stays off; only the three on the DC asked | 244,159 (to a depth of 20 steps) | `OneDc`, `expectOneDc`, `expectAllCounted` (19 steps; F-0030) |
+
+<!-- inv {"C-0255": {"result.states": 260, "result.exhausted": true, "result.violations": 0}, "C-0256": {"result.states": 218672, "result.exhausted": true, "result.violations": 0}, "C-0250": {"result.states": 157968, "result.complete": true, "params.bounds.depth": 19, "result.violations": 0}, "C-0251": {"result.states": 253420, "result.complete": true, "params.bounds.depth": 20, "result.violations": 0}} -->
+<!-- inv {"C-0252": {"result.states": 344260, "result.complete": true, "params.bounds.depth": 17, "result.violations": 0}, "C-0253": {"result.states": 326899, "result.complete": true, "params.bounds.depth": 18, "result.violations": 0}, "C-0254": {"result.states": 395436, "result.complete": true, "params.bounds.depth": 14, "result.violations": 0}, "C-0249": {"result.states": 244159, "result.complete": true, "params.bounds.depth": 20, "result.violations": 30}} -->
+
+What the table does not show:
+
+- The depths of those that were cut are early in a run, so that nothing was violated there says little. `tests/lean/ControldClusterCheck.lean` replays
+  runs that violate `FencedFirst`, `expectFencedBeforeStart`, `expectFencingReal` and `expectLateNewsHarmless`, which lie
+  outside these bounds. No campaign has a partition together with a request or with late news: an exploration of these
+  together was run and found violations, and is not recorded as long as they have not been tried on Pacemaker.
+- `expectFencedOnce` had something to apply to only in `C-0251` and `C-0254`, `expectLateNewsHarmless` in none.
+  <!-- inv {"C-0250": {"result.applicable.expect-fenced-once": 0}, "C-0252": {"result.applicable.expect-fenced-once": 0}, "C-0253": {"result.applicable.expect-fenced-once": 0}, "C-0255": {"result.applicable.expect-fenced-once": 0}, "C-0256": {"result.applicable.expect-fenced-once": 0}, "C-0254": {"result.applicable.expect-late-news-harmless": 0}} -->
+- Two violations near the bounds of the table are undecided: we do not know whether they are errors of the model. No campaign records
+  them as such, and they are not in the inventory. One step beyond `C-0250`, in 20 steps, a DC that was told of a
+  fencing handles only then, when the node has booted, that the node had left, and has it fenced again (`expectFencedOnce`): the
+  message would have to be held up for as long as a node takes to boot. And within the bounds of `C-0249`, in 20 steps, a
+  DC handles the loss of the other node only after the parts have met, and writes it into the CIB of both; the other, a DC too, then
+  has the first fenced, and itself (`expectFencedForCause`). That may come of our approximation that such a write reaches all copies at once.
+- `C-0247`, at commit `4f76b16`, found an error of the model: the CIB of a node that had booted alone replaced that of the
+  other (`explore/corpus/controld-booted-cib-replaces.json`). Of its 24 violations of `expectFencedOnce` probably only some come of
+  that: the corrected model has 16 within the same bounds, of the first undecided kind above.
+  <!-- inv {"C-0247": {"result.violations": 24, "params.bounds.depth": 20}} -->
+
 **Tested** by trace validation (`pcmk-model validate --model controld`, see "What is tested"): 75 runs
 of the test bed, made at commit `448bf96` (image `c3b9afde49ea`) with seeds fixed beforehand and
 validated with that commit's model, reducer and default limit, have traces that are among the behaviours
@@ -1772,7 +1816,7 @@ each of their conditions was provoked (`C-0157` to `C-0159`, `C-0196` to `C-0199
 "The cluster on the test bed"); of F-0023 the third case that it describes, of F-0025 the case of a stop, of F-0026
 that of the DC, and of F-0029 that of a DC which writes before it handles the message were not tried there, or not
 in a campaign. F-0021 was seen on a real cluster for controllers that were started within about a second of each
-other. F-0022 was not reproduced on one:
+other. F-0022 and F-0030 were not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1797,7 +1841,9 @@ other. F-0022 was not reproduced on one:
 - `findings/F-0028.md`: `crm_node --remove` reports success although the change of the CIB failed
   (`RemovedGone`, `expectRemovedStaysOut`);
 - `findings/F-0029.md`: a DC that has not forgotten a removed node yet writes it into the CIB again
-  (`expectRemovedStaysOut`).
+  (`expectRemovedStaysOut`);
+- `findings/F-0030.md`: a DC that loses an election waits for good without a DC if the winner goes down before
+  it makes an offer (`OneDc`, `expectOneDc`, `expectAllCounted`).
 
 ### The attribute manager (`daemons/attrd/`)
 

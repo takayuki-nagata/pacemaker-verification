@@ -828,7 +828,7 @@ def lostWithDc (holder : Nat) : Option Cluster :=
 
 -- Two parts meet, and the DC of one, node 1, loses the election and gives up the role. If the winner goes down before it
 -- offers a join, node 1 waits for a DC without a timer, though it is alone and there is none. An
--- offer or a second vote of the winner would have spared it that. No fencing is needed for that.
+-- offer or a second vote of the winner would have spared it that. No fencing is needed for that (F-0030).
 #guard (((initial { nodes := 2, jointViews := true, budget := { partition := 1, crashReboot := 1 } })[1]?).bind fun s =>
     play s [.partition [0, 1] [1], .deliver 1, .deliver 1, .deliver 1, .merge [0] [1], .deliver 0, .deliver 1, .deliver 1,
       .order 1, .deliver 1, .deliver 1, .crash 0]).any fun s => let t := rest s
