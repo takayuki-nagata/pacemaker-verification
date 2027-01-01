@@ -1,0 +1,101 @@
+{
+  "id": "C-0244",
+  "date": "2027-01-01",
+  "kind": "explore",
+  "area": "controld",
+  "targets": [
+    "controld/expect-checked-after-erase",
+    "controld/expect-orders-current"
+  ],
+  "commit": "219894fc019581fafdd126de492207e973b3ca32",
+  "pacemaker": "2.1.11",
+  "params": {
+    "model": "controld",
+    "properties": [
+      "one-dc",
+      "dc-recorded",
+      "longest-running",
+      "expect-one-dc",
+      "all-counted",
+      "settles",
+      "graph-present",
+      "in-fuel",
+      "expect-orders-current",
+      "expect-not-active-twice",
+      "expect-result-own",
+      "expect-record-current",
+      "history-tells-last",
+      "expect-record-matches",
+      "expect-transition-ends",
+      "silence-fails",
+      "probed-first",
+      "failed-stop-holds",
+      "expect-checked-after-erase",
+      "erased-rechecked",
+      "expect-erase-harmless",
+      "expect-failure-erased"
+    ],
+    "bounds": {
+      "changes": 0,
+      "cib_failures": 0,
+      "cold": 0,
+      "cpu_ticks": 0,
+      "depth": 16,
+      "early_timers": 0,
+      "erases": 1,
+      "faults": {
+        "daemon-crash": 1,
+        "delay": 1
+      },
+      "joint_views": 1,
+      "moves": 1,
+      "nodes": 2,
+      "removals": 0,
+      "removed": 0,
+      "resource": 1,
+      "scheduler_restarts": 0,
+      "standbys": 0,
+      "transitions": 1
+    },
+    "max_states": 1600000
+  },
+  "result": {
+    "states": 435176,
+    "complete": true,
+    "exhausted": false,
+    "violations": 186,
+    "applicable": {
+      "all-counted": 276,
+      "dc-recorded": 276,
+      "erased-rechecked": 240,
+      "expect-checked-after-erase": 658,
+      "expect-erase-harmless": 40330,
+      "expect-failure-erased": 0,
+      "expect-not-active-twice": 435176,
+      "expect-one-dc": 276,
+      "expect-orders-current": 8396,
+      "expect-record-current": 276,
+      "expect-record-matches": 0,
+      "expect-result-own": 31450,
+      "expect-transition-ends": 16724,
+      "failed-stop-holds": 0,
+      "graph-present": 981876,
+      "history-tells-last": 276,
+      "in-fuel": 981876,
+      "longest-running": 276,
+      "one-dc": 276,
+      "probed-first": 5872,
+      "settles": 155648,
+      "silence-fails": 0
+    }
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0023"
+    },
+    {
+      "finding": "F-0026"
+    }
+  ]
+}

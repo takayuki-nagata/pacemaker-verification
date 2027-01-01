@@ -1563,50 +1563,54 @@ itself does the same on the test bed, where the conditions of each were provoked
 - 28 steps are few after the crash of a node: the violations after other faults took 35 steps and more, but
   for one.
 
-**Explored with requests of clients** at commit `0134493`: the erasure of the history of the resource and
+**Explored with requests of clients**, at commit `219894f` with an erasure and at commit `0134493` without one:
+the erasure of the history of the resource and
 standby with the two nodes and the resource above, under the same assumptions, and the removal of a third node
 that is down, without a resource. Each asked for the statements and expected properties on its request, and for
 those of the other explorations with a resource, or, where there is none, of those without:
 
 | Campaign | Requests and faults | States | Settled | Violated (steps of the shortest run) |
 |---|---|---|---|---|
-| `C-0221` | 2 erasures, 1 other transition | 2,586 (all) | 264 | none |
-| `C-0222` | 1 erasure, 1 move, 1 other transition | 74,618 (all) | 354 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (41), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (60 each) |
-| `C-0223` | the same and 1 early timer | 228,900 (to a depth of 28 steps) | 2028 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (10) |
-| `C-0224` | 1 erasure, 1 partition | 494,544 (to a depth of 14 steps) | 1065 | none |
-| `C-0225` | 1 erasure, 1 move, 1 other transition, 1 controller dies | 435,176 (to a depth of 16 steps) | 276 | `expectCheckedAfterErase` (7), `expectOrdersCurrent` (16) |
-| `C-0226` | 1 erasure, 1 controller dies | 446,166 (to a depth of 30 steps) | 36 | none |
+| `C-0240` | 2 erasures, 1 other transition | 2,586 (all) | 264 | none |
+| `C-0241` | 1 erasure, 1 move, 1 other transition | 74,618 (all) | 354 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (41), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (60 each) |
+| `C-0242` | the same and 1 early timer | 223,844 (to a depth of 28 steps) | 1941 | `expectCheckedAfterErase` (7), `expectNotActiveTwice` (10) |
+| `C-0243` | 1 erasure, 1 partition | 494,544 (to a depth of 14 steps) | 1065 | none |
+| `C-0244` | 1 erasure, 1 move, 1 other transition, 1 controller dies | 435,176 (to a depth of 16 steps) | 276 | `expectCheckedAfterErase` (7), `expectOrdersCurrent` (16) |
+| `C-0245` | 1 erasure, 1 controller dies | 446,166 (to a depth of 30 steps) | 36 | none |
 | `C-0227` | 2 requests for standby, 1 move, 1 other transition | 2,538 (all) | 348 | none |
 | `C-0228` | 1 request for standby, 1 controller dies | 440,368 (to a depth of 30 steps) | 36 | `expectOrdersCurrent` (16) |
 | `C-0229` | 1 request for standby, 1 partition | 356,700 (to a depth of 14 steps) | 1326 | none |
-| `C-0230` | 1 request for standby, 1 erasure | 54,590 (all) | 226 | `expectCheckedAfterErase` (7), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (61 each) |
+| `C-0246` | 1 request for standby, 1 erasure | 54,590 (all) | 226 | `expectCheckedAfterErase` (7), `expectRecordMatches` (56), `expectRecordCurrent`, `HistoryTellsLast` (61 each) |
 | `C-0231` | 1 removal, 1 change of the CIB that fails | 150 (all) | 42 | `RemovedGone` (2), `expectRemovedStaysOut` (4) |
 | `C-0232` | 1 removal, 1 node crashes and boots | 595,118 (to a depth of 14 steps) | 498 | `expectRemovedStaysOut` (7) |
 | `C-0233` | 1 removal, 1 partition | 871,494 (to a depth of 18 steps) | 1572 | none |
 | `C-0234` | 1 removal, 1 controller dies | 944,676 (to a depth of 34 steps) | 106 | `expectRemovedStaysOut` (34) |
 
-<!-- inv {"C-0221": {"result.states": 2586, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 264, "result.exhausted": true}, "C-0222": {"result.states": 74618, "result.complete": true, "result.violations": 2892, "result.applicable.one-dc": 354, "result.exhausted": true}, "C-0223": {"result.states": 228900, "result.complete": true, "result.violations": 5116, "result.applicable.one-dc": 2028, "params.bounds.depth": 28}, "C-0224": {"result.states": 494544, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1065, "params.bounds.depth": 14}, "C-0225": {"result.states": 435176, "result.complete": true, "result.violations": 186, "result.applicable.one-dc": 276, "params.bounds.depth": 16}, "C-0226": {"result.states": 446166, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0227": {"result.states": 2538, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 348, "result.exhausted": true}} -->
-<!-- inv {"C-0228": {"result.states": 440368, "result.complete": true, "result.violations": 32, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0229": {"result.states": 356700, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1326, "params.bounds.depth": 14}, "C-0230": {"result.states": 54590, "result.complete": true, "result.violations": 104, "result.applicable.one-dc": 226, "result.exhausted": true}, "C-0231": {"result.states": 150, "result.complete": true, "result.violations": 60, "result.applicable.one-dc": 42, "result.exhausted": true}, "C-0232": {"result.states": 595118, "result.complete": true, "result.violations": 4, "result.applicable.one-dc": 498, "params.bounds.depth": 14}, "C-0233": {"result.states": 871494, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1572, "params.bounds.depth": 18}, "C-0234": {"result.states": 944676, "result.complete": true, "result.violations": 8, "result.applicable.one-dc": 106, "params.bounds.depth": 34}} -->
+<!-- inv {"C-0223": {"result.states": 228900, "result.violations": 5116}} -->
+<!-- inv {"C-0240": {"result.states": 2586, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 264, "result.exhausted": true}, "C-0241": {"result.states": 74618, "result.complete": true, "result.violations": 2892, "result.applicable.one-dc": 354, "result.exhausted": true}, "C-0242": {"result.states": 223844, "result.complete": true, "result.violations": 4200, "result.applicable.one-dc": 1941, "params.bounds.depth": 28}, "C-0243": {"result.states": 494544, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1065, "params.bounds.depth": 14}, "C-0244": {"result.states": 435176, "result.complete": true, "result.violations": 186, "result.applicable.one-dc": 276, "params.bounds.depth": 16}, "C-0245": {"result.states": 446166, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0227": {"result.states": 2538, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 348, "result.exhausted": true}} -->
+<!-- inv {"C-0228": {"result.states": 440368, "result.complete": true, "result.violations": 32, "result.applicable.one-dc": 36, "params.bounds.depth": 30}, "C-0229": {"result.states": 356700, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1326, "params.bounds.depth": 14}, "C-0246": {"result.states": 54590, "result.complete": true, "result.violations": 104, "result.applicable.one-dc": 226, "result.exhausted": true}, "C-0231": {"result.states": 150, "result.complete": true, "result.violations": 60, "result.applicable.one-dc": 42, "result.exhausted": true}, "C-0232": {"result.states": 595118, "result.complete": true, "result.violations": 4, "result.applicable.one-dc": 498, "params.bounds.depth": 14}, "C-0233": {"result.states": 871494, "result.complete": true, "result.violations": 0, "result.applicable.one-dc": 1572, "params.bounds.depth": 18}, "C-0234": {"result.states": 944676, "result.complete": true, "result.violations": 8, "result.applicable.one-dc": 106, "params.bounds.depth": 34}} -->
 
 The shortest run of each violation was read. That of `expectCheckedAfterErase` is F-0026, the one of
 `expectNotActiveTwice` with an early timer F-0027, that of `RemovedGone` and of `expectRemovedStaysOut` with a
 change that fails F-0028, and the other two of `expectRemovedStaysOut` F-0029. All others come from F-0023 to
-F-0025; in `C-0222` and `C-0230` they need no fault, as the controller that the erasure makes exit (F-0026) is
+F-0025; in `C-0241` and `C-0246` they need no fault, as the controller that the erasure makes exit (F-0026) is
 started again and joins. In the cases that were tried, Pacemaker itself does the same as in F-0026 to F-0029 on the
 test bed, where the conditions of each were provoked (`C-0235` to `C-0238`, see "The cluster on the test bed"). Of
 F-0026 that is the start that fails and the controller that exits, not the start without a check, which is the
-choice of our scheduler. In the explorations with an erasure the model still let an operation that is ordered after
-it run next to one that is under way, which Pacemaker does not (`designInTurn`); it was corrected since, and they
-are to be repeated. The run of F-0027 does not need that. What the table does not show:
+choice of our scheduler. The explorations with an erasure repeat `C-0221` to `C-0226` and `C-0230`, in which the model
+still let an operation that is ordered after the erasure run next to one that is under way, which Pacemaker does
+not (`designInTurn`). Only the one with an early timer came out otherwise, with fewer states and violations than
+before (`C-0223`), and the shortest run of each violation is the same in all of them. Without an erasure the model
+has no such operation, so the others were not repeated. What the table does not show:
 
 - `StandbyEmpty`, `ErasedRechecked`, `expectStandbyEmpty` and `expectEraseHarmless` were violated nowhere. For
   standby that says little, as the scheduler that heeds it is ours ("Expected properties").
-- `expectCheckedAfterErase` had nothing to apply to in `C-0221`, `C-0224` and `C-0226`, and
-  `expectFailureErased` applied only in `C-0223`, to 252 states and steps.
+- `expectCheckedAfterErase` had nothing to apply to in `C-0240`, `C-0243` and `C-0245`, and
+  `expectFailureErased` applied only in `C-0242`, to 231 states and steps.
 - In two explorations with a fault, few states with a request had settled within the depth: `expectStandbyEmpty`
   applied to 24 in `C-0228`, and `expectRemovedStaysOut` to 12 in `C-0233`. The latter did not come as far as a replayed run, in which
   a removal in one part is undone when the parts meet (F-0029).
-  <!-- inv {"C-0223": {"result.applicable.expect-failure-erased": 252}, "C-0228": {"result.applicable.expect-standby-empty": 24}, "C-0233": {"result.applicable.expect-removed-stays-out": 12}, "C-0221": {"result.applicable.expect-checked-after-erase": 0, "result.applicable.expect-failure-erased": 0}, "C-0224": {"result.applicable.expect-checked-after-erase": 0}, "C-0226": {"result.applicable.expect-checked-after-erase": 0}} -->
+  <!-- inv {"C-0242": {"result.applicable.expect-failure-erased": 231}, "C-0228": {"result.applicable.expect-standby-empty": 24}, "C-0233": {"result.applicable.expect-removed-stays-out": 12}, "C-0240": {"result.applicable.expect-checked-after-erase": 0, "result.applicable.expect-failure-erased": 0}, "C-0243": {"result.applicable.expect-checked-after-erase": 0}, "C-0245": {"result.applicable.expect-checked-after-erase": 0}} -->
 
 **Tested** by trace validation (`pcmk-model validate --model controld`, see "What is tested"): 75 runs
 of the test bed, made at commit `448bf96` (image `c3b9afde49ea`) with seeds fixed beforehand and
