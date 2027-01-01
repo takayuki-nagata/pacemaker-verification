@@ -1705,7 +1705,8 @@ What the table does not show:
 - The depths of those that were cut are early in a run, so that nothing was violated there says little. `tests/lean/ControldClusterCheck.lean` replays
   runs that violate `FencedFirst`, `expectFencedBeforeStart`, `expectFencingReal` and `expectLateNewsHarmless`, which lie
   outside these bounds. No campaign has a partition together with a request or with late news: an exploration of these
-  together was run and found violations, and is not recorded as long as they have not been tried on Pacemaker.
+  together was run and found violations. Two kinds of them were then reproduced on the test bed (F-0031, F-0032), but that
+  exploration is not recorded as a campaign, and it is no evidence for the others.
 - `expectFencedOnce` had something to apply to only in `C-0251` and `C-0254`, `expectLateNewsHarmless` in none.
   <!-- inv {"C-0250": {"result.applicable.expect-fenced-once": 0}, "C-0252": {"result.applicable.expect-fenced-once": 0}, "C-0253": {"result.applicable.expect-fenced-once": 0}, "C-0255": {"result.applicable.expect-fenced-once": 0}, "C-0256": {"result.applicable.expect-fenced-once": 0}, "C-0254": {"result.applicable.expect-late-news-harmless": 0}} -->
 - Two violations near the bounds of the table are undecided: we do not know whether they are errors of the model. No campaign records
@@ -1822,7 +1823,8 @@ each of their conditions was provoked (`C-0157` to `C-0159`, `C-0196` to `C-0199
 "The cluster on the test bed"); of F-0023 the third case that it describes, of F-0025 the case of a stop, of F-0026
 that of the DC, and of F-0029 that of a DC which writes before it handles the message were not tried there, or not
 in a campaign. F-0021 was seen on a real cluster for controllers that were started within about a second of each
-other. F-0022 and F-0030 were not reproduced on one:
+other. F-0031 and F-0032, about fencing, were reproduced there too (`C-0257`, `C-0258`),
+and so were F-0030 (`C-0261`) and F-0033 (`C-0260`). F-0022 was not reproduced on one:
 
 - `findings/F-0019.md`: a DC that loses an election while the end of a join waits for a
   transition reads a transition graph that is gone (`graph-present`);
@@ -1849,7 +1851,13 @@ other. F-0022 and F-0030 were not reproduced on one:
 - `findings/F-0029.md`: a DC that has not forgotten a removed node yet writes it into the CIB again
   (`expectRemovedStaysOut`);
 - `findings/F-0030.md`: a DC that loses an election waits for good without a DC if the winner goes down before
-  it makes an offer (`OneDc`, `expectOneDc`, `expectAllCounted`).
+  it makes an offer (`OneDc`, `expectOneDc`, `expectAllCounted`);
+- `findings/F-0031.md`: a DC that gets the news of a fencing late forgets a node that is back, and may start its
+  resources a second time without having it fenced (`expectLateNewsHarmless`);
+- `findings/F-0032.md`: a new DC records a lost node as down if it does not know what to expect of it, and may start its
+  resources without having it fenced;
+- `findings/F-0033.md`: a DC whose controller was started after a node was lost leaves that node in the CIB as a member, and
+  neither has it fenced nor recovers its resources.
 
 ### The attribute manager (`daemons/attrd/`)
 
@@ -2077,7 +2085,7 @@ did not read. For F-0006 they led to the logs of seeds 507 and 509, which show i
 **Checked** (campaigns `C-0002` to `C-0010`, `C-0034`, `C-0036`, `C-0038`, `C-0040`,
 `C-0061` to `C-0063`, `C-0066` to `C-0069`, `C-0074` to `C-0077`, `C-0080`,
 `C-0098` to `C-0101`, `C-0104`, `C-0140`, `C-0145`, `C-0157` to `C-0164`, `C-0170` to `C-0177`,
-`C-0196` to `C-0200` and `C-0235` to `C-0239` in `coverage/campaigns/`). No model is involved: these runs are judged only
+`C-0196` to `C-0200`, `C-0235` to `C-0239` and `C-0257` to `C-0261` in `coverage/campaigns/`). No model is involved: these runs are judged only
 by the external checks, as they were at the campaigns' commits.
 
 Up to `C-0140`, the check `sanitizer` saw the reports of AddressSanitizer only. In a program
@@ -2454,7 +2462,36 @@ behave so, not how likely that is:
   start, and put a node in standby and took it out again.
   <!-- inv {"C-0239": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
 
-The failures were triaged, and every failure in these 58 campaigns is accounted for:
+Campaigns `C-0257` to `C-0259` (commit `4420b90`, same image) are the external checks of 10 runs each of three scenarios
+in which a fenced node comes back (seeds 10 to 19), with fencing enabled. They show that Pacemaker 2.1.11 can behave
+so, not how likely that is:
+
+- `controld-fence-news-late`: all 10 failed `exclusive` (F-0031). In every run the DC heard that a node was fenced only
+  when the node was back and ran a resource. When the node then hung, the DC started the resource on another node and had
+  nobody fenced. Both ran it once the node went on, for 0.9 to 1.9 s, until the cluster noticed. Seed 19 also failed
+  `cib-replace-split` (F-0010).
+  <!-- inv {"C-0257": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-fenced-back-parted`: all 10 failed `exclusive` (F-0032). In every run each of two nodes ran both resources,
+  for about 30 s, until the partition was healed, and none was fenced during it. Seed 13 also failed
+  `cib-replace-split` and `cib-agree` (F-0010).
+  <!-- inv {"C-0258": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-fence-news-prompt`: all 10 passed. It is the first of these without the delay: in every run the node that hung was fenced
+  before the resource was started on another node.
+  <!-- inv {"C-0259": {"params.runs": 10, "result.passed": 10, "result.failed": 0}} -->
+
+Campaigns `C-0260` and `C-0261` (commit `c99e400`, same image) are the external checks of 10 runs each of two scenarios with
+two nodes in which a controller and a node are lost at about the same time (seeds 10 to 19), with fencing enabled.
+They, too, show that Pacemaker 2.1.11 can behave so, not how likely that is:
+
+- `controld-dc-restarts-blind`: all 10 failed, each only `lost-noticed` (F-0033). In every run the crashed node was still a
+  member in the CIB after 83 s, and was neither fenced nor its resource recovered before it was back.
+  <!-- inv {"C-0260": {"params.runs": 10, "result.passed": 0, "result.failed": 10}} -->
+- `controld-winner-dies`: 7 failed, each only `dc-missing` (F-0030). The node that was left named no DC in its answers from
+  25 s to 185 s after the other had crashed, and elected itself only some 20 s after that had been booted again. In the 3 that passed (seeds 11, 14 and
+  15) it got its own vote only after it had given up the role, which started its timer, as the finding describes.
+  <!-- inv {"C-0261": {"params.runs": 10, "result.passed": 3, "result.failed": 7}} -->
+
+The failures were triaged, and every failure in these 63 campaigns is accounted for:
 
 - **Test bed problems** (`testbed/corpus/`): checks that took designed reactions of
   Pacemaker for errors.
@@ -2511,6 +2548,12 @@ The failures were triaged, and every failure in these 58 campaigns is accounted 
   - `findings/F-0028.md`: `crm_node --remove` reports success although the CIB manager refused the change.
   - `findings/F-0029.md`: a node that was removed while the DC was parted from the client's node is written into
     the CIB again by the DC.
+  - `findings/F-0030.md`: a DC that loses an election waits without a DC if the winner goes down before it makes an offer.
+  - `findings/F-0031.md`: a DC that hears of a fencing when the node is back forgets that the node has joined and what it
+    runs, so a resource can run on two nodes.
+  - `findings/F-0032.md`: a new DC does not have a lost node fenced if it neither knows what to expect of it nor what it runs,
+    so the resources can run on two nodes.
+  - `findings/F-0033.md`: a DC whose controller was started after a node was lost leaves that node in the CIB as a member.
 
 `cluster/attrd-workload` reached its goal of 20 runs without failures with 25 runs, 20 under
 the earlier checks (`C-0003`) and 5 under the current ones (`C-0034`), and now fails on F-0004
@@ -2534,10 +2577,12 @@ on F-0015 (`C-0100`), `cluster/cib-failed-create` on F-0017 (`C-0101`),
 `C-0197`), `cluster/controld-start-unreported` on F-0024 (`C-0198`),
 `cluster/controld-join-stale-history` on F-0025 (`C-0199`), `cluster/controld-erase-awaited` on F-0026 (`C-0235`),
 `cluster/controld-erase-stop-waits` on F-0027 (`C-0236`), `cluster/controld-remove-refused` on F-0028 (`C-0237`),
-and `cluster/controld-remove-returns` on F-0029 and F-0010 (`C-0238`). `cluster/controld-voter-leaves`,
-`cluster/controld-integration-timeout`, `cluster/controld-vote-damped`, `cluster/controld-node-lost` and
-`cluster/controld-client-ops` have
-reached their goals of 10 runs without failures (`C-0170` to `C-0172`, `C-0200`, `C-0239`). Among the test bed's
+`cluster/controld-remove-returns` on F-0029 and F-0010 (`C-0238`), `cluster/controld-fence-news-late` on F-0031 and F-0010
+(`C-0257`), `cluster/controld-fenced-back-parted` on F-0032 and F-0010 (`C-0258`),
+`cluster/controld-dc-restarts-blind` on F-0033 (`C-0260`), and `cluster/controld-winner-dies` on F-0030 (`C-0261`). `cluster/controld-voter-leaves`,
+`cluster/controld-integration-timeout`, `cluster/controld-vote-damped`, `cluster/controld-node-lost`,
+`cluster/controld-client-ops` and `cluster/controld-fence-news-prompt` have
+reached their goals of 10 runs without failures (`C-0170` to `C-0172`, `C-0200`, `C-0239`, `C-0259`). Among the test bed's
 campaigns, the faults `hang`, `fence-failure`, `agent-failure` (also `C-0239`), `delay` (`C-0170` to `C-0172`),
 `partition` (`C-0172`), `daemon-crash` (`C-0170`) and `crash-reboot` (`C-0200`) have a campaign without
 failures. For the last four these are only the scenarios just named: every other campaign that used them

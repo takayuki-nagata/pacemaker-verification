@@ -1,0 +1,52 @@
+{
+  "id": "C-0261",
+  "date": "2027-01-01",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-winner-dies"
+  ],
+  "commit": "c99e400686447a33f7fe567e109d6ef2602729a0",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-winner-dies",
+    "faults": [
+      "crash-reboot",
+      "delay",
+      "partition"
+    ],
+    "workload": [
+      "cibadmin",
+      "crmadmin",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ],
+    "bpftrace": [
+      "bpftrace v0.26.0"
+    ]
+  },
+  "result": {
+    "events": 130094,
+    "passed": 3,
+    "failed": 7
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0030"
+    }
+  ]
+}

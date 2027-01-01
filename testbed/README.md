@@ -404,7 +404,7 @@ other checks expect all nodes. While it is away, no step can wait for the cluste
 Three scenarios are about a node that was fenced and is back. Fencing is enabled, and none needs
 `host-probe.sh`.
 
-- `controld-fence-news-late` (target `cluster/controld-fence-news-late`): node1 is the DC, and the device runs on
+- `controld-fence-news-late` (target `cluster/controld-fence-news-late`, `findings/F-0031.md`): node1 is the DC, and the device runs on
   node3. Node2 is stopped in good order and then rebooted by `stonith_admin` on node3, so that the DC
   does not ask for a fencing itself. The fencer of node1 is paused meanwhile, for about 9 s, until node2 has
   joined and started `p1`. The news that node2 was fenced come to the DC then, which erases its records of node2
@@ -414,7 +414,7 @@ Three scenarios are about a node that was fenced and is back. Fencing is enabled
   `p1` at about the time that the DC starts it.
 - `controld-fence-news-prompt` (target `cluster/controld-fence-news-prompt`): the same without the pause, for
   comparison. Node2 is fenced before `p1` is started elsewhere, and the run is expected to pass.
-- `controld-fenced-back-parted` (target `cluster/controld-fenced-back-parted`): two nodes with `two_node`. Node2 is
+- `controld-fenced-back-parted` (target `cluster/controld-fenced-back-parted`, `findings/F-0032.md`): two nodes with `two_node`. Node2 is
   rebooted by `stonith_admin` and parted from node1 when its controller has started but not joined; the
   controller of node1, the DC, is paused for that. Both parts have quorum. Neither has the other fenced, and both
   run `p1` and `p2`: the run is expected to fail `exclusive`.
@@ -426,7 +426,7 @@ crashes 3 s later. Node2 has given up the role and waits. The run is expected to
 reached it before node1's: one that comes after it gave up the role has it start an election 20 s later, and the
 run passes, which the scenario does not prevent. A run that passes did not reproduce the finding. The stop needs `host-probe.sh`.
 
-`controld-dc-restarts-blind` (target `cluster/controld-dc-restarts-blind`): two nodes with `two_node`, and fencing
+`controld-dc-restarts-blind` (target `cluster/controld-dc-restarts-blind`, `findings/F-0033.md`): two nodes with `two_node`, and fencing
 enabled. Node1 is the DC and `p1` runs on node2. Node1's controller is paused, node2 crashes, and 8 s later the
 controller is killed, so that the one started in its place never sees node2 as a member, nor leave. It knows node2
 from Corosync's list of nodes, but without a state, and writes no `node_state` for such a node. So when it is the DC,

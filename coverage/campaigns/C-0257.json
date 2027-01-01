@@ -1,0 +1,52 @@
+{
+  "id": "C-0257",
+  "date": "2027-01-01",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-fence-news-late"
+  ],
+  "commit": "4420b90a10602c900046f919a6c5533cfca712f3",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-fence-news-late",
+    "faults": [
+      "delay",
+      "hang"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_mon",
+      "sh",
+      "sleep",
+      "stonith_admin"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 201414,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0010"
+    },
+    {
+      "finding": "F-0031"
+    }
+  ]
+}

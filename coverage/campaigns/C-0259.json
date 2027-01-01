@@ -1,0 +1,43 @@
+{
+  "id": "C-0259",
+  "date": "2027-01-01",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-fence-news-prompt"
+  ],
+  "commit": "4420b90a10602c900046f919a6c5533cfca712f3",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-fence-news-prompt",
+    "faults": [
+      "hang"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_mon",
+      "sh",
+      "sleep",
+      "stonith_admin"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 201045,
+    "passed": 10,
+    "failed": 0
+  },
+  "image": "c3b9afde49ea"
+}

@@ -1,0 +1,50 @@
+{
+  "id": "C-0260",
+  "date": "2027-01-01",
+  "kind": "testbed",
+  "area": "cluster",
+  "targets": [
+    "cluster/controld-dc-restarts-blind"
+  ],
+  "commit": "c99e400686447a33f7fe567e109d6ef2602729a0",
+  "pacemaker": "2.1.11",
+  "params": {
+    "scenario": "controld-dc-restarts-blind",
+    "faults": [
+      "crash-reboot",
+      "daemon-crash",
+      "delay"
+    ],
+    "workload": [
+      "cibadmin",
+      "crm_mon",
+      "crmadmin",
+      "sh",
+      "sleep"
+    ],
+    "runs": 10,
+    "seeds": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  },
+  "result": {
+    "events": 107344,
+    "passed": 0,
+    "failed": 10
+  },
+  "image": "c3b9afde49ea",
+  "triage": [
+    {
+      "finding": "F-0033"
+    }
+  ]
+}
