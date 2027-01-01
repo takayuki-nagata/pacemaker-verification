@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The requests of conditions on the date and time (difftest/rules.py), and what pcmk-model answers to some."""
+"""The requests of rules (difftest/rules.py), and what pcmk-model answers to some."""
 
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import re
 import shutil
@@ -29,6 +30,15 @@ FIRST, LAST = instant(time(1, 1, 0, 0)), instant(time(9999, 365, DAY - 1, 0))  #
 
 
 class Lines(unittest.TestCase):
+    CONDITIONS = (rules.attribute_condition("a", "eq", "1", "s", "meta"),
+                  {"date_expression": rules.expression("gt", "2024")},
+                  {"rsc_expression": {"class": "ocf", "provider": None, "type": ""}},
+                  {"op_expression": {"name": "m", "interval": "1s"}}, {"other": "x"},
+                  rules.rule("and", rules.attribute_condition(None, None)))
+    GIVEN = rules.rule_input(
+        now=NOW, **{"class": "c", "provider": "p", "type": "t", "name": "n"}, interval=5, node={"a": "1", "b": ""},
+        params={"v": "2"}, meta={"m": "3"}, id="w", submatches=[[0, 1], [-1, -1]])
+
     def test_each_operation(self) -> None:
         empty = rules.expression()
         full = rules.expression("gt", "1", "2", {"years": "3", "seconds": "4"}, {"years": "5", "moon": ""})
@@ -40,6 +50,19 @@ class Lines(unittest.TestCase):
             ({"op": "rule_recheck", "input": {"now": NOW, "next": None, "recheck_by": 7}}, f"recheck {NOW_LINE} - 7"),
             ({"op": "rule_recheck", "input": {"now": NOW, "next": time(1, 2, 3, 4), "recheck_by": 0}},
              f"recheck {NOW_LINE} + 1 2 3 4 0"),
+            ({"op": "rule_submatches", "input": {"text": "%1", "id": None, "submatches": []}},
+             "submatches x2531 null 0"),
+            ({"op": "rule_submatches", "input": {"text": "", "id": "ab", "submatches": [[0, 2], [-1, -1]]}},
+             "submatches x x6162 2 0 2 -1 -1"),
+            ({"op": "rule_interval", "input": {"text": None}}, "interval null"),
+            ({"op": "rule_interval", "input": {"text": "1s"}}, "interval x3173"),
+            ({"op": "rule_version", "input": {"a": "1", "b": ""}}, "version x31 x"),
+            (rules.evaluate_request([], rules.rule_input(now=NOW)),
+             f"evaluate 0 - {NOW_LINE} null null null null 0 0 0 0 null 0 0"),
+            (rules.evaluate_request([rules.rule("or", *self.CONDITIONS), rules.rule(None)], self.GIVEN, 7, NOW),
+             f"evaluate 7 + {NOW_LINE} {NOW_LINE} x63 x70 x74 x6e 5 2 x61 x31 x62 x 1 x76 x32 1 x6d x33 x77 2 0 1 "
+             "-1 -1 2 R x6f72 6 A x61 x6571 x73 x6d657461 x31 D x6774 x32303234 null - - S x6f6366 null x O x6d x3173 "
+             "U x78 R x616e64 1 A null null null null null R null 0"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(rules.to_oracle(request), line)
@@ -74,6 +97,10 @@ class Times(unittest.TestCase):
 class Requests(unittest.TestCase):
     """Long lists are compared with assertTrue: the difference that assertEqual prints takes long to make."""
 
+    ATTRIBUTES = 5 * 3 * 44 * 44 + 15 * 4 * 18 * 6 + 19 * 3
+    RESOURCES = 4 * 4 * 3 * 4 + 5 * 3 * 71 * 4
+    COMBINED = 8 * 259 + 2 * 2 * 43 * 6 + 259
+
     def setUp(self) -> None:  # not setUpClass, whose calls mutation testing credits to one test only
         self.fixed = list(rules.requests(seed=0, count=0))
 
@@ -90,13 +117,19 @@ class Requests(unittest.TestCase):
         calendar = (4 * 9 + 7 * 7) * 4 * 6 * 2
         self.assertEqual(Counter(r["op"] for r in self.fixed), Counter({
             "rule_date": examples + edges + forms + ranges + calendar, "rule_range": len(rules.RANGE_TEXTS),
-            "rule_recheck": (len(rules.EDGES) + 1) * 10 * 6}))
+            "rule_recheck": (len(rules.EDGES) + 1) * 10 * 6,
+            "rule_evaluate": self.ATTRIBUTES + self.RESOURCES + self.COMBINED,
+            "rule_submatches": len(rules.SUBMATCH_TEXTS) * 4, "rule_interval": len(rules.INTERVALS),
+            "rule_version": len(rules.VERSIONS) ** 2}))
 
     def test_the_lists_of_inputs(self) -> None:
         """Their sizes, and what their comments say of them."""
         self.assertEqual((len(rules.EXAMPLES), sum(len(times) for _, times in rules.EXAMPLES), len(rules.EDGES),
                           len(rules.OPERATIONS), len(rules.RANGE_TEXTS), len(rules.AMOUNT_TEXTS)),
                          (13, 22, 10, 11, 63, 13))
+        self.assertEqual((len(rules.COMPARISONS), len(rules.TYPES), len(rules.VALUES), len(rules.COMBINE),
+                          len(rules.VERSIONS), len(rules.INTERVALS), len(rules.SUBMATCH_TEXTS), len(rules.AGENTS),
+                          *map(len, rules.OTHER_SPELLINGS.values())), (8, 5, 44, 8, 36, 71, 18, 4, 7, 5, 8))
         self.assertIn(instant(rules.EDGES[0]) - instant(time(1970, 1, 0, 0)), rules.RECHECKS)
         allowed = {"months": (1, 12), "monthdays": (1, 31), "hours": (0, 23), "minutes": (0, 59), "seconds": (0, 59),
                    "yeardays": (1, 366), "weeks": (1, 53), "weekdays": (1, 7), "moon": (0, 7)}
@@ -173,6 +206,83 @@ class Requests(unittest.TestCase):
             {"expression": rules.expression("date_spec", date_spec={name: str(n)}), "now": t, "clock": 0, "next": None}
             for name, numbers in rules.CALENDAR_NUMBERS.items() for n in numbers for t in rules.CALENDAR_TIMES])
 
+    def evaluations(self, first: int, number: int) -> list[Any]:
+        """Some of the fixed rule_evaluate requests, all of them on the same clock."""
+        found = self.inputs("rule_evaluate")
+        self.assertTrue(all(r["clock"] == 0 and r["input"]["now"] == rules.NOON for r in found))
+        return found[first:first + number]
+
+    def test_every_pair_of_values_is_compared_by_every_type(self) -> None:
+        pairs = self.evaluations(0, 5 * 3 * 44 * 44)
+        self.assertTrue(pairs == [
+            rules.evaluate_request([{"rule": {"combine": None, "conditions": [{"expression": {
+                "attribute": "a", "operation": op, "type": kind, "value-source": None, "value": value}}]}}],
+                rules.rule_input(node={"a": actual}))["input"]
+            for kind in rules.TYPES for op in ("eq", "lt", "lte") for actual in rules.VALUES for value in rules.VALUES])
+
+    def test_missing_values_and_other_names_are_tried_for_every_comparison(self) -> None:
+        reqs = self.evaluations(5 * 3 * 44 * 44, 15 * 4 * 18 * 6)
+        self.assertTrue(all(r["input"]["params"] == {"v": "1", "w": ""} and r["input"]["meta"] == {"v": "2"}
+                            and r["rules"][0]["rule"]["combine"] is None for r in reqs))
+        tried: Counter[tuple[str | None, ...]] = Counter()
+        for r in reqs:
+            e = r["rules"][0]["rule"]["conditions"][0]["expression"]
+            self.assertEqual(e["attribute"], "a")
+            tried[e["operation"], e["type"], e["value-source"], e["value"], r["input"]["node"].get("a")] += 1
+        types = (None, "string", "integer", "number", "version", "", "INTEGER", "Version", "float", "string ")
+        names: list[tuple[str | None, str | None]] = [(t, None) for t in types]
+        names += [(None, s) for s in (None, "", "literal", "PARAM", "Meta", "param", "meta", "other")]
+        self.assertTrue(tried == Counter(
+            (op, t, s, v, a)
+            for op in ("defined", "not_defined", "eq", "ne", "lt", "lte", "gt", "gte", None, "", "EQ", "Not_Defined",
+                       "gt ", "in_range", "equal")
+            for t, s in names for v in (None, "", "v", "w", "none", "1") for a in (None, "1", "", "v")))
+
+    def test_names_with_submatches_are_tried_with_and_without_a_match(self) -> None:
+        reqs = self.evaluations(5 * 3 * 44 * 44 + 15 * 4 * 18 * 6, 19 * 3)
+        self.assertEqual({tuple(r["input"]["node"]) for r in reqs}, {("server", "7", "", "%1", "aserverb")})
+        self.assertEqual({v for r in reqs for v in r["input"]["node"].values()}, {"1"})
+        self.assertEqual([r["rules"] for r in reqs], [
+            [rules.rule(None, rules.attribute_condition(name, "defined"))]
+            for name in (None, *rules.SUBMATCH_TEXTS) for _ in range(3)])
+        self.assertEqual([(r["input"]["id"], r["input"]["submatches"]) for r in reqs],
+                         [(None, []), ("", [[0, 0]]), (rules.ID, rules.SUBMATCHES)] * 19)
+        self.assertEqual([rules.ID[a:b] for a, b in rules.SUBMATCHES if a >= 0], ["web-server-7", "server", "", "7"])
+
+    def test_every_resource_and_operation_meets_every_expression(self) -> None:
+        reqs = self.evaluations(self.ATTRIBUTES, self.RESOURCES)
+        keys = ("class", "provider", "type")
+        tried = Counter((*(r["input"][k] for k in keys), *(r["rules"][0]["rule"]["conditions"][0]["rsc_expression"][k]
+                                                         for k in keys)) for r in reqs[:192])
+        self.assertTrue(tried == Counter(
+            (*agent.values(), c, p, t) for agent in rules.AGENTS for c in (None, "ocf", "stonith", "OCF")
+            for p in (None, "heartbeat", "") for t in (None, "IPaddr2", "fence_xvm", "ipaddr2")))
+        self.assertTrue(reqs[192:] == [
+            rules.evaluate_request([rules.rule(None, {"op_expression": {"name": name, "interval": interval}})],
+                                   rules.rule_input(name=actual, interval=ms))["input"]
+            for name in (None, "", "monitor", "Monitor", "start") for actual in (None, "", "monitor")
+            for interval in rules.INTERVALS for ms in (0, 10, 10000, 4294967295)])
+
+    def test_rules_of_up_to_three_conditions_are_combined(self) -> None:
+        reqs = self.evaluations(self.ATTRIBUTES + self.RESOURCES, self.COMBINED)
+        self.assertTrue(all(r["input"] == rules.rule_input(node={"a": "1"}) for r in reqs))
+        conditions = [rules.PASSING, rules.FAILING, *rules.CHANGING, {"other": "acl_target"}]
+        lists = [list(cs) for n in range(4) for cs in itertools.product(conditions, repeat=n)]
+        wanted: list[tuple[Any, Any]] = [([rules.rule(combine, *cs)], None)
+                                         for combine in rules.COMBINE for cs in lists]
+        wanted += [([rules.rule(outer, rules.rule(inner, *cs), c)], rules.HELD[1]) for outer in ("and", "or")
+                   for inner in ("and", "or") for cs in lists if len(cs) < 3 for c in conditions]
+        wanted += [([rules.rule(None, c) for c in cs], None) for cs in lists]
+        self.assertTrue([(r["rules"], r["next"]) for r in reqs] == wanted)
+
+    def test_texts_with_submatches_intervals_and_versions(self) -> None:
+        self.assertEqual(self.inputs("rule_submatches"), [
+            {"text": text, "id": name, "submatches": submatches} for text in rules.SUBMATCH_TEXTS
+            for name, submatches in ((rules.ID, []), (rules.ID, [[0, 12]]), (rules.ID, rules.SUBMATCHES), (None, []))])
+        self.assertEqual(self.inputs("rule_interval"), [{"text": text} for text in rules.INTERVALS])
+        self.assertTrue(self.inputs("rule_version") == [{"a": a, "b": b} for a in rules.VERSIONS
+                                                        for b in rules.VERSIONS])
+
     def test_rechecks_are_asked_around_now(self) -> None:
         reqs = self.inputs("rule_recheck")
         self.assertEqual({tuple(r["now"].values()) for r in reqs},
@@ -189,9 +299,14 @@ class Requests(unittest.TestCase):
         t = r"( -?\d+){4}"
         attr, held = r" (x\w*|null)", rf" (-|\+{t})"
         lines = {"rule_date": re.compile(rf"date -?\d+{t}{held}{attr * 3} (-|\+{attr * 7}) (-|\+{attr * 11})"),
-                 "rule_range": re.compile(r"range x\w*"), "rule_recheck": re.compile(rf"recheck{t}{held} -?\d+")}
+                 "rule_range": re.compile(r"range x\w*"), "rule_recheck": re.compile(rf"recheck{t}{held} -?\d+"),
+                 "rule_evaluate": re.compile(rf"evaluate -?\d+{held}{t}{attr * 4}( [-+\w]+)+"),
+                 "rule_submatches": re.compile(rf"submatches{attr * 2} \d+( -?\d+)*"),
+                 "rule_interval": re.compile(rf"interval{attr}"), "rule_version": re.compile(rf"version{attr * 2}")}
         members = {"rule_date": {"expression", "now", "clock", "next"}, "rule_range": {"text"},
-                   "rule_recheck": {"now", "next", "recheck_by"}}
+                   "rule_recheck": {"now", "next", "recheck_by"}, "rule_evaluate": {"rules", "input", "clock", "next"},
+                   "rule_submatches": {"text", "id", "submatches"}, "rule_interval": {"text"},
+                   "rule_version": {"a", "b"}}
         for r in rules.requests(seed=0, count=500):
             if set(r["input"]) != members[r["op"]] or not lines[r["op"]].fullmatch(rules.to_oracle(r)):
                 self.fail(f"malformed: {r}")
@@ -208,7 +323,8 @@ class Requests(unittest.TestCase):
         generators out."""
         reqs = list(rules.requests(seed=0, count=3000))[len(self.fixed):]
         self.assertEqual(Counter(r["op"] for r in reqs),
-                         Counter({"rule_date": 3000, "rule_range": 3000, "rule_recheck": 3000}))
+                         Counter(dict.fromkeys(("rule_date", "rule_range", "rule_recheck", "rule_evaluate",
+                                                "rule_submatches", "rule_interval", "rule_version"), 3000)))
         dates = [r["input"] for r in reqs if r["op"] == "rule_date"]
         operations = Counter(r["expression"]["operation"] for r in dates)
         for op in rules.OPERATIONS:
@@ -230,6 +346,45 @@ class Requests(unittest.TestCase):
         ranges = [r["input"]["text"] for r in reqs if r["op"] == "rule_range"]
         for pattern in (r"\d+", r"\d+-", r"-\d+", r"\d+-\d+", r".*[x+\t ].*", r".*--.*"):
             self.assertGreater(sum(bool(re.fullmatch(pattern, s)) for s in ranges), 10, pattern)
+
+    def test_random_rules_reach_the_kinds_of_input(self) -> None:
+        """Likewise for what is not a condition on the date and time alone."""
+        reqs = list(rules.requests(seed=0, count=3000))[len(self.fixed):]
+        kinds: Counter[str] = Counter()
+        expressions: list[dict[str, Any]] = []
+
+        def walk(condition: dict[str, Any], depth: int) -> None:
+            (kind, e), = condition.items()
+            kinds[kind] += 1
+            if kind == "rule":
+                kinds[f"depth {depth}"] += 1
+                for inner in e["conditions"]:
+                    walk(inner, depth + 1)
+            if kind == "expression":
+                expressions.append(e)
+
+        evaluations = [r["input"] for r in reqs if r["op"] == "rule_evaluate"]
+        for r in evaluations:
+            for one in r["rules"]:
+                walk(one, 0)
+        for kind in ("rule", "expression", "date_expression", "rsc_expression", "op_expression", "other", "depth 1",
+                     "depth 2"):
+            self.assertGreater(kinds[kind], 200, kind)
+        for name, texts in (("operation", rules.COMPARISONS), ("type", rules.TYPES),
+                            ("value-source", [None, "literal", "param", "meta"]), ("attribute", rules.NAMES)):
+            counted = Counter(e[name] for e in expressions)
+            for text in texts:
+                self.assertGreater(counted[text], 100, (name, text))
+        self.assertGreater(sum(len(r["rules"]) == 2 for r in evaluations), 300)
+        self.assertGreater(sum(r["next"] is not None for r in evaluations), 300)
+        self.assertGreater(sum(r["input"]["id"] is not None for r in evaluations), 1000)
+        intervals = [r["input"]["text"] for r in reqs if r["op"] == "rule_interval"]
+        for pattern in (r"P.*", r"\d+", r"\d+ ?[a-zA-Z]+", r"-.*", r"\d+\.5.*"):
+            self.assertGreater(sum(bool(re.fullmatch(pattern, s)) for s in intervals), 30, pattern)
+        versions = [(r["input"]["a"], r["input"]["b"]) for r in reqs if r["op"] == "rule_version"]
+        self.assertGreater(sum(a == b for a, b in versions), 50)
+        self.assertGreater(sum(a != b and b.startswith(a) for a, b in versions), 100)
+        self.assertGreater(sum(not re.fullmatch(r"[\d.]*", a) for a, _ in versions), 100)
 
 
 @unittest.skipUnless(shutil.which("lake"), "lake is not on PATH")
@@ -276,10 +431,54 @@ class ModelAnswers(unittest.TestCase):
             with self.subTest(request=request):
                 self.assertEqual(list(answer), ["ok"])
 
+    def test_rules_are_evaluated_as_documented_or_as_the_code_does(self) -> None:
+        def passes(condition: dict[str, Any], **given: Any) -> dict[str, Any]:
+            return rules.evaluate_request([rules.rule(None, condition)], rules.rule_input(**given))
+
+        compare = rules.attribute_condition
+        cases = [
+            (passes(compare("a", "gt", "9", "integer"), node={"a": "10"}), True),
+            (passes(compare("a", "gt", "9", "string"), node={"a": "10"}), False),
+            (passes(compare("a", "lt", "1.10", "version"), node={"a": "1.9"}), True),
+            (passes(compare("a", "eq", "v", None, "param"), node={"a": "1"}, params={"v": "1"}), True),
+            (passes(compare("a", "eq", ""), node={"a": ""}), False),  # by the code: an empty value is none
+            (passes(compare("a", "eq", "0", "number"), node={"a": "-0"}), False),  # by the code
+            (passes(compare("%1", "defined"), node={"server": ""}, id=rules.ID, submatches=rules.SUBMATCHES), True),
+            (passes({"rsc_expression": {"class": "ocf", "provider": None, "type": None}}, **{"class": "ocf"}), True),
+            (passes({"op_expression": {"name": "monitor", "interval": "10s"}}, name="monitor", interval=10000), True),
+            (passes({"op_expression": {"name": "monitor", "interval": "P1D"}}, name="monitor", interval=86400000),
+             False),  # by the code: a day is none
+        ]
+        answers = self.ask([request for request, _ in cases])
+        self.assertEqual(answers, [{"ok": {"passes": passed, "next": None}} for _, passed in cases])
+
+    def test_what_of_rules_is_outside_the_model(self) -> None:
+        def compare(a: str, b: str, kind: str) -> dict[str, Any]:
+            return rules.evaluate_request([rules.rule(None, rules.attribute_condition("a", "lt", b, kind))],
+                                          rules.rule_input(node={"a": a}))
+
+        refused = [compare("1.0", "1.0a", "version"), compare("0x1", "1", "number"),
+                   compare("1234567890123456", "1", "number"), compare("1", "1e251", "number"),
+                   {"op": "rule_submatches", "input": {"text": "%1", "id": "ab", "submatches": [[0, 3]]}},
+                   {"op": "rule_interval", "input": {"text": "P10000Y"}}]
+        for request, answer in zip(refused, self.ask(refused), strict=True):
+            with self.subTest(request=request):
+                self.assertEqual(list(answer), ["unsupported"])
+        taken = [compare("123456789012345", "1", "number"), compare("1", "1e250", "number"),
+                 {"op": "rule_submatches", "input": {"text": "%1", "id": "ab", "submatches": [[0, 2]]}},
+                 {"op": "rule_interval", "input": {"text": "P9999Y"}}]
+        for request, answer in zip(taken, self.ask(taken), strict=True):
+            with self.subTest(request=request):
+                self.assertEqual(list(answer), ["ok"])
+        self.assertEqual(self.ask([{"op": "rule_version", "input": {"a": "1.0", "b": b}} for b in ("1.0a", "1.0")]),
+                         [{"ok": None}, {"ok": 0}])
+
     def test_bad_requests_are_errors(self) -> None:
         bad: list[dict[str, Any]] = [
             {"op": "rule_range", "input": {"text": None}}, {"op": "rule_recheck", "input": {"now": NOW}},
             {"op": "rule_date", "input": {"expression": {}, "now": NOW, "clock": 0, "next": None}}]
+        bad += [rules.evaluate_request([rules.rule(None, {"other": name})], rules.rule_input()) for name in
+                ("rule", "expression", "date_expression", "rsc_expression", "op_expression")]
         for answer in self.ask(bad):
             self.assertEqual(list(answer), ["error"])
 

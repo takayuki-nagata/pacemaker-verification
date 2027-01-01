@@ -679,8 +679,8 @@ before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
 times (`PcmkVerif.Model.Date.Design`) and rules
-(`PcmkVerif.Model.Rule.Design`), both written before the model of them (that of rules has only the conditions
-on the date and time so far). They differ
+(`PcmkVerif.Model.Rule.Design`), both written before the model of them, but for one: `designDurationInterval`, on
+an interval that is a duration, was added when the model showed that the properties left it out. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -794,8 +794,9 @@ Rules have five (`PcmkVerif.Model.Rule.Expect`). One, on the conditions on the d
 the code was read and because of it; the model violates it. It is weaker than
 the specification: it tells the violations that last from those of a moment. The other four, on how conditions
 are combined and on those on node attributes, were thought of in words before the documentation and the code were
-read for that and put in Lean after both; there is no model of that part yet. Two of them (the order of
-conditions, and one condition more) follow from the specification but for rules that it leaves open.
+read for that and put in Lean after both. Two of them (the order of
+conditions, and one condition more) follow from the specification but for rules that it leaves open. The model
+violates the one on opposite comparisons, for an empty `value`.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -1112,10 +1113,44 @@ last, so the test agrees on them:
 - `findings/F-0040.md`: large hours, minutes or weeks of a duration overflow a C `int`, which is undefined
   behaviour; the model answers `unsupported` (fixed on upstream's development branch).
 
-Not covered (as `out_of_scope` in `coverage/rules.json`): among others, how the conditions of a rule are
-combined and the other conditions (specified in `PcmkVerif.Spec.RuleConditions`, with design properties and
-expectations, but without a model: nothing is proved or tested of them yet), daylight saving time, and the timer of the controller that wakes the
-scheduler for a re-check.
+Not covered (as `out_of_scope` in `coverage/rules.json`): among others, daylight saving time, and the timer of the
+controller that wakes the scheduler for a re-check.
+
+### Whole rules, and their other conditions (`lib/common/rules.c`)
+
+Modeled (`PcmkVerif.Model.Rule.Conditions`, `PcmkVerif.Model.Rule.Compare`, `PcmkVerif.Model.Rule.Interval`): how the
+conditions of a rule, and rules in it, are combined; `expression` (node attributes, with their types, the sources of the
+value and the submatches of a pattern), `rsc_expression` and `op_expression`; how versions are compared and intervals
+read.
+
+**Proved**, against the specification (`PcmkVerif.Spec.RuleConditions`), for rules in which every comparison of versions
+ends:
+
+- `isRuleEvaluator`, `isResourceEvaluator`, `isOperationEvaluator`: conditions are combined, if every rule
+  has one, and resources and operations matched, as documented, for an interval written like a timeout with a whole
+  number. ISO 8601 durations as intervals are not specified; the model, like the code, counts them from day 1 and
+  year 1, so that `P1D` is 0 (`designDurationInterval`), which the documentation does not say;
+- `evaluateAttribute_defined`, `evaluateAttribute_documented`, `evaluate_opposites`: so are `defined` and `not_defined`, and
+  the comparison of two values, unless `value` is empty, a zero with a minus sign is compared as a number, or the
+  comparison of two versions does not end. That versions which are the same text are equal is proved for those of
+  numbers up to 2147483647 and dots (`compareRests_same`); for others that end, such as `1.0-1`, it is not proved;
+- in the cases excepted the model **can** fail to meet the specification (`not_isAttributeEvaluator`, from `-0`, which is not
+  equal to `0` as a number). By examples, an attribute that is empty is not equal to `value=""`, while one that is not
+  there is (`empty_notEqual`), and the comparison of `1.0-rc1` with itself, or of `1.0` with `1.0a`, never ends
+  (`version_endless`).
+
+The model has the design properties of these parts. Of our expectations it meets that the order of conditions does
+not matter, that one condition more narrows an `and` and widens an `or`, and that a rule whose answer changes with time
+alone is evaluated again by then (`expect_ruleRechecked`: from 1970 on, for rules without a `date_spec` whose times can
+be read, are in the years 2 to 9999 and do not come to 24:00:00 in UTC). These three, too, are for
+rules whose evaluation ends. It violates that of two opposite comparisons
+just one is satisfied, for an empty `value` (`expect_opposites_violated`). None of these is a proved claim.
+
+The differential test covers these parts (`rule_evaluate`, `rule_submatches`, `rule_interval` and `rule_version`), but
+no campaign with them is recorded yet, so this document claims no result of it.
+
+Not covered (as `out_of_scope` in `coverage/rules.json`): among others, what an `id-ref` refers to, the matching of
+patterns, the score and the role of a rule, and blocks of attributes with rules.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 

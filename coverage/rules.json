@@ -80,9 +80,125 @@
       }
     },
     {
+      "id": "rules/rule_evaluate",
+      "kind": "difftest",
+      "description": "evaluating whole rules: whether any passes, and when that may change",
+      "upstream": [
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk_evaluate_rule"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__evaluate_rules"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__evaluate_condition"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__condition_type"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__parse_combine"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__evaluate_attr_expression"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "evaluate_attr_comparison"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "value_from_source"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__parse_comparison"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__parse_type"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__parse_source"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__cmp_by_type"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__evaluate_rsc_expression"
+        },
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__evaluate_op_expression"
+        },
+        {
+          "path": "lib/common/strings.c",
+          "function": "pcmk__scan_double"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "rules/rule_submatches",
+      "kind": "difftest",
+      "description": "replacing %0 to %9 by what a pattern matched",
+      "upstream": [
+        {
+          "path": "lib/common/rules.c",
+          "function": "pcmk__replace_submatches"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "rules/rule_interval",
+      "kind": "difftest",
+      "description": "reading an interval",
+      "upstream": [
+        {
+          "path": "lib/common/strings.c",
+          "function": "pcmk_parse_interval_spec"
+        },
+        {
+          "path": "lib/common/strings.c",
+          "function": "crm_get_msec"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "rules/rule_version",
+      "kind": "difftest",
+      "description": "comparing two versions",
+      "upstream": [
+        {
+          "path": "lib/common/utils.c",
+          "function": "compare_version"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
       "id": "rules/proofs",
       "kind": "proof",
-      "description": "conditions on the date and time against the specification and our expectation",
+      "description": "rules and their conditions against the specification and our expectations",
       "upstream": [],
       "goal": {
         "theorems": [
@@ -99,13 +215,40 @@
           "PcmkVerif.Proofs.Rule.not_isTimeEvaluator",
           "PcmkVerif.Proofs.Rule.not_isRecheckScheduler",
           "PcmkVerif.Proofs.Rule.expect_notMissed_violated",
-          "PcmkVerif.Proofs.Rule.not_impliesMidnight"
+          "PcmkVerif.Proofs.Rule.not_impliesMidnight",
+          "PcmkVerif.Proofs.Rule.isRuleEvaluator",
+          "PcmkVerif.Proofs.Rule.expect_orderIrrelevant",
+          "PcmkVerif.Proofs.Rule.expect_conditionNarrows",
+          "PcmkVerif.Proofs.Rule.isResourceEvaluator",
+          "PcmkVerif.Proofs.Rule.readInterval_timeout",
+          "PcmkVerif.Proofs.Rule.isOperationEvaluator",
+          "PcmkVerif.Proofs.Rule.compareTexts_documented",
+          "PcmkVerif.Proofs.Rule.compareRests_same",
+          "PcmkVerif.Proofs.Rule.replace_documented",
+          "PcmkVerif.Proofs.Rule.evaluateAttribute_documented",
+          "PcmkVerif.Proofs.Rule.evaluateAttribute_defined",
+          "PcmkVerif.Proofs.Rule.empty_notEqual",
+          "PcmkVerif.Proofs.Rule.minusZero_notEqual",
+          "PcmkVerif.Proofs.Rule.version_endless",
+          "PcmkVerif.Proofs.Rule.not_isAttributeEvaluator",
+          "PcmkVerif.Proofs.Rule.opposites",
+          "PcmkVerif.Proofs.Rule.expect_opposites_violated",
+          "PcmkVerif.Proofs.Rule.expect_ruleRechecked"
         ]
       }
     }
   ],
   "out_of_scope": [
-    "how the conditions of a rule are combined, and conditions on node attributes, resources and operations",
+    "the elements that an id-ref refers to (a rule is an input with them in place), and one that refers to an element around itself",
+    "matching a regular expression: where it matched is an input",
+    "score, score-attribute and role of a rule, which belong to where resources are placed",
+    "blocks of attributes with rules: which of them apply and which one wins",
+    "the values of attributes that Pacemaker makes up itself, such as #uname",
+    "comparing as numbers texts of more than 15 digits or with exponents beyond 250, and hexadecimal ones",
+    "intervals that are durations of more than 9999 years",
+    "rules more than 8 deep in each other",
+    "rules with a comparison of versions that never ends (rules/rule_version has such comparisons)",
+    "submatches outside the ID",
     "a start or an end that is a time without a date, which means the current date",
     "the rules of time zones, daylight saving time among them: the node's distance from UTC is an input here",
     "texts that are not ASCII, and numbers in a date/time that do not fit 32 bits",

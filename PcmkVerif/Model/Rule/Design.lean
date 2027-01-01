@@ -21,7 +21,7 @@ the matter of `PcmkVerif.Model.Date.Design`. Texts are ASCII, and no addition ov
 
 namespace PcmkVerif.Model.Rule.Design
 
-open PcmkVerif.Model.Date (Time)
+open PcmkVerif.Model.Date (Time Duration)
 
 /-! ## Comparing with a start and an end -/
 
@@ -403,54 +403,6 @@ def designUnknownCondition (element : String) (passes : Bool) : Prop :=
 
 /-! ## Node attributes -/
 
-/-- The operations of an `expression`.
-
-upstream: lib/common/rules.c:pcmk__parse_comparison @ Pacemaker-2.1.11 -/
-inductive AttributeOperation where
-  | defined
-  | notDefined
-  | eq
-  | ne
-  | lt
-  | lte
-  | gt
-  | gte
-  deriving DecidableEq, Repr
-
-/-- The name of an operation in the configuration.
-
-upstream: lib/common/rules.c:pcmk__parse_comparison @ Pacemaker-2.1.11 -/
-def AttributeOperation.name : AttributeOperation → String
-  | .defined => "defined"
-  | .notDefined => "not_defined"
-  | .eq => "eq"
-  | .ne => "ne"
-  | .lt => "lt"
-  | .lte => "lte"
-  | .gt => "gt"
-  | .gte => "gte"
-
-/-- The types as which values are compared; `unknown` is any other that is named.
-
-upstream: lib/common/rules.c:pcmk__parse_type @ Pacemaker-2.1.11 -/
-inductive ComparedAs where
-  | string
-  | integer
-  | number
-  | version
-  | unknown
-  deriving DecidableEq, Repr
-
-/-- The name of a type in the configuration.
-
-upstream: lib/common/rules.c:pcmk__parse_type @ Pacemaker-2.1.11 -/
-def ComparedAs.name : ComparedAs → Option String
-  | .string => some "string"
-  | .integer => some "integer"
-  | .number => some "number"
-  | .version => some "version"
-  | .unknown => none
-
 /-- An evaluation of an `expression`.
 
 * `hasAttribute`: whether the attribute `attribute` is there;
@@ -739,5 +691,19 @@ def designInterval (text : List Char) (number : Option Int) (unit : List Char) (
       result = some (min (n.toNat * us / 1000) 4294967295)) ∧
     (∀ n, number = some n → n < 0 ∨ (¬ ∃ us, UnitOf unit us) → result = none) ∧
     (NoInteger text → result = none)
+
+/-- **An interval that is a duration is as long as from the start of year 1 to the date that its numbers give**, as
+if they were those of a date: a day less than the days in it say, and a year less than the years. So `P1D` and `P1Y`
+are 0, and `P2D` is one day. Months count 30 days. One that comes to less than 0 is refused, and what 32 bits cannot
+hold is the most seconds that they can.
+
+* `d`: the numbers of the duration; `result`: the milliseconds, `none` if it is refused.
+
+upstream: lib/common/strings.c:pcmk_parse_interval_spec @ Pacemaker-2.1.11 (and lib/common/iso8601.c:
+crm_time_get_seconds) -/
+def designDurationInterval (d : Duration) (result : Option Nat) : Prop :=
+  let days : Int := Spec.Date.daysBeforeYear d.years.toNat + 30 * max d.months 0 + max (d.days - 1) 0
+  let seconds := 86400 * days + d.seconds
+  result = if seconds < 0 then none else some ((min seconds 4294967).toNat * 1000)
 
 end PcmkVerif.Model.Rule.Design

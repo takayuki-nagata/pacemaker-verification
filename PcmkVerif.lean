@@ -33,6 +33,11 @@ import PcmkVerif.Proofs.DateReadDesign
 import PcmkVerif.Proofs.Rule
 import PcmkVerif.Proofs.RuleSpec
 import PcmkVerif.Proofs.RuleDesign
+import PcmkVerif.Proofs.RuleCompare
+import PcmkVerif.Proofs.RuleConditions
+import PcmkVerif.Proofs.RuleConditionsDesign
+import PcmkVerif.Proofs.RuleAttribute
+import PcmkVerif.Proofs.RuleRecheck
 import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib

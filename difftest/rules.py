@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Requests for the conditions of rules on the date and time (lib/common/rules.c) and their oracle lines.
+"""Requests for rules and their conditions (lib/common/rules.c) and their oracle lines.
 
 The oracle is oracle/harness/rules.c; see its header for the line format. The operations are those
 of PcmkVerif/Cli/Rule.lean.
@@ -219,6 +219,137 @@ def calendar_requests() -> Iterator[dict[str, Any]]:
                 yield date_request(expression("date_spec", date_spec={name: str(n)}), t)
 
 
+# ----- Conditions on node attributes, resources and operations, and whole rules -----
+
+# What a node attribute is compared with and as what. Values that compare in different ways by different types:
+# empty, signs, zeros, decimals, numbers beyond 64 bits, infinities, text after a number, upper and lower case.
+COMPARISONS = ["defined", "not_defined", "eq", "ne", "lt", "lte", "gt", "gte"]
+TYPES = [None, "string", "integer", "number", "version"]
+VALUES = ["", "0", "-0", "+0", " 0", "0.0", "-0.0", "0e0", "0e5", "0x", ".", "1", "1.0", "1.", "01", "+1", "-1", "9",
+          "10", "10abc", "1.5", "-1.5", "1e1", "1e", ".5", "1234", "3000", "20000", "abc", "ABC", "abd", "ab", "true",
+          "inf", "-INFINITY", "nan", "9223372036854775807", "9223372036854775808", "-9223372036854775809",
+          "2.1.11", "2.1.9", "1.0-1", "1.0-2", "_"]
+
+# Names of operations, types, sources and combinations that are spelled otherwise, or are none.
+OTHER_SPELLINGS: dict[str, list[str | None]] = {
+    "operation": [None, "", "EQ", "Not_Defined", "gt ", "in_range", "equal"],
+    "type": ["", "INTEGER", "Version", "float", "string "],
+    "value-source": [None, "", "literal", "PARAM", "Meta", "param", "meta", "other"]}
+COMBINE = [None, "and", "or", "OR", "And", "", "xor", "or "]
+
+# Versions that compare in one step, in several, by signs, or never.
+VERSIONS = ["", "0", "1", "1.0", "1.0.0", "1.", "1..1", ".1", ".", "..", "01", "1.01", "2.1.11", "2.1.9", "1.0-1",
+            "1.0-2", "1.0+1", "1.0a", "1.0b", "1.0.a", "1.0-rc1", "1.0.5", "a", "b", "a.1", " 1", "1. 1", "1 ", "-1",
+            "2147483647", "2147483648", "4294967296", "9223372036854775807", "9223372036854775808",
+            "-9223372036854775809", "1.99999999999999999999"]
+
+# Intervals: units and their prefixes, decimals, white space, limits, and durations.
+INTERVALS = [None, "", "0", "10", "10s", "10 s", " 10 s ", "10sec", "10S", "10ms", "1500ms", "10msec", "1us", "999us",
+             "1000us", "1999usec", "2m", "2min", "2M", "2MS", "2months", "1h", "1hr", "1hours", "1d", "1 day", "s",
+             "-1", "-0", "-1us", "+5", "1.5s", "1.9.9ms", ".5s", "1,5s", "10 x", "abc", "0x10", "4294967", "4294968",
+             "4294967295ms", "4294967296ms", "9223372036854775807", "9223372036854775807ms", "9223372036854775808us",
+             "99999999999999999999x", "-99999999999999999999",
+             "P", "P1D", "P2D", "P0D", "PT0S", "PT10S", "PT1M", "P1M", "P1Y", "P2Y", "P1W", "P1DT1H", "P-1D", "PT-5S",
+             "P49D", "P51D", "P9999Y", "P1M-31D", "PT10", "PT10S/", "P1DT", "p1d", " PT10S", "PT1.5S"]
+
+# Names with submatches of ID, of which the third took no part and the fourth is empty.
+ID = "web-server-7"
+SUBMATCHES = [[0, 12], [4, 10], [-1, -1], [5, 5], [11, 12]]
+SUBMATCH_TEXTS = ["", "%", "%%", "%0", "%1", "%2", "%3", "%4", "%5", "%9", "a%1b", "%1%4", "%%1", "%1%", "%x", "%10",
+                  "% 1", "plain"]
+
+AGENTS: list[dict[str, str | None]] = [
+    {"class": None, "provider": None, "type": None}, {"class": "ocf", "provider": "heartbeat", "type": "IPaddr2"},
+    {"class": "stonith", "provider": None, "type": "fence_xvm"}, {"class": "OCF", "provider": "", "type": "ipaddr2"}]
+
+
+def attribute_condition(attribute: str | None, operation: str | None, value: str | None = None,
+                        type_: str | None = None, source: str | None = None) -> dict[str, Any]:
+    return {"expression": {"attribute": attribute, "operation": operation, "type": type_, "value-source": source,
+                           "value": value}}
+
+
+def rule(combine: str | None, *conditions: dict[str, Any]) -> dict[str, Any]:
+    return {"rule": {"combine": combine, "conditions": list(conditions)}}
+
+
+def rule_input(*, now: dict[str, int] = NOON, **members: Any) -> dict[str, Any]:
+    """What a rule is evaluated with; only the members that are there need to be given."""
+    return {"now": now, "class": None, "provider": None, "type": None, "name": None, "interval": 0, "node": {},
+            "params": {}, "meta": {}, "id": None, "submatches": [], **members}
+
+
+def evaluate_request(rules: list[dict[str, Any]], given: dict[str, Any], clock: int = 0,
+                     held: dict[str, int] | None = None) -> dict[str, Any]:
+    return {"op": "rule_evaluate", "input": {"rules": rules, "input": given, "clock": clock, "next": held}}
+
+
+PASSING, FAILING = attribute_condition("a", "defined"), attribute_condition("a", "not_defined")
+CHANGING = [{"date_expression": expression("gt", "2024-02-01")}, {"date_expression": expression("gt", "2024-04-01")},
+            {"date_expression": expression("lt", None, "2024-03-15")}]
+
+
+def attribute_requests() -> Iterator[dict[str, Any]]:
+    """Every pair of values by every type with operations that tell less, equal and greater; every operation with
+    values that are missing, and names of types and sources; and names with submatches."""
+    for type_ in TYPES:
+        for op in ("eq", "lt", "lte"):
+            for actual in VALUES:
+                for value in VALUES:
+                    yield evaluate_request([rule(None, attribute_condition("a", op, value, type_))],
+                                           rule_input(node={"a": actual}))
+    others: list[tuple[str | None, str | None]] = [
+        *((t, None) for t in [*TYPES, *OTHER_SPELLINGS["type"]]), *((None, s) for s in OTHER_SPELLINGS["value-source"])]
+    nodes: list[dict[str, str]] = [{}, {"a": "1"}, {"a": ""}, {"a": "v"}]
+    for op_ in [*COMPARISONS, *OTHER_SPELLINGS["operation"]]:
+        for node in nodes:
+            for other, source in others:
+                for given in (None, "", "v", "w", "none", "1"):
+                    yield evaluate_request([rule(None, attribute_condition("a", op_, given, other, source))],
+                                           rule_input(node=node, params={"v": "1", "w": ""}, meta={"v": "2"}))
+    matches: list[dict[str, Any]] = [{}, {"id": "", "submatches": [[0, 0]]}, {"id": ID, "submatches": SUBMATCHES}]
+    for name in (None, *SUBMATCH_TEXTS):
+        for matched in matches:
+            yield evaluate_request([rule(None, attribute_condition(name, "defined"))],
+                                   rule_input(**matched, node={"server": "1", "7": "1", "": "1", "%1": "1",
+                                                               "aserverb": "1"}))
+
+
+def resource_requests() -> Iterator[dict[str, Any]]:
+    """Every resource against every expression, and likewise operations and intervals."""
+    texts = {k: [None, *dict.fromkeys(a[k] for a in AGENTS if a[k] is not None)] for k in ("class", "provider", "type")}
+    for agent in AGENTS:
+        for standard in texts["class"]:
+            for provider in texts["provider"]:
+                for type_ in texts["type"]:
+                    wanted = {"rsc_expression": {"class": standard, "provider": provider, "type": type_}}
+                    yield evaluate_request([rule(None, wanted)], rule_input(**dict[str, Any](agent)))
+    for name in (None, "", "monitor", "Monitor", "start"):
+        for actual in (None, "", "monitor"):
+            for interval in INTERVALS:
+                for ms in (0, 10, 10000, 4294967295):
+                    yield evaluate_request([rule(None, {"op_expression": {"name": name, "interval": interval}})],
+                                           rule_input(name=actual, interval=ms))
+
+
+def combined_requests() -> Iterator[dict[str, Any]]:
+    """Rules of up to three conditions that pass, do not or change with time, and several rules."""
+    conditions = [PASSING, FAILING, *CHANGING, {"other": "acl_target"}]
+    lists = [[], *([c] for c in conditions), *([c, d] for c in conditions for d in conditions),
+             *([c, d, e] for c in conditions for d in conditions for e in conditions)]
+    given = rule_input(node={"a": "1"})
+    for combine in COMBINE:
+        for cs in lists:
+            yield evaluate_request([rule(combine, *cs)], given)
+    for outer in ("and", "or"):
+        for inner in ("and", "or"):
+            for cs in lists[:43]:
+                for c in conditions:
+                    yield evaluate_request([rule(outer, rule(inner, *cs), c)], given, 0, HELD[1])
+    for cs in lists:
+        yield evaluate_request([rule(None, c) for c in cs], given)
+
+
 # The random inputs are not mutated: see the same mark in difftest/scores.py. What matters of them is
 # checked by test_random_requests_reach_the_kinds_of_input (tests/scripts/test_difftest_rules.py).
 # pragma: no mutate start
@@ -300,6 +431,108 @@ def random_now(rng: random.Random, t: dict[str, int]) -> dict[str, int]:
     return shifted(t, rng.choice([0, 0, 1, -1, rng.randint(-DAY, DAY), rng.randint(-400 * DAY, 400 * DAY)]), offset)
 
 
+def random_value(rng: random.Random) -> str:
+    """A value: a number, a version, a word, or one of the fixed ones."""
+    kind = rng.randrange(6)
+    if kind == 0:
+        return rng.choice(VALUES)
+    if kind == 1:
+        return str(rng.choice([rng.randint(-12, 12), rng.randint(-3000, 3000), rng.randint(-2**64, 2**64)]))
+    if kind == 2:
+        return f"{rng.randint(-3, 3)}.{rng.choice(['', '0', '5', '50', str(rng.randint(0, 9999))])}"
+    if kind == 3:
+        end = rng.choice(["e1", "e-1", "E2", ".5e1", "e", ""])
+        return f"{rng.choice(['', '-', '+', ' '])}{rng.randint(0, 120)}{end}"
+    if kind == 4:
+        return random_version(rng)
+    return "".join(rng.choice("aAbB1 ._") for _ in range(rng.randint(1, 3)))
+
+
+def random_version(rng: random.Random) -> str:
+    """A version, rarely with something in it that is neither a number nor a dot."""
+    parts = [str(rng.choice([0, 1, 2, 9, 10, 11, rng.randint(0, 2**33)])) for _ in range(rng.randint(1, 4))]
+    text = ".".join(parts)
+    if rng.random() < 0.15:
+        i = rng.randint(0, len(text))
+        text = text[:i] + rng.choice(["-", "a", ".", " ", "+", "rc"]) + text[i:]
+    return text
+
+
+def near_version(rng: random.Random, version: str) -> str:
+    """Another version, or nearly the same."""
+    if rng.random() < 0.3:
+        return random_version(rng)
+    parts = version.split(".")
+    i = rng.randrange(len(parts))
+    parts[i:] = rng.choice([[], [str(rng.randint(0, 12))], parts[i:], [*parts[i:], "0"], [*parts[i:], "1"]])
+    return ".".join(parts) or "0"
+
+
+def random_interval(rng: random.Random) -> str:
+    if rng.random() < 0.2:
+        return rng.choice([i for i in INTERVALS if i is not None])
+    if rng.random() < 0.3:
+        date = "".join(f"{rng.randint(-1, 60)}{u}" for u in "YMWD" if rng.random() < 0.3)
+        clock = "".join(f"{rng.randint(-1, 90)}{u}" for u in "HMS" if rng.random() < 0.4)
+        return f"P{date}{'T' if clock else ''}{clock}"
+    unit = rng.choice(["", "s", "sec", "ms", "msec", "us", "usec", "m", "min", "h", "hr", "S", "MS", "d", "sx", "u"])
+    return (rng.choice(["", "", " ", "+", "-"]) + str(rng.choice([rng.randint(0, 99), rng.randint(0, 10**10)]))
+            + rng.choice(["", "", ".5", "."]) + rng.choice(["", " "]) + unit)
+
+
+NAMES = ["a", "b", "c", "%1", "x%4"]
+
+
+def random_condition(rng: random.Random, depth: int, dates: list[dict[str, int]]) -> dict[str, Any]:
+    """A condition; `dates` collects times near which one of them may change."""
+    kind = rng.randrange(20)
+    if kind < 5 and depth > 0:
+        return rule(rng.choice(["and", "or", "or", None, rng.choice(COMBINE)]),
+                    *(random_condition(rng, depth - 1, dates) for _ in range(rng.choice([0, 1, 2, 2, 3, 3, 4]))))
+    if kind < 9:
+        expr, near = random_expression(rng)
+        if dates and rng.random() < 0.7:  # one that changes near the same time
+            near = shifted(dates[0], rng.choice([0, 1, rng.randint(-9 * DAY, 9 * DAY)]), near["offset"])
+            expr = rng.choice([expression("gt", write(near, "utc")), expression("lt", None, write(near, "spaced")),
+                               expression("in_range", write(near, "utc"), None, {"days": str(rng.randint(0, 9))})])
+        dates.append(near)
+        return {"date_expression": expr}
+    if kind < 16:
+        source = rng.choice([None, None, "literal", "param", "meta"])
+        value = rng.choice(["v", "w"]) if source in ("param", "meta") else random_value(rng)
+        return attribute_condition(rng.choice(NAMES), rng.choice(COMPARISONS), value, rng.choice(TYPES), source)
+    if kind < 18:
+        agent = rng.choice(AGENTS)
+        return {"rsc_expression": {k: v if rng.random() < 0.6 else None for k, v in agent.items()}}
+    if kind < 19:
+        return {"op_expression": {"name": rng.choice(["monitor", "start"]),
+                                  "interval": rng.choice([None, "10s", "10000ms", random_interval(rng)])}}
+    return {"other": rng.choice(["role", "Rule", "expressions"])}
+
+
+def random_evaluation(rng: random.Random) -> dict[str, Any]:
+    dates: list[dict[str, int]] = []
+    rules = [rule(rng.choice(["and", "or", None]),
+                  *(random_condition(rng, 2, dates) for _ in range(rng.choice([1, 2, 2, 3, 4]))))
+             for _ in range(rng.choice([1, 1, 1, 2]))]
+    now = random_now(rng, rng.choice(dates) if dates else NOON)
+    matched: dict[str, Any] = {}
+    if rng.random() < 0.5:
+        matched = {"id": ID, "submatches": [[0, 12], [4, 5], [11, 12], [-1, -1], [5, 6]]}
+    given = rule_input(now=now, **dict[str, Any](rng.choice(AGENTS)), name=rng.choice([None, "monitor", "start"]),
+                       interval=rng.choice([0, 10000, 20000]),
+                       node={n: random_value(rng) for n in ("a", "b", "s", "x-", "xe") if rng.random() < 0.8},
+                       params={n: random_value(rng) for n in ("v", "w") if rng.random() < 0.7},
+                       meta={n: random_value(rng) for n in ("v", "w") if rng.random() < 0.7}, **matched)
+    return evaluate_request(rules, given, now["offset"], random_now(rng, now) if rng.random() < 0.2 else None)
+
+
+def random_submatches(rng: random.Random) -> dict[str, Any]:
+    text = "".join(rng.choice(["%", "%1", "%2", "a", "%0", "7", "%9"]) for _ in range(rng.randint(0, 5)))
+    ends = [[rng.randint(-1, len(ID)), rng.randint(-1, len(ID))] for _ in range(rng.randint(0, 4))]
+    return {"text": text, "id": rng.choice([ID, ID, ID, None, ""]) if not ends else ID, "submatches": ends}
+
+
 # pragma: no mutate end
 def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
     """Every fixed case, then `count` random requests of each operation."""
@@ -314,6 +547,19 @@ def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
             for by in RECHECKS:
                 yield {"op": "rule_recheck", "input": {"now": now, "next": change, "recheck_by": by}}
 
+    yield from attribute_requests()
+    yield from resource_requests()
+    yield from combined_requests()
+    for text in SUBMATCH_TEXTS:
+        for submatches in ([], SUBMATCHES[:1], SUBMATCHES):
+            yield {"op": "rule_submatches", "input": {"text": text, "id": ID, "submatches": submatches}}
+        yield {"op": "rule_submatches", "input": {"text": text, "id": None, "submatches": []}}
+    for interval in INTERVALS:
+        yield {"op": "rule_interval", "input": {"text": interval}}
+    for a in VERSIONS:
+        for b in VERSIONS:
+            yield {"op": "rule_version", "input": {"a": a, "b": b}}
+
     rng = random.Random(seed)
     for _ in range(count):
         expr, near = random_expression(rng)
@@ -324,6 +570,11 @@ def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
         yield {"op": "rule_range", "input": {"text": random_range_text(rng, rng.choice([0, 5, 30, 2024, INT_MAX]))}}
         by = rng.choice([0, 0, rng.randint(0, INT_MAX)])
         yield {"op": "rule_recheck", "input": {"now": now, "next": random_now(rng, now), "recheck_by": by}}
+        yield random_evaluation(rng)
+        yield {"op": "rule_submatches", "input": random_submatches(rng)}
+        yield {"op": "rule_interval", "input": {"text": random_interval(rng)}}
+        version = random_version(rng)
+        yield {"op": "rule_version", "input": {"a": version, "b": near_version(rng, version)}}
 
 
 def to_oracle(req: dict[str, Any]) -> str:
@@ -339,11 +590,45 @@ def to_oracle(req: dict[str, Any]) -> str:
     def element(e: dict[str, str | None] | None) -> str:
         return "-" if e is None else " ".join(["+", *map(encode_str, e.values())])
 
-    if op == "rule_date":
-        e = inp["expression"]
+    def date(e: dict[str, Any]) -> str:
         attrs = " ".join(encode_str(e[k]) for k in ("operation", "start", "end"))
-        return (f'date {inp["clock"]} {plain(inp["now"])} {members(inp["next"])} {attrs} '
-                f'{element(e["duration"])} {element(e["date_spec"])}')
+        return f'{attrs} {element(e["duration"])} {element(e["date_spec"])}'
+
+    def condition(c: dict[str, Any]) -> str:
+        (kind, e), = c.items()
+        if kind == "rule":
+            inner = e["conditions"]
+            return " ".join(["R", encode_str(e["combine"]), str(len(inner)), *map(condition, inner)])
+        if kind == "date_expression":
+            return f"D {date(e)}"
+        if kind == "other":
+            return f"U {encode_str(e)}"
+        letter, names = {"expression": ("A", ["attribute", "operation", "type", "value-source", "value"]),
+                         "rsc_expression": ("S", ["class", "provider", "type"]),
+                         "op_expression": ("O", ["name", "interval"])}[kind]
+        return " ".join([letter, *(encode_str(e[k]) for k in names)])
+
+    def table(t: dict[str, str]) -> str:
+        return " ".join([str(len(t)), *(encode_str(x) for item in t.items() for x in item)])
+
+    def pairs(submatches: list[list[int]]) -> str:
+        return " ".join([str(len(submatches)), *(str(n) for pair in submatches for n in pair)])
+
+    if op == "rule_date":
+        return f'date {inp["clock"]} {plain(inp["now"])} {members(inp["next"])} {date(inp["expression"])}'
+    if op == "rule_evaluate":
+        i = inp["input"]
+        texts = " ".join(encode_str(i[k]) for k in ("class", "provider", "type", "name"))
+        given = " ".join([plain(i["now"]), texts, str(i["interval"]), table(i["node"]), table(i["params"]),
+                          table(i["meta"]), encode_str(i["id"]), pairs(i["submatches"])])
+        return " ".join(["evaluate", str(inp["clock"]), members(inp["next"]), given, str(len(inp["rules"])),
+                         *map(condition, inp["rules"])])
+    if op == "rule_submatches":
+        return f'submatches {encode_str(inp["text"])} {encode_str(inp["id"])} {pairs(inp["submatches"])}'
+    if op == "rule_interval":
+        return f'interval {encode_str(inp["text"])}'
+    if op == "rule_version":
+        return f'version {encode_str(inp["a"])} {encode_str(inp["b"])}'
     if op == "rule_range":
         return f'range {encode_str(inp["text"])}'
     if op == "rule_recheck":

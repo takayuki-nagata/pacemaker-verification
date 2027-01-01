@@ -17,7 +17,11 @@ and violated by the model for the form of ISO 8601 with another distance from UT
 rules on the date and time (`date_expression` in `lib/common/rules.c`) are modeled and specified: how
 they are evaluated is proved for ranges of calendar numbers other than weeks, and for the comparison with a start and an end in
 the years 2 to 9999 unless a time comes to midnight in UTC; the model violates the specification for some
-times that do, and in that a date without a time does not mean 00:00:00 of that date. The attribute manager
+times that do, and in that a date without a time does not mean 00:00:00 of that date. How the conditions
+of a rule are combined, and its conditions on node attributes, resources and operations, are modeled, specified and
+proved, but for intervals written as ISO 8601 durations, which are not specified; for node
+attributes the model violates the specification for an empty `value`, the number `-0`, and versions
+whose comparison never ends. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,
