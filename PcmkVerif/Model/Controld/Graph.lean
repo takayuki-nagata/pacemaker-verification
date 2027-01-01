@@ -242,6 +242,8 @@ structure GraphAction where
   transition, and on which no operation that began after that has ended since;
 * `standby`, for the properties only: the nodes that a client had put in standby as the scheduler made the
   transition (`Cluster.asked`);
+* `unfenced`, for the properties only: the nodes that had to be fenced, as far as the DC knew, as the scheduler made
+  the transition, and of whose fencing nobody in its part was told since (`Cluster.toFence`);
 * `fencing`: what it has for the fencing of nodes, if that is modelled.
 
 upstream: daemons/controld/controld_globals.h:controld_globals_t @ Pacemaker-2.1.11
@@ -259,6 +261,7 @@ structure Engine where
   waits : Bool := false
   unsure : List NodeId := []
   standby : List NodeId := []
+  unfenced : List NodeId := []
   fencing : Option FenceState := none
   deriving BEq, Hashable, Repr, DecidableEq
 
@@ -271,7 +274,7 @@ def Engine.term (e : Engine) : Term := ⟨e.uuid, e.takes⟩
 
 upstream: daemons/controld/controld_transition.c:create_blank_graph @ Pacemaker-2.1.11 -/
 def Engine.blank (e : Engine) : Engine :=
-  { e with graph := 0, actions := [], aborted := 0, restart := false, unsure := [], standby := [] }
+  { e with graph := 0, actions := [], aborted := 0, restart := false, unsure := [], standby := [], unfenced := [] }
 
 /-- The infinite priority.
 

@@ -555,6 +555,129 @@ theorem noStartInStandbyB_sound (e : Event) (t : Cluster) (h : noStartInStandbyB
   simp only [startOrdered] at hn
   simp [hdc, hx, hu, hn] at this
 
+/-! ## Fencing
+
+What the model keeps for these (`Watch`, `Engine.unfenced`) stands for the words of the statements; how it is kept is
+part of the model of the cluster, not shown here. -/
+
+/-- A start of the DC `d` with the engine `x`. A node that failed is one that it had to have fenced as the scheduler
+made the transition; that a node was never seen is counted under that too. That it was told of the fencing is that the
+node has been taken off the list since. -/
+def startWithFencing (x : Engine) : Spec.Controld.StartWithFencing NodeId where
+  quorumCounts := True
+  quorate := True
+  failed n := n ∈ x.unfenced
+  unknown _ := False
+  fenced _ := False
+
+/-- Where `fencedFirstB` holds of a step to `t`, `FencedFirst` does of each start that a DC orders in it, but for what
+it says of quorum. -/
+theorem fencedFirstB_sound (e : Event) (t : Cluster) (h : fencedFirstB e t = true) (o : Order)
+    (ho : o ∈ e.ordered) (d : NodeId) (hd : d < t.members.length) (x : Engine)
+    (hx : (t.member d).ctl.te = some x) (hs : t.startOf d o = true) :
+    Spec.Controld.FencedFirst (startWithFencing x) := by
+  simp only [fencedFirstB, List.all_eq_true, List.mem_range] at h
+  have := h o ho d hd
+  simp only [hs, hx, Bool.not_true, Bool.false_or, Option.all_some, List.isEmpty_iff] at this
+  simp [Spec.Controld.FencedFirst, startWithFencing, this]
+
+/-- A start on a node that the DC `d` orders in a step to `t`, in which the resource may run on other nodes. What was
+fenced, or known to have stopped, does not count as one where it may run. -/
+def startElsewhere (t : Cluster) (d : NodeId) (o : Order) : Expect.StartElsewhere NodeId where
+  asDefault := t.fences.isSome = true
+  node := o.node
+  mayRun n := n < t.members.length ∧ t.mayRun d n = true
+  fenced _ := False
+  stopped _ := False
+
+/-- Where `fencedBeforeStartB` holds of a step to `t`, `expectFencedBeforeStart` does of each start that a DC orders in
+it. -/
+theorem fencedBeforeStartB_sound (e : Event) (t : Cluster) (h : fencedBeforeStartB e t = true) (o : Order)
+    (ho : o ∈ e.ordered) (d : NodeId) (hd : d < t.members.length) (hs : t.startOf d o = true) :
+    Expect.expectFencedBeforeStart (startElsewhere t d o) := by
+  intro hf n hne ⟨hn, hm⟩
+  have hf : t.fences.isNone = false := by simpa [startElsewhere, Option.isNone_eq_false_iff] using hf
+  simp only [fencedBeforeStartB, hf, Bool.false_or, List.all_eq_true, List.mem_range] at h
+  have := h o ho d hd
+  simp only [hs, Bool.not_true, Bool.false_or, List.all_eq_true, List.mem_range] at this
+  simp [startElsewhere] at hne
+  simpa [hne, hm] using this n hn
+
+/-- The DC `d` records in a step from `s` that `p` was fenced, at the moment 1. There is a reason from the moment 0
+on. That the node was off since is that it is not on the list of those that were not. The fence device of the model is
+honest. -/
+def countedFenced (s : Cluster) (d p : NodeId) : Expect.CountedFenced where
+  honest := True
+  needed := 0
+  off t := t = 0 ∧ p ∉ (s.member d).watch.alive
+  counted := 1
+
+/-- Where `fencingRealB` holds of a step, `expectFencingReal` does of each node that a DC records as fenced in it. -/
+theorem fencingRealB_sound (s : Cluster) (e : Event) (t : Cluster) (h : fencingRealB s e t = true) (d p : NodeId)
+    (hp : (d, p) ∈ e.fenced) (hd : t.isDc d = true) : Expect.expectFencingReal (countedFenced s d p) := by
+  intro _
+  simp only [fencingRealB, List.all_eq_true] at h
+  have := h _ hp
+  exact ⟨0, Nat.le_refl _, Nat.zero_le _, rfl, by simpa [hd] using this⟩
+
+/-- The fence device turns off the node `p`, of the request number `i`, in a step from `s`. -/
+def turnedOff (s : Cluster) (i : Nat) (p : NodeId) : Expect.TurnedOff where
+  well := ∃ d ∈ s.withFencer i, s.isWell d p = true
+  wanted := (s.requestsOf i p).any (·.order.isNone) = true
+
+/-- Where `fencedForCauseB` holds of a step in which a node is turned off, `expectFencedForCause` does of that. -/
+theorem fencedForCauseB_sound (s : Cluster) (e : Event) (h : fencedForCauseB s e = true) (i : Nat) (p : NodeId)
+    (late : Bool) (he : e.action = .fenceOff i p late) : Expect.expectFencedForCause (turnedOff s i p) := by
+  intro ⟨d, hd, hw⟩
+  simp only [fencedForCauseB, he, Bool.or_eq_true, List.all_eq_true] at h
+  rcases h with h | h
+  · exact h
+  · simpa [hw] using h d hd
+
+/-- The node `p` is turned off again in a step from `s`, for the request number `i`: it booted at the moment 1, and the
+latest reason arose after that, unless none is known to have. -/
+def fencedTwice (s : Cluster) (i : Nat) (p : NodeId) : Expect.FencedTwice where
+  told := ∃ f ∈ s.requestsOf i p, f.knew = true
+  booted := 1
+  arose := if (s.member p).watch.rested && !(s.requestsOf i p).any (·.order.isNone) then 0 else 1
+
+/-- Where `fencedOnceB` holds of a step in which a node is turned off, `expectFencedOnce` does of that. -/
+theorem fencedOnceB_sound (s : Cluster) (e : Event) (h : fencedOnceB s e = true) (i : Nat) (p : NodeId)
+    (late : Bool) (he : e.action = .fenceOff i p late) : Expect.expectFencedOnce (fencedTwice s i p) := by
+  intro ⟨f, hf, hk⟩
+  simp only [fencedOnceB, he, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true] at h
+  rcases h with (h | h) | h
+  · simp [fencedTwice, h]
+  · simp only [fencedTwice, h, Bool.not_true, Bool.and_false, Bool.false_eq_true, ite_false, Nat.le_refl]
+  · simp [h f hf] at hk
+
+/-- The DC `d` records in a step from `s` to `t` that `p` was fenced. The places are what the DC itself knows (`true`)
+and its CIB (`false`). That nothing else changed, and that the node did not leave meanwhile, is so as it is one step. -/
+def fencedNews (s t : Cluster) (d p : NodeId) : Expect.FencedNews Bool Unit Record where
+  back := s.isBack d p = true
+  left := False
+  joinedBefore k := if k then (s.member d).ctl.phase p = .confirmed else
+    ((s.member d).states[p]?.join.any (·.joined)) = true
+  joinedAfter k := if k then (t.member d).ctl.phase p = .confirmed else
+    ((t.member d).states[p]?.join.any (·.joined)) = true
+  before _ := recordOf (s.member d).records p
+  after _ := recordOf (t.member d).records p
+  changed _ := False
+
+/-- Where `lateNewsHarmlessB` holds of a step, `expectLateNewsHarmless` does of each node that a DC records as fenced in
+it. -/
+theorem lateNewsHarmlessB_sound (s : Cluster) (e : Event) (t : Cluster) (h : lateNewsHarmlessB s e t = true)
+    (d p : NodeId) (hp : (d, p) ∈ e.fenced) (hd : t.isDc d = true) :
+    Expect.expectLateNewsHarmless (fencedNews s t d p) := by
+  intro hb _
+  simp only [lateNewsHarmlessB, List.all_eq_true] at h
+  have := h _ hp
+  simp only [fencedNews] at hb
+  simp only [hd, hb, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
+  obtain ⟨⟨h1, h2⟩, h3⟩ := this
+  refine ⟨fun k hk => ?_, fun _ _ => by simpa [fencedNews] using h3⟩
+  cases k <;> simp_all [fencedNews]
+
 /-- What is seen of the removal as the client on node `n` is told that it succeeded (`purge`), which leads to `t`. That
 the node was stopped and out of Corosync's configuration holds in every state of the model that has a removal. -/
 def toldRemoved (t : Cluster) (n : NodeId) (r : Removal) : Spec.Controld.NodeRemoved where

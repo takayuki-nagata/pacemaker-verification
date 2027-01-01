@@ -232,6 +232,30 @@ structure Exec where
   calm : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
+/-- What the properties of fencing need to know of a node and of what its part knows; empty unless nodes are fenced.
+
+* `lost`: the nodes that left the part of this node after they had joined, or were parted from it, without having been
+  turned off by a fencing, or that its part never saw; until they join again, or somebody in its part is told that
+  they were fenced;
+* `strange`: those of `lost` that had not been let in since they booted, as they were parted from it. One
+  that the part had never seen before, as a node booted alone, is not among them, though it was seen then;
+* `alive`: those that gave a reason to fence them while they were up, as they were parted from this node, their
+  controller died or the resource could not be stopped there, and that were not off since, nor joined again;
+* `told`: those of whose last fencing somebody in the part of this node was told;
+* `off`: this node was fenced, and has not booted since; `rested`: it has booted since it was fenced, and nobody has
+  asked for its fencing and nothing has given a reason for it since. A partition counts as a reason for every node, also
+  for those that stay together.
+
+upstream: none (what the expected properties are about) -/
+structure Watch where
+  lost : List NodeId := []
+  strange : List NodeId := []
+  alive : List NodeId := []
+  told : List NodeId := []
+  off : Bool := false
+  rested : Bool := false
+  deriving BEq, Hashable, Repr, DecidableEq
+
 /-- A node with its controller.
 
 * `ctl`: the controller; `ctl.exited` also before it is started first;
@@ -249,7 +273,8 @@ structure Exec where
   node from this CIB, or from the one that it is a copy of;
 * `states`: what the node's CIB has of the state of each node, by index; empty unless nodes are fenced;
 * `alone`: with `Bounds.twoNode`, the node has not seen the other since it booted;
-* `off`: the node was fenced and does not come back (`Bounds.staysOff`).
+* `off`: the node was fenced and does not come back (`Bounds.staysOff`);
+* `watch`: for the properties only, of fencing.
 
 upstream: none (one node of the transition system) -/
 structure Member where
@@ -271,6 +296,7 @@ structure Member where
   states : List (Option NodeState) := []
   alone : Bool := false
   off : Bool := false
+  watch : Watch := {}
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- A request for the fencing of a node, as the fencers have it. Their own working is left out, but for that a
@@ -284,7 +310,9 @@ device is honest: a fencing succeeds only once the node was off.
 * `merged`: it ends with another; `off`: the device has turned the node off;
 * `waits`: the DC waits for the answer; `answer`: the answer that is on the way to it;
 * `ended`: whether it succeeded, once it has ended; `untold`: the nodes whose controllers are still to get the news;
-* `late`: other things may happen between that the node goes off and that the last controller hears of it.
+* `late`: other things may happen between that the node goes off and that the last controller hears of it;
+* `knew`, for the properties only: as it was asked for, somebody in the part had been told of the last fencing of the
+  node.
 
 upstream: daemons/fenced/pacemaker-fenced.h:remote_fencing_op_t @ Pacemaker-2.1.11 -/
 structure Fencing where
@@ -299,6 +327,7 @@ structure Fencing where
   ended : Option Bool := none
   untold : List NodeId := []
   late : Bool := false
+  knew : Bool := false
   deriving BEq, Hashable, Repr, DecidableEq
 
 /-- A node that is down, and was taken out of Corosync's configuration on all nodes. It does not come back. A
@@ -432,6 +461,7 @@ structure Event where
   began : List Order := []
   ordered : List Order := []
   counted : List (Done × Order) := []
+  fenced : List (NodeId × NodeId) := []
   deriving BEq, Repr, DecidableEq
 
 /-! ## Access to the state -/
@@ -710,6 +740,77 @@ def Seen.step (r : Reading) : Seen → Node → Step
   | .direct d => takes r d
   | .fenced p => seesFenced r p
 
+/-- Change what the properties of fencing need of the nodes `ns`, where nodes are fenced.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.watched (s : Cluster) (ns : List NodeId) (f : Watch → Watch) : Cluster :=
+  if s.fences.isNone then s else s.modifyAll ns fun m => { m with watch := f m.watch }
+
+/-- The node `p`, which is up, has given the nodes `ns` a reason to fence it.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.needsFencing (s : Cluster) (ns : List NodeId) (p : NodeId) : Cluster :=
+  (s.watched ns fun w => { w with alive := insertNode p w.alive }).watched [p] ({ · with rested := false })
+
+/-- The nodes `gone`, which are up, leave those of `rest`.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.departs (s : Cluster) (rest gone : List NodeId) : Cluster :=
+  gone.foldl (init := s) fun s p =>
+    let known := (s.member p).exec.joined.isSome
+    (s.needsFencing rest p).watched rest fun w =>
+      { w with lost := insertNode p w.lost, strange :=
+          if known then w.strange.erase p else if w.lost.contains p then w.strange else insertNode p w.strange }
+
+/-- The node `n`, if it was let in since it booted, by whatever DC. One that was not runs nothing, and that its
+controller ends or it goes down is no reason to fence it; if it is parted from others, it may yet start something.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.letIn (s : Cluster) (n : NodeId) : List NodeId :=
+  if (s.member n).exec.joined.isSome then [n] else []
+
+/-- The node `p` is off; `fenced`: by a fencing, which is told to nobody yet.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.turnsOff (s : Cluster) (p : NodeId) (fenced : Bool) : Cluster :=
+  (s.watched (List.range s.members.length) fun w =>
+    { w with alive := w.alive.erase p, told := if fenced then w.told.erase p else w.told }).watched [p]
+      fun _ => { off := fenced }
+
+/-- What a node that boots and joins the nodes of `part` knows with them; alone, it has seen nobody.
+
+upstream: none (what the expected properties are about) -/
+def Cluster.wakes (s : Cluster) (n : NodeId) (part : List NodeId) : Cluster :=
+  s.watched [n] fun w =>
+    let others := (List.range s.members.length).erase n
+    let known : Watch := match part.head? with
+      | some q => (s.member q).watch
+      | none => { lost := others }
+    { lost := known.lost.erase n, strange := known.strange.erase n, alive := known.alive.erase n,
+      told := known.told.erase n, rested := w.off }
+
+/-- Whether the controller of `d` has yet to hear of a change of the membership or of the process group.
+
+upstream: none (access to the messages) -/
+def Cluster.hears (s : Cluster) (d : NodeId) : Bool :=
+  !(s.member d).views.isEmpty || (s.member d).inbox.any fun | .msg .. => false | _ => true
+
+/-- Whether the DC `d` has lost the node `p` and has seen that: it does not count it as joined, and has no change of the
+membership or of the process group left to hear of.
+
+upstream: none (what the properties are about) -/
+def Cluster.hasLost (s : Cluster) (d p : NodeId) : Bool :=
+  (s.member d).watch.lost.contains p && (s.member d).ctl.phase p ≠ .confirmed && !s.hears d
+
+/-- The nodes that the DC `d` has to have fenced before it starts a resource, as far as it knows: those that were
+lost, unless they had never been let in since they booted, and those on which a stop failed by its record.
+
+upstream: none (what the properties are about) -/
+def Cluster.toFence (s : Cluster) (d : NodeId) : List NodeId :=
+  if s.fences.isNone then [] else
+  (List.range s.members.length).filter fun p =>
+    (s.hasLost d p && !(s.member d).watch.strange.contains p) || (recordOf (s.member d).records p).status = .stuck
+
 /-- A request for a fencing comes to the fencer of node `n`, which carries it out, unless it is to be fenced itself
 and another is there. It is merged with one of another client for the same node that is under way in the part, unless
 the target itself asked for that one. All clients but the controllers count as one here, so their requests are not
@@ -724,7 +825,10 @@ def Cluster.askFencing (s : Cluster) (n target : NodeId) (order : Option Order) 
     | some f => f.executor
     | none => if target ≠ n then n else (((s.partOf n).filter (· ≠ n)).head?).getD n
   let merged := other.isSome
-  { s with fencings := s.fencings ++ [{ target, asker := n, executor, order, merged, waits := order.isSome }] }
+  let knew := (s.member n).watch.told.contains target
+  let s := if order.isNone then s.watched [target] ({ · with rested := false }) else s
+  { s with fencings := s.fencings ++ [{
+      target, asker := n, executor, order, merged, waits := order.isSome, knew }] }
 
 /-- Whether the DC sees an erasure in the CIB: for the entry, if there was one, or for the mark that the node's
 controller sets in the configuration as it tells a client.
@@ -750,7 +854,8 @@ def Cluster.perform (s : Cluster) (n : NodeId) (out : List Effect) :
       (s.setRecord part n ({ · with last := some (d.order, some d.outcome) }), began, ended ++ [.ended d])
     | .gaveUp o =>
       let s := if o.task = .stop then
-        s.modify o.node fun m => { m with exec := { m.exec with stopFailed := m.exec.active } } else s
+        (s.needsFencing part o.node).modify o.node fun m =>
+          { m with exec := { m.exec with stopFailed := m.exec.active } } else s
       -- If the DC gives up on it once more, that is another failure.
       let s := s.modify o.node fun m =>
         { m with exec := { m.exec with forgiven := m.exec.forgiven.filter (· ≠ o) } }
@@ -803,11 +908,13 @@ def Cluster.applyAll (s : Cluster) (n : NodeId) (st : Step) : Cluster × List Or
 /-- An event of the resource, from the operations that began and the effects of its steps.
 
 upstream: none (the events of the transition system) -/
-def Event.ofEffects (a : Move) (lossRecent : Bool) (began : List Order) (out : List Effect) : Event :=
+def Event.ofEffects (a : Move) (lossRecent : Bool) (began : List Order) (out : List Effect)
+    (n : NodeId := 0) : Event :=
   { action := a, lossRecent, undefined := out.contains .undefined,
     outOfFuel := out.contains .outOfFuel, began,
     ordered := out.filterMap fun | .ordered o => some o | _ => none,
-    counted := out.filterMap fun | .counted d o => some (d, o) | _ => none }
+    counted := out.filterMap fun | .counted d o => some (d, o) | _ => none,
+    fenced := out.filterMap fun | .fenced p => some (n, p) | _ => none }
 
 /-- The transitions of a step `f` of the controller of `n` in `s`, after which the state is changed
 by `g`: one for each answer to whether its last loss is recent, where that matters.
@@ -820,7 +927,7 @@ def Cluster.steps (s : Cluster) (n : NodeId) (a : Move) (f : Reading → Node �
     let st := f { cpu := m.cpu, lossRecent := recent } m.ctl
     if s.resource then
       let (t, began, out) := s.applyAll n st
-      (Event.ofEffects a recent began out, g t)
+      (Event.ofEffects a recent began out n, g t)
     else
     ({ action := a, lossRecent := recent, undefined := st.out.contains .undefined,
        outOfFuel := st.out.contains .outOfFuel,
@@ -1349,7 +1456,8 @@ partition `Exec.able`; and once an operation has ended that began after an erasu
 of the node. If the resource was erased once more meanwhile, that is still so for the transition that the
 operation belongs to, which was made after the first erasure. A transition of another DC that was made between
 the two stays unsure although the node was checked, so with two erasures and a new DC,
-`Expect.expectCheckedAfterErase` may be found violated where it is not.
+`Expect.expectCheckedAfterErase` may be found violated where it is not. For fencing (`Watch`), those that a DC has
+let in are not lost for each other any more, nor is one of whose fencing a controller is told, for all of that one's part.
 
 upstream: none (what the expected properties are about) -/
 def Cluster.mark (e : Event) (s : Cluster) : Cluster :=
@@ -1361,6 +1469,19 @@ def Cluster.mark (e : Event) (s : Cluster) : Cluster :=
           pending := r.pending && !part.isEmpty, reach := r.reach.filter part.contains } }
   if !s.resource then s else
   let s := s.tendFencings
+  let s : Cluster := match e.action with
+    | .deliver d (.msg p (.confirm ..) _) =>
+      let letIn (q : NodeId) : Bool := (s.member d).ctl.phase q = Design.Phase.confirmed
+      if letIn p then s.watched ((s.partOf d).filter letIn) fun w =>
+        { w with lost := w.lost.filter (!letIn ·), strange := w.strange.filter (!letIn ·),
+                 alive := w.alive.filter (!letIn ·) } else s
+    | .fenceTell n p true | .fenceAnswer n p true =>
+      if s.fences.isNone || n = p then s else s.modifyAll (s.partOf n) fun m =>
+        let watch : Watch := { m.watch with
+          lost := m.watch.lost.erase p, strange := m.watch.strange.erase p, told := insertNode p m.watch.told }
+        let te := m.ctl.te.map fun x => { x with unfenced := x.unfenced.erase p }
+        { m with watch, ctl := { m.ctl with te } }
+    | _ => s
   let checks (x : Engine) (n : NodeId) : Bool := match e.action with
     | .looseEnds p d _ => p = n && d.order.name.controller = x.uuid && d.order.name.graph = x.graph
     | _ => false
@@ -1469,7 +1590,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
           let unsure := (List.range s.members.length).filter fun p =>
             (s.member p).exec.unchecked.contains n
           s.steps n (.plan n ps moved) fun _ c =>
-            { n := (begins true graph ps c).onEngine ({ · with unsure, standby := s.asked }) }
+            { n := (begins true graph ps c).onEngine ({ · with unsure, standby := s.asked, unfenced := s.toFence n }) }
     else s.steps n (.graphStarts n) fun r c =>
       if s.loose then atOnce (answered r) c else { n := graphStarts c }
   | .graphEnds n again =>
@@ -1519,7 +1640,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       [({ action := .purge r.asker ok }, { t with removal := some { r with pending := false, told := true } })]
   | .leave n =>
     let rest := (s.partOf n).erase n
-    [({ action := .leave n }, ((s.lose rest [n]).modify n Member.gone).normRanks)]
+    [({ action := .leave n }, (((s.departs rest (s.letIn n)).lose rest [n]).modify n Member.gone).normRanks)]
   | .spawn n =>
     let uuid := freshName s.controllers
     let part := s.partOf n
@@ -1542,10 +1663,11 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     let s := { s with budget := { s.budget with daemonCrash := s.budget.daemonCrash - 1 } }
     [({ action := .kill n }, s.modify n fun m => { m with ctl := { m.ctl with exited := true } })]
   | .crash n =>
-    (s.goesDown n).map fun (t, dropped) => ({ action := .crash n, dropped },
+    (((s.departs ((s.partOf n).erase n) (s.letIn n)).turnsOff n false).goesDown n).map fun (t, dropped) => ({ action := .crash n, dropped },
       { t with budget := { t.budget with crashReboot := t.budget.crashReboot - 1 } })
   | .boot n part =>
     let joined := insertNode n part
+    let s := s.wakes n part
     let s := { s with parts := normParts (s.parts.erase part ++ [joined]) }
     [({ action := .boot n part }, s.newRing joined)]
   | .partition part g =>
@@ -1554,7 +1676,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
       let t := { t with parts := normParts (t.parts.erase part ++ [g, h]),
                         budget := { t.budget with partition := t.budget.partition - 1 } }
       ({ action := .partition part g, dropped := d ++ d' },
-        (((t.lose g h).lose h g).newRing h).newRing g)
+        ((((t.departs g h).departs h g |>.lose g h).lose h g).newRing h).newRing g)
   | .merge a b =>
     let joined := sortNodes (a ++ b)
     let s := s.meet a b
@@ -1613,7 +1735,7 @@ def gen (s : Cluster) : Kind → List (Event × Cluster)
     | some f =>
       let p := f.target
       let s := if late then { s with budget := { s.budget with lateNews := s.budget.lateNews - 1 } } else s
-      let s := s.onRequest i p ({ · with off := true, late })
+      let s := (s.onRequest i p ({ · with off := true, late })).turnsOff p true
       if s.parts.flatten.contains p then
         (s.goesDown p).map fun (t, dropped) =>
           ({ action := .fenceOff i p late, dropped }, t.modify p ({ · with off := s.staysOff }))

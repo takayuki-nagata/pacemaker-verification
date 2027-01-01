@@ -22,7 +22,7 @@ equality. -/
 
 deriving instance ReflBEq, LawfulBEq for Election.Standing, Election.State, Election.Msg
 deriving instance ReflBEq, LawfulBEq for Design.Task, Design.ActionName, Term, Order, Controld.Outcome, Done,
-  Record, GraphAction, Expected, NodeState, StateWrite, FenceState, Engine, Exec
+  Record, GraphAction, Expected, NodeState, StateWrite, FenceState, Engine, Exec, Watch
 deriving instance ReflBEq, LawfulBEq for Controld.Msg, Act, Queued, Entry, Arg, Note, Peer, Node,
   SyncEnd, Budget, View, Delivery, Member, Removal, Fencing, Cluster, Given, Kind, Config
 

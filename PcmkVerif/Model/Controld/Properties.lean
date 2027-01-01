@@ -203,10 +203,10 @@ def Record.waitsFor (r : Record) (last : Option Done) : Bool :=
   !r.superseded && r.gaveUp.any fun g => last.all fun d =>
     d.order.name.controller == g.name.controller && d.order.name.graph < g.name.graph
 
-/-- `Expect.expectRecordCurrent`, decided for a part: what the CIB of its DC has as the last operation of
-each node is the one that ended last there. A node on which a stop failed is left out: it is to be fenced,
-which never happens in the model, so there something is left to do. So is one whose history was erased, until
-another operation ends there.
+/-- `Expect.expectRecordCurrent`, decided for a part: what the CIB of its DC has as the last operation of each node is
+the one that ended last there. A node on which a stop failed is left out: it is to be fenced, which happens in the
+model only with `Bounds.fencing`, so there something is left to do. So is one whose history was erased, until another
+operation ends there.
 
 upstream: none (the decision of an expected property) -/
 def recordCurrentB (s : Cluster) (part : List NodeId) : Bool :=
@@ -288,11 +288,11 @@ upstream: none (the decision of a property of the specification) -/
 def probedFirstB (s : Cluster) (e : Event) : Bool :=
   e.began.all fun o => o.task = .other || probedBefore s e o.node
 
-/-- `Spec.Controld.FailedStopHolds`, decided for the starts that the DC orders in a step to `t`: on no
-other node is the resource still active after a stop of which the DC gave up the result. (That it stopped
-there counts as soon as it is so, though the statement asks that this be known.) Neither is a node fenced in
-the model nor is fencing disabled. The model's scheduler orders no start after a stop that failed, unless
-the node reported to the DC anew.
+/-- `Spec.Controld.FailedStopHolds`, decided for the starts that the DC orders in a step to `t`: on no other node is
+the resource still active after a stop of which the DC gave up the result. (That it stopped there counts as soon as it
+is so, though the statement asks that this be known.) One that was fenced is down, so nothing is active there. Fencing
+is never disabled in the model. The model's scheduler orders no start after a stop that failed, unless the node
+reported to the DC anew.
 
 upstream: none (the decision of a property of the specification) -/
 def failedStopHoldsB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
@@ -367,6 +367,115 @@ def noStartInStandbyB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
   o.task ≠ .start || (List.range t.members.length).all fun d =>
     !t.isDc d || (t.member d).ctl.te.all fun x =>
       x.uuid ≠ o.name.controller || !x.standby.contains o.node
+
+/-- Whether an order is a start that the DC `d` has made, in the state `t` to which the step leads.
+
+upstream: none (where the properties of fencing are asked) -/
+def Cluster.startOf (t : Cluster) (d : NodeId) (o : Order) : Bool :=
+  o.task = .start && t.isDc d && (t.member d).ctl.te.any (·.uuid = o.name.controller)
+
+/-- `Spec.Controld.FencedFirst`, decided for the starts that DCs order in a step to `t`: of every node that had to be
+fenced as the scheduler made the transition, as far as the DC knew, somebody in its part was told since that it was
+fenced. A DC that has yet to hear of any change of the membership counts as knowing of no lost node
+(`Cluster.hasLost`), so some violations are not seen. And one is found where there is none if a node that had booted
+alone first saw another that is parted from it again before its controller has joined: that one is neither failed nor
+unseen then, but still counts. That a DC decides on no start without quorum is so in every state, as the scheduler is
+ours.
+
+upstream: none (the decision of a property of the specification) -/
+def fencedFirstB (e : Event) (t : Cluster) : Bool := e.ordered.all fun o =>
+  (List.range t.members.length).all fun d =>
+    !t.startOf d o || (t.member d).ctl.te.all (·.unfenced.isEmpty)
+
+/-- Whether the resource may run on the node `n`, for all that the part of the DC `d` can know: a start is under way
+there or it runs there, which `n` itself knows; or `n` was lost, which the DC has seen, and not fenced since. Left out
+are a node whose history a client had erased, all lost nodes while the DC has yet to hear of any change of the
+membership, and a start that the DC gave up waiting for and that never began, which the statement counts.
+
+upstream: none (the decision of an expected property) -/
+def Cluster.mayRun (t : Cluster) (d n : NodeId) : Bool :=
+  let x := (t.member n).exec
+  ((t.partOf d).contains n && !x.cleared && (x.active || (x.queue ++ x.loose).any (·.task = .start))) ||
+    t.hasLost d n
+
+/-- `Expect.expectFencedBeforeStart`, decided for the starts that DCs order in a step to `t`, where nodes are fenced.
+
+upstream: none (the decision of an expected property) -/
+def fencedBeforeStartB (e : Event) (t : Cluster) : Bool := t.fences.isNone || e.ordered.all fun o =>
+  let ns := List.range t.members.length
+  ns.all fun d => !t.startOf d o || ns.all fun n => n = o.node || !t.mayRun d n
+
+/-- `Expect.expectFencingReal`, decided for the nodes that a DC records as fenced in a step from `s` to `t`: none that
+gave the DC a reason to fence it while it was up, and was neither off nor let in again since. It counts when the
+reason arose, not when the DC hears of it.
+
+upstream: none (the decision of an expected property) -/
+def fencingRealB (s : Cluster) (e : Event) (t : Cluster) : Bool := e.fenced.all fun (d, p) =>
+  !t.isDc d || !(s.member d).watch.alive.contains p
+
+/-- Whether the node `p` is up and well, as the DC `d` of its part has it: it has let the node in, which was not lost
+since, and no stop has failed there.
+
+upstream: none (the decision of an expected property) -/
+def Cluster.isWell (s : Cluster) (d p : NodeId) : Bool :=
+  s.isDc d && (s.partOf d).contains p && s.running p && (s.member d).ctl.phase p = .confirmed &&
+    !(s.member d).watch.lost.contains p && !(s.member p).exec.stopFailed &&
+      (recordOf (s.member d).records p).status ≠ .stuck
+
+/-- The requests that end as the fence device turns off the node of the request number `i`.
+
+upstream: none (access to the requests) -/
+def Cluster.requestsOf (s : Cluster) (i : Nat) (p : NodeId) : List Fencing :=
+  let executor := s.fencings[i]?.map (·.executor)
+  (s.fencings.zipIdx.filter fun (f, j) =>
+    j = i || (f.merged && f.target = p && f.ended.isNone && some f.executor = executor)).map (·.1)
+
+/-- The nodes in the part of the one whose fencer carries out the request number `i` that have let that one in, if they
+are the DC, and have not lost it since.
+
+upstream: none (access to the requests) -/
+def Cluster.withFencer (s : Cluster) (i : Nat) : List NodeId :=
+  ((s.fencings[i]?).map fun f => (s.partOf f.executor).filter fun d =>
+    (s.member d).ctl.phase f.executor = .confirmed && !(s.member d).watch.lost.contains f.executor).getD []
+
+/-- `Expect.expectFencedForCause`, decided for the step from `s` in which a fence device turns a node off. Whether
+that is well is asked of a DC that has let in both the node and the one that fences it: of two that were parted, each
+may fence the other until they have joined again.
+
+upstream: none (the decision of an expected property) -/
+def fencedForCauseB (s : Cluster) (e : Event) : Bool := match e.action with
+  | .fenceOff i p _ => (s.requestsOf i p).any (·.order.isNone) ||
+      (s.withFencer i).all fun d => !s.isWell d p
+  | _ => true
+
+/-- `Expect.expectFencedOnce`, decided for the step from `s` in which a fence device turns a node off.
+
+A request counts as made by one that knew of the last
+fencing if anybody in its part had been told of it, and the reason that a node gave is taken for new as it arises, as is
+a client's request, also if it came while the node was off.
+
+upstream: none (the decision of an expected property) -/
+def fencedOnceB (s : Cluster) (e : Event) : Bool := match e.action with
+  | .fenceOff i p _ => !(s.member p).watch.rested || (s.requestsOf i p).any (·.order.isNone) ||
+      (s.requestsOf i p).all (!·.knew)
+  | _ => true
+
+/-- Whether the node `p` is back, for the DC `d`, as that acts on the news that it was fenced: it was let in since it
+booted, be it by an earlier DC, and has stayed in the part with its controller running.
+
+upstream: none (the decision of an expected property) -/
+def Cluster.isBack (s : Cluster) (d p : NodeId) : Bool :=
+  (s.partOf d).contains p && s.running p && (s.member p).exec.joined.isSome &&
+    !(s.member d).watch.lost.contains p
+
+/-- `Expect.expectLateNewsHarmless`, decided for the nodes that a DC records as fenced in a step from `s` to `t`.
+
+upstream: none (the decision of an expected property) -/
+def lateNewsHarmlessB (s : Cluster) (e : Event) (t : Cluster) : Bool := e.fenced.all fun (d, p) =>
+  let joined (s : Cluster) : Bool := (s.member d).states[p]?.join.any (·.joined)
+  !t.isDc d || !s.isBack d p ||
+    (((s.member d).ctl.phase p ≠ .confirmed || (t.member d).ctl.phase p = .confirmed) && (!joined s || joined t) &&
+      decide (recordOf (t.member d).records p = recordOf (s.member d).records p))
 
 /-- `Spec.Controld.RemovedGone`, decided for a step to `t`: as the client is told that the removal succeeded, the
 CIB of its node has the node no more.
@@ -455,7 +564,17 @@ def resourceProperties : List (Explore.Property Cluster Event) :=
    { name := "expect-standby-empty", state := fun s => s.parts.all (standbyAskedB s),
      applies := fun s => settled s && !s.asked.isEmpty },
    ofStep "expect-no-start-in-standby" (fun _ e t => noStartInStandbyB e t) fun s e _ =>
-     e.ordered.any (·.task = .start) && !s.asked.isEmpty]
+     e.ordered.any (·.task = .start) && !s.asked.isEmpty] ++
+  -- Where nodes are fenced; for a start, if the DC had a node to be fenced or that was fenced.
+  let start (s : Cluster) (e : Event) : Bool := s.fences.isSome && e.ordered.any (·.task = .start)
+  let recorded (e : Event) (t : Cluster) : Bool := e.fenced.any fun (d, _) => t.isDc d
+  [ofStep "fenced-first" (fun _ e t => fencedFirstB e t) fun s e _ => start s e,
+   ofStep "expect-fenced-before-start" (fun _ e t => fencedBeforeStartB e t) fun s e _ => start s e,
+   ofStep "expect-fencing-real" fencingRealB fun _ e t => recorded e t,
+   ofStep "expect-fenced-for-cause" (fun s e _ => fencedForCauseB s e) fun _ e _ => e.action matches .fenceOff ..,
+   ofStep "expect-fenced-once" (fun s e _ => fencedOnceB s e) fun s e _ =>
+     match e.action with | .fenceOff _ p _ => (s.member p).watch.rested | _ => false,
+   ofStep "expect-late-news-harmless" lateNewsHarmlessB fun s e t => e.fenced.any fun (d, p) => t.isDc d && s.isBack d p]
 
 /-- The properties of the controllers for their explorations.
 

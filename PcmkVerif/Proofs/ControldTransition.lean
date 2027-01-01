@@ -476,6 +476,24 @@ theorem numbers_modifyAll (ns : List NodeId) (s : Cluster) (f : Member → Membe
     (h : ∀ m, (f m).graphs = m.graphs) : numbers (s.modifyAll ns f) = numbers s :=
   map_modifyAll _ ns s f h
 
+theorem map_watched {α : Type} (k : Member → α) (s : Cluster) (ns : List NodeId) (f : Watch → Watch)
+    (h : ∀ m w, k { m with watch := w } = k m) : (s.watched ns f).members.map k = s.members.map k := by
+  unfold Cluster.watched
+  split
+  · rfl
+  · exact map_modifyAll k _ _ _ fun m => h m _
+
+/-- What is kept for the properties of fencing changes nothing else. -/
+theorem map_needsFencing {α : Type} (k : Member → α) (s : Cluster) (ns : List NodeId) (p : NodeId)
+    (h : ∀ m w, k { m with watch := w } = k m) :
+    (s.needsFencing ns p).members.map k = s.members.map k := by
+  unfold Cluster.needsFencing
+  rw [map_watched k _ _ _ h, map_watched k _ _ _ h]
+
+theorem length_needsFencing (s : Cluster) (ns : List NodeId) (p : NodeId) :
+    (s.needsFencing ns p).members.length = s.members.length := by
+  simpa using congrArg List.length (map_needsFencing (fun _ => ()) s ns p fun _ _ => rfl)
+
 theorem numbers_order (s : Cluster) (n : NodeId) : numbers (s.order n) = numbers s := by
   unfold Cluster.order Cluster.enqueue
   repeat' split
@@ -509,7 +527,8 @@ theorem numbers_perform (s : Cluster) (n : NodeId) (out : List Effect) :
   dsimp only at h ⊢
   repeat' split
   all_goals simp only [numbers_setRecord, numbers_modify, implies_true, h]
-  exact h
+  · rw [show numbers _ = _ from map_needsFencing _ _ _ _ fun _ _ => rfl]; exact h
+  · exact h
 
 theorem numbers_applyAll (s : Cluster) (n : NodeId) (st : Step) :
     numbers (s.applyAll n st).1 = numbers s := by
@@ -780,8 +799,9 @@ theorem spread_dc (s : Cluster) (n src : NodeId) (o : Order) (held : Option Done
   subst ho
   constructor <;> intro p (h : p ∈ s.partOf n)
   · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
-    split <;> rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hp p h)
-      (by simpa [Cluster.modify] using hs) h]
+    split <;> rw [record_setRecord _ _ _ _ _ (by intro _; rfl)
+      (by simpa [Cluster.modify, length_needsFencing] using hp p h)
+      (by simpa [Cluster.modify, length_needsFencing] using hs) h]
   · simp only [seenSpread, Cluster.perform, List.foldl_cons, List.foldl_nil]
     rw [record_setRecord _ _ _ _ _ (by intro _; rfl) (by simpa [Cluster.modify] using hp p h)
       (by simpa [Cluster.modify] using hs) h]

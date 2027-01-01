@@ -820,3 +820,81 @@ def lostWithDc (holder : Nat) : Option Cluster :=
     (fencing { crashReboot := 1, daemonCrash := 1 } 1)).any fun s =>
   s.isDc 0 && s.fencings.isEmpty && s.parts.all s.settled && activeOn s == [] &&
     (s.member 0).states[1]? == some good && statuses s == [.stopped, .running]
+
+/-! ## Fencing: the properties -/
+
+/-- `playNth`, and then steps as of `untilStill`; with the properties that the steps violate, each once. -/
+def judged (ks : List (Kind × Nat)) (hold : Kind → Bool) (s : Cluster) : Option (List String × Cluster) := do
+  let judge (w : List String) (s : Cluster) (et : Event × Cluster) : List String × Cluster :=
+    let t := (et.2.mark et.1).tidied
+    (w ++ ((properties.filter fun p => !p.step s et.1 t).map (·.name)).filter (!w.contains ·), t)
+  let (w, s) ← ks.foldlM (init := ([], s)) fun (w, s) (k, i) => do
+    guard ((kinds s).contains k)
+    some (judge w s (← (gen s k)[i]?))
+  let rec on : Nat → List String × Cluster → List String × Cluster
+    | 0, r => r
+    | fuel + 1, (w, s) =>
+      let work := if !s.urgent.isEmpty then s.urgent else
+        ((s.parts.flatten.flatMap fun n => (s.member n).work n) ++ s.fenceWork).filter (!hold ·)
+      let timers := (s.parts.filter s.quiet).flatten.flatMap fun n =>
+        (s.member n).timers.map (Kind.timer n · false)
+      match (work ++ timers).head?.bind fun k => (gen s k).head? with
+      | some et => on fuel (judge w s et)
+      | none => (w, s)
+  some (on 400 (w, s))
+def verdict (ks : List (Kind × Nat)) (s : Cluster) (hold : Kind → Bool := nothing) : Option (List String) :=
+  (judged ks hold s).map (·.1)
+
+-- A node that crashed, was parted, lost only its controller or that a client wants fenced is fenced as we expect, and the
+-- resource is started after that.
+#guard [(0, [.crash 0]), (1, [.crash 1]), (1, [.partition [0, 1] [1]]), (1, [.fenceAsk 0 1])].all fun (holder, ks) =>
+  verdict (ks.map (·, 0)) (fencing { crashReboot := 1, partition := 1, fenceRequests := 1 } holder) == some []
+#guard verdict [(.kill 1, 0), (.leave 1, 0)] (fencing { daemonCrash := 1 } 1) (· matches .spawn _) == some []
+-- Late news have a node forgotten that is back.
+#guard [back {}, deposed].all fun s => s.bind (verdict []) == some ["expect-late-news-harmless"]
+-- If that node is parted before they come, the DC takes it for fenced, and the resource runs twice.
+def movedBack : Option Cluster := (back { moves := 1, transitions := 1, partition := 1 }).bind
+  (go [(.recalculate 0, 0), (.graphStarts 0, 1)] noTell)
+#guard [[], [Kind.deliver 0, .deliver 0, .deliver 0]].all fun heard => (movedBack.bind
+    (judged ((Kind.partition [0, 1] [1] :: heard ++ [Kind.fenceTell 0 0]).map (·, 0)) noOff)).any fun (w, s) =>
+  w == ["expect-fencing-real"] && activeOn s == [0, 1]
+-- As that node is parted then, the resource is started without having it fenced.
+#guard forgotten.bind (verdict [(.partition [0, 1] [1], 0)]) == some ["fenced-first", "expect-fenced-before-start"]
+-- So it is where a node goes down together with the DC, though it did not run there.
+#guard verdict [(.crash 0, 0), (.crash 2, 0), (.boot 0 [1], 0)] (fencing { crashReboot := 2 } 0 3) ==
+  some ["fenced-first", "expect-fenced-before-start"]
+#guard verdict [(.crash 0, 0), (.crash 2, 0), (.boot 0 [1], 0)] (fencing { crashReboot := 2 } 2 3) == some []
+-- A DC records a node as fenced that it lost while it was up, and that was not off since.
+def counts : Event := { action := .fenceTell 0 1 true, fenced := [(0, 1)] }
+#guard (let s := fencing {}; fencingRealB s counts s) && (let s := (fencing {}).departs [0] [1]; !fencingRealB s counts s)
+#guard let s := ((fencing {}).departs [0] [1]).turnsOff 1 true; fencingRealB s counts s
+#guard let s := ((fencing {}).departs [0] [1]).enqueue [0] (.group [1] [0]); !fencingRealB s counts s && s.toFence 0 == []
+-- A DC has a node fenced that is well, which a client may.
+def turning (order : Option Order) (knew : Bool := false) : Cluster :=
+  { fencing {} with fencings := [{ target := 1, asker := 0, executor := 0, order, knew }] }
+def turned : Event := { action := .fenceOff 0 1 false }
+#guard !fencedForCauseB (turning (some (by1 .other 1))) turned && fencedForCauseB (turning none) turned
+#guard let s := (turning (some (by1 .other 1))).departs [0] [1]; fencedForCauseB s turned
+#guard let s := (turning (some (by1 .other 1))).modify 1 fun m =>
+  { m with ctl := { m.ctl with dc := true, peers := m.ctl.peers.map ({ · with join := .confirmed }) } }
+  !fencedForCauseB s turned && !fencedForCauseB (s.departs [0] [1]) turned &&
+    fencedForCauseB ((s.departs [0] [1]).departs [1] [0]) turned
+-- A node that booted after it was fenced is fenced again, by one that knew, without a new reason.
+def booted (knew : Bool) : Cluster :=
+  ((turning (some (by1 .other 1)) knew).turnsOff 1 true).wakes 1 [0]
+#guard !fencedOnceB (booted true) turned && fencedOnceB (booted false) turned
+#guard fencedOnceB ((booted true).needsFencing [0] 1) turned
+-- A node that was fenced, boots and hears of that goes again before it was let in, which is no new reason.
+#guard ((judged [(.fenceAsk 0 1, 0), (.fenceOff 0 true, 0), (.boot 1 [0], 0), (.spawn 1, 0), (.fenceReport 0 true, 0),
+    (.fenceTell 0 1, 0), (.leave 1, 0)] nothing (fencing { fenceRequests := 1, lateNews := 1 }))).any fun (w, s) =>
+  w == [] && (s.member 0).watch.lost == []
+-- If it is parted instead, it may start something, but it is no failed node in the words of the specification.
+#guard (judged [(.fenceAsk 0 1, 0), (.fenceOff 0 true, 0), (.boot 1 [0], 0), (.fenceReport 0 true, 0),
+    (.fenceTell 0 0, 0), (.partition [0, 1] [1], 0)] (· matches .spawn 1)
+    (fencing { fenceRequests := 1, lateNews := 1, partition := 1 } 1)).any fun (w, s) =>
+  w == ["expect-fenced-before-start"] && (s.member 0).watch.strange == [1]
+-- The marks say what was lost, of whom it was told, and end as the node joins.
+#guard (go [(.crash 1, 0)] noOff (fencing { crashReboot := 1 } 1)).any fun s =>
+  (s.member 0).watch == { lost := [1] } && (untilStill nothing 400 s |>.member 0).watch == { told := [1] }
+#guard (go [(.partition [0, 1] [1], 0)] noOff (fencing { partition := 1 } 1)).any fun s =>
+  (s.member 0).watch == { lost := [1], alive := [1] } && (s.member 1).watch == { lost := [0], alive := [0] }

@@ -883,9 +883,19 @@ Their docstrings quote what
 the documentation says of the requests, and three statements of `PcmkVerif.Spec.Controld` give the part that
 is definite enough (`StandbyEmpty`, `ErasedRechecked` and `RemovedGone`).
 
-The seven on fencing, the last in the table, are only stated so far. The model can have nodes fenced
-("Approximations of the models"), but nothing decides them yet, and no check of the logs looks for violations of
-them. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
+The seven on fencing are the last in the table. Functions decide the first five on the steps of the model with a
+resource and `Bounds.fencing`, and theorems relate them to the statements (`PcmkVerif.Proofs.ControldCluster`).
+What they ask of the past, such as which nodes a DC lost and whether these were off since, the model keeps in marks
+(`Controld.Cluster`, `Watch`) that nothing else reads; that the marks say this is not shown, only tested on single runs
+(`tests/lean/ControldClusterCheck.lean`). They are kept by part: a DC counts as told of a fencing as soon as
+any controller in its part was, so some violations are not seen; after parts split or met, a node may count as told
+that was not, or the reverse, so `expectFencedOnce` may be found violated where it is not, and missed, as it is after any
+partition. For a start, lost nodes do not count while the DC has yet to hear of any change of the membership, nor does a
+node whose history was erased, or a start that was given up and never began. As the fence device of the model is honest,
+only the news of an earlier fencing violate `expectFencingReal` there. Nothing decides `expectFencingRetried` and `expectFencedStops`, for which
+the model lacks what they are about: a DC that looks again after a time, and a device that leaves a node running. No
+campaign has explored the five yet, though single runs that violate `expectFencedBeforeStart`,
+`expectFencingReal` and `expectLateNewsHarmless` are replayed, and no check of the logs looks for violations of the seven. Their docstrings quote what the documentation says of fencing, and say what they add. That a node which
 was fenced can come back was drafted with them, but says no more than `expectAllCounted`; the explorations of
 that one have no node that was fenced, so they say nothing of this case. (The check `exclusive` of the test bed
 also counts nodes that were parted, and so comes near what `expectFencedBeforeStart` is to prevent.)
@@ -1491,7 +1501,10 @@ Explained*, `requires`):
   fenced, and the partition has quorum unless `no-quorum-policy` is `ignore` or `freeze`. This is meant also of a
   node on which the resource never ran.
 
-Nothing decides it yet on the model, which can have nodes fenced, or compares it with Pacemaker. It was written after the C
+A function decides it on the starts that a DC of the model orders with `Bounds.fencing`, for the nodes that the DC had to
+have fenced as far as it knew when its transition was made, and a theorem relates that to the statement, where quorum is
+taken for given, as the scheduler is ours. No campaign has explored it yet, though runs that violate it are replayed
+(`tests/lean/ControldClusterCheck.lean`), and nothing compares it with Pacemaker. It was written after the C
 code of the controllers on fencing had been read.
 
 And of what clients ask for, approved in the same way, of cluster nodes only. They were written after the C code

@@ -200,7 +200,8 @@ def begins (current : Bool) (graph : Nat) (ps : List Planned) (n : Node) : Node 
   else
     let n := if current then n else n.abort
     graphStarts (n.noDowns.onEngine fun e =>
-      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [], standby := [] })
+      { e with graph, actions := e.unpack graph ps, aborted := 0, restart := false, unsure := [],
+               standby := [], unfenced := [] })
 
 /-- An order or a result is delivered. A result is for the DC, another node drops it.
 
