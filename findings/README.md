@@ -85,8 +85,15 @@ a `fork_issue`, the same command reads the issue and shows how it differs from t
 The file in `findings/` stays the record. When it changes, show the difference to the
 maintainer, and run `--update` only after they agree to publish it.
 
-A suspected bug that may be a security problem (for example one that defeats fencing) is
-not committed until it has been disclosed to upstream: keep it in the same format in the
+A suspected bug that may be a security problem is not committed until it has been disclosed
+to upstream. That is one by which somebody whom the cluster does not trust gets what their
+rights do not give them: a local user who is neither root nor `hacluster` nor in the group
+`haclient`, or somebody on the network who is no node of the cluster. ACLs, which restrict
+members of `haclient`, do not count as such a boundary (`F-0016.md`). How much harm a bug
+does is another question: one that only faults or those trusted users bring about is
+published like any other, even if it has a resource run twice. The finding then says who can
+bring it about. Where that is in doubt, the maintainer decides. Keep a private finding in the
+same format in the
 private directory (`pcmk-private-findings/` inside the git directory, or `--private DIR`),
 which `check` and `report` also read. Nothing in the tree (corpus lines, campaign triage,
 `duplicate_of` of a public finding) may name a private finding: that would publish it, or
