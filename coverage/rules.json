@@ -78,6 +78,30 @@
       "goal": {
         "compared": 90000
       }
+    },
+    {
+      "id": "rules/proofs",
+      "kind": "proof",
+      "description": "conditions on the date and time against the specification and our expectation",
+      "upstream": [],
+      "goal": {
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.readRange_write",
+          "PcmkVerif.Proofs.Rule.checkRange_iff",
+          "PcmkVerif.Proofs.Rule.weekday_eq",
+          "PcmkVerif.Proofs.Rule.isDateSpecEvaluator",
+          "PcmkVerif.Proofs.Rule.readAmount_text",
+          "PcmkVerif.Proofs.Rule.durationEnd_instant",
+          "PcmkVerif.Proofs.Rule.compare_epoch",
+          "PcmkVerif.Proofs.Rule.passes_iff",
+          "PcmkVerif.Proofs.Rule.scheduled_next",
+          "PcmkVerif.Proofs.Rule.window_missed",
+          "PcmkVerif.Proofs.Rule.not_isTimeEvaluator",
+          "PcmkVerif.Proofs.Rule.not_isRecheckScheduler",
+          "PcmkVerif.Proofs.Rule.expect_notMissed_violated",
+          "PcmkVerif.Proofs.Rule.not_impliesMidnight"
+        ]
+      }
     }
   ],
   "out_of_scope": [

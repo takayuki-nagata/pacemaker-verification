@@ -13,7 +13,11 @@ tested. The version check of a replacement of the whole CIB (`admin_epoch`, `epo
 modeled and tested, with proved properties beyond the documentation. Dates, times and
 durations (`lib/common/iso8601.c`, without rules) are modeled and tested; how a date
 is read is specified: proved for dates in UTC and for the form of the documentation's example,
-and violated by the model for the form of ISO 8601 with another distance from UTC. The attribute manager
+and violated by the model for the form of ISO 8601 with another distance from UTC. The conditions of
+rules on the date and time (`date_expression` in `lib/common/rules.c`) are modeled and specified: how
+they are evaluated is proved for ranges of calendar numbers other than weeks, and for the comparison with a start and an end in
+the years 2 to 9999 unless a time comes to midnight in UTC; the model violates the specification for some
+times that do, and in that a date without a time does not mean 00:00:00 of that date. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,
@@ -117,7 +121,7 @@ run, in that image (with the work tree mounted, as `testbed/README.md` shows):
 - first `lake build pcmk-model`, which the differential tests, the explorer and the trace
   validator run;
 - a differential test: `oracle/harness/build.sh .lake/harness`, then
-  `python3 -I difftest/run.py <scores|dates|cib> --harness .lake/harness --seed 0 --count 100000`;
+  `python3 -I difftest/run.py <scores|dates|rules|cib> --harness .lake/harness --seed 0 --count 100000`;
 - an exploration (needs only Lean): `python3 -I explore/run.py <attrd|cib> --bounds '<bounds>'
   --properties <properties> --max-states <n>`, with the values the campaign records;
 - test bed runs: `python3 -I testbed/run.py run <scenario> --seed <first seed> --runs <n>`

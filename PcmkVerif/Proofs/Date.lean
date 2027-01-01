@@ -315,11 +315,11 @@ theorem design_addMonths (t : Time) (n : Int) : designAddMonths ⟨t, n, addMont
 
 /-! ## UTC, comparing, and the seconds since the epoch -/
 
-/-- A date/time as a text or a clock gives it, in the years from 2 to 9999: a day that its year has,
-before 24:00:00, and less than a day from UTC. -/
+/-- A date/time as a text, a clock or an addition gives it, in the years from 2 to 9999: a day that its
+year has, a time of day up to 24:00:00, which an addition can leave, and less than a day from UTC. -/
 def Ordinary (t : Time) : Prop :=
   2 ≤ t.year ∧ t.year ≤ 9999 ∧ 1 ≤ t.day ∧ t.day ≤ yearDays t.year ∧ 0 ≤ t.seconds ∧
-    t.seconds < 86400 ∧ -86400 < t.offset ∧ t.offset < 86400
+    t.seconds ≤ 86400 ∧ -86400 < t.offset ∧ t.offset < 86400
 
 /-- The instant of a date/time in seconds, from the start of year 1 in UTC. -/
 def instantOf (t : Time) : Int := clock t - t.offset

@@ -20,72 +20,9 @@
  * The difftest driver (difftest/dates.py) translates pcmk-model's JSON requests into these lines.
  */
 
-#include "harness.h"
-
-#include <crm/common/iso8601.h>
+#include "dates.h"
 
 #include <inttypes.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-
-/* The members of Pacemaker's crm_time_t, which its headers keep opaque (lib/common/iso8601.c).
- * check_layout() compares this copy with what the library does. */
-struct crm_time_s {
-    int years;
-    int months;
-    int days;
-    int seconds;
-    int offset;
-    bool duration;
-};
-
-/* Set the time zone of the process: <clock> seconds ahead of UTC, all year. POSIX counts the
- * other way. */
-static void
-set_clock(int clock)
-{
-    int s = abs(clock);
-    char tz[32];
-
-    snprintf(tz, sizeof(tz), "XXX%c%02d:%02d:%02d", (clock > 0)? '-' : '+',
-             s / 3600, s / 60 % 60, s % 60);
-    setenv("TZ", tz, 1);
-    tzset();
-}
-
-static void
-check_layout(void)
-{
-    crm_time_t *t = crm_time_new("2024-060 01:02:03 +01:00");
-    crm_time_t *d = crm_time_parse_duration("P1Y2M3DT4S");
-
-    if ((t == NULL) || (t->years != 2024) || (t->months != 0) || (t->days != 60)
-        || (t->seconds != 3723) || (t->offset != 3600) || t->duration
-        || (d == NULL) || (d->years != 1) || (d->months != 2) || (d->days != 3)
-        || (d->seconds != 4) || (d->offset != 0) || !d->duration) {
-        fputs("dates: crm_time_t is not laid out as this harness expects\n", stderr);
-        exit(1);
-    }
-    crm_time_free(t);
-    crm_time_free(d);
-}
-
-static int
-next_int(int *out)
-{
-    return harness_parse_int(strtok(NULL, " "), out);
-}
-
-static int
-next_time(crm_time_t *t)
-{
-    memset(t, 0, sizeof(*t));
-    return ((next_int(&t->years) == 0) && (next_int(&t->days) == 0)
-            && (next_int(&t->seconds) == 0) && (next_int(&t->offset) == 0))? 0 : -1;
-}
 
 static int
 next_duration(crm_time_t *d)
@@ -96,21 +33,12 @@ next_duration(crm_time_t *d)
             && (next_int(&d->days) == 0) && (next_int(&d->seconds) == 0))? 0 : -1;
 }
 
-static int
-no_more_tokens(void)
-{
-    return strtok(NULL, " ") == NULL;
-}
-
 static void
 reply_time(const crm_time_t *t)
 {
-    if (t == NULL) {
-        puts("{\"ok\":null}");
-    } else {
-        printf("{\"ok\":{\"year\":%d,\"day\":%d,\"seconds\":%d,\"offset\":%d}}\n",
-               t->years, t->days, t->seconds, t->offset);
-    }
+    fputs("{\"ok\":", stdout);
+    print_time(t);
+    puts("}");
 }
 
 static void

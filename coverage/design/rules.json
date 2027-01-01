@@ -7,10 +7,13 @@
       "lean": "PcmkVerif.Model.Rule.Design.designOperation",
       "statement": "the operation is in_range if none is given and otherwise the one named, in upper or lower case; without one, or a date_spec that is needed, the expression does not pass",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.evaluate_chosen",
+          "PcmkVerif.Proofs.Rule.design_operation"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -24,10 +27,13 @@
       "lean": "PcmkVerif.Model.Rule.Design.designStrict",
       "statement": "gt passes strictly after its start, lt strictly before its end, and neither without one that can be read",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.comparedOf_evaluate",
+          "PcmkVerif.Proofs.Rule.design_strict"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -41,10 +47,13 @@
       "lean": "PcmkVerif.Model.Rule.Design.designInRange",
       "statement": "in_range passes from its start to its end, both included, and one that is refused counts as not given",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.comparedOf_evaluate",
+          "PcmkVerif.Proofs.Rule.design_inRange"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -58,16 +67,20 @@
       "lean": "PcmkVerif.Model.Rule.Design.designCandidate",
       "statement": "the next change is the second after the start for gt, the end for lt, and for in_range its start or the second after its end",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.comparedOf_evaluate",
+          "PcmkVerif.Proofs.Rule.design_candidate"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
       },
       "limits": [
-        "how two times compare is an input"
+        "how two times compare is an input",
+        "a start and an end of the years 1 to 2147483645, up to day 366 and 24:00:00"
       ]
     },
     {
@@ -75,10 +88,13 @@
       "lean": "PcmkVerif.Model.Rule.Design.designEarliest",
       "statement": "of the times offered as the next change only the earliest is kept",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.evaluate_offer",
+          "PcmkVerif.Proofs.Rule.design_earliest"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -92,10 +108,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designRecheck",
       "statement": "a re-check is asked for only if it is later than now, and replaces only a later one",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_recheck"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -109,10 +127,13 @@
       "lean": "PcmkVerif.Model.Rule.Design.designAmount",
       "statement": "an amount of a duration that does not fit 32 bits is refused like a text without a number",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.addAmount_amountOf",
+          "PcmkVerif.Proofs.Rule.design_amount"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -126,10 +147,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designUnpack",
       "statement": "a duration is added from the years down to the seconds, and an attribute that is refused is left out",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_unpack"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -144,10 +167,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designInteger",
       "statement": "an integer is read from the start of a text, with white space and a sign before it",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_integer"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -161,10 +186,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designReadRange",
       "statement": "a dash at the start means no lower limit, one after the first number separates it from the second, and -1 means no limit",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_readRange"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
@@ -178,10 +205,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designDateSpec",
       "statement": "a date_spec passes if no attribute fails, one whose range is refused is ignored, and the next change stays as it was",
       "satisfied": {
-        "gap": "there is no model of rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_dateSpec"
+        ]
       },
       "happens": {
-        "gap": "there is no model of rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"

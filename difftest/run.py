@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run a differential test of pcmk-model against Pacemaker.
 
-    python3 -I difftest/run.py {scores,dates,cib} --harness <dir> [--seed N] [--count N] [--report FILE]
+    python3 -I difftest/run.py {scores,dates,rules,cib} --harness <dir> [--seed N] [--count N] [--report FILE]
                                             [--oracle-timeout S]
                                             [--campaign FILE [--commit SHA] [--image TAG]]
 
@@ -38,12 +38,12 @@ from typing import Any
 if __package__ in (None, ""):  # run as a file (python3 -I path/to/this.py): import from the top level
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from difftest import cib, dates, driver, scores  # noqa: E402
+from difftest import cib, dates, driver, rules, scores  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
 SUBSYSTEMS = {"cib": (cib, "cib"), "dates": (dates, "dates"),  # name -> (module, harness binary)
-              "scores": (scores, "scores")}
+              "rules": (rules, "rules"), "scores": (scores, "scores")}
 
 
 def corpus(name: str) -> Iterator[dict[str, Any]]:

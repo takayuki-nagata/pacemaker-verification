@@ -94,7 +94,8 @@ skip_empty = true
 # list the Lean declarations with lake). test_fork_issue.py is among them because only
 # scripts/fork_issue.py uses some functions of the inventory.
 [tool.mutmut]
-source_paths = ["difftest/cib.py", "difftest/dates.py", "difftest/driver.py", "difftest/scores.py",
+source_paths = ["difftest/cib.py", "difftest/dates.py", "difftest/driver.py", "difftest/rules.py",
+                "difftest/scores.py",
                 "scripts/inventory/", "testbed/checks.py",
                 "testbed/logcat.py", "testbed/reduce_attrd.py", "testbed/reduce_cib.py",
                 "testbed/reduce_common.py", "testbed/reduce_controld.py", "testbed/reduce_group.py",
@@ -105,7 +106,7 @@ do_not_mutate = ["scripts/inventory/__main__.py"]
 also_copy = ["scripts/", "difftest/", "testbed/", "coverage/", "findings/"]
 pytest_add_cli_args_test_selection = [
     "tests/scripts/test_inventory.py", "tests/scripts/test_difftest.py",
-    "tests/scripts/test_difftest_dates.py",
+    "tests/scripts/test_difftest_dates.py", "tests/scripts/test_difftest_rules.py",
     "tests/scripts/test_fork_issue.py", "tests/scripts/test_testbed.py",
     "tests/scripts/test_testbed_fixtures.py", "tests/scripts/test_logcat.py",
     "tests/scripts/test_reduce_attrd.py", "tests/scripts/test_reduce_cib.py",
@@ -114,6 +115,7 @@ pytest_add_cli_args_test_selection = [
 ]
 pytest_add_cli_args = [
     "--deselect", "tests/scripts/test_difftest_dates.py::ModelAnswers",  # runs pcmk-model
+    "--deselect", "tests/scripts/test_difftest_rules.py::ModelAnswers",  # runs pcmk-model
     "--deselect", "tests/scripts/test_inventory.py::InventoryTest::test_repository_inventory_is_valid",
     "--deselect", "tests/scripts/test_fork_issue.py::LeaksTest::test_committed_findings_make_clean_issues",
     # the checks of the catalog against the submodule, which is not copied

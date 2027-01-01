@@ -100,10 +100,11 @@ Which method a property gets depends on its kind:
 The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: small C
 harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools such as
 `crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
-compare them. So far there are three differential tests: of score arithmetic, through
+compare them. So far there are four differential tests: of score arithmetic, through
 `oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
 of dates, times and durations, through `oracle/harness/dates.c`, with inputs of the same kinds
 (the node's distance from UTC is one of them);
+of the conditions of rules on the date and time, through `oracle/harness/rules.c`, likewise;
 and of the CIB, through `oracle/harness/cib.c`, with generated inputs: its version checks, and what
 sequences of requests make of its content and version. Of the latter, the loop that applies the
 requests of a transaction is the harness's own code, which follows the daemon's, as no library has
@@ -677,9 +678,8 @@ about one step. `AGENTS.md` ("Order of writing") has them written
 before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
-times (`PcmkVerif.Model.Date.Design`), written before the model of them, and the conditions of rules on
-the date and time (`PcmkVerif.Model.Rule.Design`), for which there is no model yet, so that nothing is
-compared with them. They differ
+times (`PcmkVerif.Model.Date.Design`) and the conditions of rules on the date and time
+(`PcmkVerif.Model.Rule.Design`), both written before the model of them. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -790,7 +790,7 @@ written in the same way. See the end of this section. Dates and times have three
 (`PcmkVerif.Model.Date.Expect`): two were thought of in words before the C
 code of dates was read and put in Lean after it, and the third was added because of what the code does.
 The conditions of rules on the date and time have one (`PcmkVerif.Model.Rule.Expect`), written after the
-code was read and because of it, and not compared with anything yet. Unlike the others it is weaker than
+code was read and because of it; the model violates it. Unlike the others it is weaker than
 the specification: it tells the violations that last from those of a moment.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
@@ -1016,7 +1016,7 @@ instants of the specification (`PcmkVerif.Spec.Date`):
 - beyond the documentation: years and months have the lengths of the calendar, and days its numbers
   (`yearDays_eq`, `monthDays_eq`, `ordinalDay_eq`, `gregorian_eq`); adding days moves the day by exactly as
   many, unless that leads before year 1 or to the last year that a C `int` holds (`addDays_number`);
-- also beyond it, for date/times of the years 2 to 9999, on a day that the year has, before 24:00:00
+- also beyond it, for date/times of the years 2 to 9999, on a day that the year has, up to 24:00:00
   and less than a day from UTC: the seconds since the epoch are those of the instant
   (`sinceEpoch_eq`; `sinceEpoch_instant` ties it to the instants of the specification, for the years
   1583 to 9999), and two of them compare as the instants they name if neither comes to 24:00:00 in UTC
@@ -1054,6 +1054,43 @@ first four, so the test agrees on them:
 Not covered (as `out_of_scope` in `coverage/dates.json`): among others, a time without a date,
 periods, how dates are displayed, and the rules of time zones. Nothing is proved about the ISO week,
 which is modeled and has a differential test.
+
+### Conditions of rules on the date and time (`lib/common/rules.c`)
+
+Modeled (`PcmkVerif.Model.Rule`): evaluating a `date_expression` (`gt`, `lt`, `in_range` with an end or a
+duration, and `date_spec`), the time of the next change that it gives, and the re-check of the cluster
+that the scheduler asks for then.
+
+**Proved** (`PcmkVerif.Proofs.Rule`, `PcmkVerif.Proofs.RuleSpec`), against the specification
+(`PcmkVerif.Spec.Rule`):
+
+- `isDateSpecEvaluator`: in the years 1583 to 9999, a `date_spec` with documented ranges passes just when
+  the clock's date and time are within every range that is set, on a clock with any distance from UTC (`weeks`, `weekyears` and
+  `moon` are not specified);
+- `passes_iff`: once their start and end are read, `gt`, `lt` and `in_range` pass just when the
+  specification says so, if the current time, the start and the end are in the years 2 to 9999 and do not
+  come to 24:00:00 in UTC. For a duration, whose years and months are not specified, the end is the time it
+  leads to, and the times on the way there (after the weeks, the days, and so on) have to be in those years,
+  too, as an addition does not go below year 1;
+- `scheduled_next`: under the same conditions, from 1970 on, and if the time offered is in those years,
+  the re-check asked for is when the expression next changes, if it ever does;
+- where a time comes to 24:00:00 in UTC the model does **not** meet the specification (`not_isTimeEvaluator`,
+  `not_isRecheckScheduler`). In the example (`window_missed`) a window starts at midnight UTC, and a node
+  five hours west of UTC evaluates it in that very second: the window has not begun for it, and it asks
+  for no re-check;
+- `not_impliesMidnight`: nor is a date without a time read as the date at 00:00:00, which the specification
+  asks for: the first is read in UTC, the second in the time zone of the node.
+
+The model has the design properties of this area (for the next change, if the start and the end are in the
+years 1 to 2147483645), and
+violates our one expectation in the same example (`expect_notMissed_violated`). Neither is a proved claim
+("Design properties", "Expected properties").
+
+The differential test is `python3 -I difftest/run.py rules`, with the harness `oracle/harness/rules.c`.
+
+Not covered (as `out_of_scope` in `coverage/rules.json`): among others, how the conditions of a rule are
+combined, the other conditions, daylight saving time, and the timer of the controller that wakes the
+scheduler for a re-check.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 

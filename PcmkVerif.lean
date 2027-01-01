@@ -11,6 +11,7 @@ import PcmkVerif.Model.Score
 import PcmkVerif.Model.Date
 import PcmkVerif.Model.Date.Design
 import PcmkVerif.Model.Date.Expect
+import PcmkVerif.Model.Rule
 import PcmkVerif.Model.Rule.Design
 import PcmkVerif.Model.Rule.Expect
 import PcmkVerif.Model.Explore
@@ -28,6 +29,9 @@ import PcmkVerif.Proofs.Score
 import PcmkVerif.Proofs.Date
 import PcmkVerif.Proofs.DateRead
 import PcmkVerif.Proofs.DateReadDesign
+import PcmkVerif.Proofs.Rule
+import PcmkVerif.Proofs.RuleSpec
+import PcmkVerif.Proofs.RuleDesign
 import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib

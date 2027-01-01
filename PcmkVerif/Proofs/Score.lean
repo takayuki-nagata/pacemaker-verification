@@ -95,7 +95,7 @@ theorem scanLL_digits (m : Nat) (hm : (m : Int) ≤ 2 ^ 63 - 1) :
   simpa using hscan
 
 /-- A minus sign followed by the decimal digits of a natural number scans as its negation. -/
-private theorem scanLL_minus_digits (m : Nat) (hm : (m : Int) ≤ 2 ^ 63 - 1) :
+theorem scanLL_minus_digits (m : Nat) (hm : (m : Int) ≤ 2 ^ 63 - 1) :
     scanLL ('-' :: Nat.toDigits 10 m) = .ok (-(m : Int)) := by
   have hdrop : ('-' :: Nat.toDigits 10 m).dropWhile isCSpace = '-' :: Nat.toDigits 10 m :=
     List.dropWhile_cons_of_neg (by decide)
