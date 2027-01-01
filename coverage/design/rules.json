@@ -1,0 +1,194 @@
+{
+  "area": "rules",
+  "module": "PcmkVerif.Model.Rule.Design",
+  "properties": [
+    {
+      "id": "rules/operation",
+      "lean": "PcmkVerif.Model.Rule.Design.designOperation",
+      "statement": "the operation is in_range if none is given and otherwise the one named, in upper or lower case; without one, or a date_spec that is needed, the expression does not pass",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/strict",
+      "lean": "PcmkVerif.Model.Rule.Design.designStrict",
+      "statement": "gt passes strictly after its start, lt strictly before its end, and neither without one that can be read",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how two times compare is an input"
+      ]
+    },
+    {
+      "id": "rules/in-range",
+      "lean": "PcmkVerif.Model.Rule.Design.designInRange",
+      "statement": "in_range passes from its start to its end, both included, and one that is refused counts as not given",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how two times compare is an input"
+      ]
+    },
+    {
+      "id": "rules/candidate",
+      "lean": "PcmkVerif.Model.Rule.Design.designCandidate",
+      "statement": "the next change is the second after the start for gt, the end for lt, and for in_range its start or the second after its end",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how two times compare is an input"
+      ]
+    },
+    {
+      "id": "rules/earliest",
+      "lean": "PcmkVerif.Model.Rule.Design.designEarliest",
+      "statement": "of the times offered as the next change only the earliest is kept",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how two times compare is an input"
+      ]
+    },
+    {
+      "id": "rules/recheck",
+      "lean": "PcmkVerif.Model.Rule.Design.designRecheck",
+      "statement": "a re-check is asked for only if it is later than now, and replaces only a later one",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "that the controller then wakes the scheduler is not covered"
+      ]
+    },
+    {
+      "id": "rules/amount",
+      "lean": "PcmkVerif.Model.Rule.Design.designAmount",
+      "statement": "an amount of a duration that does not fit 32 bits is refused like a text without a number",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how a number is read is rules/integer"
+      ]
+    },
+    {
+      "id": "rules/unpack",
+      "lean": "PcmkVerif.Model.Rule.Design.designUnpack",
+      "statement": "a duration is added from the years down to the seconds, and an attribute that is refused is left out",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "what an addition comes to is an input",
+        "amounts for which no C int overflows"
+      ]
+    },
+    {
+      "id": "rules/integer",
+      "lean": "PcmkVerif.Model.Rule.Design.designInteger",
+      "statement": "an integer is read from the start of a text, with white space and a sign before it",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/read-range",
+      "lean": "PcmkVerif.Model.Rule.Design.designReadRange",
+      "statement": "a dash at the start means no lower limit, one after the first number separates it from the second, and -1 means no limit",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "ASCII texts"
+      ]
+    },
+    {
+      "id": "rules/date-spec",
+      "lean": "PcmkVerif.Model.Rule.Design.designDateSpec",
+      "statement": "a date_spec passes if no attribute fails, one whose range is refused is ignored, and the next change stays as it was",
+      "satisfied": {
+        "gap": "there is no model of rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of rules yet"
+      },
+      "logs": {
+        "gap": "the code logs how it evaluates conditions only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "the values of the current time are inputs"
+      ]
+    }
+  ]
+}

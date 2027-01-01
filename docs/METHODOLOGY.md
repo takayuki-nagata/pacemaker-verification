@@ -674,10 +674,12 @@ A correct model may violate the specification, when Pacemaker does, so the speci
 tell an error of the model from one of Pacemaker. A third kind of statement is for that: *design
 properties*, which say what the C code does, read from it and written without a procedure, each
 about one step. `AGENTS.md` ("Order of writing") has them written
-before the model. Three areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
+before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
-of the DC and the join, and the transitions, both written before the model of them, and dates and
-times (`PcmkVerif.Model.Date.Design`), written before the model of them. They differ
+of the DC and the join, and the transitions, both written before the model of them, dates and
+times (`PcmkVerif.Model.Date.Design`), written before the model of them, and the conditions of rules on
+the date and time (`PcmkVerif.Model.Rule.Design`), for which there is no model yet, so that nothing is
+compared with them. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -787,6 +789,9 @@ documentation and the code were read for that, and put in Lean after both. Seven
 written in the same way. See the end of this section. Dates and times have three
 (`PcmkVerif.Model.Date.Expect`): two were thought of in words before the C
 code of dates was read and put in Lean after it, and the third was added because of what the code does.
+The conditions of rules on the date and time have one (`PcmkVerif.Model.Rule.Expect`), written after the
+code was read and because of it, and not compared with anything yet. Unlike the others it is weaker than
+the specification: it tells the violations that last from those of a moment.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of

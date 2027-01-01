@@ -203,6 +203,6 @@
     "texts that are not ASCII, and numbers in a text that do not fit 32 bits",
     "amounts for which a C int overflows",
     "how the clock of the node is read (ha_set_tm_time), and the difference of two date/times (crm_time_calculate_duration)",
-    "amounts given as attributes of XML (pcmk__add_time_from_xml), which belong to the rules"
+    "amounts given as attributes of XML (pcmk__add_time_from_xml), which are in the area of the rules"
   ]
 }
