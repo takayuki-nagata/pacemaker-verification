@@ -45,11 +45,14 @@ if __package__ in (None, ""):  # run as a file: import from the top level
 # left there, many change what a field holds before the start of the process sets it.
 # difftest/dates.py was measured on 2027-01-01 (438 of 442), difftest/rules.py on 2027-01-02 (1,457 of
 # 1,474, in two runs; most of those left change which random numbers are drawn, a name that stands for every
-# other value, or `strict=` of lists of one length)
+# other value, or `strict=` of lists of one length), and difftest/placement.py on the same day (2,650
+# of 2,665; of the 15 left, 11 change an ID that nothing reads, a default that no request needs or the
+# text of an error, and tests for the other 4 were added afterwards)
 FLOORS: dict[str, int] = {
     "difftest/cib.py": 100,
     "difftest/dates.py": 99,
     "difftest/driver.py": 95,
+    "difftest/placement.py": 99,
     "difftest/rules.py": 97,
     "difftest/scores.py": 96,
     "scripts/inventory/checks.py": 95,

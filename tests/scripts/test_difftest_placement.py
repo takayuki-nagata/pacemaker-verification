@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import re
@@ -38,6 +39,11 @@ def pairs(root: ET.Element, path: str) -> dict[str, str]:
 
 PLAIN = {"id": "db.1", "class": "ocf", "provider": "pacemaker", "type": "Dummy"}
 
+# The fixed requests of each kind, by the digest of their JSON.
+DIGESTS = {"location": "71ec5e1449fd2bb5", "default": "0067f3b666ce4e24",
+           "health": "20c96a85720ce553", "state": "47527ce1107c690b",
+           "failcount": "a49c0bfeed93bd2c", "meta": "ddcb919a9a56fdce"}
+
 
 class Cib(unittest.TestCase):
     OPTIONS = {"have-watchdog": "false", "symmetric-cluster": "true", "stop-all-resources": "false",
@@ -48,6 +54,7 @@ class Cib(unittest.TestCase):
         root = tree(p.assign([]))
         self.assertEqual(found(root, path).get("id"), "cib-bootstrap-options")
         self.assertEqual(pairs(root, path), self.OPTIONS)
+        self.assertEqual(root.tag, "cib")
         self.assertEqual(root.attrib, {"crm_feature_set": "3.19.6", "validate-with": "pacemaker-3.10",
                                        "have-quorum": "1", "epoch": "1", "num_updates": "0", "admin_epoch": "0"})
         given = p.assign([], symmetric=False, stop_all=True, maintenance=True, fencing=True, strategy="custom",
@@ -99,6 +106,14 @@ class Cib(unittest.TestCase):
         self.assertEqual([e.get("id") for e in found(root, path)], ["own", "params"])
         self.assertEqual(found(root, f"{path}/meta_attributes/nvpair").get("id"), "own-0")
         self.assertEqual(len(found(tree(p.assign([])), path)), 0)
+
+    def test_a_range_of_dates(self) -> None:
+        dates = {"operation": "in_range", "start": "2024-01-01", "end": "2024-02-01",
+                 "duration": None, "date_spec": None}
+        root = tree(p.assign([], [p.location(rules=[p.scored(rule("and", {"date_expression": dates}), "1")])]))
+        expression = found(root, "configuration/constraints/rsc_location/rule/date_expression")
+        self.assertEqual({k: v for k, v in expression.attrib.items() if k != "id"},
+                         {"operation": "in_range", "start": "2024-01-01", "end": "2024-02-01"})
 
     def test_fail_counts_are_attributes_of_one_node(self) -> None:
         root = tree(p.failcount({"fail-count-a#m_0": "2"}, rsc="a"))
@@ -199,6 +214,13 @@ class Requests(unittest.TestCase):
     def test_fixed_requests(self) -> None:
         self.assertEqual(Counter(r["op"] for r in self.fixed), Counter(
             {"placement_assign": 10283, "placement_failcount": 243, "placement_meta": 78}))
+
+    def test_the_fixed_requests_are_these(self) -> None:
+        """A change of them has to be one that was meant: the other tests see only some of what they try."""
+        for kind, digest in DIGESTS.items():
+            with self.subTest(kind):
+                text = "\n".join(json.dumps(r, sort_keys=True) for r in getattr(p, f"{kind}_requests")())
+                self.assertEqual(hashlib.sha256(text.encode()).hexdigest()[:16], digest)
 
     def test_scores_meet_in_both_orders(self) -> None:
         seen = {(i["options"]["symmetric"], *(w["score"] for w in i["locations"]))
