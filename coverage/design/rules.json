@@ -596,10 +596,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designBlockOrder",
       "statement": "the block that the caller names is evaluated first, the others by their scores, the lowest first if values are overwritten; of equal scores the one listed last comes first",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_blockOrder"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
@@ -614,10 +616,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designBlockElement",
       "statement": "only children of the element that the caller names are blocks, or all if it names none",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_blockElement"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
@@ -631,10 +635,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designStored",
       "statement": "a value is stored if the name has none or values are overwritten; #default removes what the name has",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_stored"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
@@ -649,10 +655,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designBlockSkipped",
       "statement": "a block that has rules, none of which passes, changes no value",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_block"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
@@ -666,10 +674,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designBlockTaken",
       "statement": "a block without rules, or with one that passes, puts its names and values into the table one after the other, as configured",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_block"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
@@ -685,10 +695,12 @@
       "lean": "PcmkVerif.Model.Rule.Design.designEveryBlock",
       "statement": "every block is evaluated, in the order of rules/block-order, each going on with the table and the time of the next change that the one before left",
       "satisfied": {
-        "gap": "there is no model of this part of the rules yet"
+        "theorems": [
+          "PcmkVerif.Proofs.Rule.design_everyBlock"
+        ]
       },
       "happens": {
-        "gap": "there is no model of this part of the rules yet"
+        "gap": "the statement says what the result is and names no step that must be possible"
       },
       "logs": {
         "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Requests for rules and their conditions (lib/common/rules.c) and their oracle lines.
+"""Requests for rules and their conditions (lib/common/rules.c), for blocks of names and values with rules
+(lib/pengine/rules.c), and their oracle lines.
 
 The oracle is oracle/harness/rules.c; see its header for the line format. The operations are those
 of PcmkVerif/Cli/Rule.lean.
@@ -350,6 +351,93 @@ def combined_requests() -> Iterator[dict[str, Any]]:
         yield evaluate_request([rule(None, c) for c in cs], given)
 
 
+def block(name: str | None, score: str | None, rules: list[dict[str, Any]], *pairs: tuple[str | None, str | None],
+          element: str = "instance_attributes") -> dict[str, Any]:
+    return {"element": element, "id": name, "score": score, "rules": rules, "pairs": [list(pair) for pair in pairs]}
+
+
+def blocks_request(blocks: list[dict[str, Any]], given: dict[str, Any], *, first: str | None = None,
+                   overwrite: bool = False, table: dict[str, str] | None = None, wanted: str | None = None,
+                   clock: int = 0, held: dict[str, int] | None = None) -> dict[str, Any]:
+    return {"op": "rule_blocks", "input": {
+        "blocks": blocks, "wanted": wanted, "first": first, "overwrite": overwrite, "table": table or {},
+        "input": given, "clock": clock, "next": held}}
+
+
+def on_node(name: str) -> list[dict[str, Any]]:
+    return [rule(None, attribute_condition("#uname", "eq", name))]
+
+
+# The documentation's example of resource options, and its example of working hours.
+SPECIAL = [block("special-node1", "3", on_node("node1"), ("interface", "eth1")),
+           block("special-node2", "2", on_node("node2"), ("interface", "eth2"), ("port", "8888")),
+           block("defaults", "1", [], ("interface", "eth0"), ("port", "9999"))]
+CORE_HOURS = [
+    block("core-hours", "2", [rule(None, {"date_expression": expression(
+        "date_spec", date_spec={"hours": "9-16", "weekdays": "1-5"})})], ("resource-stickiness", "INFINITY"),
+        element="meta_attributes"),
+    block("after-hours", "1", [], ("resource-stickiness", "0"), element="meta_attributes")]
+
+# Scores of blocks, some of them the same as others, and some that cannot be read.
+SCORES = [None, "0", "-0", "1", "+1", "-1", "INFINITY", "-INFINITY", "1000000", "1000001", "-1000001", "", "x", "1x",
+          "red"]
+PAIRS: list[tuple[str | None, str | None]] = [
+    ("p", "1"), ("p", "2"), ("p", "#default"), ("p", "#DEFAULT"), ("P", "3"), ("p", ""), (None, "4"), ("p", None),
+    ("q", "#default ")]
+
+
+def block_requests() -> Iterator[dict[str, Any]]:
+    """The documentation's examples; two blocks with every pair of scores; three with equal or other scores that
+    apply or not; every list of up to three names and values in a block; blocks of other elements and without IDs;
+    and blocks that change with time."""
+    given = rule_input(node={"a": "1"})
+    for node in ("node1", "node2", "node3"):
+        yield blocks_request(SPECIAL, rule_input(node={"#uname": node}), wanted="instance_attributes")
+    for day in (61, 62):  # a Friday and a Saturday
+        for hour in (8, 9, 16, 17):
+            yield blocks_request(CORE_HOURS, rule_input(now=time(2024, day, hour * 3600, 0)), wanted="meta_attributes")
+    for a in SCORES:
+        for b in SCORES:
+            for first in (None, "a", "b", "c"):
+                for overwrite in (False, True):
+                    yield blocks_request([block("a", a, [], ("p", "1"), ("q", "1")), block("b", b, [], ("p", "2"))],
+                                         given, first=first, overwrite=overwrite)
+    kinds: list[tuple[str | None, list[dict[str, Any]], str | None]] = [
+        (score, rules, value) for score in (None, "5") for rules in ([], [rule(None, PASSING)], [rule(None, FAILING)])
+        for value in (None, "#default")]
+    for first in (None, "b"):
+        for overwrite in (False, True):
+            for x in kinds:
+                for y in kinds:
+                    for z in kinds:
+                        yield blocks_request(
+                            [block(name, score, rules, ("p", value or name))
+                             for name, (score, rules, value) in zip("abc", (x, y, z), strict=True)],
+                            given, first=first, overwrite=overwrite)
+    lists = [[], *([p] for p in PAIRS), *([p, q] for p in PAIRS for q in PAIRS),
+             *([p, q, r] for p in PAIRS for q in PAIRS for r in PAIRS)]
+    for pairs in lists:
+        for table in ({}, {"p": "0"}):
+            for overwrite in (False, True):
+                yield blocks_request([block("a", None, [], *pairs)], given, overwrite=overwrite, table=table)
+    for wanted in (None, "utilization", "meta_attributes", ""):
+        for a in (None, "", "a"):
+            for b in (None, "", "b"):
+                for first in (None, "", "b"):
+                    for overwrite in (False, True):
+                        yield blocks_request([block(a, None, [], ("p", "1"), element="meta_attributes"),
+                                              block(b, None, [], ("p", "2"), element="utilization")],
+                                             given, first=first, overwrite=overwrite, wanted=wanted)
+    conditions = [PASSING, FAILING, *CHANGING]
+    for held in (None, HELD[1]):
+        for a_ in conditions:
+            for b_ in conditions:
+                for c_ in conditions:
+                    yield blocks_request([block("a", None, [rule(None, a_)], ("p", "1")),
+                                          block("b", "5", [rule(None, b_), rule(None, c_)], ("p", "2"))],
+                                         given, held=held)
+
+
 # The random inputs are not mutated: see the same mark in difftest/scores.py. What matters of them is
 # checked by test_random_requests_reach_the_kinds_of_input (tests/scripts/test_difftest_rules.py).
 # pragma: no mutate start
@@ -510,11 +598,8 @@ def random_condition(rng: random.Random, depth: int, dates: list[dict[str, int]]
     return {"other": rng.choice(["role", "Rule", "expressions"])}
 
 
-def random_evaluation(rng: random.Random) -> dict[str, Any]:
-    dates: list[dict[str, int]] = []
-    rules = [rule(rng.choice(["and", "or", None]),
-                  *(random_condition(rng, 2, dates) for _ in range(rng.choice([1, 2, 2, 3, 4]))))
-             for _ in range(rng.choice([1, 1, 1, 2]))]
+def random_given(rng: random.Random, dates: list[dict[str, int]]) -> tuple[dict[str, Any], dict[str, int] | None]:
+    """What rules are evaluated with, near a time at which they may change, and the time of the next change."""
     now = random_now(rng, rng.choice(dates) if dates else NOON)
     matched: dict[str, Any] = {}
     if rng.random() < 0.5:
@@ -524,7 +609,46 @@ def random_evaluation(rng: random.Random) -> dict[str, Any]:
                        node={n: random_value(rng) for n in ("a", "b", "s", "x-", "xe") if rng.random() < 0.8},
                        params={n: random_value(rng) for n in ("v", "w") if rng.random() < 0.7},
                        meta={n: random_value(rng) for n in ("v", "w") if rng.random() < 0.7}, **matched)
-    return evaluate_request(rules, given, now["offset"], random_now(rng, now) if rng.random() < 0.2 else None)
+    return given, random_now(rng, now) if rng.random() < 0.2 else None
+
+
+def random_evaluation(rng: random.Random) -> dict[str, Any]:
+    dates: list[dict[str, int]] = []
+    rules = [rule(rng.choice(["and", "or", None]),
+                  *(random_condition(rng, 2, dates) for _ in range(rng.choice([1, 2, 2, 3, 4]))))
+             for _ in range(rng.choice([1, 1, 1, 2]))]
+    given, held = random_given(rng, dates)
+    return evaluate_request(rules, given, given["now"]["offset"], held)
+
+
+def random_blocks(rng: random.Random) -> dict[str, Any]:
+    """Up to six blocks; few scores, IDs and names, so that blocks meet."""
+    dates: list[dict[str, int]] = []
+
+    def score() -> str | None:
+        return rng.choice([None, "0", "5", "-5", "INFINITY", str(rng.randint(-9, 9)),
+                           str(rng.randint(-1100000, 1100000)), rng.choice(SCORES)])
+
+    def pair() -> tuple[str | None, str | None]:
+        if rng.random() < 0.1:
+            return rng.choice(PAIRS)
+        return rng.choice("pqr"), "#default" if rng.random() < 0.15 else str(rng.randint(0, 99))
+
+    def one(i: int) -> dict[str, Any]:
+        rules = [rule(rng.choice(["and", "or", None]),
+                      *(random_condition(rng, 1, dates) for _ in range(rng.choice([1, 1, 2]))))
+                 for _ in range(rng.choice([0, 0, 1, 1, 1, 2]))]
+        return block(None if rng.random() < 0.05 else f"b{i if rng.random() < 0.9 else 0}", score(), rules,
+                     *(pair() for _ in range(rng.choice([0, 1, 2, 2, 3]))),
+                     element=rng.choice(["instance_attributes"] * 4 + ["meta_attributes"]))
+
+    blocks = [one(i) for i in range(rng.randint(1, 6))]
+    given, held = random_given(rng, dates)
+    return blocks_request(
+        blocks, given, first=rng.choice([None, "b0", f"b{rng.randint(0, 6)}"]), overwrite=rng.random() < 0.5,
+        table={n: str(rng.randint(100, 199)) for n in "pqs" if rng.random() < 0.3},
+        wanted=rng.choice([None, "instance_attributes", "instance_attributes", "meta_attributes"]),
+        clock=given["now"]["offset"], held=held)
 
 
 def random_submatches(rng: random.Random) -> dict[str, Any]:
@@ -550,6 +674,7 @@ def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
     yield from attribute_requests()
     yield from resource_requests()
     yield from combined_requests()
+    yield from block_requests()
     for text in SUBMATCH_TEXTS:
         for submatches in ([], SUBMATCHES[:1], SUBMATCHES):
             yield {"op": "rule_submatches", "input": {"text": text, "id": ID, "submatches": submatches}}
@@ -571,6 +696,7 @@ def requests(seed: int, count: int) -> Iterator[dict[str, Any]]:
         by = rng.choice([0, 0, rng.randint(0, INT_MAX)])
         yield {"op": "rule_recheck", "input": {"now": now, "next": random_now(rng, now), "recheck_by": by}}
         yield random_evaluation(rng)
+        yield random_blocks(rng)
         yield {"op": "rule_submatches", "input": random_submatches(rng)}
         yield {"op": "rule_interval", "input": {"text": random_interval(rng)}}
         version = random_version(rng)
@@ -614,15 +740,26 @@ def to_oracle(req: dict[str, Any]) -> str:
     def pairs(submatches: list[list[int]]) -> str:
         return " ".join([str(len(submatches)), *(str(n) for pair in submatches for n in pair)])
 
+    def situation(inp: dict[str, Any]) -> str:
+        i = inp["input"]
+        texts = " ".join(encode_str(i[k]) for k in ("class", "provider", "type", "name"))
+        return " ".join([str(inp["clock"]), members(inp["next"]), plain(i["now"]), texts, str(i["interval"]),
+                         table(i["node"]), table(i["params"]), table(i["meta"]), encode_str(i["id"]),
+                         pairs(i["submatches"])])
+
+    def one_block(b: dict[str, Any]) -> str:
+        texts = " ".join(encode_str(b[k]) for k in ("element", "id", "score"))
+        return " ".join([texts, str(len(b["rules"])), *map(condition, b["rules"]), str(len(b["pairs"])),
+                         *(encode_str(x) for pair in b["pairs"] for x in pair)])
+
     if op == "rule_date":
         return f'date {inp["clock"]} {plain(inp["now"])} {members(inp["next"])} {date(inp["expression"])}'
     if op == "rule_evaluate":
-        i = inp["input"]
-        texts = " ".join(encode_str(i[k]) for k in ("class", "provider", "type", "name"))
-        given = " ".join([plain(i["now"]), texts, str(i["interval"]), table(i["node"]), table(i["params"]),
-                          table(i["meta"]), encode_str(i["id"]), pairs(i["submatches"])])
-        return " ".join(["evaluate", str(inp["clock"]), members(inp["next"]), given, str(len(inp["rules"])),
-                         *map(condition, inp["rules"])])
+        return " ".join(["evaluate", situation(inp), str(len(inp["rules"])), *map(condition, inp["rules"])])
+    if op == "rule_blocks":
+        return " ".join(["blocks", situation(inp), encode_str(inp["wanted"]), encode_str(inp["first"]),
+                         str(int(inp["overwrite"])), table(inp["table"]), str(len(inp["blocks"])),
+                         *map(one_block, inp["blocks"])])
     if op == "rule_submatches":
         return f'submatches {encode_str(inp["text"])} {encode_str(inp["id"])} {pairs(inp["submatches"])}'
     if op == "rule_interval":

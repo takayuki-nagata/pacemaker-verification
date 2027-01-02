@@ -39,6 +39,8 @@ import PcmkVerif.Proofs.RuleConditions
 import PcmkVerif.Proofs.RuleConditionsDesign
 import PcmkVerif.Proofs.RuleAttribute
 import PcmkVerif.Proofs.RuleRecheck
+import PcmkVerif.Proofs.RuleBlocks
+import PcmkVerif.Proofs.RuleBlocksDesign
 import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib

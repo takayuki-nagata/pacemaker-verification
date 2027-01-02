@@ -63,6 +63,16 @@ class Lines(unittest.TestCase):
              f"evaluate 7 + {NOW_LINE} {NOW_LINE} x63 x70 x74 x6e 5 2 x61 x31 x62 x 1 x76 x32 1 x6d x33 x77 2 0 1 "
              "-1 -1 2 R x6f72 6 A x61 x6571 x73 x6d657461 x31 D x6774 x32303234 null - - S x6f6366 null x O x6d x3173 "
              "U x78 R x616e64 1 A null null null null null R null 0"),
+            (rules.blocks_request([], rules.rule_input(now=NOW)),
+             f"blocks 0 - {NOW_LINE} null null null null 0 0 0 0 null 0 null null 0 0 0"),
+            (rules.blocks_request(
+                [rules.block("a", "1", [rules.rule("or", self.CONDITIONS[4]), rules.rule(None)], ("p", "1"),
+                             (None, None)),
+                 rules.block(None, None, [], element="m")], self.GIVEN, first="a", overwrite=True, table={"q": "2"},
+                wanted="m", clock=7, held=NOW),
+             f"blocks 7 + {NOW_LINE} {NOW_LINE} x63 x70 x74 x6e 5 2 x61 x31 x62 x 1 x76 x32 1 x6d x33 x77 2 0 1 -1 -1 "
+             "x6d x61 1 1 x71 x32 2 x696e7374616e63655f61747472696275746573 x61 x31 2 R x6f72 1 U x78 R null 0 2 "
+             "x70 x31 null null x6d null null 0 0"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(rules.to_oracle(request), line)
@@ -100,6 +110,7 @@ class Requests(unittest.TestCase):
     ATTRIBUTES = 5 * 3 * 44 * 44 + 15 * 4 * 18 * 6 + 19 * 3
     RESOURCES = 4 * 4 * 3 * 4 + 5 * 3 * 71 * 4
     COMBINED = 8 * 259 + 2 * 2 * 43 * 6 + 259
+    BLOCKS = (11, 15 * 15 * 4 * 2, 2 * 2 * 12 ** 3, (1 + 9 + 81 + 729) * 2 * 2, 4 * 3 * 3 * 3 * 2, 2 * 5 ** 3)
 
     def setUp(self) -> None:  # not setUpClass, whose calls mutation testing credits to one test only
         self.fixed = list(rules.requests(seed=0, count=0))
@@ -118,7 +129,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(Counter(r["op"] for r in self.fixed), Counter({
             "rule_date": examples + edges + forms + ranges + calendar, "rule_range": len(rules.RANGE_TEXTS),
             "rule_recheck": (len(rules.EDGES) + 1) * 10 * 6,
-            "rule_evaluate": self.ATTRIBUTES + self.RESOURCES + self.COMBINED,
+            "rule_evaluate": self.ATTRIBUTES + self.RESOURCES + self.COMBINED, "rule_blocks": sum(self.BLOCKS),
             "rule_submatches": len(rules.SUBMATCH_TEXTS) * 4, "rule_interval": len(rules.INTERVALS),
             "rule_version": len(rules.VERSIONS) ** 2}))
 
@@ -275,6 +286,58 @@ class Requests(unittest.TestCase):
         wanted += [([rules.rule(None, c) for c in cs], None) for cs in lists]
         self.assertTrue([(r["rules"], r["next"]) for r in reqs] == wanted)
 
+    def blocks(self, part: int) -> list[dict[str, Any]]:
+        start = sum(self.BLOCKS[:part])
+        return self.inputs("rule_blocks")[start:start + self.BLOCKS[part]]
+
+    def test_the_documented_blocks_are_tried(self) -> None:
+        reqs = self.blocks(0)
+        self.assertEqual([(r["input"]["node"], r["wanted"]) for r in reqs[:3]],
+                         [({"#uname": f"node{n}"}, "instance_attributes") for n in (1, 2, 3)])
+        self.assertEqual([(r["input"]["now"], r["wanted"]) for r in reqs[3:]],
+                         [(time(2024, day, hour * 3600, 0), "meta_attributes") for day in (61, 62)
+                          for hour in (8, 9, 16, 17)])
+        self.assertTrue(all(r["blocks"] == rules.SPECIAL for r in reqs[:3]))
+        self.assertTrue(all(r["blocks"] == rules.CORE_HOURS for r in reqs[3:]))
+        others = ("first", "overwrite", "table", "clock", "next")
+        self.assertTrue(all([r[k] for k in others] == [None, False, {}, 0, None] for r in reqs))
+
+    def test_two_and_three_blocks_meet_in_every_way(self) -> None:
+        given = rules.rule_input(node={"a": "1"})
+        pairs = [rules.blocks_request(
+            [rules.block("a", a, [], ("p", "1"), ("q", "1")), rules.block("b", b, [], ("p", "2"))], given, first=first,
+            overwrite=overwrite)["input"] for a, b, first, overwrite in itertools.product(
+                rules.SCORES, rules.SCORES, (None, "a", "b", "c"), (False, True))]
+        self.assertTrue(self.blocks(1) == pairs)
+        kinds = list(itertools.product((None, "5"), ([], [rules.rule(None, rules.PASSING)],
+                                                     [rules.rule(None, rules.FAILING)]), (False, True)))
+        threes = [rules.blocks_request(
+            [rules.block(name, score, rs, ("p", "#default" if default else name))
+             for name, (score, rs, default) in zip("abc", three, strict=True)], given, first=first,
+            overwrite=overwrite)["input"] for first, overwrite, *three in itertools.product(
+                (None, "b"), (False, True), kinds, kinds, kinds)]
+        self.assertTrue(self.blocks(2) == threes)
+
+    def test_names_and_values_elements_ids_and_times_of_blocks(self) -> None:
+        given = rules.rule_input(node={"a": "1"})
+        lists = [ps for n in range(4) for ps in itertools.product(rules.PAIRS, repeat=n)]
+        self.assertTrue(self.blocks(3) == [
+            rules.blocks_request([rules.block("a", None, [], *ps)], given, overwrite=overwrite, table=table)["input"]
+            for ps in lists for table in ({}, {"p": "0"}) for overwrite in (False, True)])
+        self.assertTrue(self.blocks(4) == [
+            rules.blocks_request([rules.block(a, None, [], ("p", "1"), element="meta_attributes"),
+                                  rules.block(b, None, [], ("p", "2"), element="utilization")], given, first=first,
+                                 overwrite=overwrite, wanted=wanted)["input"]
+            for wanted, a, b, first, overwrite in itertools.product(
+                (None, "utilization", "meta_attributes", ""), (None, "", "a"), (None, "", "b"), (None, "", "b"),
+                (False, True))])
+        conditions = [rules.PASSING, rules.FAILING, *rules.CHANGING]
+        self.assertTrue(self.blocks(5) == [
+            rules.blocks_request([rules.block("a", None, [rules.rule(None, a)], ("p", "1")),
+                                  rules.block("b", "5", [rules.rule(None, b), rules.rule(None, c)], ("p", "2"))], given,
+                                 held=held)["input"]
+            for held, a, b, c in itertools.product((None, rules.HELD[1]), conditions, conditions, conditions)])
+
     def test_texts_with_submatches_intervals_and_versions(self) -> None:
         self.assertEqual(self.inputs("rule_submatches"), [
             {"text": text, "id": name, "submatches": submatches} for text in rules.SUBMATCH_TEXTS
@@ -301,10 +364,12 @@ class Requests(unittest.TestCase):
         lines = {"rule_date": re.compile(rf"date -?\d+{t}{held}{attr * 3} (-|\+{attr * 7}) (-|\+{attr * 11})"),
                  "rule_range": re.compile(r"range x\w*"), "rule_recheck": re.compile(rf"recheck{t}{held} -?\d+"),
                  "rule_evaluate": re.compile(rf"evaluate -?\d+{held}{t}{attr * 4}( [-+\w]+)+"),
+                 "rule_blocks": re.compile(rf"blocks -?\d+{held}{t}{attr * 4}( [-+\w]+)+"),
                  "rule_submatches": re.compile(rf"submatches{attr * 2} \d+( -?\d+)*"),
                  "rule_interval": re.compile(rf"interval{attr}"), "rule_version": re.compile(rf"version{attr * 2}")}
         members = {"rule_date": {"expression", "now", "clock", "next"}, "rule_range": {"text"},
                    "rule_recheck": {"now", "next", "recheck_by"}, "rule_evaluate": {"rules", "input", "clock", "next"},
+                   "rule_blocks": {"blocks", "wanted", "first", "overwrite", "table", "input", "clock", "next"},
                    "rule_submatches": {"text", "id", "submatches"}, "rule_interval": {"text"},
                    "rule_version": {"a", "b"}}
         for r in rules.requests(seed=0, count=500):
@@ -324,7 +389,8 @@ class Requests(unittest.TestCase):
         reqs = list(rules.requests(seed=0, count=3000))[len(self.fixed):]
         self.assertEqual(Counter(r["op"] for r in reqs),
                          Counter(dict.fromkeys(("rule_date", "rule_range", "rule_recheck", "rule_evaluate",
-                                                "rule_submatches", "rule_interval", "rule_version"), 3000)))
+                                                "rule_blocks", "rule_submatches", "rule_interval",
+                                                "rule_version"), 3000)))
         dates = [r["input"] for r in reqs if r["op"] == "rule_date"]
         operations = Counter(r["expression"]["operation"] for r in dates)
         for op in rules.OPERATIONS:
@@ -385,6 +451,26 @@ class Requests(unittest.TestCase):
         self.assertGreater(sum(a == b for a, b in versions), 50)
         self.assertGreater(sum(a != b and b.startswith(a) for a, b in versions), 100)
         self.assertGreater(sum(not re.fullmatch(r"[\d.]*", a) for a, _ in versions), 100)
+
+    def test_random_blocks_reach_the_kinds_of_input(self) -> None:
+        reqs = [r["input"] for r in rules.requests(seed=0, count=3000) if r["op"] == "rule_blocks"][sum(self.BLOCKS):]
+        self.assertEqual({len(r["blocks"]) for r in reqs}, {1, 2, 3, 4, 5, 6})
+        blocks = [b for r in reqs for b in r["blocks"]]
+        for score in rules.SCORES:
+            self.assertGreater(sum(b["score"] == score for b in blocks), 30, score)
+        for count in range(3):
+            self.assertGreater(sum(len(b["rules"]) == count for b in blocks), 1000, count)
+        for count in range(4):
+            self.assertGreater(sum(len(b["pairs"]) == count for b in blocks), 1000, count)
+        self.assertGreater(sum(["p", "#default"] in b["pairs"] for b in blocks), 300)
+        self.assertGreater(sum(b["id"] is None for b in blocks), 300)
+        self.assertGreater(sum(b["element"] == "meta_attributes" for b in blocks), 1000)
+        self.assertGreater(sum(r["first"] in [b["id"] for b in r["blocks"]] for r in reqs), 1000)
+        self.assertTrue(1200 < sum(r["overwrite"] for r in reqs) < 1800)
+        for wanted in (None, "instance_attributes", "meta_attributes"):
+            self.assertGreater(sum(r["wanted"] == wanted for r in reqs), 500, wanted)
+        self.assertGreater(sum(bool(r["table"]) for r in reqs), 1000)
+        self.assertGreater(sum(r["next"] is not None for r in reqs), 300)
 
 
 @unittest.skipUnless(shutil.which("lake"), "lake is not on PATH")
@@ -452,6 +538,51 @@ class ModelAnswers(unittest.TestCase):
         answers = self.ask([request for request, _ in cases])
         self.assertEqual(answers, [{"ok": {"passes": passed, "next": None}} for _, passed in cases])
 
+    def test_blocks_are_read_as_documented_or_as_the_code_does(self) -> None:
+        def ports(*scores: str | None) -> list[dict[str, Any]]:
+            return [rules.block(f"b{i}", score, [], ("port", str(i))) for i, score in enumerate(scores)]
+
+        given = rules.rule_input()
+        bootstrap = [rules.block("cib-bootstrap-options", None, [], ("o", "1")), rules.block("x", "9", [], ("o", "2"))]
+        reset = [rules.block("a", "5", [], ("o", "1")), rules.block("b", None, [], ("o", "#default"))]
+        cases: list[tuple[dict[str, Any], dict[str, str]]] = [
+            *((rules.blocks_request(rules.SPECIAL, rules.rule_input(node={"#uname": node})), table) for node, table in (
+                ("node1", {"interface": "eth1", "port": "9999"}), ("node2", {"interface": "eth2", "port": "8888"}),
+                ("node3", {"interface": "eth0", "port": "9999"}))),
+            *((rules.blocks_request(rules.CORE_HOURS, rules.rule_input(now=time(2024, day, hour * 3600, 0))),
+               {"resource-stickiness": value})
+              for day, hour, value in ((61, 8, "0"), (61, 9, "INFINITY"), (61, 17, "0"), (62, 9, "0"))),
+            (rules.blocks_request(ports("1", "2"), given), {"port": "1"}),
+            (rules.blocks_request(ports("1", "2"), given, overwrite=True), {"port": "1"}),
+            (rules.blocks_request(ports(None, None), given), {"port": "1"}),  # by the code: not the one listed first
+            (rules.blocks_request(ports(None, None), given, overwrite=True), {"port": "0"}),
+            (rules.blocks_request(bootstrap, given, first="cib-bootstrap-options"), {"o": "1"}),
+            (rules.blocks_request(bootstrap, given, first="cib-bootstrap-options", overwrite=True),
+             {"o": "2"}),  # by the code: the bootstrap set gives way
+            (rules.blocks_request(reset, given), {}),  # by the code: #default removes a value with a higher score
+            (rules.blocks_request(reset, given, table={"o": "0", "z": "0"}), {"z": "0"}),
+        ]
+        cases += [
+            (rules.blocks_request(ports("x", "-1"), given), {"port": "0"}),  # by the code: a score that is none is 0
+            (rules.blocks_request(ports("x", "1"), given), {"port": "1"}),
+            (rules.blocks_request([rules.block("a", "1", [], ("o", "1")), rules.block(None, None, [], ("o", "2"))],
+                                  given), {"o": "2"}),  # by the code: no ID is the first if none is named
+            (rules.blocks_request([rules.block("a", None, [], ("o", "1"), ("o", "2"))], given), {"o": "1"}),
+            (rules.blocks_request([rules.block("a", None, [], ("o", "1"), ("o", "2"))], given, overwrite=True),
+             {"o": "2"}),
+            (rules.blocks_request([rules.block("a", "1", [], ("o", "1"), element="m"),
+                                   rules.block("b", None, [], ("o", "2"))], given, wanted="instance_attributes"),
+             {"o": "2"}),
+        ]
+        answers = self.ask([request for request, _ in cases])
+        self.assertEqual(answers, [{"ok": {"table": table, "next": None}} for _, table in cases])
+        april = {"date_expression": rules.expression("gt", "2024-04-01 00:00:00Z")}
+        may = {"date_expression": rules.expression("gt", "2024-05-01 00:00:00Z")}
+        later = [rules.block("a", "5", [], ("o", "1")), rules.block("b", "2", [rules.rule(None, may)], ("o", "2")),
+                 rules.block("c", "1", [rules.rule(None, april)], ("o", "3"))]
+        answers = self.ask([rules.blocks_request(later, given), rules.blocks_request(later, given, held=NOW)])
+        self.assertEqual(answers, [{"ok": {"table": {"o": "1"}, "next": t}} for t in (time(2024, 92, 1, 0), NOW)])
+
     def test_what_of_rules_is_outside_the_model(self) -> None:
         def compare(a: str, b: str, kind: str) -> dict[str, Any]:
             return rules.evaluate_request([rules.rule(None, rules.attribute_condition("a", "lt", b, kind))],
@@ -479,6 +610,12 @@ class ModelAnswers(unittest.TestCase):
             {"op": "rule_date", "input": {"expression": {}, "now": NOW, "clock": 0, "next": None}}]
         bad += [rules.evaluate_request([rules.rule(None, {"other": name})], rules.rule_input()) for name in
                 ("rule", "expression", "date_expression", "rsc_expression", "op_expression")]
+        block = rules.block("a", None, [], ("p", "1"))
+        bad += [rules.blocks_request([block | change], rules.rule_input()) for change in (
+            {"element": None}, {"pairs": [["p"]]}, {"rules": [rules.PASSING]})]
+        number = rules.blocks_request([], rules.rule_input())
+        number["input"]["overwrite"] = 1
+        bad.append(number)
         for answer in self.ask(bad):
             self.assertEqual(list(answer), ["error"])
 

@@ -150,6 +150,44 @@
       }
     },
     {
+      "id": "rules/rule_blocks",
+      "kind": "difftest",
+      "description": "taking the values of blocks with rules and scores: which value each name has then, and when that may change",
+      "upstream": [
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "pe_eval_nvpairs"
+        },
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "make_pairs"
+        },
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "sort_pairs"
+        },
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "unpack_attr_set"
+        },
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "populate_hash"
+        },
+        {
+          "path": "lib/pengine/rules.c",
+          "function": "map_rule_input"
+        },
+        {
+          "path": "lib/common/xml.c",
+          "function": "pcmk__xe_get_score"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
       "id": "rules/rule_submatches",
       "kind": "difftest",
       "description": "replacing %0 to %9 by what a pattern matched",
@@ -233,7 +271,18 @@
           "PcmkVerif.Proofs.Rule.not_isAttributeEvaluator",
           "PcmkVerif.Proofs.Rule.opposites",
           "PcmkVerif.Proofs.Rule.expect_opposites_violated",
-          "PcmkVerif.Proofs.Rule.expect_ruleRechecked"
+          "PcmkVerif.Proofs.Rule.expect_ruleRechecked",
+          "PcmkVerif.Proofs.Rule.isAttributeReader_overwrite",
+          "PcmkVerif.Proofs.Rule.attributes_distinct",
+          "PcmkVerif.Proofs.Rule.isOptionReader",
+          "PcmkVerif.Proofs.Rule.equalScores_lastListed",
+          "PcmkVerif.Proofs.Rule.not_isAttributeReader",
+          "PcmkVerif.Proofs.Rule.bootstrap_overwritten",
+          "PcmkVerif.Proofs.Rule.not_isOptionReader",
+          "PcmkVerif.Proofs.Rule.expect_lowerYields_violated",
+          "PcmkVerif.Proofs.Rule.expect_unsatisfiedIgnored",
+          "PcmkVerif.Proofs.Rule.expect_oneValue_violated",
+          "PcmkVerif.Proofs.Rule.expect_valuesRechecked"
         ]
       }
     }
@@ -242,7 +291,10 @@
     "the elements that an id-ref refers to (a rule is an input with them in place), and one that refers to an element around itself",
     "matching a regular expression: where it matched is an input",
     "score, score-attribute and role of a rule, which belong to where resources are placed",
-    "blocks of attributes with rules: which of them apply and which one wins",
+    "which elements a caller of pe_eval_nvpairs reads into one table, and in which order (such as a resource's own before rsc_defaults)",
+    "the defaults of options and the checks of their values",
+    "the element attributes around the nvpair elements of a block, of old configurations",
+    "the scores red, yellow and green of a block once the scheduler has read values for them",
     "the values of attributes that Pacemaker makes up itself, such as #uname",
     "comparing as numbers texts of more than 15 digits or with exponents beyond 250, and hexadecimal ones",
     "intervals that are durations of more than 9999 years",

@@ -13,6 +13,8 @@ Operations (`PcmkVerif.Model.Rule`):
     rule_recheck  {"now": T, "next": T|null, "recheck_by": int}  -> int
     rule_evaluate {"rules": [C], "input": I, "clock": int, "next": T|null}
                                        -> {"passes": bool, "next": T|null}
+    rule_blocks   {"blocks": [B], "wanted": string|null, "first": string|null, "overwrite": bool, "table": object,
+                   "input": I, "clock": int, "next": T|null}  -> {"table": object, "next": T|null}
     rule_submatches {"text": string, "id": string|null, "submatches": [[int, int]]}  -> string
     rule_interval {"text": string|null}              -> int | null
     rule_version  {"a": string, "b": string}         -> -1 | 0 | 1 | null
@@ -34,13 +36,17 @@ of the first kind. `I` is `{"now", "class", "provider", "type", "name", "interva
 start and the end of a submatch in `id`, the whole match first. An interval is in milliseconds, `null` if it is
 refused. The answer of `rule_version` is `null` if the comparison never ends.
 
+`B` is a block of names and values, `{"element", "id", "score", "rules", "pairs"}`: the name of the element, two
+attributes, conditions of the first kind, and pairs of attributes, a name and a value. `wanted` is the element that is
+asked for, `first` the ID of the block to be evaluated first; `table` has the value of each name, before and after.
+
 `unsupported`: what is so for dates (`PcmkVerif.Cli.Date`): a text that is not ASCII without NUL, a
 start or an end, if it is looked at, that is a time without a date or has a number of 2147483647 or more,
-and a duration, if it is looked at, whose amounts overflow a C `int`. Of `rule_evaluate` also, be it looked at or
-not: such an expression anywhere in a rule; an `expression` whose comparison never ends, or compares as numbers a
-text that is hexadecimal or one with more than 15 digits or an exponent beyond 250; rules more than 8 deep in each
-other; and a name in `node`, `params` or `meta` that is not ASCII. A submatch outside the ID. An interval that is a
-duration of more than 9999 years.
+and a duration, if it is looked at, whose amounts overflow a C `int`. Of `rule_evaluate` and `rule_blocks` also, be
+it looked at or not: such an expression anywhere in a rule; an `expression` whose comparison never ends, or compares
+as numbers a text that is hexadecimal or one with more than 15 digits or an exponent beyond 250; rules more than 8
+deep in each other; and a name in `node`, `params`, `meta` or `table` that is not ASCII. A submatch outside the ID. An
+interval that is a duration of more than 9999 years.
 -/
 
 namespace PcmkVerif.Cli
@@ -161,14 +167,18 @@ def conditionOf (clock : Int) (input : RuleInput) (depth : Nat) (j : Json) : Han
     return .other
 
 /-- A table of texts. -/
-def tableArg (j : Json) (k : String) : Handler (List Char → Option (List Char)) := do
+def entriesArg (j : Json) (k : String) : Handler Table := do
   match ← field j k with
   | .obj members =>
-    let entries ← members.toList.mapM fun (name, _) => do
+    members.toList.mapM fun (name, _) => do
       requireSupported (name.toList.all fun c => c.toNat ≠ 0 && c.toNat < 128) s!"{k}: a name that is not ASCII"
       return (name.toList, ← textArg (.obj members) name)
-    return fun name => entries.lookup name
   | _ => throw (.error s!"{k}: object expected")
+
+/-- A table of texts, as a function of the name. -/
+def tableArg (j : Json) (k : String) : Handler (List Char → Option (List Char)) := do
+  let entries ← entriesArg j k
+  return fun name => entries.lookup name
 
 /-- The submatches of a pattern in an ID. -/
 def submatchesArg (j : Json) (id : Attr) : Handler (List (Int × Int)) := do
@@ -195,6 +205,23 @@ def inputArg (j : Json) (k : String) : Handler RuleInput := do
          nodeAttributes := ← tableArg i "node", parameters := ← tableArg i "params",
          metaAttributes := ← tableArg i "meta", id, submatches := ← submatchesArg i id }
 
+/-- Conditions that are rules. -/
+def rulesArg (clock : Int) (input : RuleInput) (j : Json) : Handler (List Condition) := do
+  let rules ← (← arrayArg j "rules").mapM (conditionOf clock input 8)
+  unless rules.all (· matches .rule _ _) do throw (.error "rules: rules expected")
+  pure rules
+
+/-- A block of names and values. -/
+def blockOf (clock : Int) (input : RuleInput) (j : Json) : Handler Block := do
+  let pairs ← (← arrayArg j "pairs").mapM fun pair => do
+    match pair with
+    | .arr #[name, value] =>
+      let pair := Json.mkObj [("name", name), ("value", value)]
+      pure (← attrArg pair "name", ← attrArg pair "value")
+    | _ => throw (.error "pairs: pairs expected")
+  pure { element := ← textArg j "element", id := ← attrArg j "id", score := ← attrArg j "score",
+         rules := ← rulesArg clock input j, pairs }
+
 /-- Run one operation on rules on its input. -/
 def ruleOp (op : String) (input : Json) : Handler Json := do
   match op with
@@ -220,11 +247,24 @@ def ruleOp (op : String) (input : Json) : Handler Json := do
     let clock ← clockArg input
     let i ← inputArg input "input"
     let next ← nullableArg input "next" fun _ => timeArg input "next"
-    let rules ← (← arrayArg input "rules").mapM (conditionOf clock i 8)
-    unless rules.all (· matches .rule _ _) do throw (.error "rules: rules expected")
+    let rules ← rulesArg clock i input
     match evaluateRules clock i rules next with
     | none => throw (.unsupported "an evaluation that never ends")
     | some (passes, next) => pure (Json.mkObj [("passes", Json.bool passes), ("next", next.elim .null timeJson)])
+  | "rule_blocks" =>
+    let clock ← clockArg input
+    let i ← inputArg input "input"
+    let next ← nullableArg input "next" fun _ => timeArg input "next"
+    let blocks ← (← arrayArg input "blocks").mapM (blockOf clock i)
+    let overwrite ← match (← field input "overwrite").getBool? with
+      | .ok b => pure b
+      | .error _ => throw (.error "overwrite: a truth value expected")
+    let held := (← entriesArg input "table", next)
+    match evaluateBlocks clock i (← attrArg input "wanted") (← attrArg input "first") overwrite blocks held with
+    | none => throw (.unsupported "an evaluation that never ends")
+    | some (table, next) =>
+      let members := table.map fun (name, value) => (String.ofList name, Json.str (String.ofList value))
+      pure (Json.mkObj [("table", Json.mkObj members), ("next", next.elim .null timeJson)])
   | "rule_submatches" =>
     let id ← attrArg input "id"
     pure (Json.str (String.ofList (replaceSubmatches (← textArg input "text") id (← submatchesArg input id))))

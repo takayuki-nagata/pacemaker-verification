@@ -21,7 +21,11 @@ times that do, and in that a date without a time does not mean 00:00:00 of that 
 of a rule are combined, and its conditions on node attributes, resources and operations, are modeled, specified and
 proved, but for intervals written as ISO 8601 durations, which are not specified; for node
 attributes the model violates the specification for an empty `value`, the number `-0`, and versions
-whose comparison never ends. The attribute manager
+whose comparison never ends. Which of several blocks of options with rules and scores gives a value
+(`lib/pengine/rules.c`) is modeled and specified: proved as documented, for the blocks that the
+specification covers, for the options of the cluster as the scheduler reads them, and for a resource's if no two
+blocks have the same score; the model violates the
+specification for equal scores, and for the options of the cluster as the CIB manager reads them. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,

@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Oracle harness for rules and their conditions: calls Pacemaker's own functions
- * from libcrmcommon (lib/common/rules.c, lib/common/strings.c) and libpe_status (lib/pengine/utils.c)
- * and prints the answers in the format of pcmk-model ({"ok": ...} per line).
+ * from libcrmcommon (lib/common/rules.c, lib/common/strings.c), libpe_status (lib/pengine/utils.c) and
+ * libpe_rules (lib/pengine/rules.c) and prints the answers in the format of pcmk-model ({"ok": ...} per line).
  *
  * One request per line on standard input. Texts are "null" or hex-encoded ("x<hex>"), <time> is as in
  * dates.h, and <time?> is "-" or "+ <time>":
@@ -22,6 +22,10 @@
  *                                three tables "<count> [<name> <value>]...", and "<count> [<start>
  *                                <end>]...". A <condition> is a letter and what is listed at
  *                                next_condition()
+ *   blocks <clock> <next: time?> <input> <wanted> <first> <overwrite> <table> <count> <block>...
+ *                                pe_eval_nvpairs() for an element with the blocks and a hash table that has the
+ *                                values of <table>; <overwrite> is 0 or 1, and a <block> is what is listed at
+ *                                next_block()
  *   submatches <text> <id> <submatches>
  *                                pcmk__replace_submatches(), <text> itself for NULL
  *   interval <text>              pcmk_parse_interval_spec(text)
@@ -37,6 +41,7 @@
 #include <crm/common/rules.h>
 #include <crm/common/scheduler.h>
 #include <crm/common/util.h>
+#include <crm/pengine/rules.h>
 #include <crm/pengine/status.h>
 
 #include <glib.h>
@@ -248,29 +253,54 @@ next_milliseconds(guint *out)
     return 0;
 }
 
+// What rules are evaluated with, and the time of the next change
+typedef struct {
+    int clock;
+    crm_time_t next;
+    crm_time_t now;
+    regmatch_t submatches[MAX_SUBMATCHES];
+    pcmk_rule_input_t input;
+} situation_t;
+
+/* Read <clock> <next: time?> <input>; clear_situation() has to be called in any case. */
+static int
+next_situation(situation_t *s)
+{
+    pcmk_rule_input_t *input = &s->input;
+    int has_next;
+
+    memset(s, 0, sizeof(*s));
+    input->now = &s->now;
+    input->rsc_id_submatches = s->submatches;
+    return ((next_int(&s->clock) == 0) && ((has_next = next_present()) >= 0)
+            && (!has_next || (next_time(&s->next) == 0)) && (next_time(&s->now) == 0)
+            && (harness_parse_str(strtok(NULL, " "), &input->rsc_standard) == 0)
+            && (harness_parse_str(strtok(NULL, " "), &input->rsc_provider) == 0)
+            && (harness_parse_str(strtok(NULL, " "), &input->rsc_agent) == 0)
+            && (harness_parse_str(strtok(NULL, " "), &input->op_name) == 0)
+            && (next_milliseconds(&input->op_interval_ms) == 0)
+            && ((input->node_attrs = next_table()) != NULL)
+            && ((input->rsc_params = next_table()) != NULL)
+            && ((input->rsc_meta = next_table()) != NULL)
+            && (harness_parse_str(strtok(NULL, " "), &input->rsc_id) == 0)
+            && (next_submatches(s->submatches, &input->rsc_id_nmatches) == 0))? 0 : -1;
+}
+
+static void
+clear_situation(situation_t *s)
+{
+    g_clear_pointer(&s->input.node_attrs, g_hash_table_destroy);
+    g_clear_pointer(&s->input.rsc_params, g_hash_table_destroy);
+    g_clear_pointer(&s->input.rsc_meta, g_hash_table_destroy);
+}
+
 static void
 handle_evaluate(xmlNode *parent)
 {
-    pcmk_rule_input_t input = { NULL, };
-    regmatch_t submatches[MAX_SUBMATCHES];
-    crm_time_t now, next;
-    int clock, has_next, count = 0;
-    bool valid;
+    situation_t s;
+    int count = 0;
+    bool valid = (next_situation(&s) == 0) && (next_int(&count) == 0);
 
-    memset(&next, 0, sizeof(next));
-    valid = (next_int(&clock) == 0) && ((has_next = next_present()) >= 0)
-            && (!has_next || (next_time(&next) == 0)) && (next_time(&now) == 0)
-            && (harness_parse_str(strtok(NULL, " "), &input.rsc_standard) == 0)
-            && (harness_parse_str(strtok(NULL, " "), &input.rsc_provider) == 0)
-            && (harness_parse_str(strtok(NULL, " "), &input.rsc_agent) == 0)
-            && (harness_parse_str(strtok(NULL, " "), &input.op_name) == 0)
-            && (next_milliseconds(&input.op_interval_ms) == 0)
-            && ((input.node_attrs = next_table()) != NULL)
-            && ((input.rsc_params = next_table()) != NULL)
-            && ((input.rsc_meta = next_table()) != NULL)
-            && (harness_parse_str(strtok(NULL, " "), &input.rsc_id) == 0)
-            && (next_submatches(submatches, &input.rsc_id_nmatches) == 0)
-            && (next_int(&count) == 0);
     for (int i = 0; valid && (i < count); i++) {
         valid = (next_condition(parent) == 0);
     }
@@ -279,23 +309,133 @@ handle_evaluate(xmlNode *parent)
     } else {
         int rc;
 
-        input.now = &now;
-        input.rsc_id_submatches = submatches;
-        set_clock(clock);
-        rc = pcmk__evaluate_rules(parent, &input, &next);
+        set_clock(s.clock);
+        rc = pcmk__evaluate_rules(parent, &s.input, &s.next);
         printf("{\"ok\":{\"passes\":%s,\"next\":", (rc == pcmk_rc_ok)? "true" : "false");
-        print_time(crm_time_is_defined(&next)? &next : NULL);
+        print_time(crm_time_is_defined(&s.next)? &s.next : NULL);
         puts("}}");
     }
-    if (input.node_attrs != NULL) {
-        g_hash_table_destroy(input.node_attrs);
+    clear_situation(&s);
+}
+
+/* Read a block and add it to parent:
+ *   <element> <id> <score> <count> <condition>... <count> [<name> <value>]...
+ * The conditions are rules; a name and a value are an nvpair.
+ */
+static int
+next_block(xmlNode *parent)
+{
+    static const char *const attrs[] = { "id", "score", NULL };
+    static const char *const pair[] = { "name", "value", NULL };
+    const char *name = NULL;
+    xmlNode *xml = NULL;
+    int count;
+
+    if ((harness_parse_str(strtok(NULL, " "), &name) != 0) || (name == NULL)) {
+        return -1;
     }
-    if (input.rsc_params != NULL) {
-        g_hash_table_destroy(input.rsc_params);
+    xml = xmlNewChild(parent, NULL, (const xmlChar *) name, NULL);
+    if ((next_attrs(xml, attrs) != 0) || (next_int(&count) != 0)) {
+        return -1;
     }
-    if (input.rsc_meta != NULL) {
-        g_hash_table_destroy(input.rsc_meta);
+    for (int i = 0; i < count; i++) {
+        if (next_condition(xml) != 0) {
+            return -1;
+        }
     }
+    if (next_int(&count) != 0) {
+        return -1;
+    }
+    for (int i = 0; i < count; i++) {
+        xmlNode *nvpair = xmlNewChild(xml, NULL, (const xmlChar *) "nvpair", NULL);
+
+        xmlSetProp(nvpair, (const xmlChar *) "id", (const xmlChar *) "nvpair");
+        if (next_attrs(nvpair, pair) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static void
+print_table(GHashTable *table)
+{
+    GHashTableIter iter;
+    gpointer name = NULL;
+    gpointer value = NULL;
+    const char *separator = "";
+
+    putchar('{');
+    g_hash_table_iter_init(&iter, table);
+    while (g_hash_table_iter_next(&iter, &name, &value)) {
+        fputs(separator, stdout);
+        harness_print_string(name);
+        putchar(':');
+        harness_print_string(value);
+        separator = ",";
+    }
+    putchar('}');
+}
+
+static void
+handle_blocks(xmlNode *parent)
+{
+    situation_t s;
+    const char *wanted = NULL;
+    const char *first = NULL;
+    GHashTable *table = NULL;
+    int overwrite = 0;
+    int count = 0;
+    bool valid = (next_situation(&s) == 0)
+                 && (harness_parse_str(strtok(NULL, " "), &wanted) == 0)
+                 && (harness_parse_str(strtok(NULL, " "), &first) == 0)
+                 && (next_int(&overwrite) == 0) && ((table = next_table()) != NULL)
+                 && (next_int(&count) == 0);
+
+    for (int i = 0; valid && (i < count); i++) {
+        valid = (next_block(parent) == 0);
+    }
+    if (!valid || !no_more_tokens()) {
+        harness_reply_error("usage: blocks <clock> <next> <input> <wanted> <first> <overwrite> <table> <count> "
+                            "<block>...");
+    } else {
+        pe_re_match_data_t matched = {
+            .string = (char *) s.input.rsc_id,
+            .nregs = s.input.rsc_id_nmatches,
+            .pmatch = s.submatches,
+        };
+        pe_match_data_t match = {
+            .re = &matched,
+            .params = s.input.rsc_params,
+            .meta = s.input.rsc_meta,
+        };
+        pe_rsc_eval_data_t resource = {
+            .standard = s.input.rsc_standard,
+            .provider = s.input.rsc_provider,
+            .agent = s.input.rsc_agent,
+        };
+        pe_op_eval_data_t operation = {
+            .op_name = s.input.op_name,
+            .interval = s.input.op_interval_ms,
+        };
+        pe_rule_eval_data_t data = {
+            .node_hash = s.input.node_attrs,
+            .now = &s.now,
+            .match_data = &match,
+            .rsc_data = &resource,
+            .op_data = &operation,
+        };
+
+        set_clock(s.clock);
+        pe_eval_nvpairs(NULL, parent, wanted, &data, table, first, overwrite, &s.next);
+        fputs("{\"ok\":{\"table\":", stdout);
+        print_table(table);
+        fputs(",\"next\":", stdout);
+        print_time(crm_time_is_defined(&s.next)? &s.next : NULL);
+        puts("}}");
+    }
+    g_clear_pointer(&table, g_hash_table_destroy);
+    clear_situation(&s);
 }
 
 static void
@@ -452,6 +592,14 @@ handle(char *req, pcmk_scheduler_t *scheduler)
 
         xmlDocSetRootElement(doc, xml);
         handle_evaluate(xml);
+        xmlFreeDoc(doc);
+
+    } else if (strcmp(op, "blocks") == 0) {
+        xmlDoc *doc = xmlNewDoc((const xmlChar *) "1.0");
+        xmlNode *xml = xmlNewDocNode(doc, NULL, (const xmlChar *) "primitive", NULL);
+
+        xmlDocSetRootElement(doc, xml);
+        handle_blocks(xml);
         xmlFreeDoc(doc);
 
     } else if (strcmp(op, "submatches") == 0) {

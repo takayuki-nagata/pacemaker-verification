@@ -104,7 +104,7 @@ compare them. So far there are four differential tests: of score arithmetic, thr
 `oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
 of dates, times and durations, through `oracle/harness/dates.c`, with inputs of the same kinds
 (the node's distance from UTC is one of them);
-of the conditions of rules on the date and time, through `oracle/harness/rules.c`, likewise;
+of rules, their conditions and the blocks of options that have them, through `oracle/harness/rules.c`, likewise;
 and of the CIB, through `oracle/harness/cib.c`, with generated inputs: its version checks, and what
 sequences of requests make of its content and version. Of the latter, the loop that applies the
 requests of a transaction is the harness's own code, which follows the daemon's, as no library has
@@ -679,7 +679,7 @@ before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
 times (`PcmkVerif.Model.Date.Design`) and rules
-(`PcmkVerif.Model.Rule.Design`; those on blocks of options have no model yet), both written before the model of them, but for one: `designDurationInterval`, on
+(`PcmkVerif.Model.Rule.Design`), both written before the model of them, but for one: `designDurationInterval`, on
 an interval that is a duration, was added when the model showed that the properties left it out. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
@@ -797,7 +797,8 @@ are combined and on those on node attributes, were thought of in words before th
 read for that and put in Lean after both. Two of them (the order of
 conditions, and one condition more) follow from the specification but for rules that it leaves open. The model
 violates the one on opposite comparisons, for an empty `value`. The last four, on blocks of options with rules and scores,
-were written after the documentation and the code were read, with suspected bugs in mind; there is no model of that part yet.
+were written after the documentation and the code were read, with suspected bugs in mind; the model violates two of them
+(see "Blocks of options with rules").
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -1171,9 +1172,40 @@ which is outside it, so the test agrees on them:
 - `findings/F-0050.md`: two things that the documentation does not say of comparisons.
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, what an `id-ref` refers to, the matching of
-patterns, the score and the role of a rule, and blocks of attributes with rules (specified in
-`PcmkVerif.Spec.RuleBlocks`, with design properties and expectations, but without a model: nothing is proved or tested of them
-yet).
+patterns, and the score and the role of a rule.
+
+### Blocks of options with rules (`lib/pengine/rules.c`)
+
+Modeled (`PcmkVerif.Model.Rule.Blocks`): `pe_eval_nvpairs`, with which Pacemaker reads `instance_attributes`,
+`meta_attributes`, `utilization` and `cluster_property_set`: which blocks apply, in which order they are evaluated, and which
+of several values for one name counts. Its callers differ in two things: the ID that they name as the first block, and whether a
+later value replaces an earlier one.
+
+**Proved**, against the specification (`PcmkVerif.Spec.RuleBlocks`), for blocks with different IDs, scores that are
+integers from -1000000 to 1000000 or missing, each name once in a block and no value `#default`, read into an
+empty table; whether the rules of a block are satisfied is an input here:
+
+- `isOptionReader`: if values stay and `cib-bootstrap-options` is named, as the scheduler and the controller do it, the options of
+  the cluster are as documented. The documentation leaves open which of two other sets with one score counts;
+- `attributes_distinct`, `isAttributeReader_overwrite`: the values of attributes are as documented if values stay and no two
+  blocks have the same score, and in any case if values are replaced. Pacemaker replaces them for the `meta_attributes` of
+  operations and the transient attributes of nodes, but not for the `instance_attributes` of a resource, of which alone the
+  specification speaks;
+- otherwise the model **can** fail to meet the specification. If values stay, the block that is listed last counts among those with
+  equal scores, not the one listed first (`not_isAttributeReader`, `equalScores_lastListed`). If values are replaced, as the CIB
+  manager does it, the bootstrap set gives way to any other (`not_isOptionReader`, `bootstrap_overwritten`).
+
+The model has the design properties of this part. Of our expectations it meets that a block whose rule is not satisfied is as if it
+were not there, and that values which change with time alone are read again by then, if the caller asks for that time
+(`expect_valuesRechecked`, under the conditions of `expect_ruleRechecked`). It violates that a
+block with a lower score does not change what one with a higher score says, by the value `#default` (`expect_lowerYields_violated`),
+and that two readers have the same value for an option of the cluster (`expect_oneValue_violated`). None of these is a proved claim.
+
+The differential test (`python3 -I difftest/run.py rules`, as above) has requests for these blocks; no campaign with them is
+recorded yet, so nothing is claimed as tested of them.
+
+Not covered (as `out_of_scope` in `coverage/rules.json`): among others, which elements a caller reads one after the other, such as a
+resource's own before `rsc_defaults`, and what an `id-ref` refers to.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 
