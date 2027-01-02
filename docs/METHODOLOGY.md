@@ -98,19 +98,19 @@ Which method a property gets depends on its kind:
 ## What is tested
 
 The differential tests feed the same input to Pacemaker 2.1.11 (the oracle: small C
-harnesses linked with Pacemaker's libraries, and for the scheduler, later, tools such as
-`crm_simulate`, `crm_rule` and `iso8601`) and to `pcmk-model`, normalize both outputs and
-compare them. So far there are four differential tests: of score arithmetic, through
+harnesses linked with Pacemaker's libraries) and to `pcmk-model`, normalize both outputs and
+compare them. So far there are five differential tests: of score arithmetic, through
 `oracle/harness/scores.c`, with generated inputs, upstream's unit-test inputs among them;
 of dates, times and durations, through `oracle/harness/dates.c`, with inputs of the same kinds
 (the node's distance from UTC is one of them);
 of rules, their conditions and the blocks of options that have them, through `oracle/harness/rules.c`, likewise;
+of where the scheduler places a single resource, through `oracle/harness/placement.c`, with generated CIBs;
 and of the CIB, through `oracle/harness/cib.c`, with generated inputs: its version checks, and what
 sequences of requests make of its content and version. Of the latter, the loop that applies the
 requests of a transaction is the harness's own code, which follows the daemon's, as no library has
 it; the order of the elements is not compared; and the model answers `unsupported` where the order
 matters (`PcmkVerif.Cli.Cib` lists the cases).
-Upstream's regression corpus (`cts/scheduler`) is meant for the scheduler. Inputs are
+Upstream's regression corpus (`cts/scheduler`) is not used yet. Inputs are
 restricted to the modeled subset; the model answers `unsupported` outside it, and those
 cases are skipped, not counted as agreement, and not given to the oracle. An input on which
 the harness, run on that input alone, crashes, gives no answer or more than one, or writes
@@ -681,7 +681,7 @@ of the DC and the join, and the transitions, both written before the model of th
 times (`PcmkVerif.Model.Date.Design`), rules
 (`PcmkVerif.Model.Rule.Design`), both written before the model of them, but for one: `designDurationInterval`, on
 an interval that is a duration, was added when the model showed that the properties left it out, and where a resource is
-placed (`PcmkVerif.Model.Placement.Design`), of which there is no model yet. They differ
+placed (`PcmkVerif.Model.Placement.Design`), written before the model of it. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -800,8 +800,8 @@ conditions, and one condition more) follow from the specification but for rules 
 violates the one on opposite comparisons, for an empty `value`. The last four, on blocks of options with rules and scores,
 were written after the documentation and the code were read, with suspected bugs in mind; the model violates two of them
 (see "Blocks of options with rules"). Where a resource is placed has five (`PcmkVerif.Model.Placement.Expect`), written after
-the documentation and the code were read, some with suspected bugs in mind. There is no model of that yet, so nothing is
-claimed about them.
+the documentation and the code were read, some with suspected bugs in mind; the model violates one of them
+(see "The placement of a resource").
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -1225,6 +1225,46 @@ are outside it:
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, which elements a caller reads one after the other, such as a
 resource's own before `rsc_defaults`, and what an `id-ref` refers to.
+
+### The placement of a resource (`lib/pacemaker/pcmk_sched_location.c` and others)
+
+Modeled (`PcmkVerif.Model.Placement`): which node the scheduler chooses for a primitive resource when no other resource has a say in
+it. That is: what location constraints are made of the configuration, with their rules and patterns; the scores that they, the health
+of the nodes, the stickiness and the failures of the resource give each node; and the choice of a node. Further, how the fail counts of
+a resource are found and when they expire, and where its meta-attributes come from. The state of the nodes, and the node where the resource is
+active, are an input.
+
+**Proved**, against the specification (`PcmkVerif.Spec.Placement`), of what the model makes of numbers and of whether a rule is
+satisfied on a node. How it reads these from the texts of the configuration is not part of these theorems, and left to the differential test:
+
+- `place_spec`: for every `node-health-strategy` but `custom`, the resource gets a node with the highest score among those on which it may
+  run, and none only if there is no such node. This is for the inputs that the specification covers (`Valid`): nodes with different names;
+  scores from -1000000 to 1000000; the attribute of each `score-attribute` on every node where its rule is satisfied; each constraint with
+  `exclusive` discovery for some node; a stickiness and a threshold that are not negative; fewer than 1000000 failures where the threshold is
+  0; and the resource active on one node at most, which is one of these. Left out as well, as the specification has no place for them, are
+  the `score` that a node may have of its own in the configuration, and fencing that is enabled without a fence device. The
+  specification allows more than one result where the documentation leaves it open, such as for equal scores;
+- `place_not_spec`: for `custom` the model violates the specification. The documentation has that strategy not take the health of a node into
+  account, but it keeps a resource off a node with a red health attribute;
+- `effectiveFailures_spec`: failures expire as documented, all at once when `failure-timeout` has passed since the last one;
+- `failureSum_spec`: the fail counts of a resource are added together as documented if its ID has no `.` (and no
+  operation has an empty name);
+  `failureSum_not_spec`: with one, the failures of another resource can count as well, those of `db-1` for `db.1`.
+
+The model has the design properties of this area (`PcmkVerif.Proofs.PlacementDesign`, `PcmkVerif.Proofs.PlacementFailures`;
+`limits` in `coverage/design/placement.json` says for which inputs each is shown). Of our expectations it meets that a resource is not
+placed where a constraint gives `-INFINITY` (`expect_banned`; also outside the inputs of the specification, but not for a resource that is active
+on several nodes, which the model leaves out), and, for the inputs of the specification, that it stays where it was
+placed, that the loss of another node does not move it, and that one more preference for its node does not either (`expect_stays`,
+`expect_loserIrrelevant`, `expect_preferenceKeeps`). It violates that in an opt-in cluster a resource is placed only where a constraint
+names the node: a positive health enables a node as well (`expect_optIn_not`); without the health of nodes it is so,
+for the inputs of the specification (`expect_optIn`). None of these is a proved claim.
+
+The differential test (`python3 -I difftest/run.py placement --harness DIR`) has the scheduler of Pacemaker read a CIB for each request;
+no campaign with it is recorded yet, so nothing is claimed as tested of this area.
+
+Not covered (as `out_of_scope` in `coverage/placement.json`): among others, how the state of a node and the place of a resource are read
+from the CIB, a resource that is active on several nodes, more than one resource, colocation, and anything but primitives on cluster nodes.
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
-import PcmkVerif.Model.Score
+import PcmkVerif.Model.Placement.Types
 
 /-!
 # Placement: design properties
@@ -21,31 +21,6 @@ They are about a single primitive resource without a parent, on cluster nodes, w
 namespace PcmkVerif.Model.Placement.Design
 
 /-! ## The nodes that a resource knows -/
-
-/-- Whether a resource is looked for on a node, by `resource-discovery`.
-
-upstream: include/crm/common/nodes.h:pe_discover_e @ Pacemaker-2.1.11 -/
-inductive Discovery where
-  | always
-  | never
-  | exclusive
-  deriving DecidableEq, Repr
-
-/-- The order in which one replaces another: `exclusive` over `never` over `always`.
-
-upstream: lib/pacemaker/pcmk_sched_location.c:pcmk__apply_location @ Pacemaker-2.1.11 -/
-def Discovery.rank : Discovery → Nat
-  | .always => 0
-  | .never => 1
-  | .exclusive => 2
-
-/-- What a resource has for a node in its table of allowed nodes.
-
-upstream: include/crm/common/nodes.h:pe_node_s @ Pacemaker-2.1.11 (`weight` and `rsc_discover_mode`) -/
-structure Entry where
-  score : Int
-  discovery : Discovery := .always
-  deriving DecidableEq, Repr
 
 /-- The table of allowed nodes: what there is for the node of a name, if anything.
 
@@ -195,17 +170,6 @@ def designExclusive (constraints : List Constraint) (before after : Allowed) : P
       after n = some (if e.discovery = .exclusive then e else { e with score := -scoreInfinity }))
 
 /-! ## Health, stickiness and failures -/
-
-/-- The values of `node-health-strategy`.
-
-upstream: include/crm/common/health_internal.h:pcmk__health_strategy @ Pacemaker-2.1.11 -/
-inductive Strategy where
-  | none
-  | noRed
-  | onlyGreen
-  | progressive
-  | custom
-  deriving DecidableEq, Repr
 
 /-- **What the colours are worth is fixed by the strategy, and only for `progressive` and `custom` by the options.**
 
@@ -389,7 +353,8 @@ def designUnmanagedGiven (managed : Bool) (active : List String) (receives : Opt
 /-- **A meta-attribute has the value that the element of the resource has as an XML attribute of that name; else that of its
 own `meta_attributes` blocks; else that of `rsc_defaults`.**
 
-Each argument is the value from one of them, if any. `#default` is left out.
+Each argument is the value from one of them, if any. Left out is the value `#default`, which removes what was found before, so that
+one in `rsc_defaults` takes away the resource's own value.
 
 upstream: lib/pengine/complex.c:get_meta_attributes @ Pacemaker-2.1.11 (for a resource without a parent) -/
 def designMeta (xml own defaults value : Option String) : Prop := value = (xml.or own).or defaults

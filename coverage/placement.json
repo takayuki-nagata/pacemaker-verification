@@ -78,6 +78,7 @@
   ],
   "out_of_scope": [
     "how the state of a node (online, unclean, shutting down, in standby or maintenance) and where a resource is active are read from the CIB: they are an input here",
+    "a resource that is active on several nodes, and multiple-active",
     "quorum, and what is decided about fencing",
     "several resources: their priority and order, the number of resources on a node, utilization, and every placement-strategy but default",
     "colocation and ordering constraints",
@@ -89,6 +90,9 @@
     "resources that are blocked, and ones that are active but no longer configured",
     "tickets",
     "failures with an on-fail other than restart, the ban after a failed stop, and fail counts that are about to be cleared",
-    "fail counts of configurations before feature set 3.0.13"
+    "fail counts of configurations before feature set 3.0.13",
+    "IDs of resources with other characters than letters, digits, '.', '-' and '_', and names of nodes that differ only in the case of letters",
+    "health attributes and fail counts of which the sum depends on the order of a hash table",
+    "node attributes that change the state of a node or are made up by Pacemaker, in the attributes of the configuration"
   ]
 }

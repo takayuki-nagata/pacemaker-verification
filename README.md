@@ -25,7 +25,11 @@ whose comparison never ends. Which of several blocks of options with rules and s
 (`lib/pengine/rules.c`) is modeled, specified and tested: proved as documented, for the blocks that the
 specification covers, for the options of the cluster as the scheduler reads them, and for a resource's if no two
 blocks have the same score; the model violates the
-specification for equal scores, and for the options of the cluster as the CIB manager reads them. The attribute manager
+specification for equal scores, and for the options of the cluster as the CIB manager reads them. Where the
+scheduler places a single resource (`lib/pacemaker/pcmk_sched_location.c` and others) is modeled and specified: proved as documented
+for the inputs that the specification covers, once the configuration is read, but for the health
+strategy `custom`, and for the failures of a resource with a `.` in its ID, where the model violates the
+specification. The attribute manager
 (pacemaker-attrd) is modeled, specified, explored within small bounds, and tested by
 validating the traces of test bed runs. The copies of the CIB among the nodes (the CIB
 managers and the controller's join) are modeled, specified, explored within small bounds,

@@ -17,6 +17,7 @@ import PcmkVerif.Model.Date.Expect
 import PcmkVerif.Model.Rule
 import PcmkVerif.Model.Rule.Design
 import PcmkVerif.Model.Rule.Expect
+import PcmkVerif.Model.Placement
 import PcmkVerif.Model.Placement.Design
 import PcmkVerif.Model.Placement.Expect
 import PcmkVerif.Model.Explore
@@ -44,6 +45,12 @@ import PcmkVerif.Proofs.RuleAttribute
 import PcmkVerif.Proofs.RuleRecheck
 import PcmkVerif.Proofs.RuleBlocks
 import PcmkVerif.Proofs.RuleBlocksDesign
+import PcmkVerif.Proofs.Placement
+import PcmkVerif.Proofs.PlacementTable
+import PcmkVerif.Proofs.PlacementSpec
+import PcmkVerif.Proofs.PlacementFailures
+import PcmkVerif.Proofs.PlacementDesign
+import PcmkVerif.Proofs.PlacementExpect
 import PcmkVerif.Proofs.Election
 import PcmkVerif.Proofs.Attrd
 import PcmkVerif.Proofs.Cib

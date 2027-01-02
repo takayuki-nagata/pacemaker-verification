@@ -5,6 +5,7 @@ import PcmkVerif.Cli.Score
 import PcmkVerif.Cli.Cib
 import PcmkVerif.Cli.Date
 import PcmkVerif.Cli.Rule
+import PcmkVerif.Cli.Placement
 import PcmkVerif.Cli.Explore
 import PcmkVerif.Cli.Attrd
 import PcmkVerif.Cli.CibExplore
@@ -21,7 +22,8 @@ The command line of the model:
 
     pcmk-model                  answer requests as JSON lines on standard input
                                 (`PcmkVerif.Cli.Request`; operations in `PcmkVerif.Cli.Score`,
-                                `PcmkVerif.Cli.Date`, `PcmkVerif.Cli.Rule` and `PcmkVerif.Cli.Cib`)
+                                `PcmkVerif.Cli.Date`, `PcmkVerif.Cli.Rule`, `PcmkVerif.Cli.Placement`
+                                and `PcmkVerif.Cli.Cib`)
     pcmk-model explore ...      explore a model within bounds (`PcmkVerif.Cli.Explore`;
                                 the models: `PcmkVerif.Cli.Attrd`,
                                 `PcmkVerif.Cli.CibExplore`,
@@ -49,6 +51,7 @@ def runOp (op : String) (input : Lean.Json) : Handler Lean.Json :=
   if op.startsWith "cib_" then cibOp op input
   else if op.startsWith "date_" then dateOp op input
   else if op.startsWith "rule_" then ruleOp op input
+  else if op.startsWith "placement_" then placementOp op input
   else scoreOp op input
 
 end PcmkVerif.Cli
