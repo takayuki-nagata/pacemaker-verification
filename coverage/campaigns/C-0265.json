@@ -1,0 +1,79 @@
+{
+  "id": "C-0265",
+  "date": "2027-01-02",
+  "kind": "difftest",
+  "area": "rules",
+  "targets": [
+    "rules/rule_blocks",
+    "rules/rule_date",
+    "rules/rule_evaluate",
+    "rules/rule_interval",
+    "rules/rule_range",
+    "rules/rule_recheck",
+    "rules/rule_submatches",
+    "rules/rule_version"
+  ],
+  "commit": "a0c0f1e1d3cf8f5b6e9dcaa191e02ae4f1f8f4e6",
+  "pacemaker": "2.1.11",
+  "params": {
+    "seed": 0,
+    "count": 100000
+  },
+  "result": {
+    "compared": 859637,
+    "agree": 859637,
+    "disagree": 0,
+    "skipped": 10108,
+    "by_target": {
+      "rules/rule_blocks": {
+        "compared": 108531,
+        "agree": 108531,
+        "disagree": 0,
+        "skipped": 3938
+      },
+      "rules/rule_date": {
+        "compared": 111444,
+        "agree": 111444,
+        "disagree": 0,
+        "skipped": 260
+      },
+      "rules/rule_evaluate": {
+        "compared": 137492,
+        "agree": 137492,
+        "disagree": 0,
+        "skipped": 5910
+      },
+      "rules/rule_interval": {
+        "compared": 100075,
+        "agree": 100075,
+        "disagree": 0,
+        "skipped": 0
+      },
+      "rules/rule_range": {
+        "compared": 100063,
+        "agree": 100063,
+        "disagree": 0,
+        "skipped": 0
+      },
+      "rules/rule_recheck": {
+        "compared": 100661,
+        "agree": 100661,
+        "disagree": 0,
+        "skipped": 0
+      },
+      "rules/rule_submatches": {
+        "compared": 100072,
+        "agree": 100072,
+        "disagree": 0,
+        "skipped": 0
+      },
+      "rules/rule_version": {
+        "compared": 101299,
+        "agree": 101299,
+        "disagree": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "image": "c3b9afde49ea"
+}

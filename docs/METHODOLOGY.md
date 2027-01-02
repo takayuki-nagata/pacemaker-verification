@@ -1201,8 +1201,24 @@ were not there, and that values which change with time alone are read again by t
 block with a lower score does not change what one with a higher score says, by the value `#default` (`expect_lowerYields_violated`),
 and that two readers have the same value for an option of the cluster (`expect_oneValue_violated`). None of these is a proved claim.
 
-The differential test (`python3 -I difftest/run.py rules`, as above) has requests for these blocks; no campaign with them is
-recorded yet, so nothing is claimed as tested of them.
+**Tested** (`python3 -I difftest/run.py rules`, as above; campaign `C-0265`, commit `a0c0f1e`, image `c3b9afde49ea`): with
+`--seed 0 --count 100000`, 859,637 requests compared, those on conditions and whole rules among them, all in agreement; 10,108
+requests outside the modeled subset skipped. Of blocks 108,531 were compared.
+<!-- inv {"C-0265": {"params.seed": 0, "params.count": 100000, "result.compared": 859637, "result.disagree": 0, "result.skipped": 10108}} -->
+The requests cover the documentation's examples, every pair of 15 scores (some of them cannot be read), three blocks that apply or
+not with equal and other scores, every list of up to three of 9 names and values in a block, rules that change with time, and up to
+six random blocks.
+
+Suspected bugs of Pacemaker, found while the model was written. The model follows Pacemaker in the first three, so the test agrees on them; the others
+are outside it:
+
+- `findings/F-0051.md`: of blocks with the same score the one listed last counts (against the specification);
+- `findings/F-0052.md`: where the CIB manager reads the options of the cluster, `enable-acl` among them, the bootstrap set gives way to
+  any other (against the specification; fixed on upstream's development branch);
+- `findings/F-0053.md`: the value `#default` removes what a block with a higher score, or an earlier source, says;
+- `findings/F-0054.md`: the controller does not read its options again when a rule on the time changes them (by reading only);
+- `findings/F-0055.md`: a date and time without an offset is read with the node's current offset, so that it is an hour off across a
+  change to or from daylight saving time, and a time in the hour that the clocks repeat comes twice.
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, which elements a caller reads one after the other, such as a
 resource's own before `rsc_defaults`, and what an `id-ref` refers to.
