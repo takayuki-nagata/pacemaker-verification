@@ -298,6 +298,10 @@ class Requests(unittest.TestCase):
                          [(time(2024, day, hour * 3600, 0), "meta_attributes") for day in (61, 62)
                           for hour in (8, 9, 16, 17)])
         self.assertTrue(all(r["blocks"] == rules.SPECIAL for r in reqs[:3]))
+        for n in (1, 2):
+            self.assertEqual(rules.SPECIAL[n - 1]["rules"], rules.on_node(f"node{n}"))
+        self.assertEqual(rules.on_node("x"), [{"rule": {"combine": None, "conditions": [{"expression": {
+            "attribute": "#uname", "operation": "eq", "type": None, "value-source": None, "value": "x"}}]}}])
         self.assertTrue(all(r["blocks"] == rules.CORE_HOURS for r in reqs[3:]))
         others = ("first", "overwrite", "table", "clock", "next")
         self.assertTrue(all([r[k] for k in others] == [None, False, {}, 0, None] for r in reqs))
