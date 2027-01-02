@@ -1,0 +1,94 @@
+{
+  "area": "placement",
+  "targets": [
+    {
+      "id": "placement/placement_assign",
+      "kind": "difftest",
+      "description": "the scores of the nodes for one primitive resource, and the node it is assigned to",
+      "upstream": [
+        {
+          "path": "lib/pacemaker/pcmk_sched_location.c",
+          "function": "pcmk__unpack_location"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_sched_location.c",
+          "function": "pcmk__apply_location"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_sched_nodes.c",
+          "function": "pcmk__apply_node_health"
+        },
+        {
+          "path": "lib/pengine/pe_health.c",
+          "function": "pe__sum_node_health_scores"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_scheduler.c",
+          "function": "apply_node_criteria"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_sched_resource.c",
+          "function": "pcmk__threshold_reached"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_sched_nodes.c",
+          "function": "compare_nodes"
+        },
+        {
+          "path": "lib/pacemaker/pcmk_sched_primitive.c",
+          "function": "pcmk__primitive_assign"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "placement/placement_failcount",
+      "kind": "difftest",
+      "description": "how many failures of a resource on a node count",
+      "upstream": [
+        {
+          "path": "lib/pengine/failcounts.c",
+          "function": "pe_get_failcount"
+        },
+        {
+          "path": "lib/pengine/failcounts.c",
+          "function": "generate_fail_regex"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    },
+    {
+      "id": "placement/placement_meta",
+      "kind": "difftest",
+      "description": "the meta-attributes of a resource, from the resource itself and from rsc_defaults",
+      "upstream": [
+        {
+          "path": "lib/pengine/complex.c",
+          "function": "get_meta_attributes"
+        }
+      ],
+      "goal": {
+        "compared": 90000
+      }
+    }
+  ],
+  "out_of_scope": [
+    "how the state of a node (online, unclean, shutting down, in standby or maintenance) and where a resource is active are read from the CIB: they are an input here",
+    "quorum, and what is decided about fencing",
+    "several resources: their priority and order, the number of resources on a node, utilization, and every placement-strategy but default",
+    "colocation and ordering constraints",
+    "groups, clones, bundles, and the promotion of a resource",
+    "Pacemaker Remote nodes and guest nodes",
+    "resource sets, tags, templates and id-ref in location constraints, and their lifetime",
+    "matching rsc-pattern: where it matched is an input",
+    "shutdown locks",
+    "resources that are blocked, and ones that are active but no longer configured",
+    "tickets",
+    "failures with an on-fail other than restart, the ban after a failed stop, and fail counts that are about to be cleared",
+    "fail counts of configurations before feature set 3.0.13"
+  ]
+}

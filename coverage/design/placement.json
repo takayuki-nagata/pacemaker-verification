@@ -1,0 +1,359 @@
+{
+  "area": "placement",
+  "module": "PcmkVerif.Model.Placement.Design",
+  "properties": [
+    {
+      "id": "placement/start",
+      "lean": "PcmkVerif.Model.Placement.Design.designStart",
+      "statement": "in a symmetric cluster every node is in the table from the start with its own score, otherwise none is",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/given",
+      "lean": "PcmkVerif.Model.Placement.Design.designGiven",
+      "statement": "a score given to a node by something other than a constraint is added to what the table has; a node that is not in it enters it and begins with its own score",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/applied",
+      "lean": "PcmkVerif.Model.Placement.Design.designApplied",
+      "statement": "a constraint adds its score to what the table has for a node, or brings the node in with the score of the constraint; one for another role changes nothing",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/apply-order",
+      "lean": "PcmkVerif.Model.Placement.Design.designApplyOrder",
+      "statement": "constraints are applied in the reverse of their listed order, and the health of the nodes after all of them",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/node-constraint",
+      "lean": "PcmkVerif.Model.Placement.Design.designNodeConstraint",
+      "statement": "a constraint with a node and a score is for that node, if it exists, and otherwise there is none",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "the score is an input as it is read"
+      ]
+    },
+    {
+      "id": "placement/rule-constraint",
+      "lean": "PcmkVerif.Model.Placement.Design.designRuleConstraint",
+      "statement": "a rule gives its score, or that of the attribute it names, to each node on which it is satisfied; -INFINITY without the attribute, and 0 without a score",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "whether a rule is satisfied is an input"
+      ]
+    },
+    {
+      "id": "placement/role",
+      "lean": "PcmkVerif.Model.Placement.Design.designRole",
+      "statement": "Started and Unpromoted mean every role; with a text that is no role a rule is ignored, but a constraint with a node and a score is made for every role",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "which role a text names is an input"
+      ]
+    },
+    {
+      "id": "placement/exclusive",
+      "lean": "PcmkVerif.Model.Placement.Design.designExclusive",
+      "statement": "if any constraint has the mode exclusive, each node in the table whose own mode is another one gets -INFINITY, also if that constraint is never applied",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/health-values",
+      "lean": "PcmkVerif.Model.Placement.Design.designHealthValues",
+      "statement": "what the colours are worth is fixed by the strategy, and only for progressive and custom by the options",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/health-sum",
+      "lean": "PcmkVerif.Model.Placement.Design.designHealthSum",
+      "statement": "the health of a node is the sum of its health attributes, added in some order, beginning with the base only for progressive",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "the order is that of a hash table, which is left open"
+      ]
+    },
+    {
+      "id": "placement/health-constraint",
+      "lean": "PcmkVerif.Model.Placement.Design.designHealthConstraint",
+      "statement": "the health of a node makes a constraint for every strategy but none, unless it is 0, or negative for a resource with allow-unhealthy-nodes",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/stickiness",
+      "lean": "PcmkVerif.Model.Placement.Design.designStickiness",
+      "statement": "the stickiness is given to the node where a managed resource is active, if that is just one and the stickiness is at least 1, and in a cluster that is not symmetric only if the table has the node",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/threshold",
+      "lean": "PcmkVerif.Model.Placement.Design.designThreshold",
+      "statement": "a node is banned when the failures reach the threshold; 0 bans never, and a negative threshold counts as 1",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "failures that are being cleaned up or ignored are left out"
+      ]
+    },
+    {
+      "id": "placement/failure-name",
+      "lean": "PcmkVerif.Model.Placement.Design.designFailureName",
+      "statement": "the name of a fail count is matched with the ID of the resource as a regular expression that is not escaped",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "resources that are no clones, with IDs of ASCII characters, and configurations of feature set 3.0.13 or later"
+      ]
+    },
+    {
+      "id": "placement/expiry",
+      "lean": "PcmkVerif.Model.Placement.Design.designExpiry",
+      "statement": "failures count until more than failure-timeout seconds have passed since the last one, and expire all at once",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "failures with on-fail=block are left out"
+      ]
+    },
+    {
+      "id": "placement/chosen",
+      "lean": "PcmkVerif.Model.Placement.Design.designChosen",
+      "statement": "a managed resource gets the first node by score, where it is active, and name, if that can run resources with a score that is not negative, and otherwise none",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "one resource only, so the number of resources assigned to a node does not matter"
+      ]
+    },
+    {
+      "id": "placement/unmanaged",
+      "lean": "PcmkVerif.Model.Placement.Design.designUnmanaged",
+      "statement": "a resource that is not managed is assigned to the node where it is active, or to none",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/stopped",
+      "lean": "PcmkVerif.Model.Placement.Design.designStopped",
+      "statement": "a managed resource that is to be stopped gets no node",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/managed",
+      "lean": "PcmkVerif.Model.Placement.Design.designManaged",
+      "statement": "while scores are given, a resource is managed unless is-managed is false, or it, the cluster or the node where it is active is in maintenance",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "the deprecated value default of is-managed, resources that are blocked, and ones that are no longer configured, are left out"
+      ]
+    },
+    {
+      "id": "placement/managed-at-last",
+      "lean": "PcmkVerif.Model.Placement.Design.designManagedAtLast",
+      "statement": "when the node is chosen, a resource counts as not managed also if fencing is enabled and no fence device is configured",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": []
+    },
+    {
+      "id": "placement/unmanaged-given",
+      "lean": "PcmkVerif.Model.Placement.Design.designUnmanagedGiven",
+      "statement": "a resource that is active and not managed gets INFINITY for its node before any constraint is applied",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "resources that are active on several nodes are left out"
+      ]
+    },
+    {
+      "id": "placement/meta",
+      "lean": "PcmkVerif.Model.Placement.Design.designMeta",
+      "statement": "a meta-attribute has the value of the XML attribute of the resource, else of its own blocks, else of rsc_defaults",
+      "satisfied": {
+        "gap": "there is no model of placement yet"
+      },
+      "happens": {
+        "gap": "there is no model of placement yet"
+      },
+      "logs": {
+        "gap": "the runs of the test bed are not compared with what the scheduler computes"
+      },
+      "limits": [
+        "resources without a parent",
+        "the value #default is left out"
+      ]
+    }
+  ]
+}

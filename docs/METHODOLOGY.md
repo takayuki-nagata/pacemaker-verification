@@ -675,12 +675,13 @@ A correct model may violate the specification, when Pacemaker does, so the speci
 tell an error of the model from one of Pacemaker. A third kind of statement is for that: *design
 properties*, which say what the C code does, read from it and written without a procedure, each
 about one step. `AGENTS.md` ("Order of writing") has them written
-before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
+before the model. Five areas have them: the copies of the CIB (`PcmkVerif.Model.Cib.Design`), where
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
-times (`PcmkVerif.Model.Date.Design`) and rules
+times (`PcmkVerif.Model.Date.Design`), rules
 (`PcmkVerif.Model.Rule.Design`), both written before the model of them, but for one: `designDurationInterval`, on
-an interval that is a duration, was added when the model showed that the properties left it out. They differ
+an interval that is a duration, was added when the model showed that the properties left it out, and where a resource is
+placed (`PcmkVerif.Model.Placement.Design`), of which there is no model yet. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
   documentation, and are not in `spec.lock`. A design property may well describe a bug;
@@ -798,7 +799,9 @@ read for that and put in Lean after both. Two of them (the order of
 conditions, and one condition more) follow from the specification but for rules that it leaves open. The model
 violates the one on opposite comparisons, for an empty `value`. The last four, on blocks of options with rules and scores,
 were written after the documentation and the code were read, with suspected bugs in mind; the model violates two of them
-(see "Blocks of options with rules").
+(see "Blocks of options with rules"). Where a resource is placed has five (`PcmkVerif.Model.Placement.Expect`), written after
+the documentation and the code were read, some with suspected bugs in mind. There is no model of that yet, so nothing is
+claimed about them.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of

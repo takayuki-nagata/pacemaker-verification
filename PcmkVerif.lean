@@ -5,6 +5,7 @@ import PcmkVerif.Spec.Date
 import PcmkVerif.Spec.Rule
 import PcmkVerif.Spec.RuleConditions
 import PcmkVerif.Spec.RuleBlocks
+import PcmkVerif.Spec.Placement
 import PcmkVerif.Spec.Attrd
 import PcmkVerif.Spec.Cib
 import PcmkVerif.Spec.Controld
@@ -16,6 +17,8 @@ import PcmkVerif.Model.Date.Expect
 import PcmkVerif.Model.Rule
 import PcmkVerif.Model.Rule.Design
 import PcmkVerif.Model.Rule.Expect
+import PcmkVerif.Model.Placement.Design
+import PcmkVerif.Model.Placement.Expect
 import PcmkVerif.Model.Explore
 import PcmkVerif.Model.Validate
 import PcmkVerif.Model.Election
