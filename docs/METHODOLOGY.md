@@ -1146,8 +1146,28 @@ be read, are in the years 2 to 9999 and do not come to 24:00:00 in UTC). These t
 rules whose evaluation ends. It violates that of two opposite comparisons
 just one is satisfied, for an empty `value` (`expect_opposites_violated`). None of these is a proved claim.
 
-The differential test covers these parts (`rule_evaluate`, `rule_submatches`, `rule_interval` and `rule_version`), but
-no campaign with them is recorded yet, so this document claims no result of it.
+**Tested** (`python3 -I difftest/run.py rules`, as above; campaign `C-0264`, commit `bb72c9d`, image `c3b9afde49ea`): with
+`--seed 0 --count 100000`, 751,153 requests compared, those on conditions on the date and time among them, all in agreement; 6,106
+requests outside the modeled subset skipped. Of whole rules 137,536 were compared, of versions 101,296, of intervals 100,071 and
+of texts with submatches 100,072.
+<!-- inv {"C-0264": {"params.seed": 0, "params.count": 100000, "result.compared": 751153, "result.disagree": 0, "result.skipped": 6106}} -->
+The requests cover every pair of 44 values by every type with `eq`, `lt` and `lte` (some are outside the modeled
+subset, and skipped), every operation with values that are missing, rules of up to three conditions in every order,
+and random rules up to three deep. For two versions whose comparison never ends, the harness says so after 20 ms of
+processor time, and the model agrees.
+
+Suspected bugs of Pacemaker, found while the model was written. The model follows Pacemaker in all but the second,
+which is outside it, so the test agrees on them:
+
+- `findings/F-0044.md`: the comparison of two versions may never end, and hangs what evaluates the rule (fixed on upstream's
+  development branch, as are `F-0046`, `F-0048` and `F-0049`);
+- `findings/F-0045.md`: rules whose `id-ref`s lead back to one of them are evaluated until the stack overflows (on upstream's development
+  branch fixed only for a rule that names one around it, by reading);
+- `findings/F-0046.md`: an empty `value` counts as none (against the specification);
+- `findings/F-0047.md`: as a number, `-0` is not equal to `0` (against the specification);
+- `findings/F-0048.md`: an interval that is an ISO 8601 duration is a day short, so that `P1D` is 0;
+- `findings/F-0049.md`: `1.0-1` is a higher version than `1.0-2`;
+- `findings/F-0050.md`: two things that the documentation does not say of comparisons.
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, what an `id-ref` refers to, the matching of
 patterns, the score and the role of a rule, and blocks of attributes with rules.
