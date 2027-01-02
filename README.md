@@ -26,7 +26,7 @@ whose comparison never ends. Which of several blocks of options with rules and s
 specification covers, for the options of the cluster as the scheduler reads them, and for a resource's if no two
 blocks have the same score; the model violates the
 specification for equal scores, and for the options of the cluster as the CIB manager reads them. Where the
-scheduler places a single resource (`lib/pacemaker/pcmk_sched_location.c` and others) is modeled and specified: proved as documented
+scheduler places a single resource (`lib/pacemaker/pcmk_sched_location.c` and others) is modeled, specified and tested: proved as documented
 for the inputs that the specification covers, once the configuration is read, but for the health
 strategy `custom`, and for the failures of a resource with a `.` in its ID, where the model violates the
 specification. The attribute manager

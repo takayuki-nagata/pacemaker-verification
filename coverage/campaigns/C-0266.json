@@ -1,0 +1,44 @@
+{
+  "id": "C-0266",
+  "date": "2027-01-02",
+  "kind": "difftest",
+  "area": "placement",
+  "targets": [
+    "placement/placement_assign",
+    "placement/placement_failcount",
+    "placement/placement_meta"
+  ],
+  "commit": "2c2f01d0c86dd74404be354ff461e451ebe962b7",
+  "pacemaker": "2.1.11",
+  "params": {
+    "seed": 0,
+    "count": 100000
+  },
+  "result": {
+    "compared": 309424,
+    "agree": 309424,
+    "disagree": 0,
+    "skipped": 1127,
+    "by_target": {
+      "placement/placement_assign": {
+        "compared": 109267,
+        "agree": 109267,
+        "disagree": 0,
+        "skipped": 1000
+      },
+      "placement/placement_failcount": {
+        "compared": 100233,
+        "agree": 100233,
+        "disagree": 0,
+        "skipped": 10
+      },
+      "placement/placement_meta": {
+        "compared": 99924,
+        "agree": 99924,
+        "disagree": 0,
+        "skipped": 117
+      }
+    }
+  },
+  "image": "c3b9afde49ea"
+}

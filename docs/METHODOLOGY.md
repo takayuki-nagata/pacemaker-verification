@@ -1260,8 +1260,30 @@ placed, that the loss of another node does not move it, and that one more prefer
 names the node: a positive health enables a node as well (`expect_optIn_not`); without the health of nodes it is so,
 for the inputs of the specification (`expect_optIn`). None of these is a proved claim.
 
-The differential test (`python3 -I difftest/run.py placement --harness DIR`) has the scheduler of Pacemaker read a CIB for each request;
-no campaign with it is recorded yet, so nothing is claimed as tested of this area.
+**Tested** (`python3 -I difftest/run.py placement --harness DIR`, which has the scheduler of Pacemaker read a CIB for each request;
+campaign `C-0266`, commit `2c2f01d`, image `c3b9afde49ea`): with `--seed 0 --count 100000`, 309,424 requests compared, all in
+agreement; 1,127 requests outside the modeled subset skipped. Of placements 109,267 were compared (the node, the score and the mode of
+discovery of each node, and the time of the next check), of fail counts 100,233 and of meta-attributes 99,924.
+<!-- inv {"C-0266": {"params.seed": 0, "params.count": 100000, "result.compared": 309424, "result.disagree": 0, "result.skipped": 1127}} -->
+The requests cover every pair of 19 scores for one node (some of them cannot be read), every role with every mode of discovery, every strategy of the
+health of nodes with its colours, every pair of 6 states of two nodes with the resource on either or none, fail counts of other resources
+and around the timeout, and random configurations of up to three nodes and four constraints. Some have values that the schema of the CIB refuses, which the
+harness does not check. Where the resource is active, and that a node is unclean, the harness sets by hand; the other states come from the CIB. So there
+are requests with a managed resource that is active on a node which is cleanly offline, which the scheduler never finds so in a CIB.
+
+Suspected bugs of Pacemaker, found while the model was written. The model follows Pacemaker in each, so the test agrees on them:
+
+- `findings/F-0056.md`: with the strategy `custom` the health of a node still bans resources (against the specification);
+- `findings/F-0057.md`: the failures of `db-1` count for `db.1` (against the specification);
+- `findings/F-0058.md`: in an opt-in cluster a positive health enables a node that no constraint names (against an expectation of ours; the
+  documentation is not clear);
+- `findings/F-0059.md`: of nodes with the same score, the current one and then the lesser name is chosen, not the one listed first (against one of
+  two places of the documentation, which the specification leaves open);
+- `findings/F-0060.md`: a constraint for the promoted role with `exclusive` discovery can keep a resource off every node, a promotable clone as well (clones are
+  outside the model).
+
+Two things that the documentation does not say, and that are no findings: a negative `resource-stickiness` has no effect, and a
+`score-attribute` that a node does not have gives `-INFINITY` there.
 
 Not covered (as `out_of_scope` in `coverage/placement.json`): among others, how the state of a node and the place of a resource are read
 from the CIB, a resource that is active on several nodes, more than one resource, colocation, and anything but primitives on cluster nodes.
