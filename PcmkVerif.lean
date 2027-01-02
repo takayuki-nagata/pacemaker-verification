@@ -4,6 +4,7 @@ import PcmkVerif.Spec.Score
 import PcmkVerif.Spec.Date
 import PcmkVerif.Spec.Rule
 import PcmkVerif.Spec.RuleConditions
+import PcmkVerif.Spec.RuleBlocks
 import PcmkVerif.Spec.Attrd
 import PcmkVerif.Spec.Cib
 import PcmkVerif.Spec.Controld

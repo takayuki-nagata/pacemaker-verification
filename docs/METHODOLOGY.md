@@ -679,7 +679,7 @@ before the model. Four areas have them: the copies of the CIB (`PcmkVerif.Model.
 they were written after the model, the controllers (`PcmkVerif.Model.Controld.Design`): the election
 of the DC and the join, and the transitions, both written before the model of them, dates and
 times (`PcmkVerif.Model.Date.Design`) and rules
-(`PcmkVerif.Model.Rule.Design`), both written before the model of them, but for one: `designDurationInterval`, on
+(`PcmkVerif.Model.Rule.Design`; those on blocks of options have no model yet), both written before the model of them, but for one: `designDurationInterval`, on
 an interval that is a duration, was added when the model showed that the properties left it out. They differ
 
 - from the specification: they say what Pacemaker does, not what it should do, rest on no
@@ -790,13 +790,14 @@ documentation and the code were read for that, and put in Lean after both. Seven
 written in the same way. See the end of this section. Dates and times have three
 (`PcmkVerif.Model.Date.Expect`): two were thought of in words before the C
 code of dates was read and put in Lean after it, and the third was added because of what the code does.
-Rules have five (`PcmkVerif.Model.Rule.Expect`). One, on the conditions on the date and time, was written after
+Rules have nine (`PcmkVerif.Model.Rule.Expect`). One, on the conditions on the date and time, was written after
 the code was read and because of it; the model violates it. It is weaker than
-the specification: it tells the violations that last from those of a moment. The other four, on how conditions
+the specification: it tells the violations that last from those of a moment. Four, on how conditions
 are combined and on those on node attributes, were thought of in words before the documentation and the code were
 read for that and put in Lean after both. Two of them (the order of
 conditions, and one condition more) follow from the specification but for rules that it leaves open. The model
-violates the one on opposite comparisons, for an empty `value`.
+violates the one on opposite comparisons, for an empty `value`. The last four, on blocks of options with rules and scores,
+were written after the documentation and the code were read, with suspected bugs in mind; there is no model of that part yet.
 
 `expectNotRolledBack` is about a change that the sender of a copy has and the copy lacks. It says
 nothing where the sender lacks the change: that leaves out what is lost by design (the changes of
@@ -1170,7 +1171,9 @@ which is outside it, so the test agrees on them:
 - `findings/F-0050.md`: two things that the documentation does not say of comparisons.
 
 Not covered (as `out_of_scope` in `coverage/rules.json`): among others, what an `id-ref` refers to, the matching of
-patterns, the score and the role of a rule, and blocks of attributes with rules.
+patterns, the score and the role of a rule, and blocks of attributes with rules (specified in
+`PcmkVerif.Spec.RuleBlocks`, with design properties and expectations, but without a model: nothing is proved or tested of them
+yet).
 
 ### CIB versions (`lib/cib/cib_ops.c`, `lib/common/patchset.c`)
 

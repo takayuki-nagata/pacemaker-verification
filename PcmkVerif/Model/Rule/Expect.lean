@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
 import PcmkVerif.Spec.Rule
 import PcmkVerif.Spec.RuleConditions
+import PcmkVerif.Spec.RuleBlocks
 import PcmkVerif.Model.Basic
 
 /-!
@@ -20,11 +21,14 @@ code.
 
 The others are about whole rules and conditions on node attributes. They were thought of in words before the
 documentation and the C code were read for those, and put in Lean after both.
+
+Those on blocks of options (`expectLowerYields` and the ones after it) were written after the documentation and the C
+code were read for that, and with suspected bugs in mind: they are no independent expectations either.
 -/
 
 namespace PcmkVerif.Model.Rule.Expect
 
-open PcmkVerif.Spec.Rule (TimeExpression Condition Combine Comparison)
+open PcmkVerif.Spec.Rule (TimeExpression Condition Combine Comparison Block ValidBlocks bootstrapId)
 
 /-- **A window is not missed**: when an evaluation does not give the answer that is due, another one is
 scheduled for the next second at the latest.
@@ -138,5 +142,72 @@ def expectRuleRechecked {Rule Moment : Type} (Window : Rule → Prop) (real : Mo
   ∀ r now later, Window r → real now → real later → instant now < instant later →
     eval r now ≠ eval r later →
     ∃ T, schedule r now = some T ∧ instant now < T ∧ T ≤ instant later
+
+/-! ## Blocks of options -/
+
+/-- **A block with a lower score changes no value that there is**: with one more block, whose score is lower than that
+of every other, each name that had a value keeps it. `read blocks name` is the value that the blocks give.
+
+The harm: who adds a fallback for the resources or nodes without a setting of their own changes those that have
+one.
+
+For blocks that the specification covers this follows from it (`PcmkVerif.Spec.Rule.IsAttributeReader`, and
+`PcmkVerif.Spec.Rule.IsOptionReader`, but for values that it leaves open). What this adds are blocks that have a name
+twice or the ID of another, and the value `#default`, which the documentation does not mention: that one would put back
+the default for the names that nothing else sets, we take for granted, and not that it undoes what a block with a higher
+score says.
+
+upstream: none (an expectation of ours) -/
+def expectLowerYields (read : List Block → String → Option String) : Prop :=
+  ∀ before added after name value, added.id ≠ bootstrapId →
+    (∀ b ∈ before ++ added :: after, ∀ s ∈ b.score, PcmkVerif.Spec.InRange s) →
+    (∀ b ∈ before ++ after, added.rank < b.rank) →
+    read (before ++ after) name = some value → read (before ++ added :: after) name = some value
+
+/-- **A block whose rule is not satisfied is as if it were not there.** `read` is as above.
+
+The harm: settings that are meant for other nodes or other times take effect.
+
+For blocks that the specification covers this follows from it, but for values that it leaves open: that of an option which
+two sets with the same score have. What this adds are those, and blocks that the specification does not cover.
+
+upstream: none (an expectation of ours) -/
+def expectUnsatisfiedIgnored (read : List Block → String → Option String) : Prop :=
+  ∀ before b after name, b.rule = some false → read (before ++ b :: after) name = read (before ++ after) name
+
+/-- **Every daemon has the same value for a cluster option**, given the same configuration at the same time. `read` and
+`other` are how two of them read the `cluster_property_set` elements.
+
+The harm: an administrator is shown one value, for example that access control is on, while the daemon that has to apply it
+goes by another.
+
+Where the specification says which value it is (`PcmkVerif.Spec.Rule.IsOptionReader`), this follows from it. It
+adds sets with the same score: which one counts is not documented, but it should be the same one everywhere.
+
+Nothing is asked for blocks that the specification does not cover, such as one that has a name twice or the value
+`#default`.
+
+upstream: none (an expectation of ours) -/
+def expectOneValue (read other : List Block → String → Option String) : Prop :=
+  ∀ blocks, ValidBlocks blocks → ∀ name, read blocks name = other blocks name
+
+/-- **Values that time alone changes are read again by then**: as `expectRuleRechecked`, for the values that several
+blocks with rules give.
+
+* `Window b`: what of the blocks `b` depends on the time are only conditions with `gt`, `lt` and `in_range`;
+* `read b t name`: the value at the time `t`, when everything else is as it is now;
+* `schedule b t`: the instant for which reading them at `t` has a re-check scheduled, if any.
+
+The harm: a maintenance window begins or ends late, by `cluster-recheck-interval` or until something else happens.
+
+It says nothing about who reads the values: one that schedules nothing violates it.
+
+upstream: none (an expectation of ours) -/
+def expectValuesRechecked {Blocks Moment : Type} (Window : Blocks → Prop) (real : Moment → Prop)
+    (instant : Moment → Int) (read : Blocks → Moment → String → Option String)
+    (schedule : Blocks → Moment → Option Int) : Prop :=
+  ∀ b now later name, Window b → real now → real later → instant now < instant later →
+    read b now name ≠ read b later name →
+    ∃ T, schedule b now = some T ∧ instant now < T ∧ T ≤ instant later
 
 end PcmkVerif.Model.Rule.Expect

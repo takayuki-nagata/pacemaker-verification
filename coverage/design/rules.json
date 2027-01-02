@@ -590,6 +590,112 @@
       "limits": [
         "how the numbers of a duration are read is part of the area dates"
       ]
+    },
+    {
+      "id": "rules/block-order",
+      "lean": "PcmkVerif.Model.Rule.Design.designBlockOrder",
+      "statement": "the block that the caller names is evaluated first, the others by their scores, the lowest first if values are overwritten; of equal scores the one listed last comes first",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "how a score is read is part of the area scores",
+        "an id-ref is an input with what it refers to in place"
+      ]
+    },
+    {
+      "id": "rules/block-element",
+      "lean": "PcmkVerif.Model.Rule.Design.designBlockElement",
+      "statement": "only children of the element that the caller names are blocks, or all if it names none",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "a child whose id-ref refers to nothing, which is no block, is left out"
+      ]
+    },
+    {
+      "id": "rules/block-stored",
+      "lean": "PcmkVerif.Model.Rule.Design.designStored",
+      "statement": "a value is stored if the name has none or values are overwritten; #default removes what the name has",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "an nvpair with an id-ref is an input with what it refers to in place",
+        "the element attributes around the nvpair elements, of old configurations, is left out"
+      ]
+    },
+    {
+      "id": "rules/block-skipped",
+      "lean": "PcmkVerif.Model.Rule.Design.designBlockSkipped",
+      "statement": "a block that has rules, none of which passes, changes no value",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "whether a rule passes is an input"
+      ]
+    },
+    {
+      "id": "rules/block-taken",
+      "lean": "PcmkVerif.Model.Rule.Design.designBlockTaken",
+      "statement": "a block without rules, or with one that passes, puts its names and values into the table one after the other, as configured",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "whether a rule passes is an input",
+        "an nvpair with an id-ref is an input with what it refers to in place",
+        "the element attributes around the nvpair elements, of old configurations, is left out"
+      ]
+    },
+    {
+      "id": "rules/every-block",
+      "lean": "PcmkVerif.Model.Rule.Design.designEveryBlock",
+      "statement": "every block is evaluated, in the order of rules/block-order, each going on with the table and the time of the next change that the one before left",
+      "satisfied": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "happens": {
+        "gap": "there is no model of this part of the rules yet"
+      },
+      "logs": {
+        "gap": "the code logs which blocks and values it takes only at the trace level, and the test bed has no rules"
+      },
+      "limits": [
+        "callers that pass no place for the time of the next change are left out"
+      ]
     }
   ]
 }

@@ -6,10 +6,10 @@ import PcmkVerif.Model.Rule.Types
 # Rules: design properties
 
 Statements of what the C code does with a rule and its conditions (`lib/common/rules.c`, with what it calls),
-read from the code and written without a procedure: each relates what goes in to what comes out. They
-are our reading of the implementation, **not** what Pacemaker should do ("Design properties" in
-`docs/METHODOLOGY.md`); some of them say things that the specification (`PcmkVerif.Spec.Rule`) does not
-allow, or does not speak of.
+and with blocks of names and values that have rules (`lib/pengine/rules.c`), read from the code and written
+without a procedure: each relates what goes in to what comes out. They are our reading of the implementation,
+**not** what Pacemaker should do ("Design properties" in `docs/METHODOLOGY.md`); some of them say things that the
+specification (`PcmkVerif.Spec.Rule`) does not allow, or does not speak of.
 
 They exist to find errors of the model of rules, which this module does not import.
 `coverage/design/rules.json` lists how each property is checked. The properties are the definitions with
@@ -705,5 +705,134 @@ def designDurationInterval (d : Duration) (result : Option Nat) : Prop :=
   let days : Int := Spec.Date.daysBeforeYear d.years.toNat + 30 * max d.months 0 + max (d.days - 1) 0
   let seconds := 86400 * days + d.seconds
   result = if seconds < 0 then none else some ((min seconds 4294967).toNat * 1000)
+
+/-! ## Blocks of names and values -/
+
+/-- A block among those that are to be evaluated.
+
+* `position`: its place in the list of the blocks as configured, counted from the first;
+* `id`: its ID;
+* `score`: its score as it was read, `none` if it has none or one that cannot be read.
+
+upstream: lib/pengine/rules.c:sort_pairs @ Pacemaker-2.1.11 -/
+structure Placed where
+  position : Nat
+  id : Option (List Char)
+  score : Option Int
+
+/-- The order in which blocks are evaluated.
+
+* `first`: the ID that the caller names as the first, if any;
+* `overwrite`: whether a later value replaces an earlier one;
+* `listed`: the blocks as configured; `processed`: as they are evaluated.
+
+upstream: lib/pengine/rules.c:pe_eval_nvpairs @ Pacemaker-2.1.11 -/
+structure Sequence where
+  first : Option (List Char)
+  overwrite : Bool
+  listed : List Placed
+  processed : List Placed
+
+/-- **The block that the caller names is evaluated first, whether values are overwritten or not; the others by their
+scores**, the highest first or, if values are overwritten, the lowest first. **Of equal scores the one listed last is
+evaluated first.** A score that is missing or cannot be read is 0.
+
+So if values are overwritten the named block is the one whose values are replaced by any other's. With no name given, a
+block without an ID counts as the named one.
+
+upstream: lib/pengine/rules.c:sort_pairs @ Pacemaker-2.1.11 (and `make_pairs`, which puts each block before those that it
+has; `g_list_sort_with_data` keeps the order of equals) -/
+def designBlockOrder (s : Sequence) : Prop :=
+  s.processed.Perm s.listed ∧
+  s.processed.Pairwise fun a b =>
+    (a.id = s.first ∧ (b.id = s.first → b.position < a.position)) ∨
+    (a.id ≠ s.first ∧ b.id ≠ s.first ∧
+      ((if s.overwrite then a.score.getD 0 < b.score.getD 0 else b.score.getD 0 < a.score.getD 0) ∨
+        (a.score.getD 0 = b.score.getD 0 ∧ b.position < a.position)))
+
+/-- **Only children of the element that the caller names are blocks, or all children if it names none.**
+
+`child` is the name of a child's element, of which an `id-ref`, if it has one, refers to something; `used` is
+whether it is evaluated as a block.
+
+upstream: lib/pengine/rules.c:make_pairs @ Pacemaker-2.1.11 -/
+def designBlockElement (wanted : Option (List Char)) (child : List Char) (used : Bool) : Prop :=
+  used = true ↔ wanted = none ∨ wanted = some child
+
+/-- A name and a value that are put into the table: what each name has before and after.
+
+upstream: lib/pengine/rules.c:populate_hash @ Pacemaker-2.1.11 (its loop) -/
+structure Stored where
+  overwrite : Bool
+  name : Option (List Char)
+  value : Option (List Char)
+  before : List Char → Option (List Char)
+  after : List Char → Option (List Char)
+
+/-- **A value is stored if the name has none yet or values are overwritten; the value `#default`, in any case, removes what
+the name has**, also if values are not overwritten, and is not stored. Without a name or a value nothing happens. No other
+name is touched.
+
+upstream: lib/pengine/rules.c:populate_hash @ Pacemaker-2.1.11 -/
+def designStored (s : Stored) : Prop :=
+  (s.name = none ∨ s.value = none → s.after = s.before) ∧
+  ∀ name value, s.name = some name → s.value = some value →
+    (∀ n, n ≠ name → s.after n = s.before n) ∧
+    (Named s.value "#default" → s.after name = none) ∧
+    (¬ Named s.value "#default" →
+      (s.overwrite = true ∨ s.before name = none → s.after name = some value) ∧
+      (s.overwrite = false → s.before name ≠ none → s.after name = s.before name))
+
+/-- The evaluation of one block.
+
+* `block`: which one it is;
+* `pairs`: the names and values of its `nvpair` elements, as configured;
+* `passes`: for each of its rules, whether it passes;
+* `table` and `tableAfter`: what each name has before and after;
+* `held` and `heldAfter`: the time of the next change before and after.
+
+upstream: lib/pengine/rules.c:unpack_attr_set @ Pacemaker-2.1.11 -/
+structure BlockStep where
+  block : Placed
+  pairs : List (Option (List Char) × Option (List Char))
+  passes : List Bool
+  table : List Char → Option (List Char)
+  tableAfter : List Char → Option (List Char)
+  held : Option Time
+  heldAfter : Option Time
+
+/-- **A block that has rules, none of which passes, changes no value.**
+
+upstream: lib/pengine/rules.c:unpack_attr_set @ Pacemaker-2.1.11 -/
+def designBlockSkipped (s : BlockStep) : Prop :=
+  s.passes ≠ [] → true ∉ s.passes → s.tableAfter = s.table
+
+/-- **A block without rules, or with one that passes, puts its names and values into the table one after the other, as
+they are configured.** So of two values for one name in a block the first counts, or the last if
+values are overwritten, unless the name had a value before or one of them is `#default`.
+
+`tables` are what each name has before the first and after each of them.
+
+upstream: lib/pengine/rules.c:populate_hash @ Pacemaker-2.1.11 (and `unpack_attr_set`) -/
+def designBlockTaken (overwrite : Bool) (s : BlockStep) (tables : List (List Char → Option (List Char))) : Prop :=
+  s.passes = [] ∨ true ∈ s.passes →
+    tables.length = s.pairs.length + 1 ∧ tables.head? = some s.table ∧ tables.getLast? = some s.tableAfter ∧
+    ∀ i name value before after, s.pairs[i]? = some (name, value) → tables[i]? = some before →
+      tables[i + 1]? = some after → designStored { overwrite, name, value, before, after }
+
+/-- **Every block is evaluated, in the order of `designBlockOrder`**, also one whose values are all there already, and each goes
+on with the table and the time of the next change that the one before it left.
+
+`processed` are the blocks in that order, `steps` their evaluations, and `table`, `tableAfter`, `held` and `heldAfter` are
+those of the whole.
+
+upstream: lib/pengine/rules.c:pe_eval_nvpairs @ Pacemaker-2.1.11 -/
+def designEveryBlock (processed : List Placed) (steps : List BlockStep)
+    (table tableAfter : List Char → Option (List Char)) (held heldAfter : Option Time) : Prop :=
+  steps.map BlockStep.block = processed ∧
+  (∀ i s t, steps[i]? = some s → steps[i + 1]? = some t → t.table = s.tableAfter ∧ t.held = s.heldAfter) ∧
+  (∀ s, steps.head? = some s → s.table = table ∧ s.held = held) ∧
+  (∀ s, steps.getLast? = some s → s.tableAfter = tableAfter ∧ s.heldAfter = heldAfter) ∧
+  (steps = [] → tableAfter = table ∧ heldAfter = held)
 
 end PcmkVerif.Model.Rule.Design
